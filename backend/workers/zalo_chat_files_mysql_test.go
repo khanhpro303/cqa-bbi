@@ -82,7 +82,8 @@ func TestZaloOAChatFilesMySQL(t *testing.T) {
 	expect("group given to another customer", group, customer, now.Add(-time.Minute))
 
 	guest := "zu-guest-" + tenant[:6]
-	keepZaloOAGuestFile(ctx, channel, creds, message("user_send_file", guest, "khong-phien.zip", time.Minute))
+	reads := ChannelMetadata{GuestFileReadingEnabled: true}
+	keepZaloOAGuestFile(ctx, channel, creds, reads, message("user_send_file", guest, "khong-phien.zip", time.Minute))
 	expect("guest without a session", "", guest, time.Time{})
 	key := zaloOAGuestSessionKey(channel.ID, guest)
 	if err := client.Set(ctx, key, pkg.NewUUID()+":"+strconv.FormatInt(now.UnixMilli(), 10), time.Minute).Err(); err != nil {
@@ -91,7 +92,10 @@ func TestZaloOAChatFilesMySQL(t *testing.T) {
 	t.Cleanup(func() { client.Del(ctx, key) })
 	unsigned := message("user_send_file", guest, "khong-ky.zip", time.Minute)
 	unsigned.SignatureVerified = false
-	keepZaloOAGuestFile(ctx, channel, creds, unsigned)
-	keepZaloOAGuestFile(ctx, channel, creds, message("user_send_file", guest, "bao-hanh.zip", time.Minute))
+	keepZaloOAGuestFile(ctx, channel, creds, reads, unsigned)
+	// A channel that was never set up for it keeps nothing.
+	keepZaloOAGuestFile(ctx, channel, creds, ChannelMetadata{}, message("user_send_file", guest, "chua-bat.zip", time.Minute))
+	expect("guest, switch off", "", guest, time.Time{})
+	keepZaloOAGuestFile(ctx, channel, creds, reads, message("user_send_file", guest, "bao-hanh.zip", time.Minute))
 	expect("guest", "", guest, time.Time{}, "bao-hanh.zip")
 }

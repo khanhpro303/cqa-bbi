@@ -289,7 +289,7 @@ var personalZaloPrompts = []TaskPrompt{
 		Group: "chatbot",
 		Title: "File khách gửi trong chat",
 		Description: "Nối vào prompt khi người đang nhắn có gửi file cùng tin này hoặc trong 6 giờ trước đó, không cần trích dẫn tin có file. " +
-			"Áp dụng như nhau cho Zalo OA, Zalo cá nhân và Internbot. Đọc được PDF, Word, Excel, CSV, TXT, MD, HTML và ảnh gửi dạng file; mỗi lượt tối đa 3 file mới nhất, mỗi file 5 MB. " +
+			"Áp dụng như nhau cho Zalo OA, Zalo cá nhân và Internbot; riêng khách chưa xác thực trên Zalo OA chỉ được đọc file khi kênh bật \"Đọc file của khách chưa xác thực\". Đọc được PDF, Word, Excel, CSV, TXT, MD, HTML và ảnh gửi dạng file; mỗi lượt tối đa 3 file mới nhất, mỗi file 5 MB. " +
 			"Bản scan và ảnh do model của mục \"Đọc ảnh khách gửi\" đọc.",
 		Instructions: `FILE NGƯỜI NHẮN ĐÃ GỬI TRONG CHAT NÀY
 - Hệ thống đã đọc sẵn các file trong <file_da_gui>, mới nhất ở trên. Dùng nội dung đó để hiểu họ đang nói về việc gì và trả lời đúng mạch, như thông tin họ đã nói trong chat. Không nói là không mở hay không xem được file đã có nội dung ở đây.

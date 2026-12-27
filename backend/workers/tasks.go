@@ -209,6 +209,10 @@ type ChannelMetadata struct {
 	// GroupBotNames are the names staff call the bot by in a group,
 	// separated by ";". Empty means "bot".
 	GroupBotNames string `json:"group_bot_names"`
+	// GuestFileReadingEnabled lets the bot read the files an unverified 1:1
+	// sender sends (package chatfiles). Off unless the channel turns it on:
+	// anyone can write to the OA, and every file costs model tokens.
+	GuestFileReadingEnabled bool `json:"guest_file_reading_enabled"`
 
 	LangflowAPIURL       string `json:"langflow_api_url"`
 	LangflowAPIKey       string `json:"langflow_api_key"`
@@ -985,7 +989,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// session, isolated from verified OA and ERP state.
 		if !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == "" {
 			if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
-				keepZaloOAGuestFile(ctx, *matchedChannel, zaloCreds, payload)
+				keepZaloOAGuestFile(ctx, *matchedChannel, zaloCreds, meta, payload)
 				return nil
 			}
 			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, meta, userText)

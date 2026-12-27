@@ -119,6 +119,17 @@
       color="primary"
       data-testid="chat-memory-profile-in-prompt"
     />
+
+    <v-divider class="my-3" />
+    <v-switch
+      v-model="settings.guest_file_reading_enabled"
+      :label="$t('guest_file_reading_enabled')"
+      :hint="$t('guest_file_reading_enabled_hint')"
+      persistent-hint
+      density="compact"
+      color="primary"
+      data-testid="guest-file-reading-enabled"
+    />
   </div>
 </template>
 

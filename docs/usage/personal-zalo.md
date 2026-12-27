@@ -67,7 +67,8 @@ Mục này áp dụng như nhau cho bot trên Zalo OA, Chatbot và Internbot tr�
 
 | | Cách hoạt động |
 | --- | --- |
-| **File được đọc** | File gửi kèm tin đang trả lời và file chính người đó gửi trong 6 giờ trước, tối đa 3 file mới nhất. Trong nhóm, bot không tự đọc file của thành viên khác; muốn hỏi về file đó thì trích dẫn tin có file. Khách OA chưa xác thực: chỉ file gửi khi phiên chat đang mở. |
+| **File được đọc** | File gửi kèm tin đang trả lời và file chính người đó gửi trong 6 giờ trước, tối đa 3 file mới nhất. Trong nhóm, bot không tự đọc file của thành viên khác; muốn hỏi về file đó thì trích dẫn tin có file. |
+| **Khách OA chưa xác thực** | Mặc định bot không tự đọc file của họ, để người lạ không làm tốn chi phí AI. Riêng khi họ trích dẫn tin có file, bot vẫn xem đoạn đầu ngắn của file đó như trước. Muốn cho đọc, mở **Cài đặt kênh chat** của Zalo OA, tab **Nhóm Zalo**, bật **Đọc file của khách chưa xác thực**; khi đó bot chỉ đọc file gửi lúc phiên chat đang mở. |
 | **Loại file** | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD, HTML, ảnh JPG, PNG, WebP. Mỗi file tối đa 5 MB. |
 | **Đọc bao nhiêu** | Khoảng 8.000 ký tự đầu cho tất cả file trong một lượt. Bản scan và ảnh gửi dạng file: tối đa 2 trang một lượt, do model của mục **Đọc ảnh khách gửi** đọc và tính vào chi phí của tác vụ đó. |
 | **Khi không đọc được** | Bot biết tên file và lý do (file có mật khẩu, quá nặng, sai định dạng) để nhờ người nhắn gửi lại. |

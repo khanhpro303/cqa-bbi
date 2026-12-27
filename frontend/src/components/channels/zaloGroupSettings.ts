@@ -103,6 +103,7 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     chat_memory_issue_alerts: metadata.chat_memory_issue_alerts !== false,
     chat_memory_issue_zalo_recipient: readZaloRecipient(metadata.chat_memory_issue_zalo_recipient),
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
+    guest_file_reading_enabled: metadata.guest_file_reading_enabled === true,
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_fallback_group_id: typeof metadata.complaint_fallback_group_id === 'string'

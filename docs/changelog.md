@@ -2,7 +2,7 @@
 
 ## 27/12/2026 · Chatbot Zalo đọc file người nhắn gửi
 
-Bot trên Zalo OA, Zalo cá nhân và Internbot đọc file PDF, Word, Excel, CSV, TXT và ảnh mà người nhắn gửi trong 6 giờ gần nhất, không cần trích dẫn tin có file. Xem [cách hoạt động và giới hạn](/usage/personal-zalo#bot-doc-file).
+Bot trên Zalo OA, Zalo cá nhân và Internbot đọc file PDF, Word, Excel, CSV, TXT và ảnh mà người nhắn gửi trong 6 giờ gần nhất, không cần trích dẫn tin có file. Trên Zalo OA, file của khách chưa xác thực mặc định không được tự đọc, bật trong **Cài đặt kênh chat**. Xem [cách hoạt động và giới hạn](/usage/personal-zalo#bot-doc-file).
 
 ## 26/12/2026 · Tổng hợp thay đổi từ bản hướng dẫn tháng 3
 

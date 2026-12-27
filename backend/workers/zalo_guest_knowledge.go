@@ -188,7 +188,7 @@ func handleZaloOAGuestKnowledge(
 	if replyContext != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
 	}
-	if canAnswer {
+	if canAnswer && meta.GuestFileReadingEnabled {
 		if files := zaloOAChatFiles(ctx, cfg, channel, "", 0, payload); files != "" {
 			prompt = strings.TrimSpace(prompt + "\n\n" + files)
 			if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {

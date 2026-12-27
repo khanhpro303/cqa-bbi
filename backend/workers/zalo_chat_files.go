@@ -61,9 +61,10 @@ func zaloOAChatFiles(ctx context.Context, cfg *config.Config, channel models.Cha
 
 // keepZaloOAGuestFile archives the file an unverified sender sends while their
 // guest session is open, as the text turns of that session are: the bot answers
-// a guest's text only, and is told of the file when they ask about it.
-func keepZaloOAGuestFile(ctx context.Context, channel models.Channel, credentials channels.ZaloOACredentials, payload ZaloWebhookPayload) {
-	if db.RedisClient == nil || !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_file" || payload.Sender.ID == "" {
+// a guest's text only, and is told of the file when they ask about it. Nothing
+// is kept while the channel does not read guests' files.
+func keepZaloOAGuestFile(ctx context.Context, channel models.Channel, credentials channels.ZaloOACredentials, meta ChannelMetadata, payload ZaloWebhookPayload) {
+	if !meta.GuestFileReadingEnabled || db.RedisClient == nil || !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_file" || payload.Sender.ID == "" {
 		return
 	}
 	sessionID, _, err := readZaloOAGuestSession(ctx, zaloOAGuestSessionKey(channel.ID, payload.Sender.ID))

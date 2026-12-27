@@ -72,6 +72,10 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: credentials,
 		Metadata: `{"session_keyword":"Chào Bull;Hi Bull","session_end_keyword":"Bye Bull","session_welcome_message":"Em chào anh/chị ạ","session_goodbye_message":"Em chào anh/chị ạ","session_timeout_minutes":30}`,
 	}
+	// Off until the channel turns it on.
+	readsGuestFiles := func() bool {
+		return strings.Contains(channel.Metadata, `"guest_file_reading_enabled":true`)
+	}
 	managerGroupID := strconv.FormatInt(time.Now().UnixMicro(), 10)
 	var staffAlerts int
 	var staffNotice string
@@ -117,6 +121,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		case *[]models.Message:
 			if !strings.Contains(tx.Statement.SQL.String(), "$.sender_uid") {
 				return // the chat's memory reads messages too
+			}
+			if !readsGuestFiles() {
+				t.Error("the guest's files are looked up while the channel does not read them")
 			}
 			for _, value := range []string{tenantID, channelID, senderID, replyID} {
 				if !slices.Contains(tx.Statement.Vars, any(value)) {
@@ -213,8 +220,8 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				!strings.Contains(prompt, originalText) {
 				t.Errorf("OA Langflow system prompt missing the native reply: %q", prompt)
 			}
-			if !strings.Contains(prompt, `- File "bao-hanh.zip", gửi lúc `) {
-				t.Errorf("the guest's own file is not told of: %q", prompt)
+			if told := strings.Contains(prompt, `- File "bao-hanh.zip", gửi lúc `); told != readsGuestFiles() {
+				t.Errorf("the guest's own file is told of = %t, switch = %t: %q", told, readsGuestFiles(), prompt)
 			}
 			hasProductAdvice := strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") && strings.Contains(prompt, "Giữ nguyên mã tiêu chuẩn")
 			if wantAdvice := slices.Contains(agentTools, "search_products"); hasProductAdvice != wantAdvice {
@@ -455,6 +462,16 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	send(question, "user_send_text", true)
 	assertResult(question, "", 1)
 	agentsOn, turnOff = true, false
+
+	t.Run("the guest's files are read once the channel allows it", func(t *testing.T) {
+		before := channel.Metadata
+		defer func() { channel.Metadata = before }()
+		channel.Metadata = strings.TrimSuffix(before, "}") + `,"guest_file_reading_enabled":true}`
+		resetResult()
+		send(question, "user_send_text", true)
+		assertResult(question, answer, 1)
+		<-usageLogs
+	})
 
 	t.Run("the run records the guest setup", func(t *testing.T) {
 		runtime := &recordingRuntime{text: answer}

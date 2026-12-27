@@ -2497,6 +2497,8 @@ export default {
   iw_alert_texts_hint: "Edit the alert text and the stream prompt in AI Engine › Internal work.",
   unanswered_handover_enabled: "Hand unanswered questions to staff",
   unanswered_handover_enabled_hint: "When the bot cannot answer a question it looked up for a verified customer, it alerts the default group. If no group is selected, each active whitelist employee for the OA receives a direct message. The customer is told after a successful handover.",
+  guest_file_reading_enabled: "Read files from unverified guests",
+  guest_file_reading_enabled_hint: "Off by default so strangers cannot run up AI costs by sending files. When on, the bot reads files an unverified guest sends while their 1:1 session is open. Files from verified customers, staff and groups are always read, whatever this switch says.",
   personal_zalo_chat_memory_issue_alerts_hint: "Sends high-severity issues in chat sessions, including Internbot, to the recipient selected below.",
   ai_failure_settings_title: "When the AI fails",
   ai_failure_alerts_enabled: "Alert staff when the AI fails",
