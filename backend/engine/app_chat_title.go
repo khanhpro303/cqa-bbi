@@ -18,6 +18,9 @@ const PromptAppChatTitle = "app_chat_title"
 // not a name (the model answered the question instead).
 const appChatTitleMaxRunes = 80
 
+// appChatTitleLabel is a heading some models put before the name.
+const appChatTitleLabel = "Tên cuộc chat:"
+
 var appChatTitleTaskPrompts = []TaskPrompt{{
 	Key:         PromptAppChatTitle,
 	Group:       "chatbot",
@@ -58,8 +61,10 @@ func NameAppChat(ctx context.Context, tenantID, question string) string {
 		return ""
 	}
 	// Light models like to dress it as a heading or in bold.
-	bare := strings.TrimLeft(strings.ReplaceAll(response.Content, "**", ""), "# \n")
-	bare = strings.TrimSpace(strings.TrimPrefix(bare, "Tên cuộc chat:"))
+	bare := strings.TrimSpace(strings.TrimLeft(strings.ReplaceAll(response.Content, "**", ""), "#-* \n"))
+	if n := len(appChatTitleLabel); len(bare) >= n && strings.EqualFold(bare[:n], appChatTitleLabel) {
+		bare = strings.TrimSpace(bare[n:])
+	}
 	if utf8.RuneCountInString(bare) > appChatTitleMaxRunes {
 		return ""
 	}

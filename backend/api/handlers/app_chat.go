@@ -361,7 +361,7 @@ func (a *AppChatAPI) name(ctx context.Context, t appChatTurn) {
 	if title == "" {
 		return
 	}
-	if _, err := a.store().Name(ctx, appChatOwner(t.person), t.chat.ID, t.chat.Title, title); err != nil {
+	if _, err := a.store().Name(ctx, appChatOwner(t.person), t.question, t.chat.Title, title); err != nil {
 		log.Printf("[app-chat] name chat %s: %v", t.chat.ID, err)
 	}
 }

@@ -108,7 +108,7 @@ func TestNamingUsesEditablePromptsOnTheNamingModel(t *testing.T) {
 	}
 
 	// The same model names an in-app chat, with that chat's own prompt.
-	for _, answer = range []string{"**Tồn kho FF800 size L.**", "# Tên cuộc chat: Tồn kho FF800 size L", "**Tên:** \"Tồn kho FF800 size L\""} {
+	for _, answer = range []string{"**Tồn kho FF800 size L.**", "# Tên cuộc chat: Tồn kho FF800 size L", "- TÊN CUỘC CHAT: Tồn kho FF800 size L", "**Tên:** \"Tồn kho FF800 size L\""} {
 		if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?"); title != "Tồn kho FF800 size L" {
 			t.Fatalf("chat title of %q = %q", answer, title)
 		}

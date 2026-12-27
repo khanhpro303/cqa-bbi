@@ -1060,12 +1060,22 @@ func TestAppChatNamesANewChatMySQL(t *testing.T) {
 	}
 
 	// The member renames it while the model thinks.
-	settled := func() {
+	takePlaces := func() { // all of them, so every naming before has ended
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); len(f.api.naming) > 0; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
+		timeout := time.After(10 * time.Second)
+		for range cap(f.api.naming) {
+			select {
+			case f.api.naming <- struct{}{}:
+			case <-timeout:
 				t.Fatal("the naming did not end")
 			}
+		}
+	}
+	settled := func() {
+		t.Helper()
+		takePlaces()
+		for range cap(f.api.naming) {
+			<-f.api.naming
 		}
 	}
 	settled()
@@ -1093,9 +1103,7 @@ func TestAppChatNamesANewChatMySQL(t *testing.T) {
 
 	// No place left: the chat is answered all the same, and not named.
 	f.api.title = func(context.Context, string, string) string { return "Không được gọi" }
-	for range cap(f.api.naming) {
-		f.api.naming <- struct{}{}
-	}
+	takePlaces()
 	full, answer, _ := lan.ask(gin.H{"text": "Công nợ?"}, f.model)
 	if answer["status"] != "done" || title(full) != "Công nợ?" {
 		t.Errorf("with every place taken: %v, %q", answer, title(full))

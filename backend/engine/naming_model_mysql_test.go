@@ -35,6 +35,17 @@ func TestMigrateNamingModelMySQL(t *testing.T) {
 	if err := admin.Exec("CREATE DATABASE `" + cfg.DBName + "` CHARACTER SET utf8mb4").Error; err != nil {
 		t.Fatal(err)
 	}
+	closed := func(database *gorm.DB) {
+		if pool, err := database.DB(); err == nil {
+			_ = pool.Close()
+		}
+	}
+	t.Cleanup(func() {
+		if err := admin.Exec("DROP DATABASE `" + cfg.DBName + "`").Error; err != nil {
+			t.Errorf("drop the test schema: %v", err)
+		}
+		closed(admin)
+	})
 	conn, err := gorm.Open(mysql.Open(cfg.FormatDSN()), quiet)
 	if err != nil {
 		t.Fatal(err)
@@ -43,12 +54,7 @@ func TestMigrateNamingModelMySQL(t *testing.T) {
 	db.DB = conn
 	t.Cleanup(func() {
 		db.DB = previous
-		_ = admin.Exec("DROP DATABASE `" + cfg.DBName + "`").Error
-		for _, database := range []*gorm.DB{conn, admin} {
-			if pool, err := database.DB(); err == nil {
-				_ = pool.Close()
-			}
-		}
+		closed(conn)
 	})
 	if err := conn.AutoMigrate(&models.AppSetting{}, &models.DataMigration{}); err != nil {
 		t.Fatal(err)
