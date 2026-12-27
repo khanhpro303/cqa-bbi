@@ -422,7 +422,6 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.DELETE("/jobs/:jobId/erp-cache", middleware.RequirePermission("jobs", "d"), handlers.ClearJobERPCache)
 			tenant.GET("/jobs/:jobId/erp-customer-cache", middleware.RequirePermission("jobs", "r"), handlers.GetJobERPCustomerCache)
 			tenant.DELETE("/jobs/:jobId/erp-customer-cache", middleware.RequirePermission("jobs", "d"), handlers.ClearJobERPCustomerCache)
-			tenant.GET("/jobs/:jobId/runs/:runId/results", middleware.RequirePermission("jobs", "r"), handlers.ListJobResults)
 			tenant.GET("/notification-routes/options", handlers.ListNotificationRouteOptions)
 			tenant.POST("/test-output", middleware.RequirePermission("jobs", "w"), middleware.RateLimit(12), handlers.TestOutput)
 
@@ -522,7 +521,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/crm/list-nhan-hieu", middleware.RequireAnyPermission("crm:r", "settings:r", models.PermAIEngines+":r"), handlers.GetListNhanHieu)
 
 			// Job all results + export
-			tenant.GET("/jobs/:jobId/results", middleware.RequirePermission("jobs", "r"), handlers.ListAllJobResults)
+			tenant.GET("/jobs/:jobId/results", middleware.RequirePermission("jobs", "r"), handlers.ListJobResults)
 			tenant.GET("/jobs/:jobId/results/export", middleware.RequirePermission("jobs", "r"), handlers.ExportJobResults)
 			tenant.DELETE("/jobs/:jobId/results", middleware.RequirePermission("jobs", "d"), handlers.ClearJobResults)
 			tenant.DELETE("/jobs/:jobId/runs", middleware.RequirePermission("jobs", "d"), handlers.ClearJobRuns)
