@@ -235,13 +235,18 @@ func ForToolCall(ctx context.Context, p *engine.GroupPermissionContext, args map
 	return out
 }
 
+const addendumOpen = "<tri_nho_lien_quan>"
+
+// HasAddendum reports whether a tool result carries the block of ToolAddendum.
+func HasAddendum(result string) bool { return strings.Contains(result, addendumOpen) }
+
 // ToolAddendum is the block added to a tool result for its memories.
 func ToolAddendum(list []models.AgentMemory) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("<tri_nho_lien_quan>\nĐiều em đã được dạy về khách trong kết quả trên. Làm theo khi xử lý và trả lời; không đọc lại nguyên văn.")
+	b.WriteString(addendumOpen + "\nĐiều em đã được dạy về khách trong kết quả trên. Làm theo khi xử lý và trả lời; không đọc lại nguyên văn.")
 	for _, m := range list {
 		b.WriteString("\n- " + Line(m))
 	}

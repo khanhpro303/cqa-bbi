@@ -146,7 +146,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/agent-sessions` | Owner hoặc Admin có `ai_agent_management:r`. Một số phiên có thêm giới hạn. |
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |
 | `/my-assistants` | `personal_assistants:r`, trợ lý của người đang đăng nhập |
-| `/app-chat/chats`, `/agent-memories` | Thành viên, giới hạn theo tài khoản và phạm vi dữ liệu |
+| `/app-chat/chats`, `/app-chat/files`, `/app-chat/agents`, `/app-chat/news`, `/agent-memories` | Thành viên, giới hạn theo tài khoản và phạm vi dữ liệu |
 | `/agent-guard-decisions` | `crm:r` |
 
 ## Ví dụ đọc danh sách kênh

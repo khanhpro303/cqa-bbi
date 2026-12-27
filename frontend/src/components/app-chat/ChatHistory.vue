@@ -15,6 +15,7 @@
             <template v-else>
               <button type="button" class="chat-history__open" data-testid="chat-history-item" @click="chat.openChat(item.id)">
                 <span>{{ item.title || t('apc_untitled') }}</span>
+                <i v-if="chat.news.some(n => n.id === item.id)" class="chat-history__new" role="img" :aria-label="t('apc_has_news')" :title="t('apc_has_news')" data-testid="chat-history-new" />
                 <small>{{ dayAndTime(item.updated_at, locale) }}</small>
               </button>
               <v-btn icon variant="text" size="small" :aria-label="t('apc_rename')" :title="t('apc_rename')" @click="renaming = item.id; title = item.title"><v-icon size="17">mdi-pencil-outline</v-icon></v-btn>
@@ -74,6 +75,9 @@ async function load(next = false) {
 void load()
 useAfterTyping([query], () => { void load() })
 
+/** A report moves its chat to the top. */
+watch(() => chat.news.map(n => n.id + n.news_at).join(), (now, before) => { if (now.length > before.length && !renaming.value && chats.value.length <= 40) void load() })
+
 /** The chat on screen may get its name while the list is open. */
 watch(() => chat.chat, now => {
   if (now?.title) chats.value = chats.value.map(c => (c.id === now.id ? { ...c, title: now.title } : c))
@@ -122,6 +126,9 @@ li > .v-btn { flex: none; color: var(--cqa-muted); }
 .chat-history__open { display: grid; flex: 1; gap: 1px; min-width: 0; min-height: 48px; padding: 7px 10px; align-content: center; text-align: start; cursor: pointer; }
 .chat-history__open span { overflow: hidden; font-size: 0.9063rem; text-overflow: ellipsis; white-space: nowrap; }
 .chat-history__open small { color: var(--cqa-muted); font-size: 0.75rem; }
+.chat-history__open:has(.chat-history__new) { grid-template-columns: 1fr auto; column-gap: 10px; }
+.chat-history__open:has(.chat-history__new) > span { font-weight: 650; }
+.chat-history__new { grid-row: 1 / span 2; grid-column: 2; align-self: center; width: 9px; height: 9px; border-radius: 50%; background: rgb(var(--v-theme-primary)); }
 .chat-history__open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); border-radius: 12px; }
 .chat-history__private, .chat-history__problem { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px; color: var(--cqa-muted); font-size: 0.75rem; }
 .chat-history__problem { color: var(--chat-error); }

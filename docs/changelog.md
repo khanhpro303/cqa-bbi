@@ -4,6 +4,12 @@
 
 Bot trên Zalo OA, Zalo cá nhân và Internbot đọc file PDF, Word, Excel, CSV, TXT và ảnh mà người nhắn gửi trong 6 giờ gần nhất, không cần trích dẫn tin có file. Trên Zalo OA, file của khách chưa xác thực mặc định không được tự đọc, bật trong **Cài đặt kênh chat**. Xem [cách hoạt động và giới hạn](/usage/personal-zalo#bot-doc-file).
 
+## 27/12/2026 · Hỏi CQA: gửi file, tra web, giao việc cho agent
+
+- **[Gửi file](/admin/app-chat#gui-file)** trong khung chat để trợ lý đọc: PDF, Word, Excel, CSV, ảnh. Có sẵn cho mọi người dùng được chat.
+- **[Tra web](/admin/app-chat#tra-web)** khi Owner bật ở thẻ Firecrawl. Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa.
+- **[Gõ @ để giao việc](/admin/app-chat#giao-viec-cho-agent)** cho trợ lý riêng hoặc agent của công ty. Agent xong việc hoặc cần hỏi thì tự báo vào đúng cuộc chat đó, kèm thông báo ở linh vật.
+
 ## 26/12/2026 · Tổng hợp thay đổi từ bản hướng dẫn tháng 3
 
 Bản tổng hợp đối chiếu với mã nguồn đến [PR #471](https://github.com/khanhpro303/cqa-bbi/pull/471). Các mục dưới đây giúp tìm hướng dẫn mới theo công việc. Tính năng hiển thị còn phụ thuộc vào phiên bản, kết nối và quyền tại từng công ty.

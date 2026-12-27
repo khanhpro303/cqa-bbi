@@ -11,22 +11,33 @@ import (
 	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
-// firecrawlAssistantsSetting is "true" when the workspace owner lets personal
-// assistants use the company's Firecrawl account.
-const firecrawlAssistantsSetting = "knowledge_firecrawl_assistants"
+// Each is "true" when the workspace owner lets personal assistants, or the
+// in-app chat, use the company's Firecrawl account.
+const (
+	firecrawlAssistantsSetting = "knowledge_firecrawl_assistants"
+	firecrawlAppChatSetting    = "knowledge_firecrawl_app_chat"
+)
 
-func assistantsUseWeb(ctx context.Context, tenantID string) (bool, error) {
+// usesWeb reports whether the owner switched setting on.
+func usesWeb(ctx context.Context, tenantID, setting string) (bool, error) {
 	var on int64
 	err := db.DB.WithContext(ctx).Model(&models.AppSetting{}).
-		Where("tenant_id = ? AND setting_key = ? AND value_plain = 'true'", tenantID, firecrawlAssistantsSetting).Count(&on).Error
+		Where("tenant_id = ? AND setting_key = ? AND value_plain = 'true'", tenantID, setting).Count(&on).Error
 	return on > 0, err
 }
 
 // AssistantWeb is agenttask.Web over the company's Firecrawl account.
-type AssistantWeb struct{}
+type AssistantWeb struct {
+	// appChat: for the in-app chat, which has a switch of its own.
+	appChat bool
+}
 
-func (AssistantWeb) client(ctx context.Context, tenantID string) (*knowledge.FirecrawlClient, error) {
-	on, err := assistantsUseWeb(ctx, tenantID)
+func (w AssistantWeb) client(ctx context.Context, tenantID string) (*knowledge.FirecrawlClient, error) {
+	setting, off := firecrawlAssistantsSetting, agenttask.ErrWebOff
+	if w.appChat {
+		setting, off = firecrawlAppChatSetting, agenttask.ErrChatWebOff
+	}
+	on, err := usesWeb(ctx, tenantID, setting)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +46,7 @@ func (AssistantWeb) client(ctx context.Context, tenantID string) (*knowledge.Fir
 		return nil, err
 	}
 	if !on || key == "" {
-		return nil, agenttask.ErrWebOff
+		return nil, off
 	}
 	return knowledge.NewFirecrawlClient(key), nil
 }

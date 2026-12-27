@@ -26,6 +26,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/artifactview"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -659,35 +660,44 @@ type agentTaskInput struct {
 // (agenttask.MaxGivenBytes), and room for the task itself.
 const maxAgentTaskUpload = agenttask.MaxGivenBytes + 512<<10
 
-// readAgentTaskInput reads the task of the request: as JSON or, when files
-// come with it, as a form of its JSON ("task") and the files ("files").
+// readAgentTaskInput reads a task sent as JSON or, with files, as a form: the
+// same JSON in the field "task" and each file under "files".
 func readAgentTaskInput(c *gin.Context) (agentTaskInput, error) {
 	var req agentTaskInput
 	if c.ContentType() != gin.MIMEMultipartPOSTForm {
 		return req, c.ShouldBindJSON(&req)
 	}
+	var err error
+	req.files, err = readFilesForm(c, "task", &req)
+	return req, err
+}
+
+// readFilesForm reads a form that brings files under "files" and, in field,
+// what they come with as JSON.
+func readFilesForm(c *gin.Context, field string, into any) ([]agenttask.GivenFile, error) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAgentTaskUpload)
 	form, err := c.MultipartForm()
 	if err != nil {
-		return req, err
+		return nil, err
 	}
 	defer func() { _ = form.RemoveAll() }()
-	if err := json.Unmarshal([]byte(c.PostForm("task")), &req); err != nil {
-		return req, err
+	if err := json.Unmarshal([]byte(c.PostForm(field)), into); err != nil {
+		return nil, err
 	}
+	var files []agenttask.GivenFile
 	for _, header := range form.File["files"] {
 		f, err := header.Open()
 		if err != nil {
-			return req, err
+			return nil, err
 		}
 		data, err := io.ReadAll(f)
 		_ = f.Close()
 		if err != nil {
-			return req, err
+			return nil, err
 		}
-		req.files = append(req.files, agenttask.GivenFile{Name: header.Filename, Data: data})
+		files = append(files, agenttask.GivenFile{Name: header.Filename, Data: data})
 	}
-	return req, nil
+	return files, nil
 }
 
 func (a AgentTasksAPI) create(c *gin.Context) {
@@ -1135,6 +1145,9 @@ func (a AgentTasksAPI) remove(c *gin.Context) {
 		return
 	}
 	agenttask.ForgetWeb(c.Request.Context(), tenantID, c.Param("taskId"))
+	if err := (appchat.Store{DB: db.DB}).ForgetWork(context.WithoutCancel(c.Request.Context()), tenantID, c.Param("taskId")); err != nil {
+		log.Printf("[agent-tasks] %s: forget its reports in the in-app chat: %v", c.Param("taskId"), err)
+	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.delete", "agent_task", c.Param("taskId"), "", "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -1152,22 +1165,28 @@ func (a AgentTasksAPI) file(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
+	if err := serveFile(c, f.Name, f.ContentType, f.Data); err != nil {
+		agentTaskError(c, err)
+	}
+}
+
+// serveFile answers with a file someone sent or an agent made: to save or, with
+// ?view=1, as the artifact panel shows it (a table, text, html to frame).
+func serveFile(c *gin.Context, name, contentType string, data []byte) error {
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
-	// ?view=1: the artifact panel's preview (a table, text, html to frame).
 	if c.Query("view") == "1" {
 		// A file someone sent may take far more memory than its size:
 		// PreviewFile bounds how many are read at once.
-		view, err := artifactview.PreviewFile(ctx, f.Name, f.ContentType, int64(f.Size), bytes.NewReader(f.Data))
-		if err != nil {
-			agentTaskError(c, err)
-			return
+		view, err := artifactview.PreviewFile(c.Request.Context(), name, contentType, int64(len(data)), bytes.NewReader(data))
+		if err == nil {
+			c.JSON(http.StatusOK, view)
 		}
-		c.JSON(http.StatusOK, view)
-		return
+		return err
 	}
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", strings.ReplaceAll(url.PathEscape(f.Name), "'", "%27")))
-	c.Data(http.StatusOK, f.ContentType, f.Data)
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", strings.ReplaceAll(url.PathEscape(name), "'", "%27")))
+	c.Data(http.StatusOK, contentType, data)
+	return nil
 }
 
 type agentTaskLimitsView struct {

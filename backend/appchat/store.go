@@ -24,6 +24,9 @@ import (
 const (
 	RoleUser      = "user"
 	RoleAssistant = "assistant"
+	// RoleReport is what an agent asks or did in a work given from the chat
+	// (AddReport). It is neither a question nor an answer: no turn wrote it.
+	RoleReport = "report"
 
 	Running = "running"
 	Done    = "done"
@@ -60,6 +63,11 @@ const (
 	// DailyMessages bounds what one member asks in 24 hours.
 	DailyMessages = 300
 
+	// MaxFiles is how many files one question holds, MaxFileBytes how much
+	// the files of all the member's chats take.
+	MaxFiles     = 5
+	MaxFileBytes = 100 << 20
+
 	listLimit    = 40
 	messageLimit = 200
 )
@@ -72,6 +80,10 @@ var (
 	ErrDailyLimit = errors.New("app chat: daily limit reached")
 	// ErrInvalid: an empty or overlong text.
 	ErrInvalid = errors.New("app chat: invalid message")
+	// ErrTooManyFiles: one question holds at most MaxFiles.
+	ErrTooManyFiles = errors.New("app chat: too many files")
+	// ErrFilesFull: the member's chats hold MaxFileBytes of files.
+	ErrFilesFull = errors.New("app chat: no room for more files")
 	// ErrActionClosed: the action was confirmed, dismissed or has expired.
 	ErrActionClosed = errors.New("app chat: action closed")
 )
@@ -90,7 +102,7 @@ func (o Owner) scope(tx *gorm.DB) *gorm.DB {
 	return tx.Where("tenant_id = ? AND user_id = ?", o.TenantID, o.UserID)
 }
 
-// Store reads and writes the three tables.
+// Store reads and writes the tables of the chat (Tables).
 type Store struct{ DB *gorm.DB }
 
 // Chats lists the member's chats, newest first, whose title or messages hold
@@ -158,6 +170,19 @@ type Question struct {
 	Replaces string
 	Text     string
 	Page     string
+	Mentions []Mention
+	// Files come with the question; Keep names the files of the replaced one
+	// that stay with it, nil for all of them.
+	Files []models.AppChatFile
+	Keep  *[]string
+}
+
+// Mention is an agent the member tagged in a question.
+type Mention struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Personal: one of their own assistants, not an agent of the company.
+	Personal bool `json:"personal"`
 }
 
 // Ask saves the question and the answer to come. One member has one running
@@ -166,8 +191,16 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 	var chat models.AppChat
 	var question, answer models.AppChatMessage
 	text := strings.TrimSpace(q.Text)
-	if text == "" || utf8.RuneCountInString(text) > MaxText {
+	// A question may be its files alone; those it keeps are counted below.
+	if text == "" && len(q.Files) == 0 && q.Replaces == "" || utf8.RuneCountInString(text) > MaxText {
 		return chat, question, answer, ErrInvalid
+	}
+	var mentions []byte // NULL, as in most questions
+	if len(q.Mentions) > 0 {
+		var err error
+		if mentions, err = json.Marshal(q.Mentions); err != nil {
+			return chat, question, answer, err
+		}
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	err := db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
@@ -192,30 +225,39 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 			return ErrDailyLimit
 		}
 		if q.ChatID == "" {
-			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: TitleOf(text), CreatedAt: now, UpdatedAt: now}
+			title := TitleOf(text)
+			if title == "" {
+				title = TitleOf(q.Files[0].Name)
+			}
+			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: title, CreatedAt: now, UpdatedAt: now}
 			if err := tx.Create(&chat).Error; err != nil {
 				return err
 			}
 		} else if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
 			return err
 		}
-		answerID := uuid.NewString()
+		questionID, answerID, kept := uuid.NewString(), uuid.NewString(), 0
 		if q.Replaces != "" {
-			if err := cutFrom(tx, owner, chat.ID, q.Replaces, answerID); err != nil {
+			var err error
+			if kept, err = keepFiles(tx, owner, chat.ID, q.Replaces, questionID, q.Keep); err != nil {
+				return err
+			}
+			if err = cutFrom(tx, owner, chat.ID, q.Replaces, answerID); err != nil {
 				return err
 			}
 		}
-		// After every message of the chat, even within one millisecond.
-		at := now
-		var last models.AppChatMessage
-		if err := owner.scope(tx).Select("created_at").Where("chat_id = ?", chat.ID).Order("created_at DESC").Limit(1).Find(&last).Error; err != nil {
+		if text == "" && kept+len(q.Files) == 0 {
+			return ErrInvalid
+		}
+		if err := addFiles(tx, owner, chat.ID, questionID, q.Files, kept, now); err != nil {
 			return err
 		}
-		if !last.CreatedAt.Before(at) {
-			at = last.CreatedAt.Add(time.Millisecond)
+		at, err := after(tx, owner, chat.ID, now)
+		if err != nil {
+			return err
 		}
-		question = models.AppChatMessage{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
-			Role: RoleUser, Status: Done, Text: text, Page: clip(q.Page, 200), CreatedAt: at, UpdatedAt: at}
+		question = models.AppChatMessage{ID: questionID, TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
+			Role: RoleUser, Status: Done, Text: text, Page: clip(q.Page, 200), Mentions: mentions, CreatedAt: at, UpdatedAt: at}
 		answer = models.AppChatMessage{ID: answerID, TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
 			Role: RoleAssistant, Status: Running, CreatedAt: at.Add(time.Millisecond), UpdatedAt: at}
 		if err := tx.Create([]*models.AppChatMessage{&question, &answer}).Error; err != nil {
@@ -229,21 +271,24 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 
 // cutFrom removes a question of the member and what followed it. An action
 // already confirmed happened all the same: it moves to the answer that takes
-// their place, so the member and the model still see it. The others go with
-// their messages.
+// their place, so the member and the model still see it. So did the works
+// reported since: their reports stay. The others go with their messages.
 func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID, answerID string) error {
 	var from models.AppChatMessage
 	if err := found(owner.scope(tx).Where("id = ? AND chat_id = ? AND role = ?", messageID, chatID, RoleUser).Take(&from).Error); err != nil {
 		return err
 	}
 	var ids []string
-	if err := owner.scope(tx.Model(&models.AppChatMessage{})).Where("chat_id = ? AND created_at >= ?", chatID, from.CreatedAt).Pluck("id", &ids).Error; err != nil {
+	if err := owner.scope(tx.Model(&models.AppChatMessage{})).Where("chat_id = ? AND created_at >= ? AND role <> ?", chatID, from.CreatedAt, RoleReport).Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	if err := owner.scope(tx).Where("message_id IN ? AND status IN ?", ids, []string{Pending, Dismissed}).Delete(&models.AppChatAction{}).Error; err != nil {
 		return err
 	}
 	if err := owner.scope(tx.Model(&models.AppChatAction{})).Where("message_id IN ?", ids).UpdateColumn("message_id", answerID).Error; err != nil {
+		return err
+	}
+	if err := deleteFiles(tx, owner, "message_id IN ?", ids); err != nil {
 		return err
 	}
 	return deleteMessages(tx, "id IN ?", ids)
@@ -275,14 +320,24 @@ func (s Store) Finish(ctx context.Context, owner Owner, id, status, text, code s
 }
 
 // History is what the model reads before the question: the chat's last
-// messages with the outcome of the actions prepared in them.
+// messages with the outcome of the actions prepared in them, and its last
+// reports, which take no place of theirs.
 func (s Store) History(ctx context.Context, owner Owner, chatID string, before time.Time) ([]models.AppChatMessage, []models.AppChatAction, error) {
-	var messages []models.AppChatMessage
-	if err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ? AND created_at < ?", chatID, before).
-		Order("created_at DESC").Limit(historyMessages).Find(&messages).Error; err != nil {
+	last := func(limit int, role string) (messages []models.AppChatMessage, err error) {
+		err = owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ? AND created_at < ?", chatID, before).Where(role, RoleReport).
+			Order("created_at DESC").Limit(limit).Find(&messages).Error
+		return messages, err
+	}
+	messages, err := last(historyMessages, "role <> ?")
+	if err != nil {
 		return nil, nil, err
 	}
-	slices.Reverse(messages)
+	reports, err := last(promptReports, "role = ?")
+	if err != nil {
+		return nil, nil, err
+	}
+	messages = append(messages, reports...)
+	slices.SortFunc(messages, func(a, b models.AppChatMessage) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	actions, err := s.actions(ctx, owner, chatID)
 	return messages, actions, err
 }
@@ -318,7 +373,7 @@ func (s Store) Name(ctx context.Context, owner Owner, question models.AppChatMes
 // place to be written.
 func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
 	now := time.Now().UTC()
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		// In line with Ask and Propose of the same chat.
 		var chat models.AppChat
 		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", chatID).Take(&chat).Error); err != nil {
@@ -362,7 +417,12 @@ func deleteContents(tx *gorm.DB, chatIDs []string) error {
 	if err := deleteMessages(tx, "chat_id IN ?", chatIDs); err != nil {
 		return err
 	}
-	return tx.Where("chat_id IN ?", chatIDs).Delete(&models.AppChatAction{}).Error
+	for _, model := range []any{&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{}, &models.AppChatAction{}} {
+		if err := tx.Where("chat_id IN ?", chatIDs).Delete(model).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteOf removes every chat of a member who leaves the company, in tx.
@@ -376,9 +436,11 @@ func DeleteOf(tx *gorm.DB, tenantID, userID string) error {
 	return nil
 }
 
-// Tables are the chat's tables; every row carries its tenant.
+// Tables are the chat's tables; every row carries its tenant. The files go
+// before their readings, as KeepReading writes one only for a file it finds.
 func Tables() []any {
-	return []any{&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{}}
+	return []any{&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{},
+		&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{}}
 }
 
 // Prune deletes a few chats nobody touched for keepFor. It runs with the

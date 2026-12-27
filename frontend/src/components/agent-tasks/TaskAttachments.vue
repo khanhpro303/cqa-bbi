@@ -19,7 +19,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { artifactIcon } from '../artifacts/artifactKinds'
-import { ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, ATTACH_MAX_TOTAL_BYTES } from './giveTask'
+import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from './giveTask'
 import { formatSize } from './types'
 
 defineProps<{ disabled?: boolean }>()
@@ -36,8 +36,8 @@ function pick(event: Event) {
   error.value = ''
   const next = [...files.value]
   for (const file of chosen) {
-    if (next.some(x => x.name === file.name && x.size === file.size && x.lastModified === file.lastModified)) continue
-    const reason = refusal(file, next)
+    if (next.some(x => sameFile(x, file))) continue
+    const reason = attachRefusal(file, next)
     if (reason) {
       error.value = t(`at_file_err_${reason}`, { name: file.name })
       break
@@ -45,14 +45,6 @@ function pick(event: Event) {
     next.push(file)
   }
   files.value = next
-}
-
-function refusal(file: File, others: File[]): string {
-  const dot = file.name.lastIndexOf('.')
-  if (dot < 0 || !ATTACH_EXTENSIONS.includes(file.name.slice(dot).toLowerCase())) return 'type'
-  if (file.size > ATTACH_MAX_BYTES) return 'size'
-  const total = others.reduce((sum, x) => sum + x.size, file.size)
-  return others.length >= ATTACH_MAX_FILES || total > ATTACH_MAX_TOTAL_BYTES ? 'count' : ''
 }
 
 function remove(index: number) {

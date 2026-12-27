@@ -16,7 +16,7 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - **Sửa** bao gồm quyền Xem. Các thao tác yêu cầu Owner hoặc Admin vẫn kiểm tra vai trò.
 - Mẫu công việc của Member điền các quyền vận hành. Owner chọn quyền AI cho từng người.
 - Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
-- [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây, không có cài đặt riêng.
+- [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây. Ai dùng được chat cũng gửi được file cho trợ lý đọc; tra web theo công tắc của Owner; tag agent để giao việc cần quyền sửa **Trợ lý cá nhân** (trợ lý riêng) hoặc **AI Agents** (agent của công ty).
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu

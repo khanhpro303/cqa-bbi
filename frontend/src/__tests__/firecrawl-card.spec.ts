@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
-const saved = { has_key: true, enabled: true, assistants: false }
-const cleared = { has_key: false, enabled: false, assistants: false }
+const saved = { has_key: true, enabled: true, assistants: false, app_chat: false }
+const cleared = { has_key: false, enabled: false, assistants: false, app_chat: false }
 const path = '/tenants/t1/knowledge/firecrawl'
 const Switch = defineComponent({
   props: ['modelValue', 'disabled'],
@@ -105,12 +105,28 @@ describe('FirecrawlCard', () => {
     }
   })
 
+  it('lets the in-app chat use the key by a switch of its own', async () => {
+    const wrapper = mountCard()
+    try {
+      await flushPromises()
+      mocks.put.mockResolvedValueOnce({ data: { ...saved, app_chat: true } })
+      await wrapper.get('[data-testid="firecrawl-app-chat"]').trigger('click')
+      await flushPromises()
+      expect(mocks.put).toHaveBeenLastCalledWith(path, { app_chat: true })
+      expect(wrapper.get('[data-testid="firecrawl-app-chat"]').attributes('aria-checked')).toBe('true')
+      expect(wrapper.get('[data-testid="firecrawl-assistants"]').attributes('aria-checked')).toBe('false')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('needs a key before assistants can be let in', async () => {
     mocks.get.mockResolvedValue({ data: cleared })
     const wrapper = mountCard()
     try {
       await flushPromises()
       expect(wrapper.get('[data-testid="firecrawl-assistants"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-testid="firecrawl-app-chat"]').attributes('disabled')).toBeDefined()
     } finally {
       wrapper.unmount()
     }

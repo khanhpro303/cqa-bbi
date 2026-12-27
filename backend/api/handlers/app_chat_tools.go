@@ -15,12 +15,15 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -34,7 +37,8 @@ const appChatMaxActions = 6
 // appChatTools serves the tools of one turn. Each goes to what already serves
 // it: the catalog's to the ERP MCP server, the app's own data to the tools of
 // the MCP module, the member's assistants and internal work to the functions
-// behind the Zalo tools. A tool that writes prepares an action instead.
+// behind the Zalo tools, files and the web to those behind the tools of a task
+// run. A tool that writes prepares an action instead.
 type appChatTools struct {
 	erp    native.ToolServer
 	person workspacePerson
@@ -45,11 +49,17 @@ type appChatTools struct {
 	answerID string
 	// emit tells the member's page (appchat.Turn.Emit).
 	emit func(name string, data any)
+	// cfg and usage are for the model that looks at pictures, web is where
+	// search_web goes.
+	cfg   *config.Config
+	usage engine.AIUsageScope
+	web   agenttask.Web
 
 	mu       sync.Mutex
 	steps    []appchat.Step
 	prepared map[string]string // tool and arguments to action ID
 	charts   []appchat.Chart
+	looks    int // pages a model looked at
 }
 
 var _ native.ToolServer = (*appChatTools)(nil)
@@ -62,7 +72,14 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 		return nil, err
 	}
 	staff = staff && isERPActive(person.tenantID, agents.TierPrivate)
+	web, err := appChatWebOn(ctx, person.tenantID)
+	if err != nil {
+		return nil, err
+	}
 	return slices.DeleteFunc(names, func(name string) bool {
+		if name == agents.ToolSearchWeb {
+			return !web
+		}
 		if tool, ok := findOrderTool(name); ok {
 			allowed, _ := orderactions.WriteScope(scope, tool.resource)
 			return !staff || !allowed
@@ -113,12 +130,20 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 		}
 	}
+	for _, spec := range []ai.ToolSpec{appChatFileMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()} {
+		if s.signed(spec.Name) {
+			out = append(out, spec)
+		}
+	}
 	for i, spec := range out {
 		if text, ok := appChatDescriptions[spec.Name]; ok {
 			out[i].Description = text
 		}
-		if spec.Name == agents.ToolInternalWorkPlan || spec.Name == agents.ToolMyAssistantWork {
+		switch spec.Name {
+		case agents.ToolInternalWorkPlan:
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
+		case agents.ToolMyAssistantWork:
+			describeProperty(spec.Parameters, "files", "give: file_id trong <file_trong_chat> của các file mà việc này cần. Trợ lý chỉ thấy file được truyền ở đây.")
 		}
 	}
 	return append(out, mcp.AppTools(models.UserTenant{Role: s.person.role, Permissions: s.person.permissions})...), nil
@@ -128,19 +153,15 @@ func (s *appChatTools) signed(name string) bool {
 	return slices.Contains(s.scope.AgentTools, name) && agents.AppChatRuleFor(name).Mode != agents.AppChatNo
 }
 
-// appChatLocalTool: the ERP MCP server serves these only to a Zalo chat.
+// appChatLocalTool: the ERP MCP server serves these only to a Zalo chat or to
+// a task run.
 func appChatLocalTool(name string) bool {
-	return agents.IsAssistantTool(name) || isDongNghiepMCPTool(name)
+	return agents.IsAssistantTool(name) || isDongNghiepMCPTool(name) || agenttask.IsTool(name)
 }
 
 func withoutProperty(schema map[string]any, name string) map[string]any {
-	var properties map[string]any
-	switch written := schema["properties"].(type) {
-	case map[string]any:
-		properties = written
-	case gin.H:
-		properties = written
-	default:
+	properties := schemaObject(schema["properties"])
+	if properties == nil {
 		return schema
 	}
 	kept := make(map[string]any, len(properties))
@@ -209,8 +230,18 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 	case name == agents.ToolDrawChart:
 		result, err = s.draw(ctx, tenantID, auth, raw)
 		return result, false, err
+	case name == agents.ToolReadFile:
+		result, err = s.readFile(ctx, person, args)
+		return result, false, err
+	case name == agents.ToolSearchWeb:
+		result, err = s.searchWeb(ctx, person, args)
+		return result, false, err
 	}
 	result, err = s.erp.CallTool(ctx, tenantID, auth, name, raw)
+	// What the company taught about a customer may come along with any result.
+	if err == nil && agentmemory.HasAddendum(result.Text) {
+		err = s.markPrivate(ctx, person)
+	}
 	return result, false, err
 }
 
@@ -290,7 +321,7 @@ func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name
 		return appChatResult(gin.H{"error": "too_many_actions", "message": "Mỗi câu trả lời chỉ soạn được " +
 			"vài thao tác. Nhờ người dùng xác nhận các thẻ đang có rồi nhắn tiếp."}, true), false, nil
 	}
-	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, name, args)
+	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, s.chatID, name, args)
 	if err != nil {
 		return appChatResult(appChatRefusalBody(name, err), true), false, nil
 	}
@@ -395,7 +426,7 @@ func appChatRefusalBody(tool string, err error) gin.H {
 		return gin.H{"error": refused.code, "message": refused.message}
 	case errors.As(err, &order):
 		return gin.H{"status": "error", "message": order.message}
-	case agents.IsAssistantTool(tool):
+	case agents.IsAssistantTool(tool), tool == agents.ToolGiveAgentWork:
 		return assistantToolError("", err)
 	case isDongNghiepMCPTool(tool):
 		return gin.H{"error": appChatWorkError(err)}

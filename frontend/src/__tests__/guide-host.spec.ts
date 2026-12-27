@@ -138,7 +138,7 @@ describe('guide for new users', () => {
     chat.abilities.ready = true
     await flushPromises()
     expect(wrapper.text()).toContain(vi_.guide_chat_example)
-    chat.editing = { id: 'a', page: '', text: 'Câu cũ' }
+    chat.editing = { id: 'a', page: '', text: 'Câu cũ', files: [], mentions: [], keep: [] }
     await press('guide-next')
     expect(wrapper.text()).toContain(vi_.guide_chat_editing)
     chat.editing = null

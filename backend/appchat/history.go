@@ -54,7 +54,13 @@ func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, tit
 	left := historyRunes
 	for i := len(messages) - 1; i >= 0 && left > 0; i-- {
 		message := messages[i]
+		if message.Role == RoleReport {
+			continue // see Reports
+		}
 		speaker, text := "Khách", clip(message.Text, messageRunes)
+		if message.Role == RoleUser && text == "" {
+			text = "(Chỉ gửi file, không nói gì.)"
+		}
 		if message.Role == RoleAssistant {
 			speaker = "Bot"
 			charts := chartNotes(message.Charts)

@@ -39,46 +39,55 @@ func LookAtPicture(cfg *config.Config) agenttask.Look {
 		if root.BudgetUSD > 0 && root.SpentUSD >= root.BudgetUSD {
 			return agenttask.Seen{}, errLookOverBudget
 		}
-		resolved, err := engine.ResolveTenantAIProviderWithTenantKey(t.TenantID, cfg, engine.PromptAssistantFileReader)
-		if errors.Is(err, engine.ErrLoadTenantAISettings) {
-			return agenttask.Seen{}, errLookFailed
-		}
-		vision, sees := resolved.Client.(ai.VisionProvider)
-		if err != nil || !sees {
-			return agenttask.Seen{}, errLookNoModel
-		}
-		text := fmt.Sprintf("Trang %d.", p.Page)
-		if question != "" {
-			text += "\nCần tìm: " + question
-		}
-		looking, cancel := context.WithTimeout(ai.WithLongImageAnswer(ctx), lookTimeout)
-		defer cancel()
-		resp, err := vision.AnalyzeImages(looking, engine.BuildTaskPrompt(t.TenantID, engine.PromptAssistantFileReader, nil), text,
-			[]ai.ImageInput{{MediaType: "image/jpeg", Data: p.JPEG}})
 		names := loadAgentTaskUserNames(context.WithoutCancel(ctx), []string{t.CreatedBy})
-		engine.RecordAITask(engine.WithAIUsageScope(ctx, engine.AIUsageScope{
+		seen, cost, err := lookAtPage(ctx, cfg, t.TenantID, engine.AIUsageScope{
 			Source: "job", SenderExternalID: t.CreatedBy, SenderName: names[t.CreatedBy], AgentKey: c.AgentKey,
-		}), t.TenantID, engine.PromptAssistantFileReader, resolved, resp, err)
+		}, p, question)
 		if err != nil {
-			log.Printf("[agent-tasks] %s: look at page %d: %v", t.ID, p.Page, err)
-			switch ai.HTTPStatus(err) {
-			case http.StatusBadRequest, http.StatusNotFound, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
-				return agenttask.Seen{}, errLookNoModel // as from a model that does not see
-			}
-			if engine.IsPermanentAIError(err) {
-				return agenttask.Seen{}, errLookNoModel
-			}
-			return agenttask.Seen{}, errLookFailed
+			return seen, err
 		}
-		if resp.Provider == "" {
-			resp.Provider = resolved.Provider
-		}
-		if resp.Model == "" {
-			resp.Model = resolved.Model
-		}
-		if err := store.AddSpend(context.WithoutCancel(ctx), t, resp.BudgetCostUSD()); err != nil {
+		if err := store.AddSpend(context.WithoutCancel(ctx), t, cost); err != nil {
 			log.Printf("[agent-tasks] %s: count what a look cost: %v", t.ID, err)
 		}
-		return agenttask.Seen{Text: strings.TrimSpace(resp.Content), Cut: resp.Truncated}, nil
+		return seen, nil
 	}
+}
+
+// lookAtPage has the workspace's model for it read p, and bills it to usage.
+func lookAtPage(ctx context.Context, cfg *config.Config, tenantID string, usage engine.AIUsageScope, p fileread.Picture, question string) (agenttask.Seen, float64, error) {
+	resolved, err := engine.ResolveTenantAIProviderWithTenantKey(tenantID, cfg, engine.PromptAssistantFileReader)
+	if errors.Is(err, engine.ErrLoadTenantAISettings) {
+		return agenttask.Seen{}, 0, errLookFailed
+	}
+	vision, sees := resolved.Client.(ai.VisionProvider)
+	if err != nil || !sees {
+		return agenttask.Seen{}, 0, errLookNoModel
+	}
+	text := fmt.Sprintf("Trang %d.", p.Page)
+	if question != "" {
+		text += "\nCần tìm: " + question
+	}
+	looking, cancel := context.WithTimeout(ai.WithLongImageAnswer(ctx), lookTimeout)
+	defer cancel()
+	resp, err := vision.AnalyzeImages(looking, engine.BuildTaskPrompt(tenantID, engine.PromptAssistantFileReader, nil), text,
+		[]ai.ImageInput{{MediaType: "image/jpeg", Data: p.JPEG}})
+	engine.RecordAITask(engine.WithAIUsageScope(ctx, usage), tenantID, engine.PromptAssistantFileReader, resolved, resp, err)
+	if err != nil {
+		log.Printf("[file-reader] tenant %s: look at page %d: %v", tenantID, p.Page, err)
+		switch ai.HTTPStatus(err) {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+			return agenttask.Seen{}, 0, errLookNoModel // as from a model that does not see
+		}
+		if engine.IsPermanentAIError(err) {
+			return agenttask.Seen{}, 0, errLookNoModel
+		}
+		return agenttask.Seen{}, 0, errLookFailed
+	}
+	if resp.Provider == "" {
+		resp.Provider = resolved.Provider
+	}
+	if resp.Model == "" {
+		resp.Model = resolved.Model
+	}
+	return agenttask.Seen{Text: strings.TrimSpace(resp.Content), Cut: resp.Truncated}, resp.BudgetCostUSD(), nil
 }

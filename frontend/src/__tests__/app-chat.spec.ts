@@ -363,7 +363,7 @@ describe('asking', () => {
     expect(await chat.send('q1', 'CRM (/crm)', 'q1')).toBe(false)
     expect(chat.editing).toBeNull()
     expect(await chat.send('q1 sửa', 'CRM (/crm)', 'q1')).toBe(false)
-    expect(chat.editing).toEqual({ id: 'q1', page: 'CRM (/crm)', text: 'q1 sửa' })
+    expect(chat.editing).toEqual({ id: 'q1', page: 'CRM (/crm)', text: 'q1 sửa', files: [], mentions: [], keep: [] })
     expect(chat.messages.map(m => m.id)).toEqual(['q1', 'r1'])
     expect(chat.draft).toBe('')
     chat.newChat()

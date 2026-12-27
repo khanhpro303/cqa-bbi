@@ -42,14 +42,14 @@ const (
 	overlapNote = " Ảnh dài nên được cắt thành nhiều trang: vài dòng cuối của một trang lặp lại ở đầu trang sau, đừng đếm hai lần."
 )
 
-// lookAt answers read_file with the pages of f from page on, as a model sees
-// them.
-func (b Toolbox) lookAt(ctx context.Context, t models.AgentTask, c Caller, f models.AgentTaskFile, page int, question string) Result {
-	if b.Look == nil {
+// lookAt answers read_file with the pages of a file from page on, as a model
+// sees them.
+func (r FileReader) lookAt(ctx context.Context, name string, data []byte, page int, question string) Result {
+	if r.Look == nil {
 		return refuse("unavailable", errNoLook)
 	}
 	question = clip(question, maxQuestionRunes)
-	sight, err := fileread.See(ctx, f.Name, f.Data, page, fileread.MaxPictures)
+	sight, err := fileread.See(ctx, name, data, page, fileread.MaxPictures)
 	var refused *fileread.Refusal
 	switch {
 	case errors.As(err, &refused):
@@ -59,8 +59,7 @@ func (b Toolbox) lookAt(ctx context.Context, t models.AgentTask, c Caller, f mod
 	}
 	var kept map[int]Seen
 	if question == "" {
-		if kept, err = b.Store.readings(ctx, f); err != nil {
-			log.Printf("[agent-tasks] file %s: read its pages: %v", f.ID, err)
+		if kept, err = r.Kept(ctx); err != nil {
 			return refuse("unavailable", errFileLater)
 		}
 	}
@@ -81,12 +80,12 @@ func (b Toolbox) lookAt(ctx context.Context, t models.AgentTask, c Caller, f mod
 		looks.Go(func() {
 			seen, known := kept[p.Page]
 			if !known {
-				if seen, failures[i] = b.Look(ctx, t, c, p, question); failures[i] != nil {
+				if seen, failures[i] = r.Look(ctx, p, question); failures[i] != nil {
 					pages[i] = seenPage{Page: p.Page, Error: failures[i].Error()}
 					return
 				}
 				if question == "" {
-					b.Store.keepReading(ctx, f, p.Page, seen)
+					r.Keep(ctx, p.Page, seen)
 				}
 			}
 			text, cut := fitJSON(seen.Text, maxReadingJSON)
@@ -111,7 +110,7 @@ func (b Toolbox) lookAt(ctx context.Context, t models.AgentTask, c Caller, f mod
 		Pages []seenPage `json:"pages"`
 		Total int        `json:"total_pages"`
 		Next  int        `json:"next_page,omitempty"`
-	}{note, f.Name, pages, sight.Total, next})
+	}{note, name, pages, sight.Total, next})
 }
 
 // fitJSON is the beginning of text that takes at most limit characters in a

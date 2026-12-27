@@ -32,8 +32,8 @@ const (
 	// Like memory, they come with the turn.
 	ToolGroupAssistants = "assistants"
 	// ToolGroupApp reads the app's own modules (numbers and lists) for the
-	// staff member in the chat, and draws charts in the in-app chat. Like
-	// memory, it comes with the turn.
+	// staff member in the chat, draws charts and gives the company's agents
+	// work in the in-app chat. Like memory, it comes with the turn.
 	ToolGroupApp = "app"
 )
 
@@ -156,6 +156,9 @@ var toolCatalog = []ToolInfo{
 	// Draws in the answer of the in-app chat, which every member has: the
 	// server serves it to those turns alone, and it is never ticked.
 	{Name: ToolDrawChart, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
+	// Gives one of the company's agents work from the in-app chat, which
+	// serves it itself: the "Giao việc" page does the same.
+	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -223,6 +226,8 @@ const (
 	ToolAppRead = "app_read"
 	// A chart in an answer of the in-app chat (appchat.Chart).
 	ToolDrawChart = "draw_chart"
+	// Work for an agent of the company, given in the in-app chat.
+	ToolGiveAgentWork = "give_agent_work"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
