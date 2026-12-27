@@ -82,18 +82,41 @@ func RateLimit(limitPerMinute int) gin.HandlerFunc {
 		if userID := GetUserID(c); userID != "" {
 			key = "user:" + userID
 		}
-
-		allowed, remaining := limiter.allow(key)
-		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", limitPerMinute))
-		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
-		if !allowed {
-			log.Printf("[security] rate limit exceeded: key=%s ip=%s path=%s", key, c.ClientIP(), c.Request.URL.Path)
-			c.Header("Retry-After", "60")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"error": "rate_limit_exceeded",
-			})
-			return
-		}
-		c.Next()
+		limitRequest(c, limiter, key)
 	}
+}
+
+// RateLimitCallers is the limit of the whole app. It runs before sign-in is
+// checked, so it reads the access token itself: signed-in people each have
+// their own limit, since everyone in one office shares one IP address. Every
+// other request (signing in, webhooks, a bad or expired token) counts by IP.
+func RateLimitCallers(perIP, perUser int) gin.HandlerFunc {
+	if perUser <= 0 { // not configured
+		perUser = perIP
+	}
+	byIP, byUser := newRateLimiter(perIP, time.Minute), newRateLimiter(perUser, time.Minute)
+	return func(c *gin.Context) {
+		if token := bearerToken(c); token != "" {
+			if claims, err := ParseToken(token); err == nil && claims.UserID != "" {
+				limitRequest(c, byUser, "user:"+claims.UserID)
+				return
+			}
+		}
+		limitRequest(c, byIP, c.ClientIP())
+	}
+}
+
+func limitRequest(c *gin.Context, limiter *rateLimiter, key string) {
+	allowed, remaining := limiter.allow(key)
+	c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", limiter.limit))
+	c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
+	if !allowed {
+		log.Printf("[security] rate limit exceeded: key=%s ip=%s path=%s", key, c.ClientIP(), c.Request.URL.Path)
+		c.Header("Retry-After", "60")
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+			"error": "rate_limit_exceeded",
+		})
+		return
+	}
+	c.Next()
 }

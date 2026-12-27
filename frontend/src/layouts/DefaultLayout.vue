@@ -660,7 +660,7 @@ async function fetchPendingCustomers() {
   }
   if (authStore.canView('crm')) {
     try {
-      const { data } = await api.get(`/tenants/${tenantId.value}/crm/customers`)
+      const { data } = await api.get(`/tenants/${tenantId.value}/crm/customers`, { params: { status: 'pending_approval' } })
       if (Array.isArray(data)) {
         pendingCustomers.value = data.filter((c: any) => c.status === 'pending_approval')
       } else {
@@ -677,7 +677,12 @@ async function fetchPendingCustomers() {
 function startPolling() {
   stopPolling()
   fetchPendingCustomers()
-  pollingInterval.value = window.setInterval(fetchPendingCustomers, 10000)
+  pollingInterval.value = window.setInterval(pollPendingCustomers, 10000)
+}
+
+// Tabs in the background do not ask; the next poll after they are shown does.
+function pollPendingCustomers() {
+  if (!document.hidden) void fetchPendingCustomers()
 }
 
 function stopPolling() {

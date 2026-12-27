@@ -59,8 +59,8 @@ Dùng URL HTTPS đầy đủ, không thêm đường dẫn cuối, ví dụ `htt
 | Biến | Mặc định | Ghi chú |
 |---|---|---|
 | `INTERNAL_IMPORT_SECRET` | Fallback về `JWT_SECRET` | Nên đặt secret riêng cho import nội bộ |
-| `RATE_LIMIT_PER_IP` | `500` | Request/phút theo IP |
-| `RATE_LIMIT_PER_USER` | `1000` | Cấu hình có đọc giá trị này, router hiện chưa áp dụng giới hạn theo người dùng. |
+| `RATE_LIMIT_PER_IP` | `500` | Request/phút theo IP, cho request chưa đăng nhập (đăng nhập, webhook, token hết hạn) |
+| `RATE_LIMIT_PER_USER` | `1000` | Request/phút cho mỗi người đã đăng nhập. Nhiều người dùng chung một mạng văn phòng không tính chung hạn mức. |
 | `AI_MAX_TOKENS` | `16384` | Trần token phản hồi AI |
 
 Các secret relay như `CQA_MESSENGER_RELAY_SECRET`, `CQA_ABZ_EXPORT_SECRET`, `PERSONAL_ZALO_CHATBOT_SECRET` và `PERSONAL_ZALO_GATEWAY_ADMIN_SECRET` phục vụ các trust boundary khác nhau. Không tái sử dụng cùng một giá trị giữa các boundary.

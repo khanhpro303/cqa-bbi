@@ -125,8 +125,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	// CORS
 	r.Use(corsMiddleware(cfg))
 
-	// Rate limiting (500 req/min per IP by default)
-	r.Use(middleware.RateLimit(cfg.RateLimitPerIP))
+	// Rate limiting, per minute: 1000 for each signed-in user, 500 for each IP
+	// address otherwise (defaults)
+	r.Use(middleware.RateLimitCallers(cfg.RateLimitPerIP, cfg.RateLimitPerUser))
 
 	// Security headers
 	r.Use(securityHeaders())
