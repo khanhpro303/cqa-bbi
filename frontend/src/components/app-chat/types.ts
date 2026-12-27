@@ -65,8 +65,11 @@ export interface ChatMessage {
 }
 
 export interface ChatCard {
+  /** What it does on a page of the app (apc_a_<action>). */
+  action?: string
   subject?: string
-  fields?: { key: string; value: string }[]
+  /** A coded value is one the app has words for (apc_v_<value>). */
+  fields?: { key: string; value: string; coded?: boolean }[]
   body?: string
 }
 
@@ -88,6 +91,10 @@ export interface ChatAbilities {
   /** A code: why it cannot answer. */
   problem: string
   tools: { name: string; writes: boolean }[]
+  /** What can be done on the pages of the app, by the same rights as there. */
+  actions?: { name: string; module: string }[]
+  /** Order tools that are closed to the person, and why. */
+  orders_blocked?: { tool: string; why: string }[]
   max_text: number
 }
 

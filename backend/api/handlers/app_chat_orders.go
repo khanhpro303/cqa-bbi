@@ -221,6 +221,60 @@ func runAppChatOrder(ctx context.Context, cfg *config.Config, person workspacePe
 	return appChatOrderOutcome(outcome.Status, orderactions.ConfirmedDraftReply(draft))
 }
 
+// appChatBlocked is a tool the member does not have, and what it takes.
+type appChatBlocked struct {
+	Tool string `json:"tool"`
+	Why  string `json:"why"` // no_right, not_staff, erp_off or not_open
+}
+
+// appChatOrdersBlocked says why the member cannot create, edit or cancel
+// orders here, by the same checks that leave the tools out (appChatToolNames).
+func appChatOrdersBlocked(ctx context.Context, person workspacePerson) ([]appChatBlocked, error) {
+	scope, err := engine.ResolvePrivateERPPermissions(ctx, person.tenantID)
+	if err != nil {
+		return nil, err
+	}
+	staff, err := appChatOrderStaff(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	active, out := isERPActive(person.tenantID, agents.TierPrivate), []appChatBlocked{}
+	for _, name := range []string{"draft_order_create", "draft_order_update", "draft_order_cancel"} {
+		tool, _ := findOrderTool(name)
+		open, _ := orderactions.WriteScope(&scope, tool.resource)
+		switch {
+		case !agents.AppChatRuleFor(name).Allows(person.role, person.may):
+			out = append(out, appChatBlocked{name, "no_right"})
+		case !active:
+			out = append(out, appChatBlocked{name, "erp_off"})
+		case !open:
+			out = append(out, appChatBlocked{name, "not_open"})
+		case !staff:
+			out = append(out, appChatBlocked{name, "not_staff"})
+		}
+	}
+	return out, nil
+}
+
+// appChatOrdersNote tells the model what the member's page also says
+// (ChatAbilities), so that a refused order comes with the way to open it.
+func appChatOrdersNote(blocked []appChatBlocked) string {
+	why := map[string]string{
+		"no_right":  "tài khoản này chưa có quyền ghi Đơn hàng và xem CRM; quản trị viên cấp ở Người dùng",
+		"erp_off":   "kết nối Cloudify cho bot nội bộ đang tắt; bật ở AI Engines, mục Cloudify ERP",
+		"not_open":  "công ty chưa cho bot nội bộ ghi loại đơn này; mở ở AI Engines, mục Cloudify ERP, quyền của bot nội bộ",
+		"not_staff": "tài khoản này chưa gắn với một nhân viên Zalo đang hoạt động; quản trị viên gắn ở Nhân viên Zalo",
+	}
+	if len(blocked) == 0 {
+		return ""
+	}
+	lines := []string{"THAO TÁC ĐƠN HÀNG ĐANG KHÓA (khi được hỏi thì nói đúng lý do và nơi mở)"}
+	for _, one := range blocked {
+		lines = append(lines, "- "+appChatActionNames[one.Tool]+": "+why[one.Why])
+	}
+	return strings.Join(lines, "\n")
+}
+
 const appChatNoOrderRight = "Tài khoản này hiện không có quyền ghi đơn này. Đơn chưa thay đổi."
 
 func appChatOrderOutcome(status, text string) appChatOutcome {

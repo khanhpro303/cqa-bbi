@@ -447,6 +447,10 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 	if len(cards) != 1 || !strings.Contains(got, "waiting_confirmation") || memories() != 0 {
 		t.Fatalf("cards = %v, the tool said %s, saved %d", cards, got, memories())
 	}
+	// A page that joins after the answer ended still gets the card, before the end.
+	if late := lan.follow(cards[0]["message_id"].(string)); len(late) != 2 || late[0].name != "action" || late[0].data["id"] != cards[0]["id"] || late[1].name != "end" {
+		t.Fatalf("joined late: %v", late)
+	}
 	if steps := answer["steps"].([]any); steps[0].(map[string]any)["status"] != "waiting" {
 		t.Errorf("steps = %v", steps)
 	}

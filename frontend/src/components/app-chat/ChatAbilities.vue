@@ -15,6 +15,24 @@
         </li>
       </ul>
     </section>
+    <section v-if="pages.length" data-testid="chat-abilities-pages">
+      <h3>{{ t('apc_can_pages') }}</h3>
+      <dl>
+        <div v-for="page in pages" :key="page.module">
+          <dt>{{ t(`apc_m_${page.module}`) }}</dt>
+          <dd>{{ page.names.join(', ') }}</dd>
+        </div>
+      </dl>
+    </section>
+    <section v-if="blocked.length" data-testid="chat-abilities-blocked">
+      <h3>{{ t('apc_can_blocked') }}</h3>
+      <dl>
+        <div v-for="group in blocked" :key="group.why">
+          <dt>{{ group.names.join(', ') }}</dt>
+          <dd>{{ t(`apc_why_${group.why}`) }}</dd>
+        </div>
+      </dl>
+    </section>
   </div>
 </template>
 
@@ -29,8 +47,17 @@ const chat = useAppChatStore()
 const groups = computed(() => [
   { key: 'apc_can_read', icon: 'mdi-magnify', writes: false },
   { key: 'apc_can_write', icon: 'mdi-hand-back-right-outline', writes: true },
-].map(group => ({ ...group, names: [...new Set((chat.abilities?.tools ?? []).filter(tool => tool.writes === group.writes).map(tool => chatToolLabel(tool.name, { t, te })))] }))
+].map(group => ({ ...group, names: [...new Set((chat.abilities?.tools ?? []).filter(tool => tool.writes === group.writes && tool.name !== 'app_do').map(tool => chatToolLabel(tool.name, { t, te })))] }))
   .filter(group => group.names.length))
+
+/** Things under the same heading, in the order they come. */
+function under<T>(list: T[], heading: (item: T) => string, name: (item: T) => string) {
+  const found = new Map<string, string[]>()
+  for (const item of list) found.set(heading(item), [...(found.get(heading(item)) ?? []), name(item)])
+  return [...found]
+}
+const pages = computed(() => under(chat.abilities?.actions ?? [], a => a.module, a => t(`apc_a_${a.name}`)).map(([module, names]) => ({ module, names })))
+const blocked = computed(() => under(chat.abilities?.orders_blocked ?? [], b => b.why, b => chatToolLabel(b.tool, { t, te })).map(([why, names]) => ({ why, names })))
 </script>
 
 <style scoped>
@@ -39,5 +66,8 @@ p { margin: 0; color: var(--cqa-muted); }
 h3 { margin: 18px 0 8px; font-size: 0.875rem; font-weight: 650; }
 ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 li { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+dl { display: grid; gap: 10px; margin: 0; }
+dt { font-weight: 600; }
+dd { margin: 2px 0 0; color: var(--cqa-muted); overflow-wrap: anywhere; }
 li .v-icon { flex: none; color: var(--cqa-muted); }
 </style>

@@ -159,6 +159,10 @@ var toolCatalog = []ToolInfo{
 	// Gives one of the company's agents work from the in-app chat, which
 	// serves it itself: the "Giao việc" page does the same.
 	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	// The pages of the app, for the member of the in-app chat, which serves
+	// both itself: what is on a page, and its buttons.
+	{Name: ToolAppFind, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolAppDo, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -228,6 +232,9 @@ const (
 	ToolDrawChart = "draw_chart"
 	// Work for an agent of the company, given in the in-app chat.
 	ToolGiveAgentWork = "give_agent_work"
+	// ToolAppFind and ToolAppDo are the pages of the app in the in-app chat.
+	ToolAppFind = "app_find"
+	ToolAppDo   = "app_do"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
