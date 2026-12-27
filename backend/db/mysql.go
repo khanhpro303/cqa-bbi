@@ -208,6 +208,8 @@ func AutoMigrate() error {
 		&models.AppChatFile{},
 		&models.AppChatFileReading{},
 		&models.AppChatTask{},
+		&models.AppChatTelegram{},
+		&models.AppChatTelegramItem{},
 		&models.AgentMemory{},
 		&models.AgentGuardDecision{},
 		&models.TaskPromptRuleRevision{},

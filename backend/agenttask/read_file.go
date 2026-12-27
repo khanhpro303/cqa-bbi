@@ -44,6 +44,9 @@ type GivenFileError struct {
 	Reason *fileread.Refusal
 }
 
+// TooBig refuses the file name, which is larger than MaxFileBytes.
+func TooBig(name string) error { return &GivenFileError{Name: name, Reason: errFileSize} }
+
 func (e *GivenFileError) Error() string { return e.Name + ": " + e.Reason.Message }
 
 var (

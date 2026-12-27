@@ -17,6 +17,7 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - Mẫu công việc của Member điền các quyền vận hành. Owner chọn quyền AI cho từng người.
 - Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
 - [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây. Ai dùng được chat cũng gửi được file cho trợ lý đọc; tra web theo công tắc của Owner; tag agent để giao việc cần quyền sửa **Trợ lý cá nhân** (trợ lý riêng) hoặc **AI Agents** (agent của công ty).
+- Quyền **Hỏi CQA qua Telegram** mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin; người đó tự nối bot của mình, xem [Dùng qua Telegram](./app-chat.md#telegram).
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu
@@ -55,6 +56,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 | **AI Agents** | Agent, bộ điều phối, gán kênh và công cụ của bot. Bật/tắt Agents AI và tạo hai agent đầu tiên cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Riêng tắt ở trang Tổng quan chỉ cần quyền Sửa AI Engines. |
 | **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
 | **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
+| **Hỏi CQA qua Telegram** | Cần Sửa. Tự nối bot Telegram riêng để chat với [Hỏi CQA](./app-chat.md#telegram) theo đúng quyền của mình. Nội dung đi qua máy chủ Telegram. |
 | **Sales agent** | Agent và bộ điều phối bán hàng. Quyền **Nhiệm vụ bán hàng** tiếp tục dùng để vận hành nhiệm vụ. |
 
 Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Langflow, Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.

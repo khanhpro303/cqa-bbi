@@ -130,10 +130,15 @@ func noRights(string, string) bool { return false }
 
 // noteOwnLinks remembers the links the member wrote in a question, which their
 // assistants and this chat may open. One that an answer or a report in the
-// chat had before is not theirs for that.
+// chat had before is not theirs for that, nor is one in a message they
+// forwarded or quoted on Telegram.
 func (a *AppChatAPI) noteOwnLinks(ctx context.Context, t appChatTurn, scope *engine.GroupPermissionContext) {
+	text := t.question.Text
+	if t.telegram || t.chat.Telegram {
+		text = telegramOwnText(text)
+	}
 	if !slices.Contains(scope.AgentTools, agents.ToolMyAssistants) && !slices.Contains(scope.AgentTools, agents.ToolSearchWeb) ||
-		len(knowledge.LinksIn(t.question.Text)) == 0 {
+		len(knowledge.LinksIn(text)) == 0 {
 		return
 	}
 	shown, err := a.store().Shown(ctx, appChatOwner(t.person), t.chat.ID)
@@ -141,5 +146,5 @@ func (a *AppChatAPI) noteOwnLinks(ctx context.Context, t appChatTurn, scope *eng
 		log.Printf("[app-chat] %s: read what the chat showed: %v", t.chat.ID, err)
 		return
 	}
-	agents.NoteOwnLinks(ctx, t.person.tenantID, t.person.userID, t.question.Text, shown...)
+	agents.NoteOwnLinks(ctx, t.person.tenantID, t.person.userID, text, shown...)
 }

@@ -1,5 +1,21 @@
 /** What the in-app chat's API sends (backend/api/handlers/app_chat.go). */
-export interface Chat { id: string; title: string; created_at: string; updated_at: string }
+export interface Chat { id: string; title: string; created_at: string; updated_at: string; /** It goes on in Telegram too. */ telegram?: boolean }
+/** The person's own Telegram bot (backend/api/handlers/app_chat_telegram.go). */
+export interface TelegramStatus {
+  /** The owner lets them use the chat there. */
+  allowed: boolean
+  bot: null | {
+    username: string
+    name: string
+    /** They opened it: it answers `account`. */
+    paired: boolean
+    account: string
+    /** Opens the bot; until `until` it also tells the bot who they are. */
+    link: string
+    until?: string
+    problem?: 'blocked' | 'token'
+  }
+}
 
 /** A file sent with a question; it has no id until the server has it. */
 export interface ChatFile { id: string; name: string; content_type?: string; size: number }
@@ -95,6 +111,8 @@ export interface ChatAbilities {
   actions?: { name: string; module: string }[]
   /** Order tools that are closed to the person, and why. */
   orders_blocked?: { tool: string; why: string }[]
+  /** They may use the chat in Telegram, or have a bot from when they could. */
+  telegram?: boolean
   max_text: number
 }
 

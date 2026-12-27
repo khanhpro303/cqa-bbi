@@ -6,7 +6,7 @@ import { readEventStream } from '../utils/eventStream'
 import { readJsonStorage, writeJsonStorage } from '../utils/storage'
 import { ATTACH_MAX_FILES, formWithFiles, giveTaskError, sameFile } from '../components/agent-tasks/giveTask'
 import { taggedIn } from '../components/app-chat/tagging'
-import type { Chart, Chat, ChatAbilities, ChatAction, ChatAgent, ChatFile, ChatMention, ChatMessage, ChatNews, ChatStep, Mood } from '../components/app-chat/types'
+import type { Chart, Chat, ChatAbilities, ChatAction, ChatAgent, ChatFile, ChatMention, ChatMessage, ChatNews, ChatStep, Mood, TelegramStatus } from '../components/app-chat/types'
 
 const WIDTH_KEY = 'cqa_app_chat_width'
 export const CHAT_MIN_WIDTH = 360
@@ -14,7 +14,7 @@ const CHAT_WIDTH = 420
 
 /** What this browser remembers for one person in one company. */
 interface Remembered { open?: boolean; chat?: string; plain?: boolean; greeted?: string }
-type View = 'chat' | 'history' | 'abilities'
+type View = 'chat' | 'history' | 'abilities' | 'telegram'
 
 /** What goes along with a text. */
 interface Along { files: File[]; mentions: ChatMention[] }
@@ -648,9 +648,16 @@ export const useAppChatStore = defineStore('appChat', () => {
     return { chats: data.chats ?? [], more: data.more }
   }
 
+  // The person's own Telegram bot.
+  const telegramStatus = async () => (await api.get<TelegramStatus>(`${base.value}/telegram`)).data
+  const connectTelegram = async (token: string) => (await api.post<TelegramStatus>(`${base.value}/telegram`, { token })).data
+  const renewTelegram = async () => (await api.post<TelegramStatus>(`${base.value}/telegram/pair`)).data
+  const disconnectTelegram = async () => (await api.delete<TelegramStatus>(`${base.value}/telegram`)).data
+
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
     unread, news, tidings, awaited, alert, atEnd, called, agents, pulse, busy, running,
     enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
+    telegramStatus, connectTelegram, renewTelegram, disconnectTelegram,
   }
 })

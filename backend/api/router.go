@@ -144,6 +144,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	facebookLoginOAuth := handlers.NewFacebookLoginOAuthHandler(facebookAuth, facebookAccountOAuth)
 	facebookPageOAuth := handlers.NewFacebookPageOAuthHandler(cfg)
 	googleAuth := handlers.NewGoogleAuthHandler(cfg)
+	appChat := handlers.NewAppChatAPI(cfg).WithPages(r)
+	handlers.SetAppChat(appChat)
 	{
 		// Version check (public, no auth required)
 		api.GET("/version/check", handlers.CheckVersion)
@@ -154,6 +156,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		api.POST("/webhooks/facebook", handlers.FacebookWebhookHandler(cfg))
 		api.POST("/webhooks/cloudify/:tenantId", handlers.CloudifyOrderWebhookHandler(cfg))
 		api.POST("/webhooks/sepay/:tenantId", middleware.RateLimit(600), handlers.SePayWebhookHandler(cfg))
+
+		// What members write to the Telegram bots they connected to the in-app chat.
+		api.POST("/webhooks/telegram/:hook", appChat.TelegramWebhook)
 
 		// Initial setup (only works when no users exist)
 		api.GET("/setup/status", handlers.SetupStatus)
@@ -279,7 +284,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		sessions.Register(tenant)
 		handlers.AgentTasksAPI{Sessions: sessions.Hub}.Register(tenant)
 		handlers.RegisterPersonalAssistantRoutes(tenant, cfg)
-		handlers.NewAppChatAPI(cfg).WithPages(r).Register(tenant)
+		appChat.Register(tenant)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)

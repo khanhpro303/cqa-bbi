@@ -64,6 +64,8 @@ type AppChatAPI struct {
 	naming chan struct{}
 	// pages are the app's own routes; nil leaves their tools out.
 	pages *appPages
+	// telegram brings the chat to the members' Telegram bots.
+	telegram *appChatTelegram
 }
 
 // maxAppChatNamings bounds the chats named at once by this server, as the hub
@@ -72,9 +74,11 @@ const maxAppChatNamings = 8
 
 // NewAppChatAPI returns the API; one per process, as it holds the turns.
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
-	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true},
+	a := &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true},
 		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
 		naming: make(chan struct{}, maxAppChatNamings)}
+	a.telegram = newAppChatTelegram(a)
+	return a
 }
 
 // WithPages lets the chat use the pages of the app, by the routes behind them.
@@ -101,6 +105,10 @@ func (a *AppChatAPI) Register(tenant *gin.RouterGroup) {
 	group.POST("/messages/:messageId/stop", a.stop)
 	group.POST("/actions/:actionId/confirm", middleware.RateLimit(30), a.confirm)
 	group.POST("/actions/:actionId/dismiss", a.dismiss)
+	group.GET("/telegram", a.telegramStatus)
+	group.POST("/telegram", middleware.RateLimit(10), a.telegramConnect)
+	group.POST("/telegram/pair", middleware.RateLimit(10), a.telegramPair)
+	group.DELETE("/telegram", a.telegramDisconnect)
 }
 
 func (a *AppChatAPI) store() appchat.Store { return appchat.Store{DB: db.DB} }
@@ -111,35 +119,43 @@ func appChatOwner(p workspacePerson) appchat.Owner {
 
 // appChatFail answers a request of the page with a code it translates.
 func appChatFail(c *gin.Context, err error) {
-	status, code := http.StatusInternalServerError, "app_chat_failed"
-	switch {
-	case errors.As(err, new(*agenttask.GivenFileError)):
+	if errors.As(err, new(*agenttask.GivenFileError)) {
 		agentTaskError(c, err) // the page words it as for a file given with work
 		return
-	case errors.Is(err, errAppChatFilesTooLarge):
-		status, code = http.StatusRequestEntityTooLarge, "agent_task_files_too_large"
-	case errors.Is(err, appchat.ErrTooManyFiles):
-		status, code = http.StatusBadRequest, "too_many_files"
-	case errors.Is(err, appchat.ErrFilesFull):
-		status, code = http.StatusConflict, "files_full"
-	case errors.Is(err, appchat.ErrNotFound):
-		status, code = http.StatusNotFound, "not_found"
-	case errors.Is(err, appchat.ErrInvalid):
-		status, code = http.StatusBadRequest, "invalid_message"
-	case errors.Is(err, appchat.ErrBusy):
-		status, code = http.StatusConflict, "turn_running"
-	case errors.Is(err, appchat.ErrFull):
-		status, code = http.StatusServiceUnavailable, "too_many_turns"
-	case errors.Is(err, appchat.ErrDailyLimit):
-		status, code = http.StatusTooManyRequests, "daily_limit"
-	case errors.Is(err, errAppChatNoModel):
-		status, code = http.StatusServiceUnavailable, "ai_not_configured"
-	case errors.Is(err, agentswitch.ErrOff):
-		status, code = http.StatusConflict, "ai_agents_off"
-	default:
+	}
+	status, code := appChatErrorCode(err)
+	if status == http.StatusInternalServerError {
 		log.Printf("[app-chat] %s: %v", c.FullPath(), err)
 	}
 	c.JSON(status, gin.H{"error": code})
+}
+
+// appChatErrorCode is the code for err, and the status it is sent with;
+// http.StatusInternalServerError for one the member cannot do anything about.
+func appChatErrorCode(err error) (status int, code string) {
+	switch {
+	case errors.Is(err, errAppChatFilesTooLarge):
+		return http.StatusRequestEntityTooLarge, "agent_task_files_too_large"
+	case errors.Is(err, appchat.ErrTooManyFiles):
+		return http.StatusBadRequest, "too_many_files"
+	case errors.Is(err, appchat.ErrFilesFull):
+		return http.StatusConflict, "files_full"
+	case errors.Is(err, appchat.ErrNotFound):
+		return http.StatusNotFound, "not_found"
+	case errors.Is(err, appchat.ErrInvalid):
+		return http.StatusBadRequest, "invalid_message"
+	case errors.Is(err, appchat.ErrBusy):
+		return http.StatusConflict, "turn_running"
+	case errors.Is(err, appchat.ErrFull):
+		return http.StatusServiceUnavailable, "too_many_turns"
+	case errors.Is(err, appchat.ErrDailyLimit):
+		return http.StatusTooManyRequests, "daily_limit"
+	case errors.Is(err, errAppChatNoModel):
+		return http.StatusServiceUnavailable, "ai_not_configured"
+	case errors.Is(err, agentswitch.ErrOff):
+		return http.StatusConflict, "ai_agents_off"
+	}
+	return http.StatusInternalServerError, "app_chat_failed"
 }
 
 type appChatMessageJSON struct {
@@ -210,7 +226,16 @@ func (a *AppChatAPI) about(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "max_text": appchat.MaxText})
+	telegram := person.mayTelegram()
+	if !telegram { // one connected before can still be looked at and disconnected
+		_, err := a.store().Telegram(ctx, appChatOwner(person))
+		if err != nil && !errors.Is(err, appchat.ErrNotFound) {
+			appChatFail(c, err)
+			return
+		}
+		telegram = err == nil
+	}
+	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "telegram": telegram, "max_text": appchat.MaxText})
 }
 
 func (a *AppChatAPI) chats(c *gin.Context) {
@@ -302,31 +327,41 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		return
 	}
 	ctx, person := c.Request.Context(), requestPerson(c)
-	if on, err := appChatOn(ctx, person.tenantID); err != nil || !on {
-		appChatFail(c, cmp.Or(err, agentswitch.ErrOff))
+	turn, err := a.start(ctx, person, in)
+	if err != nil {
+		appChatFail(c, err)
 		return
+	}
+	sent, err := a.store().Files(ctx, appChatOwner(person), turn.chat.ID)
+	if err != nil { // the answer is on its way all the same
+		log.Printf("[app-chat] %s: list its files: %v", turn.chat.ID, err)
+	}
+	c.JSON(http.StatusAccepted, gin.H{"chat": turn.chat, "question": appChatMessageView(turn.question, sent...), "answer": appChatMessageView(turn.answer)})
+}
+
+// start saves a question and begins its answer, which goes on by itself.
+func (a *AppChatAPI) start(ctx context.Context, person workspacePerson, in appChatAsk) (appChatTurn, error) {
+	if on, err := appChatOn(ctx, person.tenantID); err != nil || !on {
+		return appChatTurn{}, cmp.Or(err, agentswitch.ErrOff)
 	}
 	model, err := a.model(person.tenantID)
 	if err != nil {
-		appChatFail(c, err)
-		return
+		return appChatTurn{}, err
 	}
 	files, err := in.checked(ctx)
 	if err != nil {
-		appChatFail(c, err)
-		return
+		return appChatTurn{}, err
 	}
 	mentions, err := appChatMentions(ctx, person, in.Mentions)
 	if err != nil {
-		appChatFail(c, err)
-		return
+		return appChatTurn{}, err
 	}
 	var turn appChatTurn
 	err = a.hub.Start(appChatOwner(person), func() (string, error) {
 		chat, question, answer, err := a.store().Ask(ctx, appChatOwner(person),
 			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page),
-				Mentions: mentions, Files: files, Keep: in.KeepFiles})
-		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer}
+				Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.onTelegram})
+		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer, telegram: in.onTelegram != nil}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
 		if in.ChatID == "" {
@@ -343,15 +378,7 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 			}
 		}
 	})
-	if err != nil {
-		appChatFail(c, err)
-		return
-	}
-	sent, err := a.store().Files(ctx, appChatOwner(person), turn.chat.ID)
-	if err != nil { // the answer is on its way all the same
-		log.Printf("[app-chat] %s: list its files: %v", turn.chat.ID, err)
-	}
-	c.JSON(http.StatusAccepted, gin.H{"chat": turn.chat, "question": appChatMessageView(turn.question, sent...), "answer": appChatMessageView(turn.answer)})
+	return turn, err
 }
 
 var errAppChatNoModel = errors.New("app chat: no AI model is configured")
@@ -382,6 +409,8 @@ type appChatTurn struct {
 	model            native.Model
 	chat             models.AppChat
 	question, answer models.AppChatMessage
+	// telegram: asked, and answered, through the member's bot.
+	telegram bool
 }
 
 // answer runs the turn and saves how it ended.
@@ -487,6 +516,9 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
 	known := a.context(ctx, t, &scope)
+	if t.telegram {
+		known = append(known, appChatTelegramNote)
+	}
 	if asked, err := tools.askedOfCustomers(ctx, person); err != nil {
 		return none, err
 	} else if asked {
@@ -651,67 +683,84 @@ func (a *AppChatAPI) events(c *gin.Context) {
 }
 
 func (a *AppChatAPI) stop(c *gin.Context) {
-	owner, id := appChatOwner(requestPerson(c)), c.Param("messageId")
-	if live, ok := a.hub.Find(owner, id); ok {
-		live.Stop()
-	} else if _, err := a.store().Finish(c.Request.Context(), owner, id, appchat.Stopped, "", "", nil, nil); err != nil {
+	if err := a.stopAnswer(c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("messageId")); err != nil {
 		appChatFail(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-// confirm runs an action the member prepared with the assistant, once, with
-// the rights they have now.
+func (a *AppChatAPI) stopAnswer(ctx context.Context, owner appchat.Owner, id string) error {
+	if live, ok := a.hub.Find(owner, id); ok {
+		live.Stop()
+		return nil
+	}
+	_, err := a.store().Finish(ctx, owner, id, appchat.Stopped, "", "", nil, nil)
+	return err
+}
+
+// confirm runs an action the member prepared with the assistant.
 func (a *AppChatAPI) confirm(c *gin.Context) {
-	person := requestPerson(c)
-	owner, id := appChatOwner(person), c.Param("actionId")
-	action, err := a.store().Action(c.Request.Context(), owner, id)
+	action, end, err := a.confirmAction(c.Request.Context(), requestPerson(c), c.Param("actionId"))
 	if err != nil {
 		appChatFail(c, err)
 		return
 	}
-	if on, err := appChatOn(c.Request.Context(), person.tenantID); err != nil || !on {
-		appChatFail(c, cmp.Or(err, agentswitch.ErrOff))
-		return
+	answer := gin.H{"action": appChatActionView(action, time.Now())}
+	if end.code != "" {
+		answer["error"] = end.code
+	}
+	if end.text != "" {
+		answer["message"] = end.text
+	}
+	c.JSON(end.status, answer)
+}
+
+// appChatEnd is how a press on a card ended: code is "" when it was carried
+// out, whatever came of it.
+type appChatEnd struct {
+	status     int
+	code, text string
+}
+
+// confirmAction runs an action the member prepared, once, with the rights they
+// have now.
+func (a *AppChatAPI) confirmAction(ctx context.Context, person workspacePerson, id string) (models.AppChatAction, appChatEnd, error) {
+	owner := appChatOwner(person)
+	action, err := a.store().Action(ctx, owner, id)
+	if err != nil {
+		return action, appChatEnd{}, err
+	}
+	if on, err := appChatOn(ctx, person.tenantID); err != nil || !on {
+		return action, appChatEnd{}, cmp.Or(err, agentswitch.ErrOff)
 	}
 	rule := agents.AppChatRuleFor(action.Tool)
 	if rule.Mode != agents.AppChatConfirm || !rule.Allows(person.role, person.may) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied", "action": appChatActionView(action, time.Now())})
-		return
+		return action, appChatEnd{status: http.StatusForbidden, code: "permission_denied"}, nil
 	}
 	// Once started it finishes, whatever the page does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), appChatRunTime(action))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appChatRunTime(action))
 	defer cancel()
 	if action, err = a.store().Claim(ctx, owner, id); errors.Is(err, appchat.ErrActionClosed) {
-		c.JSON(http.StatusConflict, gin.H{"error": "action_closed", "action": appChatActionView(action, time.Now())})
-		return
+		return action, appChatEnd{status: http.StatusConflict, code: "action_closed"}, nil
 	} else if err != nil {
-		appChatFail(c, err)
-		return
+		return action, appChatEnd{}, err
 	}
 	outcome := runAppChatAction(ctx, a.cfg, a.erp, a.pages, person, action)
 	save, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancelSave()
 	if outcome.Again {
-		if action, err = a.store().HandBack(save, owner, id); err != nil {
-			appChatFail(c, err)
-			return
-		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "try_again", "message": outcome.Text, "action": appChatActionView(action, time.Now())})
-		return
+		action, err = a.store().HandBack(save, owner, id)
+		return action, appChatEnd{status: http.StatusServiceUnavailable, code: "try_again", text: outcome.Text}, err
 	}
 	// Colleagues read the log, and the card may quote a private memory or task.
 	person.log("app_chat."+outcome.Status, "app_chat_action", id, action.Tool)
-	if action, err = a.store().Close(save, owner, id, outcome.Status, outcome.Text); err != nil {
-		appChatFail(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"action": appChatActionView(action, time.Now())})
+	action, err = a.store().Close(save, owner, id, outcome.Status, outcome.Text)
+	return action, appChatEnd{status: http.StatusOK}, err
 }
 
 func (a *AppChatAPI) dismiss(c *gin.Context) {
-	action, err := a.store().Dismiss(c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("actionId"))
+	action, err := a.dismissAction(c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("actionId"))
 	if errors.Is(err, appchat.ErrActionClosed) {
 		c.JSON(http.StatusConflict, gin.H{"error": "action_closed", "action": appChatActionView(action, time.Now())})
 		return
@@ -720,6 +769,13 @@ func (a *AppChatAPI) dismiss(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	appChatOrderDismissed(c.Request.Context(), action)
 	c.JSON(http.StatusOK, gin.H{"action": appChatActionView(action, time.Now())})
+}
+
+func (a *AppChatAPI) dismissAction(ctx context.Context, owner appchat.Owner, id string) (models.AppChatAction, error) {
+	action, err := a.store().Dismiss(ctx, owner, id)
+	if err == nil {
+		appChatOrderDismissed(ctx, action)
+	}
+	return action, err
 }

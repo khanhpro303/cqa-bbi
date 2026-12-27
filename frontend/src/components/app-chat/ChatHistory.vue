@@ -16,7 +16,7 @@
               <button type="button" class="chat-history__open" data-testid="chat-history-item" @click="chat.openChat(item.id)">
                 <span>{{ item.title || t('apc_untitled') }}</span>
                 <i v-if="chat.news.some(n => n.id === item.id)" class="chat-history__new" role="img" :aria-label="t('apc_has_news')" :title="t('apc_has_news')" data-testid="chat-history-new" />
-                <small>{{ dayAndTime(item.updated_at, locale) }}</small>
+                <small><img v-if="item.telegram" :src="TELEGRAM_LOGO_URL" :alt="t('apc_tg_chat')" :title="t('apc_tg_chat')" width="13" height="13" data-testid="chat-history-telegram" />{{ dayAndTime(item.updated_at, locale) }}</small>
               </button>
               <v-btn icon variant="text" size="small" :aria-label="t('apc_rename')" :title="t('apc_rename')" @click="renaming = item.id; title = item.title"><v-icon size="17">mdi-pencil-outline</v-icon></v-btn>
               <v-btn icon variant="text" size="small" :aria-label="t('apc_delete')" :title="t('apc_delete')" data-testid="chat-delete" @click="emit('remove', item)"><v-icon size="17">mdi-delete-outline</v-icon></v-btn>
@@ -37,6 +37,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAfterTyping } from '../../composables/useAfterTyping'
 import { useAppChatStore } from '../../stores/appChat'
+import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
 import type { Chat } from './types'
 import { dayAndTime } from './words'
 
@@ -125,6 +126,7 @@ li form { display: flex; flex: 1; align-items: center; gap: 8px; padding: 6px; }
 li > .v-btn { flex: none; color: var(--cqa-muted); }
 .chat-history__open { display: grid; flex: 1; gap: 1px; min-width: 0; min-height: 48px; padding: 7px 10px; align-content: center; text-align: start; cursor: pointer; }
 .chat-history__open span { overflow: hidden; font-size: 0.9063rem; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history__open small img { margin-right: 5px; border-radius: 50%; vertical-align: -2px; }
 .chat-history__open small { color: var(--cqa-muted); font-size: 0.75rem; }
 .chat-history__open:has(.chat-history__new) { grid-template-columns: 1fr auto; column-gap: 10px; }
 .chat-history__open:has(.chat-history__new) > span { font-weight: 650; }
