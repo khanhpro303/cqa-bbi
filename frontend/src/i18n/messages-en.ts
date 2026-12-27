@@ -9,6 +9,7 @@ export default {
   msg_pick_title: 'Pick a conversation to read',
   msg_pick_hint: 'Messages look the way they do in their own app, beside the evaluation and classification.',
   msg_link_copied: 'Link copied',
+  msg_typing: '{name} is typing',
   msg_readonly: 'A saved copy to read. Nothing is sent from here.',
   msg_readonly_in: 'A saved copy to read. Reply to the customer in {app}.',
   msg_jump_latest: 'Go to the newest message',

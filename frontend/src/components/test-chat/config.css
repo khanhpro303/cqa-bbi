@@ -1,0 +1,12 @@
+.test-config { flex: none; border-bottom: 1px solid var(--cqa-line); }
+.test-config > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; cursor: pointer; font-size: 0.8125rem; font-weight: 600; list-style: none; }
+.test-config > summary::-webkit-details-marker { display: none; }
+.test-config > summary:hover { background: var(--cqa-tint); }
+.test-config > summary:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.test-config > summary > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-config > summary > .v-icon { flex: none; color: var(--cqa-muted); }
+.test-config__fold { transition: rotate 0.2s ease; }
+.test-config[open] .test-config__fold { rotate: 180deg; }
+.test-config__body { display: grid; gap: 12px; max-height: 44vh; padding: 8px 14px 14px; overflow-y: auto; }
+.test-config__body p { margin: 0; color: var(--cqa-muted); font-size: 0.75rem; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) { .test-config__fold { transition: none; } }

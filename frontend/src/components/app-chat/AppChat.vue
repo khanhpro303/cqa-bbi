@@ -1,7 +1,7 @@
 <!--
   The in-app chat: a panel on the right that pushes the page aside, and the
   mascot that opens it. The layout mounts it on every page of a company.
-  An open artifact stands in the same place, so it covers the chat until it closes.
+  An open artifact and the test chat stand in the same place, so they cover the chat until they close.
 -->
 <template>
   <template v-if="present">
@@ -54,7 +54,7 @@
       </div>
     </v-navigation-drawer>
     <ChatLauncher
-      v-if="!phone && !shown && guide.view !== 'home'"
+      v-if="!phone && !shown && !test.beside && guide.view !== 'home'"
       ref="launcher"
       :mascot="mascot"
       :person="person"
@@ -63,7 +63,7 @@
       :news="guide.view === 'tour' ? undefined : chat.tidings[0]"
       :others="chat.tidings.length - 1"
       :working="chat.busy"
-      :covered="chat.isOpen && artifact.isOpen"
+      :covered="chat.isOpen && (artifact.isOpen || test.visible)"
       :first-greeting="chat.firstGreeting"
       @open="open"
       @news="openNews"
@@ -84,6 +84,7 @@ import { CHAT_MIN_WIDTH, useAppChatStore } from '../../stores/appChat'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import { useAuthStore } from '../../stores/auth'
 import { useGuideStore } from '../../stores/guide'
+import { useTestChatStore } from '../../stores/testChat'
 import { mascotOf } from '../../utils/avatar'
 
 const ChatPanel = defineAsyncComponent(() => import('./ChatPanel.vue'))
@@ -101,6 +102,7 @@ const auth = useAuthStore()
 const guide = useGuideStore()
 const artifact = useArtifactPanelStore()
 const chat = useAppChatStore()
+const test = useTestChatStore()
 const { width: viewport, mdAndUp } = useDisplay()
 const { mainRect } = useLayout()
 
@@ -118,7 +120,7 @@ const present = computed(() => !!props.tenantId && !!auth.user?.id && !!auth.ten
 // The guide normally makes room for the page. Only the chat walkthrough needs the panel.
 const shown = computed(() => present.value && (guide.view === 'tour'
   ? !!guide.chatPanel
-  : guide.view !== 'home' && chat.isOpen && !artifact.isOpen))
+  : guide.view !== 'home' && chat.isOpen && !artifact.isOpen && !test.isOpen))
 watch(() => shown.value && !guide.chatPanel, value => {
   chat.visible = value
   if (value) chat.unread = false
@@ -159,6 +161,7 @@ function open() {
   // The guide already handled the launcher click and opened a temporary panel.
   if (guide.chatPanel) return
   if (artifact.isOpen) artifact.close()
+  test.close()
   fresh.value = !chat.isOpen
   writing.value = !phone.value
   chat.open()
@@ -167,6 +170,7 @@ function open() {
 }
 function openNews(chatId: string) {
   if (artifact.isOpen) artifact.close()
+  test.close()
   writing.value = !phone.value
   chat.open()
   void chat.openChat(chatId)

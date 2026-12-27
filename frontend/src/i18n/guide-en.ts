@@ -64,7 +64,7 @@ export default {
   guide_knowledge_add_title: 'Teach the bot with documents',
   guide_knowledge_add_text: 'Upload a file, type text or paste a link. The bot looks these up when it answers customers.',
   guide_knowledge_try_title: 'Ask like a customer',
-  guide_knowledge_try_text: 'Type a question to see how the bot answers. This is a test session, customers never see it.',
+  guide_knowledge_try_text: 'Press Test chat and write as a customer to see how the bot answers. This is a test session, customers never see it.',
   guide_users_create_title: 'Add people to the app',
   guide_users_create_text: 'Create an account and pick a permission preset for the job. People only see what they were given.',
   guide_users_org_title: 'Who assigns work to whom',

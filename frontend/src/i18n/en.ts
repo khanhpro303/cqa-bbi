@@ -17,6 +17,7 @@ import googleAccount from './google-account-en'
 import groupBots from './group-bots-en'
 import activityLogs from './activity-logs-en'
 import appChat from './app-chat-en'
+import testChat from './test-chat-en'
 
 export default {
   ...serviceQuality,
@@ -37,6 +38,7 @@ export default {
   ...groupBots,
   ...activityLogs,
   ...appChat,
+  ...testChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -2840,25 +2842,17 @@ export default {
   product_advisory_saved: "Product advisory information saved.",
   product_advisory_save_failed: "Could not save product information.",
   kb_keyword_only: "No vector store (Astra/Vectorize) is configured, so the bot searches documents by keyword. Semantic search turns on once ASTRA_DB_* or CHAT_MEMORY_VECTORIZE_* is set.",
-  kb_playground_label: "Test chatbot knowledge",
   kb_chat_tab: "Test chat",
-  kb_search_tab: "Search documents",
-  kb_chat_title: "See how the bot answers",
   kb_chat_description: "Uses the channel's bot configuration and document access in a separate test session.",
   kb_chat_channel: "Zalo channel",
   kb_chat_channel_default: "Default team",
   kb_chat_channels_loading: "Loading Zalo channels…",
   kb_chat_channels_fallback: "Zalo channels could not be loaded. This test uses the default configuration.",
   kb_chat_reset: "New chat",
-  kb_chat_transcript: "Chatbot test conversation",
   kb_chat_starter: "Ask a customer question or pick an example.",
   kb_chat_example_warranty: "How long is the helmet warranty?",
   kb_chat_example_returns: "What are the return conditions?",
-  kb_chat_you: "You",
   kb_chat_bot: "Chatbot",
-  kb_chat_waiting: "Writing a reply…",
-  kb_chat_input: "Ask the bot a question",
-  kb_chat_send: "Send",
   kb_chat_error: "No reply came back. You can send the question again.",
   kb_chat_unconfigured: "Save a flow ID for this role and a Langflow API key in AI Engine to test the chat.",
   kb_chat_agent_unavailable: "No agent for this role can search documents. Check the channel's team settings.",

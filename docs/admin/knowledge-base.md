@@ -13,8 +13,8 @@ Mở **Tài liệu chatbot** bằng quyền **Knowledge · Xem**. Muốn thêm h
 1. Trong **Tài liệu chung**, chọn **Tải tài liệu**, **Nhập văn bản** hoặc **Nhập từ link**. Đặt tiêu đề dễ nhận biết, ví dụ “Đổi trả hàng lỗi”.
 2. Kiểm tra **Ai được dùng**. Chọn **Chỉ nhân viên** cho hướng dẫn nội bộ. Dùng **Khách và nhân viên** khi nội dung được phép trả lời khách.
 3. Gắn nhãn nếu agent chỉ tra một số chủ đề. Chờ tài liệu xử lý xong và kiểm tra trạng thái đang bật.
-4. Mở **Tìm tài liệu**, chọn vai trò, thử câu “Hàng lỗi được đổi trong bao lâu?” và đọc đoạn khớp. Lặp lại với bộ lọc nhãn của agent.
-5. Chuyển sang **Chat thử**, chọn kênh Zalo hoặc bộ điều phối mặc định rồi hỏi cùng câu. So lại câu trả lời với chính sách, mở **Phiên mới** để thử độc lập. Đây là phiên kiểm tra riêng, không gửi câu trả lời cho khách. Lượt chat có thể phát sinh chi phí AI.
+4. Ở khung **Tra nhanh đoạn tài liệu** cạnh danh sách, chọn vai trò, thử câu “Hàng lỗi được đổi trong bao lâu?” và đọc đoạn khớp. Lặp lại với bộ lọc nhãn của agent.
+5. Bấm **Chat thử** ở đầu trang, chọn kênh Zalo hoặc bộ điều phối mặc định rồi hỏi cùng câu. So lại câu trả lời với chính sách, mở **Phiên mới** để thử độc lập. Đây là phiên kiểm tra riêng, không gửi câu trả lời cho khách. Lượt chat có thể phát sinh chi phí AI.
 
 Nếu tìm đúng đoạn nhưng chat thử chưa ra kết quả, kiểm tra lại đối tượng, bộ điều phối, quyền tra tài liệu và nhãn của agent. Nếu chỉ tìm được bằng từ khóa, xem cảnh báo kho vector trên trang.
 
@@ -47,7 +47,7 @@ Agent Native hoặc Langflow có thể tra cứu qua công cụ `search_knowledg
   `agent_key` và `knowledge_tags`), `search_knowledge` chỉ tra tài liệu mang ít
   nhất một nhãn đó. Agent không có nhãn tra mọi tài
   liệu tầng đó được đọc như trước. Nhãn đọc từ MySQL lúc tra, đổi nhãn có hiệu
-  lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Tìm tài liệu" cho
+  lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Tra nhanh đoạn tài liệu" cho
   xem trước kết quả của một agent có các nhãn đó.
 
 Với flow Langflow có danh sách công cụ lưu sẵn, kiểm tra node **MCP Tools** nếu thiếu `search_knowledge` hoặc vẫn thấy mô tả cũ.
@@ -135,8 +135,8 @@ sàng, cả hai flow Langflow tra qua công cụ `search_knowledge` theo quyền
   người thêm (không cần dấu), lọc theo nhãn. Tài liệu đã tắt chỉ đếm ở **Đã tắt**.
 - **Nhập văn bản**: dán nội dung trực tiếp.
 - **Nhập từ link**: đọc nội dung một trang công khai bằng Firecrawl.
-- **Chat thử** dùng bộ điều phối được chọn với quyền công cụ giới hạn ở tài liệu. Owner và Admin có thể thử thêm vai trò nhân viên.
-- **Tìm tài liệu**: tra trực tiếp các đoạn liên quan và xem điểm khớp. Chọn vai
+- **Chat thử** mở khung chat bên phải, giao diện Zalo hoặc Messenger. Khung này dùng bộ điều phối được chọn với quyền công cụ giới hạn ở tài liệu. Owner và Admin có thể thử thêm vai trò nhân viên.
+- **Tra nhanh đoạn tài liệu**: tra trực tiếp các đoạn liên quan và xem điểm khớp. Chọn vai
   trò khách hàng hoặc nhân viên để kiểm tra phạm vi tài liệu.
 - **Bật/tắt**: tắt thì bot không dùng nữa (xoá vector), bật lại thì lập chỉ mục lại.
 - **Lưu trữ / Khôi phục**: xoá mềm. **Xoá vĩnh viễn** chỉ cho owner/admin và

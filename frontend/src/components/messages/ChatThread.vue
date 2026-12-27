@@ -3,6 +3,8 @@
   them: `platform` picks the skin. The colors of a skin (`--thread-*`, `--bubble-*`)
   come from the card around it, so its header can wear them too; what differs in
   shape is in the `.is-messenger` and `.is-zalo` rules below.
+  The Messages page only reads. The test chat (components/test-chat) writes too: it
+  fills the slots, says who is typing, and leaves names out of a chat of two.
 -->
 <template>
   <div class="chat-thread" :class="`is-${platform}`">
@@ -19,13 +21,16 @@
           <span v-for="n in 6" :key="n" class="chat-ghost" aria-hidden="true" />
           <span class="d-sr-only">{{ t('loading') }}</span>
         </div>
-        <div v-else-if="!rows.length" class="cqa-empty chat-empty" role="status">
-          <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
-          <span>{{ t('msg_empty_conversation') }}</span>
+        <div v-else-if="!rows.length && !typing" class="cqa-empty chat-empty" role="status">
+          <slot name="empty">
+            <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
+            <span>{{ t('msg_empty_conversation') }}</span>
+          </slot>
         </div>
         <div v-else ref="list" class="chat-rows">
           <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, fullTime, late } in rows" :key="msg.id">
             <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
+            <slot name="before" :message="msg" />
             <div
               class="message-row"
               :data-message-id="msg.id"
@@ -47,7 +52,7 @@
                 <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
               </div>
               <div class="message-stack">
-                <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
+                <div v-if="groupStart && msg.sender_name && !direct" class="message-sender">{{ msg.sender_name }}</div>
 
                 <div v-if="body.reminder" class="message-bubble message-card is-reminder">
                   <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
@@ -102,6 +107,7 @@
                       <ChatAttachmentLink v-else :file-name="file.name || file.type || 'File'" :local-path="file.local_path" :external-url="file.url" />
                     </template>
                   </div>
+                  <slot name="extra" :message="msg" />
                 </div>
 
                 <div v-if="clock || workIds.has(msg.id)" class="message-meta">
@@ -114,14 +120,25 @@
               </div>
             </div>
           </template>
+          <div v-if="typing" class="message-row message-row--start message-row--end message-row--typing" role="status">
+            <div class="message-avatar" aria-hidden="true"><IdentityAvatar :name="typing" :size="platform === 'zalo' ? 34 : 28" /></div>
+            <div class="message-stack">
+              <div class="message-bubble">
+                <span class="message-typing" aria-hidden="true"><i /><i /><i /></span>
+                <span class="d-sr-only">{{ t('msg_typing', { name: typing }) }}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
     </div>
-    <p class="chat-readonly">
-      <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
-      <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
-    </p>
+    <slot name="foot">
+      <p class="chat-readonly">
+        <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
+        <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
+      </p>
+    </slot>
 
     <v-dialog
       :model-value="Boolean(lightboxSrc)"
@@ -168,6 +185,10 @@ const props = defineProps<{
   /** The messages a piece of work came from, and the one being read. */
   workIds: ReadonlySet<string>
   activeWorkId?: string
+  /** A chat of two: the names stay out of the bubbles, as in the apps. */
+  direct?: boolean
+  /** Who is writing now; empty when nobody is. */
+  typing?: string
 }>()
 
 const { t, locale } = useI18n()
@@ -313,7 +334,13 @@ function showWorkMessage(smooth: boolean): boolean {
   return true
 }
 
-defineExpose({ showWorkMessage })
+/** Down to the newest message, wherever the reader was: they just wrote one. */
+function toLatest() {
+  const container = scroller.value
+  if (container) container.scrollTop = container.scrollHeight
+}
+
+defineExpose({ showWorkMessage, toLatest })
 </script>
 
 <style scoped>
@@ -447,6 +474,9 @@ defineExpose({ showWorkMessage })
 .message-text { white-space: pre-wrap; font-size: 0.9063rem; line-height: 1.42; }
 .message-note { font-size: 0.8125rem; font-style: italic; opacity: 0.8; }
 
+.message-typing { display: inline-flex; align-items: center; gap: 4px; block-size: 1.2rem; }
+.message-typing i { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--thread-muted); opacity: 0.55; }
+
 /* ---------- Pictures and files ---------- */
 .message-files { display: grid; justify-items: start; gap: 6px; }
 .message-text + .message-files { margin-block-start: 8px; }
@@ -577,7 +607,12 @@ defineExpose({ showWorkMessage })
   .message-row--late.message-row--outgoing > .message-stack { transform-origin: 100% 100%; }
   .chat-ghost { animation: ghost 1.1s ease-in-out infinite alternate; }
   .chat-ghost:nth-child(even) { animation-delay: 0.25s; }
+  .message-row--typing { animation: bubble-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: 0 100%; }
+  .message-typing i { animation: typing 1.2s ease-in-out infinite; }
+  .message-typing i:nth-child(2) { animation-delay: 0.15s; }
+  .message-typing i:nth-child(3) { animation-delay: 0.3s; }
 }
+@keyframes typing { 0%, 60%, 100% { opacity: 0.4; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 @keyframes bubble-in { from { opacity: 0; transform: scale(0.92); } }
 @keyframes ghost { to { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
