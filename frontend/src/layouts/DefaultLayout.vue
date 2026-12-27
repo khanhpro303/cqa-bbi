@@ -17,8 +17,8 @@
       </v-chip>
     </v-app-bar-title>
     <v-spacer />
-    <v-btn v-if="tenantId && authStore.tenantPerms.role" icon size="small" class="mr-1" :aria-label="$t('apc_open')" data-guide="assistant" data-testid="chat-open-bar" @click="appChat?.open()">
-      <v-badge :model-value="chat.unread" dot color="warning">
+    <v-btn v-if="tenantId && authStore.tenantPerms.role" icon size="small" class="mr-1" :aria-label="$t(chat.alert ? 'apc_open_new' : 'apc_open')" data-guide="assistant" data-testid="chat-open-bar" @click="appChat?.open()">
+      <v-badge :model-value="chat.alert" dot color="warning">
         <IdentityAvatar :src="`mascot:${mascotOf(authStore.user?.avatar)}`" size="30" />
       </v-badge>
     </v-btn>

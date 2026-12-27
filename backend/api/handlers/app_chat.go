@@ -55,6 +55,7 @@ type AppChatAPI struct {
 	cfg *config.Config
 	hub *appchat.Hub
 	erp native.ToolServer
+	web agenttask.Web
 	// model is appChatModel; tests answer in its place.
 	model func(tenantID string) (native.Model, error)
 	// title is engine.NameAppChat; tests answer in its place.
@@ -69,7 +70,7 @@ const maxAppChatNamings = 8
 
 // NewAppChatAPI returns the API; one per process, as it holds the turns.
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
-	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()},
+	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true},
 		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
 		naming: make(chan struct{}, maxAppChatNamings)}
 }
@@ -79,10 +80,14 @@ func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
 func (a *AppChatAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/app-chat")
 	group.GET("", a.about)
+	group.GET("/agents", a.agents)
+	group.GET("/news", a.news)
+	group.GET("/files/:fileId", a.file)
 	group.GET("/chats", a.chats)
 	group.GET("/chats/:chatId", a.chat)
 	group.PATCH("/chats/:chatId", a.rename)
 	group.DELETE("/chats/:chatId", a.remove)
+	group.POST("/chats/:chatId/seen", a.seen)
 	group.POST("/messages", middleware.RateLimit(12), a.ask)
 	group.GET("/messages/:messageId/events", a.events)
 	group.POST("/messages/:messageId/stop", a.stop)
@@ -100,6 +105,15 @@ func appChatOwner(p workspacePerson) appchat.Owner {
 func appChatFail(c *gin.Context, err error) {
 	status, code := http.StatusInternalServerError, "app_chat_failed"
 	switch {
+	case errors.As(err, new(*agenttask.GivenFileError)):
+		agentTaskError(c, err) // the page words it as for a file given with work
+		return
+	case errors.Is(err, errAppChatFilesTooLarge):
+		status, code = http.StatusRequestEntityTooLarge, "agent_task_files_too_large"
+	case errors.Is(err, appchat.ErrTooManyFiles):
+		status, code = http.StatusBadRequest, "too_many_files"
+	case errors.Is(err, appchat.ErrFilesFull):
+		status, code = http.StatusConflict, "files_full"
 	case errors.Is(err, appchat.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, appchat.ErrInvalid):
@@ -122,17 +136,29 @@ func appChatFail(c *gin.Context, err error) {
 
 type appChatMessageJSON struct {
 	models.AppChatMessage
-	Steps  json.RawMessage `json:"steps,omitempty"`
-	Charts json.RawMessage `json:"charts,omitempty"`
+	Steps    json.RawMessage      `json:"steps,omitempty"`
+	Charts   json.RawMessage      `json:"charts,omitempty"`
+	Mentions json.RawMessage      `json:"mentions,omitempty"`
+	Files    []models.AppChatFile `json:"files,omitempty"`
+	Report   *appChatReportJSON   `json:"report,omitempty"`
 }
 
-func appChatMessageView(m models.AppChatMessage) appChatMessageJSON {
-	view := appChatMessageJSON{AppChatMessage: m}
-	if len(m.Steps) > 0 && string(m.Steps) != "null" {
-		view.Steps = json.RawMessage(m.Steps)
+// appChatMessageView is a message for the page; files are those of its chat.
+func appChatMessageView(m models.AppChatMessage, files ...models.AppChatFile) appChatMessageJSON {
+	written := func(raw []byte) json.RawMessage {
+		if string(raw) == "null" {
+			return nil
+		}
+		return raw
 	}
-	if len(m.Charts) > 0 && string(m.Charts) != "null" {
-		view.Charts = json.RawMessage(m.Charts)
+	view := appChatMessageJSON{AppChatMessage: m, Steps: written(m.Steps), Charts: written(m.Charts), Mentions: written(m.Mentions)}
+	for _, file := range files {
+		if file.MessageID == m.ID {
+			view.Files = append(view.Files, file)
+		}
+	}
+	if report, ok := appchat.ReportOf(m); ok {
+		view.Report = &appChatReportJSON{Report: report, TaskID: m.TaskID, RootID: m.TaskRootID}
 	}
 	return view
 }
@@ -193,7 +219,18 @@ func (a *AppChatAPI) chats(c *gin.Context) {
 }
 
 func (a *AppChatAPI) chat(c *gin.Context) {
-	chat, messages, actions, err := a.store().Chat(c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("chatId"))
+	ctx, owner := c.Request.Context(), appChatOwner(requestPerson(c))
+	chat, messages, actions, err := a.store().Chat(ctx, owner, c.Param("chatId"))
+	if err != nil {
+		appChatFail(c, err)
+		return
+	}
+	files, err := a.store().Files(ctx, owner, chat.ID)
+	if err != nil {
+		appChatFail(c, err)
+		return
+	}
+	open, err := appChatStillAsked(ctx, messages)
 	if err != nil {
 		appChatFail(c, err)
 		return
@@ -201,7 +238,10 @@ func (a *AppChatAPI) chat(c *gin.Context) {
 	now := time.Now()
 	views := make([]appChatMessageJSON, len(messages))
 	for i, m := range messages {
-		views[i] = appChatMessageView(m)
+		views[i] = appChatMessageView(m, files...)
+		if views[i].Report != nil {
+			views[i].Report.Open = open[m.ID]
+		}
 	}
 	cards := make([]appChatActionJSON, len(actions))
 	for i, action := range actions {
@@ -227,25 +267,21 @@ func (a *AppChatAPI) rename(c *gin.Context) {
 }
 
 func (a *AppChatAPI) remove(c *gin.Context) {
-	if err := a.store().Delete(c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("chatId")); err != nil {
+	owner := appChatOwner(requestPerson(c))
+	if err := a.store().Delete(c.Request.Context(), owner, c.Param("chatId")); err != nil {
 		appChatFail(c, err)
 		return
 	}
+	agenttask.ForgetChatWeb(c.Request.Context(), owner.TenantID, c.Param("chatId"))
 	c.Status(http.StatusNoContent)
 }
 
 // ask saves the member's message and starts the answer. The page follows it
 // with events; the answer does not depend on the page.
 func (a *AppChatAPI) ask(c *gin.Context) {
-	var in struct {
-		ChatID  string `json:"chat_id"`
-		Replace string `json:"replace"`
-		Text    string `json:"text"`
-		Page    string `json:"page"`
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-	if c.ShouldBindJSON(&in) != nil || (in.Replace != "" && in.ChatID == "") {
-		appChatFail(c, appchat.ErrInvalid)
+	in, err := readAppChatAsk(c)
+	if err != nil {
+		appChatFail(c, err)
 		return
 	}
 	ctx, person := c.Request.Context(), requestPerson(c)
@@ -258,10 +294,21 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
+	files, err := in.checked(ctx)
+	if err != nil {
+		appChatFail(c, err)
+		return
+	}
+	mentions, err := appChatMentions(ctx, person, in.Mentions)
+	if err != nil {
+		appChatFail(c, err)
+		return
+	}
 	var turn appChatTurn
 	err = a.hub.Start(appChatOwner(person), func() (string, error) {
 		chat, question, answer, err := a.store().Ask(ctx, appChatOwner(person),
-			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page)})
+			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page),
+				Mentions: mentions, Files: files, Keep: in.KeepFiles})
 		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
@@ -283,7 +330,11 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"chat": turn.chat, "question": appChatMessageView(turn.question), "answer": appChatMessageView(turn.answer)})
+	sent, err := a.store().Files(ctx, appChatOwner(person), turn.chat.ID)
+	if err != nil { // the answer is on its way all the same
+		log.Printf("[app-chat] %s: list its files: %v", turn.chat.ID, err)
+	}
+	c.JSON(http.StatusAccepted, gin.H{"chat": turn.chat, "question": appChatMessageView(turn.question, sent...), "answer": appChatMessageView(turn.answer)})
 }
 
 var errAppChatNoModel = errors.New("app chat: no AI model is configured")
@@ -318,7 +369,8 @@ type appChatTurn struct {
 
 // answer runs the turn and saves how it ended.
 func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTurn) {
-	tools := &appChatTools{erp: a.erp, person: t.person, chatID: t.chat.ID, answerID: t.answer.ID, emit: live.Emit}
+	tools := &appChatTools{erp: a.erp, person: t.person, chatID: t.chat.ID, answerID: t.answer.ID, emit: live.Emit,
+		cfg: a.cfg, usage: a.usage(ctx, t.person), web: a.web}
 	status, text, code := appchat.Failed, "", "app_chat_failed"
 	defer func() {
 		// Also after a panic of the turn, which the hub logs.
@@ -361,7 +413,8 @@ func (a *AppChatAPI) name(ctx context.Context, t appChatTurn) {
 	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
-	title := a.title(engine.WithAIUsageScope(ctx, a.usage(ctx, t.person)), t.person.tenantID, t.question.Text)
+	// A question that is its files alone is named after the first (Store.Ask).
+	title := a.title(engine.WithAIUsageScope(ctx, a.usage(ctx, t.person)), t.person.tenantID, cmp.Or(t.question.Text, t.chat.Title))
 	if title == "" {
 		return
 	}
@@ -403,15 +456,29 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
+	files, err := a.store().Files(ctx, appChatOwner(person), t.chat.ID)
+	if err != nil {
+		return none, err
+	}
+	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
+		appchat.Reports(earlier, agenttask.ScheduleZone(tenantID))}, func(note string) bool { return note == "" })
+	a.noteOwnLinks(ctx, t, &scope)
 	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
-	prompt := agents.AppChatPrompt(agent, a.context(ctx, t, &scope)...)
+	known := a.context(ctx, t, &scope)
+	if len(with) > 0 || slices.Contains(scope.AgentTools, agents.ToolSearchWeb) {
+		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatAbilities)))
+	}
+	prompt := agents.AppChatPrompt(agent, known...)
 	for _, spec := range mcp.AppTools(models.UserTenant{Role: person.role, Permissions: person.permissions}) {
 		agent.Tools = append(agent.Tools, spec.Name)
 	}
 	input := t.question.Text
 	if t.question.Page != "" {
 		input += "\n\n<trang_dang_mo>" + t.question.Page + "</trang_dang_mo>"
+	}
+	for _, note := range with {
+		input += "\n\n" + note
 	}
 	// Done in the answer this one replaces: not to be done twice.
 	if done := appchat.Notes(actions, t.answer.ID, appChatActionTitle, time.Now()); done != "" {
@@ -448,8 +515,7 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 		engine.AppendInternalWorkGuide("", t.person.tenantID, name, time.Now())}
 	if slices.Contains(scope.AgentTools, agents.ToolMyAssistants) {
 		// The block knows an unconfirmed Zalo chat by its empty ID. Here
-		// the member is signed in, and the bot reported nothing.
-		agents.NoteOwnLinks(ctx, t.person.tenantID, t.person.userID, t.question.Text)
+		// the member is signed in, and no Zalo chat reported anything.
 		theirs := engine.GroupPermissionContext{TenantID: scope.TenantID, AgentKey: scope.AgentKey, AgentTools: scope.AgentTools,
 			Assistants: &engine.AssistantsGrant{UserID: t.person.userID, ChatID: "app-chat"}}
 		parts = append(parts, agenttask.AssistantsPrompt(ctx, &theirs))

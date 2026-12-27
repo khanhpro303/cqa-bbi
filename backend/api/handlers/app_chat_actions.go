@@ -86,8 +86,8 @@ func appChatAgain() appChatOutcome { return appChatOutcome{Text: appChatTryAgain
 
 // prepareAppChatAction checks what name would do with args for the member.
 // answer, when not nil, is for the agent instead of a card (something to
-// choose or fix first).
-func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext, name string,
+// choose or fix first). chatID is the chat it is for.
+func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext, chatID, name string,
 	args map[string]json.RawMessage) (draft appChatDraft, answer gin.H, err error) {
 	switch name {
 	case "draft_order_create", "draft_order_update", "draft_order_cancel":
@@ -109,7 +109,10 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 		draft, err = prepareAppChatAssistant(ctx, person, args)
 		return draft, nil, err
 	case agents.ToolMyAssistantWork:
-		draft, err = prepareAppChatAssistantWork(ctx, person, args)
+		draft, err = prepareAppChatAssistantWork(ctx, person, chatID, args)
+		return draft, nil, err
+	case agents.ToolGiveAgentWork:
+		draft, err = prepareAppChatAgentWork(ctx, person, args)
 		return draft, nil, err
 	case agents.ToolAssignShipment:
 		return prepareAppChatShipment(ctx, person, scope, args)
@@ -120,6 +123,9 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 // runAppChatAction does what the member confirmed. The caller holds the claim
 // on the action, so it runs once.
 func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolServer, person workspacePerson, action models.AppChatAction) appChatOutcome {
+	if work, ok := appChatGives(action); ok {
+		return runAppChatGive(ctx, person, action, work)
+	}
 	switch action.Tool {
 	case "draft_order_create", "draft_order_update", "draft_order_cancel":
 		return runAppChatOrder(ctx, cfg, person, action)
@@ -390,7 +396,7 @@ func appChatUSD(amount float64) string {
 	return strconv.FormatFloat(amount, 'f', -1, 64) + " USD"
 }
 
-func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, error) {
+func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, chatID string, args map[string]json.RawMessage) (appChatDraft, error) {
 	var in struct {
 		Action    string  `json:"action"`
 		Assistant string  `json:"assistant,omitempty"`
@@ -408,8 +414,8 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 	if !decodeToolArgs(args, &in) || !slices.Contains([]string{"give", "answer", "raise_budget", "reject", "stop"}, in.Action) {
 		return appChatDraft{}, errAssistantArguments
 	}
-	if len(in.Files) > 0 {
-		return appChatDraft{}, assistantRefusal{"no_files_here", "Chat trong app chưa kèm được file cho trợ lý. Nhờ người dùng giao việc kèm file trên trang Trợ lý của tôi, hoặc gửi file cho bot trên Zalo."}
+	if in.Action != "give" && len(in.Files) > 0 {
+		return appChatDraft{}, assistantRefusal{"files_only_with_new_work", "File chỉ kèm được lúc giao việc mới (action=give). Gọi lại không có files, hoặc hỏi người dùng muốn giao một việc mới kèm file."}
 	}
 	team, err := appChatTeam(ctx, person)
 	if err != nil {
@@ -462,6 +468,16 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 	if in.BudgetUSD > 0 {
 		card.add("budget", appChatUSD(in.BudgetUSD))
 	}
+	files, err := appChatGivenFiles(ctx, person, chatID, in.Files, false)
+	if err != nil {
+		return appChatDraft{}, err
+	}
+	names := make([]string, len(files))
+	in.Files = make([]string, len(files))
+	for i, f := range files {
+		in.Files[i], names[i] = f.ID, f.Name
+	}
+	card.add("files", strings.Join(names, ", "))
 	stored, err := json.Marshal(in)
 	return appChatDraft{Arguments: stored, Card: card}, err
 }
@@ -529,6 +545,7 @@ var appChatActionNames = map[string]string{
 	agents.ToolInternalWorkProgress: "cập nhật việc nội bộ", agents.ToolInternalWorkReminder: "đổi lịch nhắc việc",
 	agents.ToolRemember: "lưu ghi nhớ", agents.ToolForgetMemory: "bỏ ghi nhớ",
 	agents.ToolSaveMyAssistant: "lưu trợ lý riêng", agents.ToolMyAssistantWork: "việc của trợ lý riêng",
+	agents.ToolGiveAgentWork: "giao việc cho agent của công ty",
 }
 
 func appChatActionTitle(action models.AppChatAction) string {

@@ -1,6 +1,34 @@
 /** What the in-app chat's API sends (backend/api/handlers/app_chat.go). */
 export interface Chat { id: string; title: string; created_at: string; updated_at: string }
 
+/** A file sent with a question; it has no id until the server has it. */
+export interface ChatFile { id: string; name: string; content_type?: string; size: number }
+/** An agent tagged in a question: one of the person's own assistants, or one of the company's agents. */
+export interface ChatMention { id: string; name: string; personal: boolean }
+/** An agent the person can tag. */
+export interface ChatAgent extends ChatMention { description: string }
+
+export type ReportKind = 'done' | 'failed' | 'cancelled' | 'question' | 'approval' | 'budget'
+/** What an agent tells of work it was given in the chat (backend/appchat/reports.go); the message has the text. */
+export interface ChatReport {
+  kind: ReportKind
+  agent: string
+  title: string
+  personal: boolean
+  options?: string[]
+  files?: ChatFile[]
+  /** The text is only the beginning. */
+  cut?: boolean
+  /** The person may no longer read the work. */
+  hidden?: boolean
+  /** It still waits for the person. */
+  open?: boolean
+  task_id: string
+  root_id: string
+}
+/** A chat with a report the person has not seen. */
+export interface ChatNews { id: string; title: string; news_at: string; kind?: ReportKind; agent: string; work: string }
+
 export interface ChatStep { tool: string; status: 'running' | 'done' | 'error' | 'waiting'; ms?: number }
 
 export type ChartType = 'column' | 'bar' | 'line' | 'area' | 'combo' | 'pie' | 'doughnut' | 'polar_area' | 'radar' | 'scatter' | 'bubble' | 'funnel' | 'waterfall' | 'heatmap'
@@ -22,12 +50,15 @@ export interface Chart {
 export interface ChatMessage {
   id: string
   chat_id: string
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'report'
   status: 'running' | 'done' | 'failed' | 'stopped'
   text: string
   page?: string
   steps?: ChatStep[]
   charts?: Chart[]
+  files?: ChatFile[]
+  mentions?: ChatMention[]
+  report?: ChatReport
   /** A code: why the answer failed. */
   error?: string
   created_at: string

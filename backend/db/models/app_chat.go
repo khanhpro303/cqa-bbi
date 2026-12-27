@@ -12,6 +12,9 @@ type AppChat struct {
 	Title     string    `gorm:"size:160;not null;default:''" json:"title"`
 	CreatedAt time.Time `gorm:"type:datetime(3);not null" json:"created_at"`
 	UpdatedAt time.Time `gorm:"type:datetime(3);not null;index:idx_app_chat_list,priority:3" json:"updated_at"`
+	// NewsAt is when the last report came that the member has not seen yet
+	// (AppChatMessage.Report); nil when there is none.
+	NewsAt *time.Time `gorm:"type:datetime(3)" json:"news_at,omitempty"`
 }
 
 // AppChatMessage is one message. An answer is written when its turn starts
@@ -32,6 +35,16 @@ type AppChatMessage struct {
 	// Charts are the charts the answer shows, with their data (appchat.Chart):
 	// part of what it says, like Text.
 	Charts []byte `gorm:"type:json" json:"-"`
+	// Mentions are the agents a question names with @ (appchat.Mention).
+	Mentions []byte `gorm:"type:json" json:"-"`
+	// Report is what a report is about (appchat.Report); Text is what the
+	// agent asks or did. The four below are the news it tells: run number
+	// TaskRun of task TaskID, of the work TaskRootID, came to TaskStatus.
+	Report     []byte `gorm:"type:json" json:"-"`
+	TaskRootID string `gorm:"type:varchar(36);not null;default:'';index:idx_app_chat_message_work" json:"-"`
+	TaskID     string `gorm:"type:varchar(36);not null;default:'';index:idx_app_chat_message_task" json:"-"`
+	TaskRun    int    `gorm:"not null;default:0" json:"-"`
+	TaskStatus string `gorm:"size:32;not null;default:''" json:"-"`
 	// Error is a code the app translates.
 	Error     string    `gorm:"size:64;not null;default:''" json:"error,omitempty"`
 	CreatedAt time.Time `gorm:"type:datetime(3);not null;index:idx_app_chat_message,priority:2;index:idx_app_chat_turn,priority:4" json:"created_at"`
@@ -58,4 +71,42 @@ type AppChatAction struct {
 	ExpiresAt time.Time `gorm:"type:datetime(3);not null"`
 	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
 	UpdatedAt time.Time `gorm:"type:datetime(3);not null"`
+}
+
+// AppChatFile is a file the member sent with a question.
+type AppChatFile struct {
+	ID          string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    string    `gorm:"type:varchar(36);not null;index:idx_app_chat_file_user,priority:1" json:"-"`
+	UserID      string    `gorm:"type:varchar(36);not null;index:idx_app_chat_file_user,priority:2" json:"-"`
+	ChatID      string    `gorm:"type:varchar(36);not null;index:idx_app_chat_file_chat" json:"-"`
+	MessageID   string    `gorm:"type:varchar(36);not null" json:"-"`
+	Name        string    `gorm:"size:160;not null" json:"name"`
+	ContentType string    `gorm:"size:120;not null" json:"content_type"`
+	Size        int       `gorm:"not null" json:"size"`
+	Data        []byte    `gorm:"type:longblob" json:"-"`
+	CreatedAt   time.Time `gorm:"type:datetime(3);not null" json:"-"`
+}
+
+// AppChatFileReading is a page of such a file as an AI model copied it out: it
+// is paid for once.
+type AppChatFileReading struct {
+	FileID    string    `gorm:"type:varchar(36);primaryKey"`
+	Page      int       `gorm:"primaryKey;autoIncrement:false"`
+	TenantID  string    `gorm:"type:varchar(36);not null;index:idx_app_chat_reading_user,priority:1"`
+	UserID    string    `gorm:"type:varchar(36);not null;index:idx_app_chat_reading_user,priority:2"`
+	ChatID    string    `gorm:"type:varchar(36);not null;index:idx_app_chat_reading_chat"`
+	Text      string    `gorm:"type:mediumtext;not null"`
+	Cut       bool      `gorm:"not null"`
+	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
+}
+
+// AppChatTask is a work the member gave an agent from a chat, while the chat is
+// to hear of it. The task engine knows nothing of it: what is news is read from
+// the tasks (api/handlers/app_chat_reports.go).
+type AppChatTask struct {
+	RootID    string    `gorm:"type:varchar(36);primaryKey"`
+	TenantID  string    `gorm:"type:varchar(36);not null;index:idx_app_chat_task_user,priority:1"`
+	UserID    string    `gorm:"type:varchar(36);not null;index:idx_app_chat_task_user,priority:2"`
+	ChatID    string    `gorm:"type:varchar(36);not null;index:idx_app_chat_task_chat"`
+	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
 }

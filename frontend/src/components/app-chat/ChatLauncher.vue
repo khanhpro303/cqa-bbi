@@ -10,6 +10,9 @@
     @pointerenter="arrive"
     @pointerleave="depart"
   >
+    <Transition name="say">
+      <ChatNews v-if="news && !out" class="chat-launcher__news" :news="news" :others="others ?? 0" @open="emit('news', $event)" @close="emit('hush')" />
+    </Transition>
     <Transition name="mascot">
       <div v-if="out" class="chat-launcher__scene">
         <Transition name="say">
@@ -30,7 +33,9 @@
 import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import ChatNews from './ChatNews.vue'
 import MascotStage from './MascotStage.vue'
+import type { ChatNews as News } from './types'
 
 const props = defineProps<{
   mascot: string
@@ -39,13 +44,16 @@ const props = defineProps<{
   /** No mascot steps out. */
   plain: boolean
   unread: boolean
+  /** The newest report of an agent to tell of, and how many other chats have one. */
+  news?: News
+  others?: number
   working: boolean
   /** An open file has the room of the chat. */
   covered: boolean
   /** Asked once each time it steps out: true for the long greeting of the day. */
   firstGreeting: () => boolean
 }>()
-const emit = defineEmits<{ open: [] }>()
+const emit = defineEmits<{ open: []; news: [chatId: string]; hush: [] }>()
 
 /** The pointer must mean it: passing by wakes nobody. */
 const ARRIVE = 280
@@ -73,6 +81,7 @@ function depart() {
 function speak() {
   if (!out.value) return
   if (props.working) words.value = t('apc_say_working')
+  else if (props.news) words.value = t('apc_say_news')
   else if (props.unread) words.value = t('apc_say_new')
   else if (props.person && props.firstGreeting()) words.value = t('apc_say_hello', { name: props.person })
   else words.value = t(`apc_say_${(turn++ % 3) + 1}`)
@@ -121,6 +130,17 @@ defineExpose({ focus: () => button.value?.focus() })
 .chat-launcher__dot.is-working { background: rgb(var(--v-theme-info)); animation: chat-beat 1.6s ease-in-out infinite; }
 @keyframes chat-beat { 50% { transform: scale(0.7); opacity: 0.6; } }
 
+.chat-launcher__news {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  width: min(300px, calc(100vw - 40px));
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--cqa-line);
+  border-radius: 16px 16px 4px 16px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 14px 28px -14px rgba(15, 23, 42, 0.4);
+}
 .chat-launcher__scene { position: absolute; right: -20px; bottom: 46px; width: 244px; padding-bottom: 8px; pointer-events: none; }
 /* Only the mascot itself takes the mouse; the page around it stays in reach. */
 .chat-launcher__touch { position: absolute; right: 66px; bottom: 0; width: 112px; height: 168px; pointer-events: auto; cursor: pointer; }

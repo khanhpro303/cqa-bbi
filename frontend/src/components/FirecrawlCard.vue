@@ -53,7 +53,20 @@
         color="primary"
         density="compact"
         data-testid="firecrawl-assistants"
-        @update:model-value="letAssistants(!!$event)"
+        @update:model-value="letUse('assistants', !!$event)"
+      />
+      <v-switch
+        class="mt-3"
+        :model-value="state.app_chat"
+        :label="t('firecrawl_app_chat')"
+        :hint="t(state.enabled ? 'firecrawl_app_chat_hint' : 'firecrawl_assistants_needs_key')"
+        :disabled="readonly || !state.enabled || !!operation"
+        :loading="operation === 'app_chat'"
+        persistent-hint
+        color="primary"
+        density="compact"
+        data-testid="firecrawl-app-chat"
+        @update:model-value="letUse('app_chat', !!$event)"
       />
     </template>
   </v-card>
@@ -71,6 +84,8 @@ interface FirecrawlState {
   enabled: boolean
   /** Personal assistants may search the web with the key. */
   assistants: boolean
+  /** So may the in-app chat. */
+  app_chat: boolean
 }
 
 const props = defineProps<{ tenantId: string; readonly?: boolean }>()
@@ -78,7 +93,7 @@ const { t } = useI18n()
 const endpoint = computed(() => `/tenants/${props.tenantId}/knowledge/firecrawl`)
 const state = ref<FirecrawlState | null>(null)
 const apiKey = ref('')
-const operation = ref<'load' | 'save' | 'clear' | 'test' | 'assistants' | null>(null)
+const operation = ref<'load' | 'save' | 'clear' | 'test' | 'assistants' | 'app_chat' | null>(null)
 const { notice, dirty, markSaved, start: startRequest } = useConnectionNotice(() => [apiKey.value])
 let version = 0
 
@@ -123,13 +138,13 @@ async function save(clearKey: boolean) {
   }
 }
 
-async function letAssistants(assistants: boolean) {
+async function letUse(who: 'assistants' | 'app_chat', on: boolean) {
   if (props.readonly || operation.value || !state.value?.enabled) return
   const request = version
-  operation.value = 'assistants'
+  operation.value = who
   const saving = startRequest()
   try {
-    const { data } = await api.put<FirecrawlState>(endpoint.value, { assistants })
+    const { data } = await api.put<FirecrawlState>(endpoint.value, { [who]: on })
     if (request !== version) return
     state.value = data
     startRequest().saved()

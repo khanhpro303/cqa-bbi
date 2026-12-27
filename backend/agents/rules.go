@@ -109,6 +109,8 @@ var sharedRules = []string{
 	engine.PromptMyAssistants,
 	engine.PromptMyAssistantFiles,
 	engine.PromptMyAssistantSchedules,
+	// Files, web and tagged agents: added in the in-app chat alone.
+	engine.PromptAppChatAbilities,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,

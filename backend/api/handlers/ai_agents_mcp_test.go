@@ -91,6 +91,8 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[spec.Name] = true
 		listed[spec.Name] = !slices.Contains(auto, spec.Name)
 	}
+	// The in-app chat serves this one itself (appChatTools).
+	served[agents.ToolGiveAgentWork], listed[agents.ToolGiveAgentWork] = true, false
 	names := make([]string, 0, len(served))
 	for name := range served {
 		names = append(names, name)

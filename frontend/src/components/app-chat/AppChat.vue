@@ -59,11 +59,15 @@
       :mascot="mascot"
       :person="person"
       :plain="chat.plain || guide.view === 'tour'"
-      :unread="chat.unread"
+      :unread="chat.alert"
+      :news="guide.view === 'tour' ? undefined : chat.tidings[0]"
+      :others="chat.tidings.length - 1"
       :working="chat.busy"
       :covered="chat.isOpen && artifact.isOpen"
       :first-greeting="chat.firstGreeting"
       @open="open"
+      @news="openNews"
+      @hush="chat.hush"
     />
   </template>
 </template>
@@ -74,6 +78,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useLayout } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import ChatLauncher from './ChatLauncher.vue'
+import { useChatNews } from '../../composables/useChatNews'
 import { usePanelResize } from '../../composables/usePanelResize'
 import { CHAT_MIN_WIDTH, useAppChatStore } from '../../stores/appChat'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
@@ -131,6 +136,8 @@ watch(() => [present.value ? props.tenantId : '', present.value ? auth.user!.id 
   chat.enter(tenant, user, !phone.value)
 }, { immediate: true })
 
+useChatNews(chat)
+
 const mascot = computed(() => mascotOf(auth.user?.avatar))
 /** Vietnamese names end with the given name. */
 const person = computed(() => (auth.user?.name || '').trim().split(/\s+/).at(-1) ?? '')
@@ -155,6 +162,13 @@ function open() {
   fresh.value = !chat.isOpen
   writing.value = !phone.value
   chat.open()
+  // A phone has no room to say what the dot is about: it opens on it.
+  if (phone.value && !chat.busy && chat.tidings[0]) void chat.openChat(chat.tidings[0].id)
+}
+function openNews(chatId: string) {
+  if (artifact.isOpen) artifact.close()
+  chat.open()
+  void chat.openChat(chatId)
 }
 async function close() {
   chat.close()

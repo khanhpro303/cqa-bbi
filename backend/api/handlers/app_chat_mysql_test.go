@@ -228,8 +228,8 @@ func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
 		if raw, err := json.Marshal(spec.Parameters); err != nil || json.Unmarshal(raw, &schema) != nil {
 			t.Errorf("%s: read the parameters: %v", spec.Name, err)
 		}
-		if schema.Properties["files"] != nil || spec.Name == agents.ToolMyAssistantWork && schema.Properties["action"] == nil {
-			t.Errorf("%s asks for files, which only a Zalo chat can send, or for nothing: %v", spec.Name, schema.Properties)
+		if (schema.Properties["files"] != nil) != (spec.Name == agents.ToolMyAssistantWork) || spec.Name == agents.ToolMyAssistantWork && schema.Properties["action"] == nil {
+			t.Errorf("%s asks for files it cannot take, or for nothing: %v", spec.Name, schema.Properties)
 		}
 		if spec.Name != agents.ToolReadAgentPlaybook {
 			got = append(got, spec.Name)
@@ -996,7 +996,7 @@ func TestAppChatAnswersTheQuestionShownMySQL(t *testing.T) {
 		return "/actions/" + cards[0]["id"].(string) + "/confirm"
 	}
 	withFile := toolOnce(&got, agents.ToolMyAssistantWork, gin.H{"action": "answer", "task_id": id, "text": "Tháng 12", "files": []string{"z1"}})
-	if _, _, cards := lan.ask(gin.H{"text": "Trả lời kèm file"}, withFile); len(cards) != 0 || !strings.Contains(got, "no_files_here") {
+	if _, _, cards := lan.ask(gin.H{"text": "Trả lời kèm file"}, withFile); len(cards) != 0 || !strings.Contains(got, "files_only_with_new_work") {
 		t.Errorf("a file goes along from here: cards %v, the tool said %s", cards, got)
 	}
 	answered := func() (n int64) {

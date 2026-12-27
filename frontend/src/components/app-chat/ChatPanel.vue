@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-panel" data-testid="chat-panel" @keydown.esc="onEscape">
+  <div class="chat-panel" data-testid="chat-panel" @keydown.esc="onEscape" @dragover="onDrag" @dragleave="onDragLeave" @drop="onDrop">
     <header class="chat-head">
       <v-btn v-if="view !== 'chat'" ref="back" icon variant="text" size="small" :aria-label="t('apc_back')" :title="t('apc_back')" data-testid="chat-back" @click="chat.view = 'chat'"><v-icon size="20">mdi-arrow-left</v-icon></v-btn>
       <IdentityAvatar v-else :src="`mascot:${mascot}`" :size="34" />
@@ -8,7 +8,7 @@
         <small>{{ view === 'chat' && chat.chat?.title ? t('apc_name') : t('apc_with_your_access') }}</small>
       </div>
       <v-btn icon variant="text" size="small" :aria-label="t('apc_new')" :title="t('apc_new')" data-testid="chat-new" @click="startNew"><v-icon size="20">mdi-square-edit-outline</v-icon></v-btn>
-      <v-btn icon variant="text" size="small" :active="view === 'history'" :aria-label="t('apc_history')" :title="t('apc_history')" data-guide="chat-history" data-testid="chat-history-open" @click="chat.view = chat.view === 'history' ? 'chat' : 'history'"><v-icon size="20">mdi-history</v-icon></v-btn>
+      <v-btn icon variant="text" size="small" :active="view === 'history'" :aria-label="t(chat.news.length ? 'apc_history_new' : 'apc_history')" :title="t('apc_history')" data-guide="chat-history" data-testid="chat-history-open" @click="chat.view = chat.view === 'history' ? 'chat' : 'history'"><v-icon size="20">mdi-history</v-icon><i v-if="chat.news.length" class="chat-head__new" data-testid="chat-history-dot" /></v-btn>
       <v-menu location="bottom end">
         <template #activator="{ props: menu }">
           <v-btn v-bind="menu" icon variant="text" size="small" :aria-label="t('apc_menu')" :title="t('apc_menu')" data-testid="chat-menu"><v-icon size="20">mdi-dots-vertical</v-icon></v-btn>
@@ -24,6 +24,7 @@
       <v-btn icon variant="text" size="small" :aria-label="t('apc_close')" :title="t('apc_close')" data-testid="chat-close" @click="emit('close')"><v-icon size="20">{{ full ? 'mdi-close' : 'mdi-chevron-double-right' }}</v-icon></v-btn>
     </header>
 
+    <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="chat.openChat($event)" @close="chat.hush()" />
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
 
@@ -50,7 +51,7 @@
             :key="message.id"
             :message="message"
             :actions="chat.actions.filter(action => action.message_id === message.id)"
-            :last="i === chat.messages.length - 1"
+            :last="i === lastAnswer"
             :can-ask-again="!chat.busy"
             @edit="edit(message)"
             @again="again(i)"
@@ -69,14 +70,15 @@
           <button v-if="!atEnd && chat.messages.length" type="button" class="chat-to-end" :aria-label="t('apc_to_end')" :title="t('apc_to_end')" @click="toEnd(true)"><v-icon size="20">mdi-arrow-down</v-icon></button>
         </Transition>
         <p v-if="chat.problem || blocked" class="chat-foot__problem" role="alert">
-          <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(chat.problem || blocked, { t, te }) }}
+          <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(chat.problem || blocked, { t, te }, chat.problemFile) }}
         </p>
         <div v-if="chat.waiting" class="chat-foot__queued">
           <v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>
-          <span><strong>{{ t('apc_queued') }}</strong> {{ chat.waiting.text }}</span>
-          <button type="button" @click="unqueue">{{ t('apc_queued_edit') }}</button>
+          <span><strong>{{ t('apc_queued') }}</strong> {{ chat.waiting.text || chat.waiting.files.map(f => f.name).join(', ') }}</span>
+          <button type="button" @click="chat.unqueue(); focus()">{{ t('apc_queued_edit') }}</button>
         </div>
-        <form class="chat-box" :class="{ 'is-editing': chat.editing }" @submit.prevent="submit">
+        <ChatTagger ref="tagger" @pick="tag" />
+        <form class="chat-box" :class="{ 'is-editing': chat.editing, 'is-dropping': dropping }" @submit.prevent="submit">
           <div v-if="chat.editing" class="chat-box__chip is-editing">
             <v-icon size="15" aria-hidden="true">mdi-pencil-outline</v-icon><span>{{ t('apc_editing') }}</span>
             <button type="button" @click="cancelEdit">{{ t('apc_cancel') }}</button>
@@ -89,20 +91,32 @@
             ref="field"
             v-model="text"
             rows="1"
-            :placeholder="t(chat.running ? 'apc_placeholder_queue' : 'apc_placeholder')"
+            :placeholder="t(dropping ? 'apc_attach_drop' : chat.running ? 'apc_placeholder_queue' : canTag ? 'apc_placeholder_tag' : 'apc_placeholder')"
             :aria-label="t('apc_placeholder')"
+            :aria-autocomplete="canTag ? 'list' : undefined"
+            :aria-controls="tagger?.isOpen ? tagger.listId : undefined"
+            :aria-activedescendant="tagger?.option"
             enterkeyhint="send"
             data-guide="chat-input"
             data-testid="chat-input"
-            @input="fit"
+            @input="onInput"
+            @click="look"
+            @blur="tagger?.hide()"
+            @paste="onPaste"
+            @keydown="onKey"
             @keydown.enter="onEnter"
           />
+          <ChatFiles class="chat-box__files" :files="shownFiles" removable @remove="detach" />
+          <p v-if="noFiles" class="chat-box__hint" data-testid="chat-tag-files">{{ t('apc_tag_files', { name: noFiles }) }}</p>
           <div class="chat-box__bar">
+            <input ref="picker" type="file" multiple hidden :accept="ATTACH_EXTENSIONS.join(',')" data-testid="chat-attach-input" @change="choose" />
+            <button type="button" class="chat-box__tool" :aria-label="t('apc_attach')" :title="`${t('apc_attach')}. ${t('apc_attach_hint')}`" data-testid="chat-attach" @click="picker?.click()"><v-icon size="19">mdi-paperclip</v-icon></button>
+            <button v-if="canTag" type="button" class="chat-box__tool" :aria-label="t('apc_tag')" :title="t('apc_tag')" data-testid="chat-tag" @mousedown.prevent @click="startTag"><v-icon size="19">mdi-at</v-icon></button>
             <button v-if="page.text && !withPage && !chat.editing" type="button" class="chat-box__add" data-guide="chat-page" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
             <small v-if="tooLong" class="chat-box__long" role="alert">{{ t('apc_too_long', { max: limit.toLocaleString(locale) }) }}</small>
             <v-spacer />
             <button v-if="chat.running" type="button" class="chat-box__go is-stop" :aria-label="t('apc_stop')" :title="t('apc_stop')" data-testid="chat-stop" @click="chat.stop()"><v-icon size="18">mdi-stop</v-icon></button>
-            <button v-if="!chat.running || text.trim()" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
+            <button v-if="!chat.running || written" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
           </div>
         </form>
         <p class="chat-foot__note">{{ t('apc_note') }}</p>
@@ -132,13 +146,18 @@ import { computed, nextTick, onMounted, ref, useTemplateRef, watch, type Compone
 import { useI18n } from 'vue-i18n'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ChatAbilities from './ChatAbilities.vue'
+import ChatFiles from './ChatFiles.vue'
 import ChatHistory from './ChatHistory.vue'
 import ChatMessage from './ChatMessage.vue'
+import ChatNews from './ChatNews.vue'
+import ChatTagger from './ChatTagger.vue'
 import MascotStage from './MascotStage.vue'
 import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
+import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
 import { suggestionsFor } from './suggestions'
-import type { Chat, ChatMessage as Message } from './types'
+import type { Tag } from './tagging'
+import type { Chat, ChatAgent, ChatFile, ChatMessage as Message } from './types'
 import { chatError } from './words'
 
 const props = defineProps<{
@@ -161,6 +180,8 @@ const chat = useAppChatStore()
 const list = useTemplateRef('list')
 const field = useTemplateRef('field')
 const stage = useTemplateRef('stage')
+const tagger = useTemplateRef('tagger')
+const picker = useTemplateRef('picker')
 const history = useTemplateRef('history')
 const title = useTemplateRef('title')
 const back = useTemplateRef<ComponentPublicInstance>('back')
@@ -175,19 +196,18 @@ const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 // ---------- Asking ----------
 /** What the field holds: the question being written anew, else the draft. */
-const text = computed({
-  get: () => chat.editing?.text ?? chat.draft,
-  set: value => {
-    if (chat.editing) chat.editing.text = value
-    else chat.draft = value
-  },
-})
+const text = computed({ get: () => chat.writing.text, set: value => { chat.write({ text: value }) } })
+/** The files that go along: those the question had, and new ones. */
+const shownFiles = computed<ChatFile[]>(() => [...(chat.writing.keep ?? []), ...chat.writing.files.map(f => ({ id: '', name: f.name, size: f.size }))])
+const written = computed(() => !!text.value.trim() || shownFiles.value.length > 0)
 const limit = computed(() => chat.abilities?.max_text || 4000)
 const tooLong = computed(() => [...text.value].length > limit.value)
 /** Why nothing can be asked at all. */
 const blocked = computed(() => (chat.abilities && !chat.abilities.ready ? chat.abilities.problem : ''))
 const canAsk = computed(() => !blocked.value)
-const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && !!text.value.trim())
+const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && shownFiles.value.length <= ATTACH_MAX_FILES)
+/** The number of the newest answer: it alone can be asked for again. */
+const lastAnswer = computed(() => chat.messages.reduce((last, m, i) => (m.role === 'assistant' ? i : last), -1))
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
 
 const withPage = ref(true)
@@ -195,13 +215,103 @@ watch(() => props.page.text, () => { withPage.value = true })
 
 async function submit() {
   if (!canSend.value) return
-  const asked = chat.editing, words = text.value
+  const asked = chat.editing, { text: words, files, mentions } = chat.writing
   if (asked) chat.editing = null
-  else chat.draft = ''
+  else chat.write({ text: '', files: [], mentions: [] })
+  tagger.value?.hide()
   void fit()
   atEnd.value = true
-  await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id)
+  await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id, '', { files, mentions, keep: asked?.keep })
   void fit()
+}
+
+// ---------- Files ----------
+/** Adds the files chosen, up to the first that cannot go along. */
+function attach(chosen: File[]) {
+  chat.problem = chat.problemFile = ''
+  const files = [...chat.writing.files], kept = chat.writing.keep ?? []
+  for (const file of chosen) {
+    if (files.some(f => sameFile(f, file))) continue
+    const reason = attachRefusal(file, [...kept, ...files])
+    if (reason) {
+      chat.problem = reason === 'count' ? 'too_many_files' : `at_file_err_${reason}`
+      chat.problemFile = file.name
+      break
+    }
+    files.push(file)
+  }
+  chat.write({ files })
+}
+function detach(index: number) {
+  const { keep = [], files } = chat.writing
+  chat.problem = chat.problemFile = ''
+  if (index < keep.length) chat.write({ keep: keep.filter((_, i) => i !== index) })
+  else chat.write({ files: files.filter((_, i) => i !== index - keep.length) })
+  if (!touch) focus()
+}
+function choose(event: Event) {
+  const input = event.target as HTMLInputElement
+  attach(Array.from(input.files ?? []))
+  input.value = '' // the same file can be chosen again
+  if (!touch) focus()
+}
+function onPaste(event: ClipboardEvent) {
+  const files = Array.from(event.clipboardData?.files ?? [])
+  // Copied cells come as text and as a picture of them: the text is meant.
+  if (!files.length || event.clipboardData?.getData('text/plain')) return
+  event.preventDefault()
+  attach(files)
+}
+const dropping = ref(false)
+const takesFiles = (event: DragEvent) => view.value === 'chat' && !props.tourView && !!event.dataTransfer?.types.includes('Files')
+function onDrag(event: DragEvent) {
+  if (!takesFiles(event)) return
+  event.preventDefault()
+  dropping.value = true
+}
+function onDragLeave(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) dropping.value = false
+}
+function onDrop(event: DragEvent) {
+  dropping.value = false
+  if (!takesFiles(event)) return
+  event.preventDefault()
+  attach(Array.from(event.dataTransfer?.files ?? []))
+  focus()
+}
+
+// ---------- Tagging an agent ----------
+const canTag = computed(() => !!chat.abilities?.tools.some(({ name }) => name === 'my_assistant_work' || name === 'give_agent_work'))
+/** An agent of the company that is tagged while files are there: it takes none. */
+const noFiles = computed(() => (shownFiles.value.length ? chat.writing.mentions.find(m => !m.personal && text.value.includes(`@${m.name}`))?.name : undefined))
+function look() { if (canTag.value && field.value) tagger.value?.look(field.value) }
+function onInput() { void fit(); look() }
+function onKey(event: KeyboardEvent) {
+  if (tagger.value?.onKey(event)) return
+  // The caret moves once the key is done.
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) setTimeout(look)
+}
+/** Puts words into the field at a place, with the caret after them. */
+function put(from: number, to: number, words: string) {
+  const value = field.value?.value ?? text.value
+  text.value = value.slice(0, from) + words + value.slice(to)
+  void fit()
+  void nextTick(() => {
+    field.value?.focus({ preventScroll: true })
+    field.value?.setSelectionRange(from + words.length, from + words.length)
+    look()
+  })
+}
+function startTag() {
+  const box = field.value
+  if (!box) return
+  const at = document.activeElement === box ? box.selectionStart : box.value.length
+  put(at, at, at && !/\s/.test(box.value[at - 1]!) ? ' @' : '@')
+}
+function tag(agent: ChatAgent, { from, query }: Tag) {
+  const { id, name, personal } = agent
+  chat.write({ mentions: [...chat.writing.mentions.filter(m => m.id !== id), { id, name, personal }] })
+  put(from, from + 1 + query.length, `@${name} `)
 }
 /** Asks a suggested question; one that lacks its order, product or person is begun, for the person to finish. */
 function suggest(key: string) {
@@ -212,7 +322,7 @@ function suggest(key: string) {
   if (!touch) focus()
 }
 function edit(message: Message) {
-  chat.editing = { id: message.id, page: message.page ?? '', text: message.text }
+  chat.editing = { id: message.id, page: message.page ?? '', text: message.text, files: [], mentions: message.mentions ?? [], keep: message.files ?? [] }
   focus()
 }
 function cancelEdit() {
@@ -225,18 +335,12 @@ function again(index: number) {
   if (!question) return
   chat.editing = null
   atEnd.value = true
-  void chat.send(question.text, question.page, question.id)
-}
-function unqueue() {
-  const { waiting } = chat
-  if (!waiting) return
-  chat.queued = null
-  chat.draft = [waiting.text, chat.draft].filter(Boolean).join('\n')
-  focus()
+  void chat.send(question.text, question.page, question.id, '', { mentions: question.mentions })
 }
 
 const touch = window.matchMedia?.('(pointer: coarse)').matches
 function onEnter(event: KeyboardEvent) {
+  if (event.defaultPrevented) return // it chose from the list
   // Enter ends a word in some keyboards (Telex and the like), and is a new line on a phone.
   if (event.shiftKey || event.isComposing || event.keyCode === 229 || touch) return
   event.preventDefault()
@@ -294,7 +398,8 @@ function toEnd(smooth = false) {
 /** To the newest message. An answer longer than the view is read from its question on. */
 function toNewest() {
   const box = list.value, shown = box?.querySelectorAll<HTMLElement>('.chat-message')
-  const answer = shown?.[shown.length - 1], question = shown?.[shown.length - 2]
+  // A report is asked by nobody just before it: it is read from its own top.
+  const answer = shown?.[shown.length - 1], question = newest()?.role === 'report' ? answer : shown?.[shown.length - 2]
   if (box && question && answer && chat.messages.at(-1)?.status !== 'running' && answer.offsetHeight > box.clientHeight - 60) {
     box.scrollTo?.({ top: box.scrollTop + question.getBoundingClientRect().top - box.getBoundingClientRect().top - 12 })
   } else toEnd()
@@ -318,6 +423,11 @@ const said = ref('')
 watch(() => chat.running, running => {
   if (running) said.value = ''
   else if (chat.messages.at(-1)?.status === 'done') said.value = t('apc_answered')
+})
+
+watch(() => newest()?.id, () => {
+  const report = newest()?.report
+  if (report) said.value = t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
 })
 
 // ---------- The mascot ----------
@@ -374,6 +484,9 @@ onMounted(() => {
 .chat-head h2 { margin: 0; outline: none; overflow: hidden; font-size: 0.9688rem; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head small { display: block; overflow: hidden; color: var(--cqa-muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 
+.chat-head__new { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border: 1.5px solid rgb(var(--v-theme-surface)); border-radius: 50%; background: rgb(var(--v-theme-primary)); }
+.chat-told { flex: none; padding: 2px 8px 2px 16px; border-bottom: 1px solid var(--cqa-line); background: rgba(var(--v-theme-primary), 0.07); }
+
 .chat-list { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 18px 16px 8px; overflow-y: auto; overscroll-behavior: contain; outline: none; }
 .chat-list__wait { display: grid; flex: 1; place-content: center; justify-items: center; gap: 12px; color: var(--cqa-muted); }
 .chat-list__wait p { margin: 0; }
@@ -413,6 +526,11 @@ onMounted(() => {
 
 .chat-box { padding: 8px; border: 1px solid rgba(var(--v-theme-on-surface), 0.18); border-radius: 20px; background: rgb(var(--v-theme-surface)); transition: border-color 0.2s, box-shadow 0.2s; }
 .chat-box:focus-within { border-color: rgba(var(--v-theme-primary), 0.7); box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.12); }
+.chat-box.is-dropping { border-color: rgb(var(--v-theme-primary)); border-style: dashed; background: rgba(var(--v-theme-primary), 0.05); }
+.chat-box__files { margin: 2px 2px 8px; }
+.chat-box__hint { margin: 0 6px 6px; color: var(--cqa-muted); font-size: 0.78125rem; }
+.chat-box__tool { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--cqa-muted); cursor: pointer; }
+.chat-box__tool:hover { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }
 .chat-box__chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border-radius: 10px; background: var(--cqa-tint); color: var(--cqa-muted); font-size: 0.78125rem; }
 .chat-box__chip.is-editing { display: flex; background: rgba(var(--v-theme-warning), 0.12); color: inherit; }
 .chat-box__chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -433,7 +551,7 @@ onMounted(() => {
 @media (pointer: coarse) {
   /* Smaller than 16px and a phone zooms into the field. */
   .chat-box textarea { font-size: 16px; }
-  .chat-head .v-btn, .chat-box__go { width: 40px; height: 40px; }
+  .chat-head .v-btn, .chat-box__go, .chat-box__tool { width: 40px; height: 40px; }
   .chat-to-end { width: 44px; height: 44px; margin-left: -22px; }
   .chat-box__add, .chat-foot__queued button, .chat-box__chip button { min-width: 40px; height: 40px; }
   .chat-box__chip { padding-block: 0; }

@@ -138,6 +138,17 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 	if err != nil {
 		return b.webFailed(t, err)
 	}
+	answer, known := webHits(found)
+	if len(known) > 0 {
+		if err := db.RedisClient.HSet(ctx, key, known).Err(); err != nil {
+			return b.webFailed(t, err)
+		}
+	}
+	return ok(answer)
+}
+
+// webHits is the answer to a search, and the links it shows by page_id.
+func webHits(found []WebPage) (answer any, known map[string]any) {
 	type hit struct {
 		ID    string `json:"page_id"`
 		Title string `json:"title"`
@@ -149,7 +160,7 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 		Message string `json:"message,omitempty"`
 		Pages   []hit  `json:"pages"`
 	}{Note: webNote, Pages: []hit{}}
-	known := map[string]any{}
+	known = map[string]any{}
 	for _, p := range found[:min(len(found), webPages)] {
 		id := webPageID(p.Link)
 		known[id] = p.Link
@@ -158,12 +169,8 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 	}
 	if len(known) == 0 {
 		out.Message = webNothing
-		return ok(out)
 	}
-	if err := db.RedisClient.HSet(ctx, key, known).Err(); err != nil {
-		return b.webFailed(t, err)
-	}
-	return ok(out)
+	return out, known
 }
 
 // webLink is the link of page, which the tree's searches found or the person
@@ -192,6 +199,11 @@ func (b Toolbox) readWeb(ctx context.Context, t models.AgentTask, link string) R
 	if err != nil {
 		return b.webFailed(t, err)
 	}
+	return webText(link, page)
+}
+
+// webText is the answer with the text of the page behind link.
+func webText(link string, page WebPage) Result {
 	out := struct {
 		Note    string `json:"note"`
 		Message string `json:"message,omitempty"`

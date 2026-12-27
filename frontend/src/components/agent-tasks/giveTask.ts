@@ -27,18 +27,37 @@ class UnreadableFile extends Error {
   }
 }
 
-// giveTask gives a task: as JSON or, with files, as a form of the same JSON
-// and the files.
-export async function giveTask(tenantId: string, payload: TaskPayload, files: File[] = []): Promise<AgentTask> {
-  const url = `/tenants/${tenantId}/agent-tasks`
-  if (!files.length) return (await api.post<{ task: AgentTask }>(url, payload)).data.task
+// attachRefusal says why file cannot go along with others: the end of an
+// at_file_err_* key, or '' when it can.
+export function attachRefusal(file: File, others: Pick<File, 'size'>[]): string {
+  const dot = file.name.lastIndexOf('.')
+  if (dot < 0 || !ATTACH_EXTENSIONS.includes(file.name.slice(dot).toLowerCase())) return 'type'
+  if (file.size > ATTACH_MAX_BYTES) return 'size'
+  const total = others.reduce((sum, x) => sum + x.size, file.size)
+  return others.length >= ATTACH_MAX_FILES || total > ATTACH_MAX_TOTAL_BYTES ? 'count' : ''
+}
+
+// sameFile: chosen twice.
+export const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
+
+// formWithFiles is a form of payload, as JSON in field, and the files.
+export async function formWithFiles(field: string, payload: unknown, files: File[]): Promise<FormData> {
   const form = new FormData()
-  form.append('task', JSON.stringify(payload))
+  form.append(field, JSON.stringify(payload))
   for (const file of files) {
     // A request with such a file fails without saying why.
     await file.slice(0, 1).arrayBuffer().catch(() => { throw new UnreadableFile(file.name) })
     form.append('files', file)
   }
+  return form
+}
+
+// giveTask gives a task: as JSON or, with files, as a form of the same JSON
+// and the files.
+export async function giveTask(tenantId: string, payload: TaskPayload, files: File[] = []): Promise<AgentTask> {
+  const url = `/tenants/${tenantId}/agent-tasks`
+  if (!files.length) return (await api.post<{ task: AgentTask }>(url, payload)).data.task
+  const form = await formWithFiles('task', payload, files)
   return (await api.post<{ task: AgentTask }>(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.task
 }
 

@@ -1,6 +1,6 @@
 # Chat trong app (Hỏi CQA)
 
-**Hỏi CQA** giúp bạn tra số liệu, tìm đơn, soạn đơn và giao việc ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
+**Hỏi CQA** giúp bạn tra số liệu, đọc file, tra web, tìm đơn, soạn đơn và giao việc cho agent ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
 
 ## Mở khung chat
 
@@ -13,9 +13,52 @@
 - Dòng **Đang xem** cho biết tên trang sẽ được gửi kèm câu hỏi. Bạn có thể hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ tên trang hoặc bấm tên trang để thêm lại.
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
+- **Gửi file** để trợ lý đọc: xem mục [Gửi file](#gui-file).
+- **Tra web**: xem mục [Tra web](#tra-web).
+- **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#biểu-đồ) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ của người đang xem.
+
+## Gửi file {#gui-file}
+
+Bấm nút kẹp giấy, kéo thả file vào khung chat, hoặc dán ảnh chụp màn hình. Năng lực này có sẵn cho mọi người dùng được chat, không phải bật.
+
+- **Loại file**: PDF, Word (docx), Excel (xlsx), CSV, TXT, MD, ảnh JPG, PNG, WEBP. Mỗi câu hỏi tối đa 5 file, mỗi file 5 MB, tổng 11 MB.
+- File ở lại trong cuộc chat: các câu sau hỏi tiếp về file đó mà không phải gửi lại. Bấm tên file để xem.
+- Ảnh và PDF scan do một model AI nhìn rồi chép lại, dùng chung model và prompt với [trợ lý riêng](./my-assistants.md#gui-file-cho-tro-ly). Mỗi câu trả lời xem tối đa 9 trang kiểu này. AI có thể đọc nhầm số trên ảnh, nên hãy đối chiếu số quan trọng.
+- Sửa một câu hỏi có file thì file được giữ lại; bỏ file nào thì bấm **×** ở file đó.
+- Mỗi người giữ tối đa 100 MB file trong tất cả cuộc chat tại một công ty. Xóa cuộc chat thì file của nó cũng bị xóa.
+
+## Tra web {#tra-web}
+
+Trợ lý tìm và đọc trang web công khai: giá thị trường, đối thủ, quy định, thông số. Câu trả lời kèm link nguồn. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho trợ lý Hỏi CQA tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Công tắc này riêng với công tắc của trợ lý riêng.
+
+- **Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa**, để dữ liệu đó không lọt ra ngoài qua câu tìm. Đơn hàng, khách hàng, công nợ, hội thoại, báo cáo đều tính là dữ liệu khách hàng; sản phẩm, giá, tồn kho, tài liệu và file bạn gửi thì không. Muốn tra web tiếp thì mở cuộc chat mới.
+- Trợ lý chỉ mở trang vừa tìm được hoặc link chính bạn gửi.
+- Câu tìm được gửi tới Firecrawl. Mỗi câu trả lời tối đa 6 lần tìm hoặc đọc trang, tốn credit của công ty.
+
+## Giao việc cho agent {#giao-viec-cho-agent}
+
+Gõ **@** trong khung soạn tin (hoặc bấm nút **@**), chọn agent rồi viết việc cần làm, ví dụ “@Kế toán nội bộ tổng hợp công nợ tháng 11, xuất Excel”.
+
+1. Trợ lý soạn một **thẻ giao việc**: giao cho ai, làm gì, kết quả cần gì. Bạn bấm xác nhận thì việc mới chạy.
+2. Việc chạy đúng như khi giao ở trang [Trợ lý của tôi](./my-assistants.md) hoặc tab [Giao việc](./agent-tasks.md): cùng quyền, cùng trần chi phí, cùng cách duyệt.
+3. Agent làm xong, cần hỏi, chờ duyệt, bị dừng hay bị lỗi thì **tự báo vào đúng cuộc chat đã giao**, kèm file agent tạo ra và nút mở việc.
+
+Danh sách sau dấu @ chỉ gồm những agent bạn được giao việc:
+
+| Agent | Ai tag được | Ai đọc được việc | Kèm file của cuộc chat |
+| --- | --- | --- | --- |
+| Trợ lý riêng của bạn | Có quyền sửa **Trợ lý cá nhân** | Bạn và chủ tài khoản | Được |
+| Agent của công ty | Có quyền sửa **AI Agents** | Mọi người có quyền **AI Agents** | Không. Trợ lý đọc file rồi ghi phần cần dùng vào việc giao |
+
+**Biết có cập nhật mới**: linh vật hiện lời nhắn “agent nào vừa làm xong việc gì”, nút linh vật và cuộc chat trong **Lịch sử** có chấm đỏ. Bấm lời nhắn để mở đúng cuộc chat. Chấm mất khi bạn mở cuộc chat đó. Thông báo hiện trong vòng khoảng 20 giây khi bạn đang mở ứng dụng.
+
+- Trợ lý riêng đang hỏi thì trả lời ngay trong chat hoặc bấm nút trong báo cáo. Agent của công ty hỏi thì trả lời ở trang của việc, bằng nút trong báo cáo.
+- Hỏi tiếp về kết quả ngay trong cuộc chat đó; trợ lý đọc được báo cáo.
+- Mất quyền xem việc thì báo cáo sau đó chỉ ghi là có cập nhật, không kèm nội dung. Xóa việc thì báo cáo của việc cũng bị xóa.
+- Công tắc **Agents AI** tắt thì không tag được ai.
 
 ## Biểu đồ
 
@@ -43,7 +86,10 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
-| Trợ lý của tôi | Trợ lý cá nhân |
+| Gửi file cho trợ lý đọc | Mọi thành viên; chỉ đọc file do chính mình gửi trong cuộc chat đó |
+| Tra web | Mọi thành viên, khi Owner đã bật; xem [Tra web](#tra-web) |
+| Trợ lý của tôi, tag trợ lý riêng | Sửa Trợ lý cá nhân |
+| Tag agent của công ty để giao việc | Sửa AI Agents |
 | Vẽ biểu đồ | Mọi thành viên; công cụ này không đọc dữ liệu, chỉ vẽ số đã tra được theo quyền của từng người |
 | Số liệu các trang: Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI... | Quyền xem của trang đó, xem [Hỏi bot về số liệu trong app](./app-read.md) |
 | Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
@@ -58,11 +104,11 @@ Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, ch
 
 ## Riêng tư, chi phí và giới hạn
 
-- Chỉ người chat xem được các cuộc trò chuyện của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
+- Chỉ người chat xem được các cuộc trò chuyện và file của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
 - Model và thứ tự dự phòng: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Chat trong app**. Để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
 - Tên cuộc chat do model của tác vụ **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** đặt, nên chọn model nhẹ. Để trống thì dùng model mặc định. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên cuộc chat trong app**. AI lỗi thì cuộc chat giữ đoạn đầu của câu hỏi. Chi phí ghi theo tác vụ `app_chat_title`.
 - Mỗi người hỏi một câu một lúc, tối đa 12 câu mỗi phút và 300 câu trong 24 giờ. Mỗi câu trả lời tối đa 3 phút. Nếu hệ thống khởi động lại giữa chừng thì câu đang trả lời bị ngắt: bấm **■** hoặc chờ khoảng 3 phút rồi hỏi lại.
-- Công tắc **Agents AI** không tắt chat này, vì đây là người trong công ty tự hỏi và tự đọc câu trả lời. Trợ lý riêng được giao việc qua chat vẫn theo công tắc. Đổi hằng số `appChatFollowsAgentSwitch` trong `backend/api/handlers/app_chat.go` thành `true` nếu muốn tắt theo.
+- Công tắc **Agents AI** không tắt chat này, vì đây là người trong công ty tự hỏi và tự đọc câu trả lời. Trợ lý riêng và agent của công ty được giao việc qua chat vẫn theo công tắc. Đổi hằng số `appChatFollowsAgentSwitch` trong `backend/api/handlers/app_chat.go` thành `true` nếu muốn tắt theo.
 
 ## Dành cho người phát triển
 
@@ -71,4 +117,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Thêm công cụ vào danh mục**: phải thêm một dòng vào `appChatRules` (`backend/agents/app_chat.go`), chọn đọc ngay, chờ xác nhận hay không mở, và cần quyền gì. Thiếu dòng này thì test không đạt.
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
+- **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
+- **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng.
+- **Giao việc và báo cáo**: `backend/api/handlers/app_chat_agents.go` giao qua `giveAgentTask` như hai trang kia. `app_chat_reports.go` đọc trạng thái việc 5 giây một lần rồi ghi báo cáo vào cuộc chat; engine giao việc không biết tới chat này. Hướng dẫn cho AI sửa ở **AI Engines → Prompt**, mục **Chat trong app: file, web và giao việc cho agent**.
 - **Thêm linh vật**: vẽ thân 3D trong `frontend/src/components/app-chat/mascot/zoo`. Test không đạt khi một linh vật trong hồ sơ chưa có thân 3D.

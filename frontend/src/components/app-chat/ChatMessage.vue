@@ -1,9 +1,14 @@
 <template>
   <article class="chat-message" :class="`is-${message.role}`" data-testid="chat-message">
-    <h3 class="chat-hidden">{{ t(message.role === 'user' ? 'apc_you' : 'apc_name') }}</h3>
+    <h3 class="chat-hidden">{{ message.report ? t('apc_report_from', { agent: message.report.agent || t('apc_f_agent') }) : t(message.role === 'user' ? 'apc_you' : 'apc_name') }}</h3>
     <template v-if="message.role === 'user'">
-      <p class="chat-message__bubble">{{ message.text }}</p>
+      <p v-if="message.text" class="chat-message__bubble"><template v-for="(piece, i) in tagPieces(message.text, message.mentions)" :key="i"><strong v-if="piece.tag" class="chat-message__tag">{{ piece.text }}</strong><template v-else>{{ piece.text }}</template></template></p>
+      <ChatFiles class="chat-message__files" :files="message.files ?? []" @open="openFile" />
     </template>
+    <ChatReport v-else-if="message.report" :report="message.report" @go="emit('go', $event)">
+      <!-- eslint-disable-next-line vue/no-v-html -- cleaned in answer.ts -->
+      <div v-if="message.text" class="chat-answer" @click="follow" v-html="html" />
+    </ChatReport>
     <template v-else>
       <ChatSteps :steps="message.steps ?? []" :live="message.status === 'running'" />
       <!-- eslint-disable-next-line vue/no-v-html -- cleaned in answer.ts -->
@@ -39,18 +44,31 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatAction from './ChatAction.vue'
 import ChatChart from './ChatChart.vue'
+import ChatFiles from './ChatFiles.vue'
+import ChatReport from './ChatReport.vue'
 import ChatSteps from './ChatSteps.vue'
+import { useArtifactPanelStore } from '../../stores/artifactPanel'
+import { useAppChatStore } from '../../stores/appChat'
 import { renderAnswer, tableText } from './answer'
-import type { ChatAction as Action, ChatMessage } from './types'
+import { tagPieces } from './tagging'
+import type { ChatAction as Action, ChatFile, ChatMessage } from './types'
 import { chatError, dayAndTime } from './words'
 
 const props = defineProps<{ message: ChatMessage; actions: Action[]; last: boolean; canAskAgain: boolean }>()
 const emit = defineEmits<{ edit: []; again: []; go: [path: string] }>()
 const { t, te, locale } = useI18n()
+const chat = useAppChatStore()
+const panel = useArtifactPanelStore()
 
 const html = computed(() => renderAnswer(props.message.text, { copyTable: t('apc_copy_table') }))
 /** The page is sent as "name (address)". */
 const pageName = computed(() => props.message.page?.replace(/ \(\/[^)]*\)?$/, '') ?? '')
+
+function openFile(file: ChatFile) {
+  const files = (props.message.files ?? []).filter(f => f.id).map(({ id, name, content_type, size }) =>
+    ({ id, name, contentType: content_type, size, tenantId: chat.tenantId, href: `/app-chat/files/${encodeURIComponent(id)}`, at: props.message.created_at }))
+  panel.open(files.find(f => f.id === file.id)!, files)
+}
 
 const copied = ref(false)
 let timer = 0
@@ -82,6 +100,8 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 @keyframes chat-in { from { opacity: 0; transform: translateY(8px); } }
 .is-user { justify-items: end; }
 .chat-message__bubble { max-width: 88%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 5px 18px; background: rgba(var(--v-theme-primary), 0.1); overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-message__tag { color: var(--chat-link); font-weight: 650; }
+.chat-message__files { justify-content: flex-end; }
 .chat-message__page { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-inline-start: 4px; font-size: 0.75rem; }
 .chat-message__page span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-message__problem, .chat-message__stopped { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.875rem; }

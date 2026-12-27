@@ -158,7 +158,7 @@ describe('the chat beside the page', () => {
     expect(chat.view).toBe('history')
     expect(chat.draft).toBe('Bản nháp')
     expect(localStorage.getItem('cqa_app_chat:u1:t1')).toBeNull()
-    expect(mocks.api.get).toHaveBeenCalledTimes(1)
+    expect(mocks.api.get.mock.calls.map(([path]) => path)).toEqual(['/tenants/t1/app-chat/news', '/tenants/t1/app-chat'])
     expect(mocks.api.post).not.toHaveBeenCalled()
   })
 

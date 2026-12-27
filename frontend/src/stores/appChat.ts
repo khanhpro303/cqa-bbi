@@ -4,7 +4,8 @@ import axios from 'axios'
 import api from '../api'
 import { readEventStream } from '../utils/eventStream'
 import { readJsonStorage, writeJsonStorage } from '../utils/storage'
-import type { Chart, Chat, ChatAbilities, ChatAction, ChatMessage, ChatStep, Mood } from '../components/app-chat/types'
+import { ATTACH_MAX_FILES, formWithFiles, giveTaskError, sameFile } from '../components/agent-tasks/giveTask'
+import type { Chart, Chat, ChatAbilities, ChatAction, ChatAgent, ChatFile, ChatMention, ChatMessage, ChatNews, ChatStep, Mood } from '../components/app-chat/types'
 
 const WIDTH_KEY = 'cqa_app_chat_width'
 export const CHAT_MIN_WIDTH = 360
@@ -13,6 +14,19 @@ const CHAT_WIDTH = 420
 /** What this browser remembers for one person in one company. */
 interface Remembered { open?: boolean; chat?: string; plain?: boolean; greeted?: string }
 type View = 'chat' | 'history' | 'abilities'
+
+/** What goes along with a text. */
+interface Along { files: File[]; mentions: ChatMention[] }
+/** Something written and not sent yet. */
+export interface ChatDraft extends Along { text: string }
+/** An earlier question being written anew. */
+interface Edited extends ChatDraft {
+  id: string
+  page: string
+  /** Its files that stay with it. */
+  keep: ChatFile[]
+}
+const EMPTY: ChatDraft = { text: '', files: [], mentions: [] }
 
 /** The new chat whose first message is on its way while the person has moved on: it has no id yet. */
 const NAMELESS = 'nameless'
@@ -24,6 +38,7 @@ const wait = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => 
 
 /** The code the API answered an error with. */
 export function chatErrorCode(error: unknown): string {
+  if (axios.isCancel(error)) return 'cancelled'
   if (!axios.isAxiosError(error)) return 'app_chat_failed'
   if (!error.response) return 'offline'
   const code = (error.response.data as { error?: unknown } | undefined)?.error
@@ -51,18 +66,30 @@ export const useAppChatStore = defineStore('appChat', () => {
   const actions = ref<ChatAction[]>([])
   const loading = ref(false)
   const loadFailed = ref(false)
-  /** Texts not sent yet, by chat ('' is a new one). */
-  const drafts = ref<Record<string, string>>({})
+  /** Not sent yet, by chat ('' is a new one). */
+  const drafts = ref<Record<string, ChatDraft>>({})
   /** An earlier question being written anew; the draft of the chat waits meanwhile. */
-  const editing = ref<{ id: string; page: string; text: string } | null>(null)
-  /** Why the last message was not sent. */
+  const editing = ref<Edited | null>(null)
+  /** Why the last message was not sent, and the file that is about. */
   const problem = ref('')
+  const problemFile = ref('')
   /** The answer being written, in any chat. */
   const turn = ref<{ chatId: string; messageId: string } | null>(null)
   /** Sent once the running answer is done. */
-  const queued = ref<{ chatId: string; text: string; page: string } | null>(null)
+  const queued = ref<(ChatDraft & { chatId: string; page: string }) | null>(null)
   /** An answer came while the panel was closed. */
   const unread = ref(false)
+  /** Chats in which an agent reported something the person has not seen, newest first. */
+  const news = ref<ChatNews[]>([])
+  /** News up to this moment were waved away: a dot is enough for them. */
+  const hushed = ref(0)
+  /** News to tell of in words. */
+  const tidings = computed(() => news.value.filter(n => Date.parse(n.news_at) > hushed.value && !(visible.value && view.value === 'chat' && n.id === shownId.value)))
+  function hush() { hushed.value = Math.max(hushed.value, ...news.value.map(n => Date.parse(n.news_at))) }
+  /** How many works given in chats are not done yet: news may come. */
+  const awaited = ref(0)
+  /** Whom the person can tag; null until asked for. */
+  const agents = ref<ChatAgent[] | null>(null)
   /** A moment the mascot reacts to. */
   const pulse = ref<{ mood: Mood; at: number } | null>(null)
 
@@ -74,11 +101,24 @@ export const useAppChatStore = defineStore('appChat', () => {
   /** What waits for its turn in the chat on screen. */
   const waiting = computed(() => (queued.value?.chatId === shownId.value ? queued.value : null))
   const draft = computed({
-    get: () => drafts.value[shownId.value] ?? '',
-    set: text => { drafts.value = { ...drafts.value, [shownId.value]: text } },
+    get: () => drafts.value[shownId.value]?.text ?? '',
+    set: text => { setDraft(shownId.value, { text }) },
   })
+  const setDraft = (chatId: string, change: Partial<ChatDraft>) => {
+    drafts.value = { ...drafts.value, [chatId]: { ...EMPTY, ...drafts.value[chatId], ...change } }
+  }
+  /** What is being written: the question written anew, else the draft of the chat on screen. */
+  const writing = computed<ChatDraft & { keep?: ChatFile[] }>(() => editing.value ?? drafts.value[shownId.value] ?? EMPTY)
+  function write(change: Partial<ChatDraft & { keep: ChatFile[] }>) {
+    if (editing.value) editing.value = { ...editing.value, ...change }
+    else setDraft(shownId.value, change)
+  }
+  /** There is something new to look at, in any chat. */
+  const alert = computed(() => unread.value || news.value.length > 0)
 
   let following: AbortController | null = null
+  /** The message on its way: Stop ends it while its files go up, or the answer as soon as it has an id. */
+  let sending: { cancel: AbortController; sent: boolean; stopped: boolean } | null = null
   /** Rises when the company or the person changes: what was asked before then is dropped. */
   let visit = 0
   /** Rises when another chat comes on screen, or a new one. */
@@ -100,6 +140,8 @@ export const useAppChatStore = defineStore('appChat', () => {
     visit++
     following?.abort()
     following = null
+    sending?.cancel.abort()
+    sending = null
     tenantId.value = tenant
     userId.value = user
     view.value = 'chat'
@@ -108,6 +150,10 @@ export const useAppChatStore = defineStore('appChat', () => {
     queued.value = null
     turn.value = null
     unread.value = false
+    news.value = []
+    awaited.value = 0
+    hushed.value = 0
+    agents.value = null
     pulse.value = null
     clear()
     const saved = tenant && user ? remembered() : {}
@@ -128,7 +174,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     messages.value = []
     actions.value = []
     loading.value = loadFailed.value = false
-    problem.value = ''
+    problem.value = problemFile.value = ''
   }
 
   function open() {
@@ -202,8 +248,8 @@ export const useAppChatStore = defineStore('appChat', () => {
       if (asking && !answer && messages.value.length) return
       messages.value = saved
       loading.value = false
-      const last = messages.value.at(-1)
-      if (last?.status === 'running') {
+      const last = messages.value.find(m => m.status === 'running')
+      if (last) {
         // From its first step: what was read has none of them yet.
         following?.abort()
         following = null
@@ -219,7 +265,7 @@ export const useAppChatStore = defineStore('appChat', () => {
       again = code === 'offline'
       if (code === 'not_found') newChat()
       // What is on screen already is worth more than a line about the network, unless it waits for an answer nobody follows.
-      else loadFailed.value = !messages.value.length || (!turn.value && messages.value.at(-1)?.status === 'running')
+      else loadFailed.value = !messages.value.length || (!turn.value && messages.value.some(m => m.status === 'running'))
     } finally {
       if (now === reading) {
         loading.value = false
@@ -253,6 +299,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     }
     const { [id]: _, ...others } = drafts.value
     drafts.value = others
+    news.value = news.value.filter(n => n.id !== id)
     if (chat.value?.id !== id) return
     clear()
     remember({ chat: '' })
@@ -262,11 +309,11 @@ export const useAppChatStore = defineStore('appChat', () => {
    * Sends a message to the chat on screen, or to the one it `waited` in, which
    * may be another by now. While an answer is being written it waits for its
    * turn. `replaces` is an earlier message, asked again: it and what followed
-   * it go.
+   * it go, but for the reports of agents; `keep` are those of its files that
+   * stay with it, all of them when it is left out.
    */
-  async function send(text: string, from = '', replaces = '', waited = ''): Promise<boolean> {
+  async function send(text: string, from = '', replaces = '', waited = '', { files = [], mentions = [], keep }: Partial<Along> & { keep?: ChatFile[] } = {}): Promise<boolean> {
     text = text.trim()
-    if (!text || !tenantId.value) return false
     const chatId = waited || shownId.value
     const ready = !loading.value && !loadFailed.value
     const onScreen = ready && chatId === shownId.value
@@ -274,48 +321,67 @@ export const useAppChatStore = defineStore('appChat', () => {
     const before = messages.value
     const here = () => now === visit && onScreen && mine === page
     const asked = before.find(m => m.id === replaces)
+    const kept = keep ?? asked?.files ?? []
+    if (!text && !files.length && !kept.length || !tenantId.value) return false
+    // Someone tagged whose name is no longer in the text is not meant.
+    mentions = mentions.filter(m => text.includes(`@${m.name}`))
+    const written: ChatDraft = { text, files, mentions }
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
-      if (!replaces) addDraft(chatId, text)
-      else if (asked?.text === text) return
-      else if (asked && here()) editing.value ??= { id: replaces, page: from, text }
-      else addDraft(chatId, text)
+      if (!replaces) addDraft(chatId, written)
+      else if (asked?.text === text && !files.length && kept.length === (asked.files?.length ?? 0)) return
+      else if (asked && here()) editing.value ??= { id: replaces, page: from, ...written, keep: kept }
+      else addDraft(chatId, written)
     }
     if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
       if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
-      queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page: from }
+      const all = queued.value ? join(queued.value, written) : written
+      if (all.files.length > ATTACH_MAX_FILES) { problem.value = 'too_many_files'; giveBack(); return false }
+      queued.value = { chatId, ...all, page: from }
       return true
     }
-    const kept = replaces ? before.slice(0, Math.max(0, before.findIndex(m => m.id === replaces))) : before
+    const cut = replaces ? before.findIndex(m => m.id === replaces) : before.length
+    const stay = before.filter((m, i) => i < cut || m.role === 'report')
     if (onScreen) {
       reading++
-      problem.value = ''
+      problem.value = problemFile.value = ''
       const at = new Date().toISOString()
-      const pending = (role: ChatMessage['role'], status: ChatMessage['status'], body: string): ChatMessage =>
-        ({ id: `sending-${role}`, chat_id: chatId, role, status, text: body, page: role === 'user' ? from : undefined, created_at: at })
-      messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
+      const pending = (role: ChatMessage['role'], status: ChatMessage['status'], more: Partial<ChatMessage>): ChatMessage =>
+        ({ id: `sending-${role}`, chat_id: chatId, role, status, text: '', created_at: at, ...more })
+      messages.value = [...stay, pending('user', 'done', { text, page: from, mentions, files: [...kept, ...files.map(f => ({ id: '', name: f.name, size: f.size }))] }), pending('assistant', 'running', {})]
     }
     turn.value = { chatId, messageId: '' }
     const own = turn.value
+    const way = sending = { cancel: new AbortController(), sent: !files.length, stopped: false }
     try {
-      const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`,
-        { chat_id: chatId, replace: replaces, text, page: from })
+      const ask = {
+        chat_id: chatId, replace: replaces, text, page: from,
+        ...(mentions.length ? { mentions: mentions.map(m => m.id) } : {}),
+        ...(keep && asked?.files?.length ? { keep_files: keep.map(f => f.id) } : {}),
+      }
+      const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`, ...(files.length
+        ? [await formWithFiles('message', ask, files), {
+            headers: { 'Content-Type': 'multipart/form-data' }, signal: way.cancel.signal,
+            onUploadProgress: ({ progress }: { progress?: number }) => { way.sent = progress === 1 },
+          }] as const
+        : [ask] as const))
       if (now !== visit) return true
       const { id } = data.chat
       if (queued.value) queued.value = { ...queued.value, chatId: id }
       if (here()) {
         // What was written meanwhile belongs to the chat that now has an id.
-        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': '', [id]: drafts.value['']! }
+        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': EMPTY, [id]: drafts.value['']! }
         chat.value = data.chat
-        messages.value = [...kept, data.question, data.answer]
+        messages.value = [...stay, data.question, data.answer]
         // What was done already stands under the new answer, as on the server.
         const undone = ['pending', 'dismissed', 'expired']
-        actions.value = actions.value.flatMap(a => (kept.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
+        actions.value = actions.value.flatMap(a => (stay.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
         remember({ chat: id })
         if (!chatId) void awaitName(data.chat)
       }
       void follow(id, data.answer.id)
+      if (way.stopped) void stop()
       // The person came back to it while the message was on its way.
       if (!here() && chat.value?.id === id) void read(id)
       return true
@@ -343,18 +409,32 @@ export const useAppChatStore = defineStore('appChat', () => {
       if (free) endTurn()
       if (here()) {
         if (free) messages.value = before
-        problem.value = code
+        const [key, { name = '' }] = giveTaskError(error)
+        problem.value = code === 'cancelled' ? '' : key === 'at_file_err_count' ? 'too_many_files' : key.startsWith('at_file_err_') ? key : code
+        problemFile.value = name
       }
       giveBack()
       // The answer the other window waits for.
       if (code === 'turn_running' && chat.value?.id === chatId) void read(chatId)
       return false
+    } finally {
+      if (sending === way) sending = null
     }
   }
-  /** Puts a text before what is being written in a chat. */
-  function addDraft(chatId: string, text: string) {
-    drafts.value = { ...drafts.value, [chatId]: [text, drafts.value[chatId]].filter(Boolean).join('\n') }
+  /** Takes back what waits for its turn, to write on. */
+  function unqueue() {
+    const left = queued.value
+    queued.value = null
+    if (left) addDraft(left.chatId, left)
   }
+  /** One thing written after another. */
+  const join = (a: ChatDraft, b: ChatDraft): ChatDraft => ({
+    text: [a.text, b.text].filter(Boolean).join('\n'),
+    files: [...a.files, ...b.files.filter(f => !a.files.some(old => sameFile(old, f)))],
+    mentions: [...a.mentions, ...b.mentions.filter(m => !a.mentions.some(old => old.id === m.id))],
+  })
+  /** Puts something before what is being written in a chat. */
+  const addDraft = (chatId: string, { text, files, mentions }: ChatDraft) => { setDraft(chatId, join({ text, files, mentions }, drafts.value[chatId] ?? EMPTY)) }
 
   /** Follows an answer to its end, over broken connections. */
   async function follow(chatId: string, messageId: string) {
@@ -440,18 +520,24 @@ export const useAppChatStore = defineStore('appChat', () => {
     const next = message.status === 'done' && queued.value?.chatId !== NAMELESS ? queued.value : null
     if (next) queued.value = null
     endTurn()
-    if (next) void send(next.text, next.page, '', next.chatId)
+    if (next) void send(next.text, next.page, '', next.chatId, next)
   }
   function endTurn() {
     turn.value = null
     const left = queued.value
     queued.value = null
-    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left.text)
+    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left)
   }
 
   async function stop() {
     const id = turn.value?.messageId
-    if (!id) return
+    if (!id) {
+      if (!sending) return
+      sending.stopped = true
+      // Once the server has it all, it answers in a moment with the id to stop.
+      if (!sending.sent) sending.cancel.abort()
+      return
+    }
     try { await api.post(`${base.value}/messages/${id}/stop`) } catch { /* It ended by itself, or the stream says so. */ }
   }
 
@@ -465,6 +551,7 @@ export const useAppChatStore = defineStore('appChat', () => {
       if (now !== visit) return ''
       show(data.action)
       feel(data.action.status === 'done' ? 'happy' : 'sad')
+      if (['my_assistant_work', 'give_agent_work'].includes(data.action.tool)) void checkNews()
       return ''
     } catch (error) {
       if (now !== visit) return ''
@@ -498,14 +585,52 @@ export const useAppChatStore = defineStore('appChat', () => {
     lookAgain()
   }
 
+  /** Asks which chats have news, and brings what is new in the chat on screen. */
+  async function checkNews() {
+    if (!tenantId.value) return
+    const now = visit
+    try {
+      const { data } = await api.get<{ chats?: ChatNews[] | null; waiting?: number }>(`${base.value}/news`)
+      if (now !== visit) return
+      news.value = data.chats ?? []
+      awaited.value = data.waiting ?? 0
+      brought = ''
+      await lookAtNews()
+    } catch { /* Asked again soon. */ }
+  }
+  /** The news the chat was last read for. */
+  let brought = ''
+  /** News of the chat the person looks at is shown to them, then it is none any more. */
+  async function lookAtNews() {
+    const item = news.value.find(n => n.id === shownId.value)
+    if (!item || !visible.value || view.value !== 'chat' || document.hidden || running.value || loading.value) return
+    if (!messages.value.some(m => m.role === 'report' && Date.parse(m.created_at) >= Date.parse(item.news_at))) {
+      if (brought === item.id + item.news_at) return
+      brought = item.id + item.news_at
+      await read(item.id)
+      return
+    }
+    news.value = news.value.filter(n => n !== item)
+    await api.post(`${base.value}/chats/${encodeURIComponent(item.id)}/seen`, { until: item.news_at }).catch(() => { /* The next look at the news brings it back. */ })
+  }
+
+  /** Reads whom the person can tag. */
+  async function loadAgents() {
+    const now = visit
+    try {
+      const { data } = await api.get<{ agents?: ChatAgent[] | null }>(`${base.value}/agents`)
+      if (now === visit) agents.value = data.agents ?? []
+    } catch { /* Asked again with the next "@". */ }
+  }
+
   async function findChats(query: string, before = ''): Promise<{ chats: Chat[]; more: boolean }> {
     const { data } = await api.get<{ chats: Chat[] | null; more: boolean }>(`${base.value}/chats`, { params: { q: query || undefined, before: before || undefined } })
     return { chats: data.chats ?? [], more: data.more }
   }
 
   return {
-    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, problem, turn, queued, waiting,
-    unread, pulse, busy, running,
-    enter, open, close, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
+    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
+    unread, news, tidings, awaited, alert, agents, pulse, busy, running,
+    enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
   }
 })

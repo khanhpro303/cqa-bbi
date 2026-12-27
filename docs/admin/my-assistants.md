@@ -164,7 +164,8 @@ riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Ch�
   1 credit một trang web, PDF 1 credit mỗi trang. Mỗi việc, gồm cả việc con, tối đa 10 lần tìm và đọc.
 - Lịch cũng theo quy tắc này: link bạn gõ khi đặt lịch, trên trang hay qua Zalo, thì mở được, và mỗi lần lịch chạy thì được
   nhớ thêm 60 ngày. Lịch đặt qua Zalo có link không mở được thì bot báo ngay.
-- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
+- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent. Hỏi CQA [tra web](./app-chat.md#tra-web)
+  theo một công tắc riêng.
 
 Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_web.go`, `knowledge/firecrawl_web.go`.
 
@@ -319,7 +320,7 @@ Cách hoạt động:
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
   giao việc qua chat**, **Trợ lý riêng: file gửi trong chat** và **Trợ lý riêng: đặt lịch qua chat** (AI Engines →
   Prompt cho các tác vụ AI → Việc nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
-  [Chat trong app](./app-chat.md) chưa nhận file và chưa đặt được lịch nên không có hai lời dặn sau.
+  [Chat trong app](./app-chat.md) có lời dặn riêng về file, web và gắn thẻ @ (**Chat trong app: file, web và giao việc cho agent**), và chưa đặt được lịch.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
@@ -373,7 +374,7 @@ Việc giao qua chat thì bot tự nhắn khi trợ lý cần người giao tr�
 xong, không làm được hoặc hết hạn chờ.
 
 - Bot chỉ nhắn vào **đoạn chat riêng giữa người giao và chính bot đã nhận việc**. Việc
-  giao trên trang thì báo trên trang.
+  giao trên trang thì báo trên trang; giao trong Hỏi CQA thì [báo vào cuộc chat đó](./app-chat.md#giao-viec-cho-agent).
 - Mỗi lần trợ lý hỏi là một tin, mỗi việc xong là một tin. Việc con do các trợ lý
   chia cho nhau không nhắn riêng lúc xong; việc con cần hỏi thì có nhắn. Nhiều trợ lý
   cùng dừng vì chạm trần chi phí thì bot chỉ hỏi nâng ngân sách một lần cho cả việc.

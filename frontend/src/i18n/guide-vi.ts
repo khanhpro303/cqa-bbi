@@ -113,7 +113,7 @@ export default {
   guide_chat_open_text: 'Bấm linh vật hoặc chọn Tiếp theo để mở khung chat. Khi làm việc, bạn có thể dùng Ctrl + J (⌘ + J trên Mac).',
   guide_chat_open_text_phone: 'Chạm vào linh vật trên thanh trên cùng hoặc chọn Tiếp theo để mở khung chat.',
   guide_chat_ask_title: 'Đặt câu hỏi đầu tiên',
-  guide_chat_ask_text: 'Thử nhập “{example}”. Thêm mã hoặc tên nếu cần. Chỉ bấm Gửi khi bạn muốn hỏi thật.',
+  guide_chat_ask_text: 'Thử nhập “{example}”. Thêm mã hoặc tên nếu cần, hoặc bấm kẹp giấy để gửi kèm file cho trợ lý đọc. Chỉ bấm Gửi khi bạn muốn hỏi thật.',
   guide_chat_example: 'Giúp mình viết một lời cảm ơn ngắn',
   guide_chat_editing: 'Bạn đang sửa câu hỏi cũ. Hãy hoàn tất hoặc hủy sửa trước khi đặt câu hỏi mới.',
   guide_chat_page_title: 'Hỏi về trang đang xem',

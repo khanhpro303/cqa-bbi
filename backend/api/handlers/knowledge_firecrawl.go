@@ -49,12 +49,17 @@ func GetKnowledgeFirecrawl(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	assistants, err := assistantsUseWeb(c.Request.Context(), middleware.GetTenantID(c))
+	assistants, err := usesWeb(c.Request.Context(), middleware.GetTenantID(c), firecrawlAssistantsSetting)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"has_key": hasKey, "enabled": key != "", "assistants": assistants && key != ""})
+	appChat, err := usesWeb(c.Request.Context(), middleware.GetTenantID(c), firecrawlAppChatSetting)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"has_key": hasKey, "enabled": key != "", "assistants": assistants && key != "", "app_chat": appChat && key != ""})
 }
 
 func SaveKnowledgeFirecrawl(c *gin.Context) {
@@ -63,9 +68,10 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 	var req struct {
 		APIKey   string `json:"api_key"`
 		ClearKey bool   `json:"clear_key"`
-		// Assistants lets personal assistants search the web with the key;
-		// sent alone.
+		// Assistants lets personal assistants search the web with the key,
+		// AppChat the in-app chat; each is sent alone.
 		Assistants *bool `json:"assistants"`
+		AppChat    *bool `json:"app_chat"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -74,13 +80,17 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 	}
 
 	key := strings.TrimSpace(req.APIKey)
+	turned, setting := req.Assistants, firecrawlAssistantsSetting
+	if turned == nil {
+		turned, setting = req.AppChat, firecrawlAppChatSetting
+	}
 	var saveErr error
 	switch {
 	case req.ClearKey:
-		saveErr = db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{firecrawlKeySetting, firecrawlAssistantsSetting}).
+		saveErr = db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{firecrawlKeySetting, firecrawlAssistantsSetting, firecrawlAppChatSetting}).
 			Delete(&models.AppSetting{}).Error
-	case req.Assistants != nil:
-		if *req.Assistants {
+	case turned != nil:
+		if *turned {
 			if saved, _, err := loadFirecrawlKey(ctx, tenantID); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 				return
@@ -92,7 +102,7 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 		saveErr = db.DB.WithContext(ctx).Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 			DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
-		}).Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: firecrawlAssistantsSetting, ValuePlain: strconv.FormatBool(*req.Assistants)}).Error
+		}).Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: setting, ValuePlain: strconv.FormatBool(*turned)}).Error
 	case key == "" || isMaskedSecret(key):
 		GetKnowledgeFirecrawl(c)
 		return

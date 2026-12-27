@@ -110,7 +110,7 @@ export default {
   guide_chat_open_text: 'Click the mascot or choose Next to open the chat. Outside the guide, press Ctrl + J (⌘ + J on Mac).',
   guide_chat_open_text_phone: 'Tap the mascot in the top bar or choose Next to open the chat.',
   guide_chat_ask_title: 'Ask your first question',
-  guide_chat_ask_text: 'Try typing “{example}”. Add a name or code if needed. Only press Send when you want a real answer.',
+  guide_chat_ask_text: 'Try typing “{example}”. Add a name or code if needed, or press the paperclip to send a file for the assistant to read. Only press Send when you want a real answer.',
   guide_chat_example: 'Help me write a short thank-you note',
   guide_chat_editing: 'You’re editing an earlier question. Finish or cancel the edit before asking a new question.',
   guide_chat_page_title: 'Ask about this page',

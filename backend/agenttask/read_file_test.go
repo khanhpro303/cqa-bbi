@@ -95,7 +95,7 @@ func TestLookAtAFileWithABrokenPage(t *testing.T) {
 		2: `"pages":[{"page":2,"error":"`,
 	} {
 		looks.Store(0)
-		got := b.lookAt(t.Context(), models.AgentTask{}, Caller{}, models.AgentTaskFile{Name: "a.pdf", Data: data}, page, "Gì?")
+		got := b.reader(models.AgentTask{}, Caller{}, models.AgentTaskFile{}).lookAt(t.Context(), "a.pdf", data, page, "Gì?")
 		if got.IsError || !strings.Contains(got.Text, want) || int(looks.Load()) != 2-page {
 			t.Errorf("page %d = %s after %d looks", page, got.Text, looks.Load())
 		}

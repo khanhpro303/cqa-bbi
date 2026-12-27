@@ -31,7 +31,7 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 
 ## Thử Hỏi CQA
 
-Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi.
+Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi. Bấm nút kẹp giấy để gửi file cho trợ lý đọc, hoặc gõ **@** để giao việc cho một agent bạn được phép dùng.
 
 Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng và nội dung trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
 
