@@ -115,7 +115,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Nhóm khách hàng | Sửa tên, mô tả, mã khách; đặt chủ nhóm; thêm, bớt người; lưu trữ, khôi phục |
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
-| Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát |
+| Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |

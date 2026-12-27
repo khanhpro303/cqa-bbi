@@ -590,6 +590,7 @@ func (a *AppChatAPI) events(c *gin.Context) {
 
 	heartbeat := time.NewTicker(realtimeHeartbeat)
 	defer heartbeat.Stop()
+	told := false
 	if live, ok := a.hub.Find(owner, id); ok {
 		for sent, ended := 0, false; !ended; {
 			var news []appchat.Event
@@ -610,13 +611,22 @@ func (a *AppChatAPI) events(c *gin.Context) {
 				flusher.Flush()
 			}
 		}
-		message.Status = appchat.Running // read it again
+		message.Status, told = appchat.Running, true // read it again
 	}
 	// Saved, or being worked on by another server.
 	poll := time.NewTicker(appchat.Wait)
 	defer poll.Stop()
 	for {
 		if message.Status != appchat.Running {
+			if !told { // joined after the answer: its cards are only in the database
+				cards, err := a.store().Cards(ctx, owner, message)
+				if err != nil {
+					log.Printf("[app-chat] cards of %s: %v", id, err)
+				}
+				for _, card := range cards {
+					send("action", appChatActionView(card, time.Now()))
+				}
+			}
 			send("end", appChatMessageView(message))
 			return
 		}

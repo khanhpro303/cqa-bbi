@@ -147,6 +147,12 @@ func (s Store) Chat(ctx context.Context, owner Owner, chatID string) (models.App
 	return chat, messages, actions, err
 }
 
+// Cards are the actions prepared in one answer.
+func (s Store) Cards(ctx context.Context, owner Owner, answer models.AppChatMessage) ([]models.AppChatAction, error) {
+	all, err := s.actions(ctx, owner, answer.ChatID)
+	return slices.DeleteFunc(all, func(action models.AppChatAction) bool { return action.MessageID != answer.ID }), err
+}
+
 func (s Store) actions(ctx context.Context, owner Owner, chatID string) ([]models.AppChatAction, error) {
 	var actions []models.AppChatAction
 	err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ?", chatID).Order("created_at, id").Find(&actions).Error

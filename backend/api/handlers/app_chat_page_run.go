@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 const (
@@ -192,13 +193,13 @@ func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePer
 			return none, appChatRefusal{"not_possible", why}
 		}
 	}
-	if !action.New {
+	if len(action.Watch) > 0 {
 		stored.State = call.Row.digest(action.Watch)
 	}
 	module, _ := findAppPageModule(action.Module)
 	card := appChatCard{Action: action.Name}
 	if !action.New {
-		card.Subject = dongNghiepShort(strings.Join(strings.Fields(module.title(call.Row)), " "), 160)
+		card.Subject = dongNghiepShort(engine.UntrustedText(module.title(call.Row)), 160)
 	}
 	if err := showAppPageFields(ctx, action, call, &card, loc); err != nil {
 		return none, err
@@ -220,7 +221,10 @@ func orAppPageNull(raw json.RawMessage) json.RawMessage {
 // appPageCall reads what an action is about: the row as it is now, and the
 // things its fields refer to, which the member must be able to see.
 func (p *appPages) appPageCall(ctx context.Context, person workspacePerson, action appPageAction, stored appPageStored) (appPageCall, error) {
-	call := appPageCall{Person: person, ID: stored.ID, In: stored.Fields, Refs: map[string]appPageRow{}, Now: time.Now()}
+	call := appPageCall{Person: person, ID: stored.ID, In: stored.Fields, Refs: map[string]appPageRow{}, Row: appPageRow{}, Now: time.Now()}
+	if customers, ok := findAppPageModule("customers"); ok {
+		call.Names = p.allows(person, http.MethodGet, customers.Path)
+	}
 	if call.In == nil {
 		call.In = map[string]any{}
 	}
@@ -252,6 +256,9 @@ func (p *appPages) appPageCall(ctx context.Context, person workspacePerson, acti
 			}
 			call.Refs[id] = rows[at]
 		}
+	}
+	if action.Load != nil {
+		return call, action.Load(ctx, call)
 	}
 	return call, nil
 }
@@ -291,10 +298,10 @@ func showAppPageFields(ctx context.Context, action appPageAction, call appPageCa
 			module, _ := findAppPageModule(field.Ref)
 			for i, id := range values {
 				row := call.Refs[id]
-				shown[i] = strings.TrimSpace(module.title(row) + " " + row.text("phone_number"))
+				shown[i] = strings.Join(strings.Fields(module.title(row)+" "+row.text("phone_number")), " ")
 			}
 		}
-		if field.Code {
+		if field.Code && call.Names {
 			if err := nameAppPageCodes(ctx, call.Person.tenantID, shown); err != nil {
 				return err
 			}
@@ -372,7 +379,7 @@ func (p *appPages) runAppPageAction(ctx context.Context, person workspacePerson,
 		log.Printf("[app-chat] action %s: read %s: %v", action.ID, does.Module, err)
 		return appChatAgain()
 	}
-	if !does.New && call.Row.digest(does.Watch) != stored.State {
+	if len(does.Watch) > 0 && call.Row.digest(does.Watch) != stored.State {
 		return appChatRefused(appPageChanged)
 	}
 	if does.Fits != nil {

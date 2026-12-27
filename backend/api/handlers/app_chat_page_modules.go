@@ -32,6 +32,8 @@ type appPageModule struct {
 	Read func(ctx context.Context, tenantID string, look appPageLook) (any, error)
 	// One does the same for one ID the route cannot be asked for.
 	One func(ctx context.Context, tenantID string, look appPageLook) (any, error)
+	// Next is where the answer has the cursor of its next part.
+	Next string
 	// Finds: the list is already the answer to look.Query.
 	Finds bool
 
@@ -120,7 +122,7 @@ var appPageModules = []appPageModule{
 			"complaint_due_at", "customer_update", "resolution", "created_at"},
 	},
 	{
-		Name: "service_quality", What: "hội thoại Messenger đang chờ trả lời (Chất lượng CSKH)", Path: "/service-quality", Rows: "rows", Title: "customer_name",
+		Name: "service_quality", What: "hội thoại Messenger đang chờ trả lời (Chất lượng CSKH)", Path: "/service-quality", Rows: "rows", Next: "next_cursor", Title: "customer_name",
 		Ask: func(look appPageLook) url.Values {
 			if look.ID != "" {
 				return url.Values{"conversation_id": {look.ID}}
@@ -152,13 +154,13 @@ var appPageModules = []appPageModule{
 	},
 	{
 		Name: "sales_missions", What: "nhiệm vụ đàm phán bán hàng", Path: "/sales-missions", Title: "title", Read: readAppPageMissions,
-		Shows: []string{"title", "customer_name", "customer_code", "product_name", "quantity", "status", "deadline"},
+		Shows: []string{"title", "customer_name", "customer_code", "product_name", "quantity", "status", "start_at", "deadline"},
 	},
 	{
 		Name: "shipments", What: "vận đơn (query là đúng mã đơn hoặc mã vận đơn)", Path: "/dropship/shipments", Rows: "shipments", Title: "display_code", Finds: true, State: "phase",
 		Ask:   func(look appPageLook) url.Values { return url.Values{"q": {look.Query}} },
 		One:   readAppPageShipment,
-		Shows: []string{"display_code", "order_code", "carrier_name", "phase", "status_label", "status_at", "customer_code", "group_name"},
+		Shows: []string{"display_code", "order_code", "carrier_name", "phase", "status_label", "status_at", "customer_code"},
 	},
 	{
 		Name: "ai_teams", What: "đội agent trả lời khách", Path: "/ai-teams", Rows: "teams",
@@ -167,7 +169,7 @@ var appPageModules = []appPageModule{
 	{
 		Name: "zalo_approvals", What: "người và nhóm mới trên Zalo cá nhân chờ duyệt cho bot trả lời", Path: "/channels/:channelId/personal-zalo/approvals", Title: "display_name",
 		Read:  readAppPageApprovals,
-		Shows: []string{"display_name", "thread_type", "status", "channel_id", "channel_name", "first_seen_at"},
+		Shows: []string{"display_name", "thread_type", "status", "channel_id", "channel_name"},
 	},
 	{
 		Name: "notification_routes", What: "nơi nhận thông báo (Telegram, email)", Path: "/settings/notification-routes", Rows: "routes",
@@ -245,13 +247,16 @@ func readAppPageMissions(ctx context.Context, tenantID string, look appPageLook)
 		Quantity     int    `json:"quantity"`
 		Status       string `json:"status"`
 
-		Deadline *time.Time `json:"deadline"`
+		Deadline      *time.Time `json:"deadline"`
+		StartAt       *time.Time `json:"start_at"`
+		OpenFirst     bool       `json:"open_first"`
+		OpeningStatus string     `json:"opening_status"`
 	}{}
 	query := db.DB.WithContext(ctx).Model(&models.SalesMission{}).Where("tenant_id = ? AND sandbox = ?", tenantID, false)
 	if look.ID != "" {
 		query = query.Where("id = ?", look.ID)
 	}
-	err := query.Select("id", "title", "customer_name", "customer_code", "product_name", "quantity", "status", "deadline").Order("created_at DESC, id").Limit(500).Scan(&rows).Error
+	err := query.Select("id", "title", "customer_name", "customer_code", "product_name", "quantity", "status", "deadline", "start_at", "open_first", "opening_status").Order("created_at DESC, id").Limit(500).Scan(&rows).Error
 	return rows, err
 }
 

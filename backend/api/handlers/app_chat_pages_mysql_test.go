@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 )
 
 // appPagesFixture is a workspace with something on its pages, and the app's
@@ -129,7 +130,7 @@ func TestAppChatFindsOnEveryPageMySQL(t *testing.T) {
 		if items[at].(map[string]any)[title] == nil {
 			t.Errorf("%s: the row has no %s: %v", module.Name, title, items[at])
 		}
-		if one, raw := owner.find(gin.H{"module": module.Name, "id": id}); one["total"] != float64(1) {
+		if one, raw := owner.find(gin.H{"module": module.Name, "id": id}); one["total"] != float64(1) || len(one["items"].([]any)) != 1 {
 			t.Errorf("%s by ID: %s", module.Name, raw)
 		}
 	}
@@ -264,6 +265,7 @@ func TestAppChatRefusesWrongFieldsMySQL(t *testing.T) {
 		{"campaign_create", "", gin.H{"name": "A", "channel_id": f.channel, "text": "B", "group_ids": []string{foreign.ID}, "run_at": "2099-01-02 09:30"}, "not_found"},
 		{"campaign_create", "", gin.H{"name": "A", "channel_id": f.channel, "text": "B", "group_ids": []string{f.group}, "run_at": "2001-01-02 09:30"}, "not_possible"},
 		{"job_run_debt", f.job, gin.H{}, "not_possible"},
+		{"job_run", f.job, gin.H{"mode": "conditional", "from": "2026-12-02"}, "not_possible"},
 		{"job_edit", f.job, gin.H{"schedule_type": "cron", "schedule_cron": "khi nào rảnh"}, "invalid_fields"},
 		{"users_invite", "", gin.H{}, "tool_not_allowed"},
 	} {
@@ -308,6 +310,65 @@ func TestAppChatPressesButtonsOfOtherPagesMySQL(t *testing.T) {
 		if err := db.DB.Table(test.table).Where("id = ?", test.id).Select(test.column).Row().Scan(&value); err != nil || status != "done" || value != test.want {
 			t.Errorf("%s = %s %s; %s.%s = %q, %v, want %q", test.action, status, result, test.table, test.column, value, err, test.want)
 		}
+	}
+}
+
+// A card says what the page would show, and what is sent leaves nothing of
+// what was there before.
+func TestAppChatCardsSayWhatHappensMySQL(t *testing.T) {
+	f := newAppPagesFixture(t)
+	owner := f.member(t, "Mai", "owner", `{}`)
+	runner := f.member(t, "Lan", "member", `{"jobs":"rw"}`)
+	if card, got := owner.prepare("document_add_text", "", gin.H{"title": "Ghi chú", "content": "Chỉ nội bộ"}); card == nil || cardField(card, "audience") != "public" {
+		t.Errorf("who a new document is for is not said: %v %s", card, got)
+	}
+	if card, got := owner.prepare("group_remove_members", f.group, gin.H{"customer_ids": []string{f.customer}}); card == nil || cardField(card, "crm_only") != "off" {
+		t.Errorf("leaving the Zalo group is not said: %v %s", card, got)
+	}
+
+	// A complaint given to another person does not keep the account of the first.
+	db.DB.Model(&models.CustomerCase{}).Where("id = ?", f.complaint).Updates(map[string]any{"assignee_name": "Lan", "assignee_id": runner.id})
+	card, got := owner.prepare("complaint_edit", f.complaint, gin.H{"assignee_name": "Minh"})
+	if card == nil || cardField(card, "assignee_name") != "Lan → Minh" {
+		t.Fatalf("complaint_edit: %v %s", card, got)
+	}
+	status, result := owner.confirm(card)
+	var after models.CustomerCase
+	db.DB.Where("id = ?", f.complaint).Take(&after)
+	if status != "done" || after.AssigneeName != "Minh" || after.AssigneeID != "" {
+		t.Errorf("complaint = %s %s, %q %q", status, result, after.AssigneeName, after.AssigneeID)
+	}
+
+	// The owners a new list replaces are on the card, and watched.
+	if err := db.DB.Create(&models.CRMGroupOwner{GroupID: f.group, ZaloCustomerID: f.customer, TenantID: f.tenant}).Error; err != nil {
+		t.Fatal(err)
+	}
+	card, got = owner.prepare("group_owners", f.group, gin.H{"customer_ids": []string{}})
+	if card == nil || cardField(card, "current_owners") != "Anh Huy" {
+		t.Fatalf("group_owners: %v %s", card, got)
+	}
+	db.DB.Where("group_id = ?", f.group).Delete(&models.CRMGroupOwner{})
+	if status, result := owner.confirm(card); status != "failed" || !strings.Contains(result, "đã thay đổi") {
+		t.Errorf("owners changed meanwhile: %s %s", status, result)
+	}
+
+	// Whom a code belongs to is said only to who may see customers.
+	job := models.Job{ID: pkg.NewUUID(), TenantID: f.tenant, JobType: reconciliationjob.JobType, Name: "Đối soát", InputChannelIDs: "[]", Outputs: "[]", RulesConfig: "{}", ScheduleType: "manual"}
+	if err := db.DB.Create(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	run := gin.H{"mode": "check", "codes": []string{"S001_1 - Huy"}}
+	if card, got := owner.prepare("job_run_reconciliation", job.ID, run); card == nil || !strings.Contains(cardField(card, "codes"), "(Huy)") {
+		t.Errorf("the owner's card: %v %s", card, got)
+	}
+	if card, got := runner.prepare("job_run_reconciliation", job.ID, run); card != nil && strings.Contains(cardField(card, "codes"), "(") {
+		t.Errorf("a member without the CRM reads whose code it is: %v %s", card, got)
+	}
+	if card, got := owner.prepare("job_run_reconciliation", job.ID, gin.H{"mode": "now", "codes": []string{}}); card != nil {
+		t.Errorf("an empty list would send to all: %v %s", card, got)
+	}
+	if card, _ := owner.prepare("job_run_reconciliation", job.ID, gin.H{"mode": "now"}); card == nil || cardField(card, "codes") != "all" {
+		t.Errorf("sending to all is not said: %v", card)
 	}
 }
 

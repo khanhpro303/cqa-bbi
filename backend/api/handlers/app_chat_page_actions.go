@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -48,6 +49,9 @@ type appPageAction struct {
 	// Watch are the fields the action depends on: when one of them changed
 	// after the card was shown, the card no longer says what would happen.
 	Watch []string
+	// Load adds to the row what the page's list does not say but the action
+	// depends on, for Watch and Show.
+	Load func(ctx context.Context, call appPageCall) error
 	// Show adds to the card what the fields alone do not say.
 	Show func(ctx context.Context, call appPageCall, card *appChatCard)
 	// Slow: the route may take minutes (it sends messages one by one).
@@ -74,9 +78,11 @@ type appPageField struct {
 type appPageCall struct {
 	Person workspacePerson
 	ID     string
-	Row    appPageRow // empty for a new thing
-	In     map[string]any
-	// Names are those of the things the fields refer to, by ID.
+	Row    appPageRow // for a new thing, only what Load adds
+	// Names: the member may see who a customer code is.
+	Names bool
+	In    map[string]any
+	// Refs are the things the fields refer to, by ID.
 	Refs map[string]appPageRow
 	Now  time.Time
 }
@@ -172,7 +178,16 @@ func showAppPageCampaign(_ context.Context, call appPageCall, card *appChatCard)
 	if n := len(call.Row.list("message.images")); n > 0 {
 		card.add("images", strconv.Itoa(n))
 	}
+	for _, segment := range call.Row.rows("segments") {
+		if mode := segment.text("mentionMode"); mode != "" && mode != "none" {
+			card.code("mention", mode)
+			break
+		}
+	}
 	card.Body = call.Row.text("message.text")
+	if reminder := call.Row.text("message.reminderText"); reminder != "" { // groups that had the message get this one
+		card.add("reminder_text", reminder)
+	}
 }
 
 // appPageCampaignWhen reads the schedule given for the groups of a campaign.
@@ -345,13 +360,44 @@ func notWhileArchived(call appPageCall) string {
 	return ""
 }
 
-// appPagePhoneOwner shows whom a customer code already names in the CRM: the
-// route writes over the name and phone of that record.
-func appPagePhoneOwner(ctx context.Context, call appPageCall, card *appChatCard) {
+// loadAppPagePhoneOwner reads whom a customer code already names in the CRM:
+// the route writes over the name and phone of that record.
+func loadAppPagePhoneOwner(ctx context.Context, call appPageCall) error {
 	var rows []models.ZaloCustomer
-	if db.DB.WithContext(ctx).Select("name", "phone_number").Where("tenant_id = ? AND customer_code = ?", call.Person.tenantID, call.text("customer_code")).
-		Limit(1).Find(&rows).Error == nil && len(rows) == 1 {
-		card.add("replaces", strings.TrimSpace(rows[0].Name+" "+rows[0].PhoneNumber))
+	err := db.DB.WithContext(ctx).Select("name", "phone_number").Where("tenant_id = ? AND customer_code = ?", call.Person.tenantID, call.text("customer_code")).
+		Order("id").Limit(1).Find(&rows).Error
+	if len(rows) == 1 {
+		call.Row["owner"] = strings.TrimSpace(rows[0].Name + " " + rows[0].PhoneNumber)
+	}
+	return err
+}
+
+func loadAppPageOwners(ctx context.Context, call appPageCall) error {
+	var rows []struct{ ID, Name string }
+	if err := db.DB.WithContext(ctx).Table("crm_group_owners AS o").Joins("JOIN zalo_customers AS c ON c.id = o.zalo_customer_id").
+		Where("o.tenant_id = ? AND o.group_id = ?", call.Person.tenantID, call.ID).Select("c.id, c.name").Order("c.id").Scan(&rows).Error; err != nil {
+		return err
+	}
+	owners := make([]any, len(rows))
+	for i, row := range rows {
+		owners[i] = map[string]any{"id": row.ID, "name": row.Name}
+	}
+	call.Row["owners"] = owners
+	return nil
+}
+
+// showAppPageOnZalo says that the change reaches the real group, when the
+// fields do not.
+func showAppPageOnZalo(_ context.Context, call appPageCall, card *appChatCard) {
+	if !call.has("crm_only") {
+		card.code("crm_only", "off")
+	}
+}
+
+// showAppPageAudience says who a new document is for when nobody chose.
+func showAppPageAudience(_ context.Context, call appPageCall, card *appChatCard) {
+	if !call.has("audience") {
+		card.code("audience", knowledge.NormalizeAudience(""))
 	}
 }
 
@@ -359,6 +405,16 @@ var appPageDocumentFields = []appPageField{
 	{Name: "title", Kind: "text", Was: "title"},
 	{Name: "audience", Kind: "enum", Of: []string{knowledge.AudiencePublic, knowledge.AudienceInternal}, Was: "audience", Help: "public: bot trả lời khách cũng dùng; internal: chỉ bot nội bộ"},
 	{Name: "tags", Kind: "list"},
+}
+
+// appPageMissionFrom are the states a mission can leave for another, as the
+// buttons of its page (SalesMissionsPanel.vue).
+var appPageMissionFrom = map[string][]string{
+	salesmissions.StatusActive:    {salesmissions.StatusScheduled, salesmissions.StatusPaused, salesmissions.StatusNeedsManager, salesmissions.StatusLost, salesmissions.StatusExpired},
+	salesmissions.StatusPaused:    {salesmissions.StatusActive, salesmissions.StatusScheduled},
+	salesmissions.StatusWon:       {salesmissions.StatusNeedsManager, salesmissions.StatusAwaitingConfirm},
+	salesmissions.StatusLost:      {salesmissions.StatusNeedsManager},
+	salesmissions.StatusCancelled: {salesmissions.StatusScheduled, salesmissions.StatusActive, salesmissions.StatusPaused, salesmissions.StatusNeedsManager},
 }
 
 // appPageActions is every button the in-app chat can press. A test asks every
@@ -409,7 +465,11 @@ var appPageActions = []appPageAction{
 			}
 			return ""
 		},
-		Watch: []string{"channelId", "message", "segments", "offer", "debt", "followUp", "sentThisMonth"}, Show: showAppPageCampaign,
+		Watch: []string{"channelId", "status", "message", "segments", "offer", "debt", "followUp", "sentThisMonth"},
+		Show: func(ctx context.Context, call appPageCall, card *appChatCard) {
+			card.code("campaign_status", call.Row.text("status"))
+			showAppPageCampaign(ctx, call, card)
+		},
 		Done: func(answer appPageRow) string {
 			return "Đã gửi " + cmp.Or(answer.text("sent"), "0") + " tin, lỗi " + cmp.Or(answer.text("fail"), "0") + " tin."
 		},
@@ -437,13 +497,20 @@ var appPageActions = []appPageAction{
 	{Name: "group_restore", Module: "crm_groups", Method: http.MethodPost, Path: "/crm/groups/:id/restore", Does: "Khôi phục nhóm đã lưu trữ.", Archived: true, Watch: []string{"name"}},
 	{
 		Name: "group_owners", Module: "crm_groups", Method: http.MethodPut, Path: "/crm/groups/:id/owners", Does: "Đặt chủ nhóm: người nhận riêng đơn có giá.",
-		Fields: []appPageField{{Name: "customer_ids", Kind: "list", Need: true, Ref: "customers", Help: "danh sách mới, thay cho danh sách cũ; rỗng là bỏ hết"}},
-		Watch:  []string{"name", "customer_codes", "owner_count"},
+		Fields: []appPageField{{Name: "customer_ids", Kind: "list", Need: true, Ref: "customers", Help: "danh sách mới, thay cho danh sách cũ; rỗng là bỏ hết. Muốn thêm một người thì gửi cả những chủ nhóm đang có"}},
+		Load:   loadAppPageOwners, Watch: []string{"name", "customer_codes", "owners"},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			var names []string
+			for _, owner := range call.Row.rows("owners") {
+				names = append(names, owner.text("name"))
+			}
+			card.add("current_owners", strings.Join(names, ", "))
+		},
 	},
 	{Name: "group_add_members", Module: "crm_groups", Method: http.MethodPost, Path: "/crm/groups/:id/members", Does: "Thêm nhân viên hoặc khách vào nhóm.",
-		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name", "customer_codes"}},
+		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name", "customer_codes"}, Show: showAppPageOnZalo},
 	{Name: "group_remove_members", Module: "crm_groups", Method: http.MethodDelete, Path: "/crm/groups/:id/members", Does: "Đưa nhân viên hoặc khách ra khỏi nhóm.",
-		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name"}},
+		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name"}, Show: showAppPageOnZalo},
 
 	{
 		Name: "customer_invite", Module: "customers", Method: http.MethodPost, Path: "/crm/customers/invite", New: true, Does: "Thêm khách Zalo mới để mời xác thực.",
@@ -469,7 +536,16 @@ var appPageActions = []appPageAction{
 		Does: "Gán tên và số điện thoại Zalo cho một mã khách ERP. Mã đã có người thì ghi đè tên và số của người đó.",
 		Fields: []appPageField{{Name: "customer_code", Kind: "text", Need: true, Code: true}, {Name: "phone_number", Kind: "text", Need: true},
 			{Name: "name", Kind: "text", Need: true}},
-		Show: appPagePhoneOwner,
+		Load: loadAppPagePhoneOwner, Watch: []string{"owner"},
+		Fits: func(call appPageCall) string {
+			if !call.Names {
+				return "Cần xem được khách hàng CRM để biết mã này đang gắn với ai."
+			}
+			return ""
+		},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			card.add("replaces", call.Row.text("owner"))
+		},
 	},
 	{
 		Name: "customer_delete", Module: "customers", Method: http.MethodDelete, Path: "/crm/customers/:id", Does: "Xóa khách Zalo khỏi CRM và khỏi các nhóm.",
@@ -522,6 +598,9 @@ var appPageActions = []appPageAction{
 			if (call.has("from") || call.has("to")) && call.text("mode") != "conditional" {
 				return "from và to chỉ dùng với mode=conditional."
 			}
+			if call.text("mode") == "conditional" && (call.text("from") == "" || call.text("to") < call.text("from")) {
+				return "mode=conditional cần cả from và to, from không sau to."
+			}
 			return ""
 		},
 		Body: func(appPageCall) (any, error) { return nil, nil },
@@ -544,10 +623,21 @@ var appPageActions = []appPageAction{
 	{
 		Name: "job_run_reconciliation", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/run", Does: "Chạy tác vụ gửi đối soát.",
 		Fields: []appPageField{
-			{Name: "mode", Kind: "enum", Need: true, Of: []string{"now", "check", "retry"}, Help: "now: gửi cho khách; check: chỉ kiểm tra; retry: gửi lại các khách lỗi"},
+			{Name: "mode", Kind: "enum", Need: true, Of: []string{"now", "check"}, Help: "now: gửi cho khách; check: chỉ kiểm tra. Gửi lại các khách lỗi thì làm ở trang của tác vụ"},
 			{Name: "codes", Kind: "list", Code: true, Help: "chỉ các mã khách này; bỏ trống là mọi khách của tác vụ"},
 		},
-		Fits: ofJobType("Đây không phải tác vụ gửi đối soát.", reconciliationjob.JobType), Watch: []string{"name", "job_type", "rules_config", "last_run_at"},
+		Fits: func(call appPageCall) string {
+			if call.has("codes") && len(call.list("codes")) == 0 {
+				return "codes đang rỗng. Bỏ hẳn trường này nếu muốn chạy cho mọi khách của tác vụ."
+			}
+			return ofJobType("Đây không phải tác vụ gửi đối soát.", reconciliationjob.JobType)(call)
+		},
+		Watch: []string{"name", "job_type", "rules_config", "last_run_at"},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			if !call.has("codes") {
+				card.code("codes", "all")
+			}
+		},
 	},
 	{Name: "job_reconciliation_on", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/active", Does: "Bật hoặc tạm dừng lịch của tác vụ gửi đối soát.",
 		Fields: appPageOn, Body: appPageEnabled("active"), Fits: ofJobType("Đây không phải tác vụ gửi đối soát.", reconciliationjob.JobType), Watch: []string{"name", "is_active", "rules_config"}},
@@ -592,6 +682,13 @@ var appPageActions = []appPageAction{
 			{Name: "customer_update", Kind: "long", Help: "điều bot được nói với khách về tiến độ"},
 			{Name: "resolution", Kind: "long", Help: "cách đã xử lý"}, {Name: "note", Kind: "long", Help: "ghi chú nội bộ"},
 		},
+		Body: func(call appPageCall) (any, error) {
+			body := maps.Clone(call.In)
+			if call.has("assignee_name") { // a name alone would keep the account of the one before
+				body["assignee_id"] = ""
+			}
+			return body, nil
+		},
 		Watch: []string{"title", "status", "severity", "type", "assignee_name", "customer_update", "resolution", "complaint_due_at"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.add("customer", strings.TrimSpace(call.Row.text("customer_name")+" "+call.Row.text("customer_code")))
@@ -633,14 +730,16 @@ var appPageActions = []appPageAction{
 	{
 		Name: "document_add_text", Module: "documents", Method: http.MethodPost, Path: "/knowledge/text", New: true, Does: "Thêm tài liệu bằng nội dung chữ.",
 		Fields: slices.Concat([]appPageField{{Name: "content", Kind: "long", Need: true}}, needsAppPageTitle(appPageDocumentFields)),
+		Show:   showAppPageAudience,
 	},
 	{
 		Name: "document_add_url", Module: "documents", Method: http.MethodPost, Path: "/knowledge/url", New: true, Slow: true, Does: "Thêm tài liệu từ một trang web.",
 		Fields: slices.Concat([]appPageField{{Name: "url", Kind: "text", Need: true}}, appPageDocumentFields),
+		Show:   showAppPageAudience,
 	},
 	{
 		Name: "document_edit", Module: "documents", Method: http.MethodPatch, Path: "/knowledge/:docId", Some: true, Does: "Sửa tài liệu. content chỉ sửa được khi source=text.",
-		Fields: slices.Concat(appPageDocumentFields, []appPageField{{Name: "content", Kind: "long", Help: "toàn bộ nội dung mới"}}),
+		Fields: slices.Concat(appPageDocumentFields, []appPageField{{Name: "content", Kind: "long", Help: "toàn bộ nội dung mới, thay hết nội dung cũ; không dùng để thêm hay sửa một đoạn"}}),
 		Fits: func(call appPageCall) string {
 			if call.has("content") && call.Row.text("source") != "text" {
 				return "Nội dung tài liệu này lấy từ file hoặc trang web, không sửa trực tiếp được."
@@ -650,7 +749,10 @@ var appPageActions = []appPageAction{
 		Watch: []string{"title", "audience", "tags", "status", "updated_at"},
 	},
 	{Name: "document_on", Module: "documents", Method: http.MethodPatch, Path: "/knowledge/:docId", Does: "Cho bot dùng hoặc ngừng dùng tài liệu.",
-		Fields: appPageOn, Body: appPageEnabled("enabled"), Fits: notWhileArchived, Watch: []string{"title", "enabled", "audience"}},
+		Fields: appPageOn, Body: appPageEnabled("enabled"), Fits: notWhileArchived, Watch: []string{"title", "enabled", "audience"},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			card.code("audience", call.Row.text("audience"))
+		}},
 	{Name: "document_archive", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/archive", Does: "Lưu trữ tài liệu.", Watch: []string{"title"}},
 	{Name: "document_restore", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/restore", Archived: true, Does: "Khôi phục tài liệu đã lưu trữ.", Watch: []string{"title"}},
 	{Name: "document_reindex", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/reindex", Slow: true, Does: "Lập lại chỉ mục tìm kiếm của tài liệu.", Fits: notWhileArchived, Watch: []string{"title"}},
@@ -661,9 +763,18 @@ var appPageActions = []appPageAction{
 			{Name: "status", Kind: "enum", Need: true, Of: []string{salesmissions.StatusActive, salesmissions.StatusPaused, salesmissions.StatusCancelled, salesmissions.StatusWon, salesmissions.StatusLost}},
 			{Name: "note", Kind: "text"},
 		},
-		Watch: []string{"title", "status"},
+		Fits: func(call appPageCall) string {
+			if !slices.Contains(appPageMissionFrom[call.text("status")], call.Row.text("status")) {
+				return "Nhiệm vụ đang ở trạng thái " + salesmissions.StatusLabel(call.Row.text("status")) + " nên không chuyển sang trạng thái này được."
+			}
+			return ""
+		},
+		Watch: []string{"title", "status", "open_first", "opening_status", "start_at"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.add("customer", strings.TrimSpace(call.Row.text("customer_name")+" "+call.Row.text("customer_code")))
+			if call.text("status") == salesmissions.StatusActive && call.Row.yes("open_first") && call.Row.text("opening_status") == "" {
+				card.code("bot_opens", "on")
+			}
 		},
 	},
 	{Name: "shipment_refresh", Module: "shipments", Method: http.MethodPost, Path: "/dropship/shipments/:id/refresh", Does: "Hỏi lại hãng vận chuyển về vận đơn.", Watch: []string{"display_code"}},
@@ -688,6 +799,7 @@ var appPageActions = []appPageAction{
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.code("thread_type", call.Row.text("thread_type"))
 			card.add("channel", call.Row.text("channel_name"))
+			card.add("zalo_id", call.Row.text("thread_id"))
 		},
 	},
 	{Name: "notification_route_on", Module: "notification_routes", Method: http.MethodPatch, Path: "/settings/notification-routes/:routeId", Does: "Bật hoặc tắt một nơi nhận thông báo.",
