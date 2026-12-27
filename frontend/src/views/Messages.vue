@@ -161,7 +161,7 @@
       </section>
 
       <!-- The conversation, in the look of the app it comes from -->
-      <section v-if="selectedConvId" class="messages-detail-card" :data-platform="chatPlatform" :aria-label="shownConversation?.customer_name || $t('msg_unknown_customer')">
+      <section v-if="selectedConvId" class="messages-detail-card cqa-chat-skin" :data-platform="chatPlatform" :aria-label="shownConversation?.customer_name || $t('msg_unknown_customer')">
         <v-card-title class="messages-detail-header">
           <v-btn v-if="!mdAndUp" icon="mdi-arrow-left" variant="text" size="small" class="flex-shrink-0" :aria-label="t('back')" :title="t('back')" @click="closeConversation" />
           <span class="conversation-face">
@@ -1053,76 +1053,13 @@ onMounted(async () => {
 .conversation-count { display: inline-flex; align-items: center; gap: 3px; }
 
 /* ---------- The conversation ---------- */
-/* One set of colors for each app, for the header here and the messages in ChatThread.vue. */
+/* Its colors come from .cqa-chat-skin (styles/chat-skins.css). */
 .messages-detail-card {
-  --thread-bg: rgb(var(--v-theme-background));
-  --thread-text: rgb(var(--v-theme-on-surface));
-  --thread-muted: rgba(var(--v-theme-on-surface), 0.72);
-  --thread-accent: var(--thread-text);
-  --thread-tint: rgba(var(--v-theme-on-surface), 0.08);
-  --thread-divider: var(--thread-tint);
-  --thread-divider-text: var(--thread-muted);
-  --bubble-in: rgb(var(--v-theme-surface));
-  --bubble-out: rgba(var(--v-theme-primary), 0.12);
-  --bubble-out-text: var(--thread-text);
-  --bubble-border: rgba(var(--v-theme-on-surface), 0.10);
-  --bubble-radius: 13px;
-  --bubble-join: 6px;
-  --head-bg: rgb(var(--v-theme-surface));
-  --head-text: rgb(var(--v-theme-on-surface));
-  --head-muted: var(--cqa-muted);
-  --head-accent: var(--thread-accent);
-  --head-pill: var(--thread-tint);
   container: conversation / inline-size;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
   min-inline-size: 0;
-}
-.messages-detail-card[data-platform='messenger'] {
-  --thread-bg: rgb(var(--v-theme-surface));
-  --thread-muted: #65676b;
-  --thread-accent: #0866e0;
-  --thread-tint: #e7f1ff;
-  --thread-divider: transparent;
-  --bubble-in: #f0f2f5;
-  --bubble-out: linear-gradient(180deg, #1b74e4, #0b5fd0);
-  --bubble-out-text: #fff;
-  --bubble-border: transparent;
-  --bubble-radius: 18px;
-  --bubble-join: 4px;
-}
-.messages-detail-card[data-platform='zalo'] {
-  --thread-bg: linear-gradient(180deg, #e9f0f8, #dfe9f3);
-  --thread-text: #081c36;
-  --thread-muted: #53647d;
-  --thread-accent: #0055cc;
-  --thread-tint: #e3eeff;
-  --thread-divider: #5f7089;
-  --thread-divider-text: #fff;
-  --bubble-in: #fff;
-  --bubble-out: #dbebff;
-  --bubble-border: rgba(8, 28, 54, 0.05);
-  --bubble-radius: 10px;
-  --bubble-join: 10px;
-}
-.v-theme--dark .messages-detail-card[data-platform='messenger'] {
-  --thread-muted: #b0b3b8;
-  --thread-accent: #7cb8ff;
-  --thread-tint: #203855;
-  --bubble-in: #303338;
-}
-.v-theme--dark .messages-detail-card[data-platform='zalo'] {
-  --thread-bg: linear-gradient(180deg, #1a2430, #151d27);
-  --thread-text: #e6edf7;
-  --thread-muted: #b9c8dc;
-  --thread-accent: #a9cfff;
-  --thread-tint: #233a55;
-  --thread-divider: #33414f;
-  --thread-divider-text: #d5dfeb;
-  --bubble-in: #253040;
-  --bubble-out: #1b4a80;
-  --bubble-border: rgba(255, 255, 255, 0.05);
 }
 
 .messages-detail-header {

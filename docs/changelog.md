@@ -15,6 +15,13 @@
 
 **[Dùng qua Telegram](/admin/app-chat#telegram)**: tự tạo bot Telegram của riêng bạn, dán token vào Hỏi CQA là chat được như trong ứng dụng, kể cả gửi file, bấm xác nhận thẻ và nhận báo cáo của trợ lý. Owner cấp quyền **Hỏi CQA qua Telegram** cho từng người ở trang **Người dùng**.
 
+## 27/12/2026 · Chat thử với bot ở một chỗ
+
+- Mục **Chat thử** trong menu bên trái mở khung chat bên phải ở mọi trang. Chọn thử [Sales agent](/usage/sales-missions#thu-sales-agent-truoc-khi-dung-that), [Tài liệu](/admin/knowledge-base) hoặc [Bộ điều phối](/admin/agents#thu-bo-đieu-phoi) theo quyền của bạn.
+- Khung có giao diện **Zalo** hoặc **Messenger**. Giao diện chỉ đổi hình thức, bot trả lời như nhau.
+- Khi Sales agent xin ý kiến, khung Zalo của người phụ trách tự mở và nhận câu hỏi. Trả lời ở đó, bot nhắn tiếp cho khách.
+- Trang **Tài liệu chatbot** giữ khung **Tra nhanh đoạn tài liệu** cạnh danh sách.
+
 ## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
 
 - **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.

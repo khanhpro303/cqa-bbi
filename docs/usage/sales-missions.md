@@ -70,13 +70,13 @@ Tùy trạng thái, người có quyền Sửa có thể tạm dừng, tiếp t�
 
 ## Thử Sales agent trước khi dùng thật
 
-Mở **Nhiệm vụ bán hàng → Thử Sales agent**. Màn thử tạo một nhiệm vụ ảo và cho bạn đóng hai vai:
+Mở **Chat thử** trong menu bên trái rồi chọn **Sales agent**, hoặc bấm **Thử Sales agent** ở trang **Nhiệm vụ bán hàng**. Khung chat mở bên phải, tạo một nhiệm vụ ảo và cho bạn đóng hai vai:
 
 1. Chọn Sales agent, mã khách, chat 1:1 hoặc một nhóm khách, lô hàng, giá và ghi chú.
-2. Bấm **Bắt đầu phiên thử** rồi nhắn như khách ở khung bên trái.
-3. Nếu bot hỏi người phụ trách, trả lời ở thẻ bên phải.
+2. Bấm **Bắt đầu phiên thử** rồi nhắn như khách. Chọn giao diện **Zalo** hoặc **Messenger** ở đầu khung; đổi giao diện không đổi cách bot trả lời.
+3. Khi bot cần hỏi người phụ trách, khung Zalo của người đó tự mở bên cạnh và câu hỏi được đẩy vào. Trên điện thoại, một thông báo hiện ở đầu khung, chạm vào để chuyển vai. Trả lời ngay trong khung đó, bot nhắn tiếp cho khách.
 4. Khi bot gửi bản xác nhận, nhắn `XÁC NHẬN` để thử bước chốt.
-5. Bấm **Kết thúc, thử lại** để xóa nhiệm vụ ảo.
+5. Bấm trạng thái ở đầu khung để xem giá, lô hàng và dữ liệu đã nạp. Bấm **Kết thúc, thử lại** để xóa nhiệm vụ ảo.
 
 Phiên thử dùng prompt, runtime, công cụ và quyền ERP đọc của khách hoặc nhóm đã chọn. Màn hình hiển thị dữ liệu nào đã được nạp sẵn và chi phí ước tính của lượt. Công cụ đọc ERP có thể đọc dữ liệu thật theo đúng quyền đã chọn. Mọi thao tác ghi khác bị chặn. Phiên thử không gửi Zalo, không ghi đơn Cloudify, không xuất hiện trong danh sách nhiệm vụ thật, báo cáo hay tin của người phụ trách.
 

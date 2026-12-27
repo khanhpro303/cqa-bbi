@@ -4,8 +4,10 @@
          below it only when they have something to say. -->
     <ModuleHero :scene="salesPage ? 'sales-missions' : 'ai-agents'" :title="$t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents')"
       :description="!salesPage && tab !== 'tasks' ? $t('ag_page_desc') : undefined">
-      <template v-if="loaded && canViewAgentsCore" #actions>
+      <template v-if="canTestSales || (loaded && canViewAgentsCore)" #actions>
+        <v-btn v-if="canTestSales" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-message-flash-outline" data-testid="open-test-chat" @click="testChat.open('sales')">{{ $t('ag_tab_sales_test') }}</v-btn>
         <AgentSwitchCard
+          v-if="loaded && canViewAgentsCore"
           v-model:settings="settings"
           :tenant-id="tenantId"
           :can-switch="canSwitch"
@@ -21,7 +23,7 @@
       <template #append><v-btn size="small" variant="text" @click="loadAll">{{ $t('retry') }}</v-btn></template>
     </v-alert>
 
-    <v-tabs v-model="tab" color="primary" class="mb-4" show-arrows data-guide="agents-tabs">
+    <v-tabs v-if="visibleTabs.length > 1" v-model="tab" color="primary" class="mb-4" show-arrows data-guide="agents-tabs">
       <v-tab v-if="canViewAgents" value="agents" data-testid="tab-agents">
         <v-icon start size="small">mdi-robot-outline</v-icon>{{ $t('ag_tab_agents') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ agents.length }}</v-chip>
@@ -42,9 +44,6 @@
       </v-tab>
       <v-tab v-if="salesPage && canViewMissions" value="missions" data-testid="tab-missions">
         <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions_list') }}
-      </v-tab>
-      <v-tab v-if="canTestSales" value="sales-test" data-testid="tab-sales-test">
-        <v-icon start size="small">mdi-chat-processing-outline</v-icon>{{ $t('ag_tab_sales_test') }}
       </v-tab>
       <v-tab v-if="!salesPage && authStore.canView('ai_configuration')" value="models" data-testid="tab-models">
         <v-icon start size="small">mdi-tune-variant</v-icon>{{ $t('ag_tab_models') }}
@@ -72,9 +71,6 @@
       :can-edit="canEditMissions"
       @notify="showSnack"
     />
-
-    <!-- Sales test console: role-play a customer with a sandbox mission -->
-    <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
 
     <!-- Work given to agents on the app, and the sub-tasks they give each other -->
     <AgentTasksPanel
@@ -131,8 +127,8 @@
               <v-spacer />
               <div class="d-flex align-center ga-2">
                 <v-btn v-if="team.kind === 'sales' && canTestSales && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline"
-                  :data-testid="`team-sales-test-${team.id}`" @click="tab = 'sales-test'">{{ $t('ag_test_open') }}</v-btn>
-                <v-btn v-if="team.kind !== 'sales' && canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="openTest(team)">{{ $t('ag_test_open') }}</v-btn>
+                  :data-testid="`team-sales-test-${team.id}`" @click="testChat.open('sales')">{{ $t('ag_test_open') }}</v-btn>
+                <v-btn v-if="team.kind !== 'sales' && canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="testChat.open('team', team.id)">{{ $t('ag_test_open') }}</v-btn>
                 <v-btn size="small" variant="outlined" :prepend-icon="canEditTeam(team) ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEditTeam(team) ? $t('edit') : $t('ag_view') }}</v-btn>
               </div>
             </div>
@@ -296,7 +292,6 @@
       @notify="showSnack"
     />
 
-    <TeamTestDialog v-model="testDialog" :tenant-id="tenantId" :team="testingTeam" :can-staff="isManager && canEdit" />
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3500">{{ snackText }}</v-snackbar>
   </div>
@@ -308,17 +303,16 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
+import { useTestChatStore } from '../stores/testChat'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentDirectory from '../components/ai-agents/AgentDirectory.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
-import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import type { Agent, AgentKind, AgentSettings, BuiltinGuide, KnowledgeTag, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
-import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
 import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import { emptyDraft } from '../components/agent-tasks/types'
@@ -329,6 +323,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
+const testChat = useTestChatStore()
 const tenantId = computed(() => route.params.tenantId as string)
 
 const salesPage = computed(() => route.name === 'sales-missions')
@@ -344,7 +339,8 @@ const canEditSales = computed(() => !salesPage.value && authStore.canEdit('sales
 const canViewAgents = computed(() => !salesPage.value && (canViewAgentsCore.value || authStore.canView('sales_agent_management')))
 const canViewMissions = computed(() => authStore.canView('sales_missions'))
 const canEditMissions = computed(() => authStore.canEdit('sales_missions'))
-const canTestSales = computed(() => canEditSales.value || canEditMissions.value)
+// The bots are tried in the panel every page shares (components/test-chat).
+const canTestSales = computed(() => testChat.modes.includes('sales'))
 const createKinds = computed<AgentKind[]>(() => [...(canEdit.value ? [''] as AgentKind[] : []), ...(canEditSales.value ? ['sales'] as AgentKind[] : [])])
 function canEditAgent(id: string): boolean {
   if (!id) return createKinds.value.length > 0
@@ -355,7 +351,7 @@ function canEditTeam(team: Team): boolean {
   return team.kind === 'sales' ? canEditSales.value : canEdit.value
 }
 
-type Tab = 'agents' | 'teams' | 'channels' | 'tasks' | 'sessions' | 'models' | 'missions' | 'sales-test'
+type Tab = 'agents' | 'teams' | 'channels' | 'tasks' | 'sessions' | 'models' | 'missions'
 const tab = ref<Tab>('agents')
 const loading = ref(false)
 const loaded = ref(false)
@@ -381,8 +377,6 @@ const editingAgentId = ref('')
 const teamDialog = ref(false)
 const editingTeamId = ref('')
 const editingTeam = computed(() => teams.value.find(team => team.id === editingTeamId.value) || null)
-const testDialog = ref(false)
-const testingTeam = ref<Team | null>(null)
 const savingChannel = ref('')
 const browserTasksVersion = ref(0)
 
@@ -492,10 +486,6 @@ function openAgent(id: string) {
 function openTeam(team: Team | null) {
   editingTeamId.value = team?.id || ''
   teamDialog.value = true
-}
-function openTest(team: Team) {
-  testingTeam.value = team
-  testDialog.value = true
 }
 
 const settingDefault = ref('')
@@ -616,7 +606,6 @@ const visibleTabs = computed<Tab[]>(() => [
   ...(canViewAgentsCore.value ? ['channels', 'tasks'] as Tab[] : []),
   ...(canViewSessions.value ? ['sessions'] as Tab[] : []),
   ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
-  ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
   ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
 ])
 
@@ -635,6 +624,11 @@ watch(tab, v => {
 })
 
 watch(() => [route.query?.tab, visibleTabs.value.join()], () => {
+  // Old links to the Sales test tab open the panel, over the first tab.
+  if (route.query?.tab === 'sales-test' && canTestSales.value) {
+    testChat.open('sales')
+    router.replace({ query: { ...route.query, tab: visibleTabs.value[0] } })
+  }
   // Old links to the browser task tab open the sessions tab, which holds them.
   const q = (route.query?.tab === 'browser-tasks' ? 'sessions' : route.query?.tab) as Tab | undefined
   tab.value = q && visibleTabs.value.includes(q) ? q : visibleTabs.value[0] || 'agents'

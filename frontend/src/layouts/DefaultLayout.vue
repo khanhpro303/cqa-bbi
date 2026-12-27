@@ -99,6 +99,20 @@
       >
         <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t(item.label)" />
       </v-list-item>
+      <!-- Not a page: the panel where every bot is tried, beside whatever page is open -->
+      <v-list-item
+        v-if="tenantId && testChat.modes.length"
+        prepend-icon="mdi-message-flash-outline"
+        :title="$t('tc_name')"
+        :active="testChat.isOpen"
+        rounded="lg"
+        color="primary"
+        class="mb-1"
+        data-testid="test-chat-open"
+        @click="openTestChat"
+      >
+        <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t('tc_name')" />
+      </v-list-item>
     </v-list>
 
     <template #append>
@@ -242,6 +256,9 @@
   <!-- The assistant: a mascot in the corner, a panel on the right -->
   <AppChat v-if="tenantId" ref="appChat" :tenant-id="tenantId" :menu="navItems" />
 
+  <!-- Trying the bots, in the look of Zalo or Messenger -->
+  <TestChat v-if="tenantId" :key="`test-${tenantId}`" :tenant-id="tenantId" />
+
   <GuideHost
     v-if="tenantId && guide.view !== 'closed'"
     :key="tenantId"
@@ -375,6 +392,7 @@ import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import { useChannelStore } from '../stores/channels'
 import { useAppChatStore } from '../stores/appChat'
 import { useGuideStore } from '../stores/guide'
+import { useTestChatStore } from '../stores/testChat'
 import { useArtifactRail } from '../composables/useArtifactRail'
 import { useColorMode } from '../composables/useColorMode'
 import { mascotOf } from '../utils/avatar'
@@ -389,6 +407,7 @@ import api from '../api'
 import ProfileDialog from '../components/profile/ProfileDialog.vue'
 
 const GuideHost = defineAsyncComponent(() => import('../components/guide/GuideHost.vue'))
+const TestChat = defineAsyncComponent(() => import('../components/test-chat/TestChat.vue'))
 
 const logoUrl = '/assets/brand/icons/icon-192.png?v=3'
 
@@ -399,6 +418,7 @@ const campaignWarningsStore = useCampaignWarningsStore()
 const channelStore = useChannelStore()
 const guide = useGuideStore()
 const chat = useAppChatStore()
+const testChat = useTestChatStore()
 const appChat = useTemplateRef('appChat')
 const { isDark, toggleColorMode } = useColorMode()
 const { mdAndUp } = useDisplay()
@@ -437,7 +457,7 @@ const currentTenantName = computed(() => {
   return t ? t.name : ''
 })
 
-// An open artifact or chat folds the side menu to its rail (useArtifactRail).
+// An open artifact, chat or test chat folds the side menu to its rail (useArtifactRail).
 const artifactPanel = useArtifactRail(rail)
 // An artifact belongs to what the page showed when it opened (a page, a
 // tab, a selected run or task): moving elsewhere closes it.
@@ -627,6 +647,12 @@ function onNavClick() {
   if (!mdAndUp.value) {
     drawer.value = false
   }
+}
+
+function openTestChat() {
+  onNavClick()
+  if (testChat.isOpen && testChat.visible) testChat.close()
+  else testChat.open()
 }
 
 async function handleLogout() {

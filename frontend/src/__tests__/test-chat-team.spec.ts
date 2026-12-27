@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
+import { createPinia, setActivePinia } from 'pinia'
+import TeamTest from '../components/test-chat/TeamTest.vue'
+import { useAuthStore } from '../stores/auth'
+import { useTestChatStore } from '../stores/testChat'
 import type { Agent, Audience, Team } from '../components/ai-agents/types'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -25,17 +28,28 @@ const team: Team = {
   channels: [], silent: [],
 }
 
+let teams: Team[] = [team]
+/** The teams come from the API; the ERP contexts from here. */
+const contexts = vi.fn()
 beforeEach(() => {
-  mocks.get.mockReset().mockResolvedValue({ data: { items: [] } })
+  setActivePinia(createPinia())
+  teams = [team]
+  contexts.mockReset().mockResolvedValue({ data: { items: [] } })
+  mocks.get.mockReset().mockImplementation((url: string, config: { params: { search: string } }) => (
+    url.endsWith('/ai-teams') ? Promise.resolve({ data: { teams } }) : contexts(url, config)
+  ))
   mocks.post.mockReset()
 })
 
-function mountDialog(canStaff = false) {
-  return shallowMount(TeamTestDialog, {
-    props: { modelValue: false, tenantId: 'tenant-1', team, canStaff },
+async function openTest(role = 'member') {
+  useAuthStore().tenantPerms = { role, permissions: { ai_agent_management: 'rw' } } as never
+  const wrapper = shallowMount(TeamTest, {
+    props: { tenantId: 'tenant-1', skin: 'messenger' },
     global: {
+      renderStubDefaultSlot: true,
       mocks: { $t: (key: string, params?: Record<string, unknown>) => [key, ...Object.values(params ?? {})].join(' ') },
       stubs: {
+        TeamTurn: false,
         VAutocomplete: {
           props: ['items'],
           emits: ['update:modelValue', 'update:search'],
@@ -56,12 +70,16 @@ function mountDialog(canStaff = false) {
       },
     },
   })
+  await flushPromises()
+  const vm = wrapper.vm as unknown as {
+    message: string, currentAgent: string, audience: string, reply: boolean, error: string, teamId: string
+    lines: { from: string, text: string, label?: string }[], run: () => Promise<void>, result: { agent?: { key: string } } | null
+  }
+  return { wrapper, vm }
 }
 
 it('routes a message and continues the chat with the chosen agent', async () => {
-  const wrapper = mountDialog()
-  await wrapper.setProps({ modelValue: true })
-  const vm = wrapper.vm as unknown as { message: string, currentAgent: string, reply: boolean, run: () => Promise<void>, result: { agent?: { key: string } } | null }
+  const { vm } = await openTest()
   mocks.post.mockResolvedValueOnce({ data: {
     agent: { id: 'a2', key: 'cong-no', name: 'cong-no' }, reason: 'router', router_reason: 'hỏi công nợ', routed: true,
     candidates: [{ id: 'a1', key: 'ban-hang', name: 'ban-hang' }, { id: 'a2', key: 'cong-no', name: 'cong-no' }],
@@ -74,6 +92,7 @@ it('routes a message and continues the chat with the chosen agent', async () => 
   })
   expect(vm.result?.agent?.key).toBe('cong-no')
   expect(vm.currentAgent).toBe('cong-no')
+  expect(vm.lines.at(-1)).toMatchObject({ from: 'system', text: 'ag_test_answered_by cong-no · ag_test_reason_router' })
 
   mocks.post.mockResolvedValueOnce({ data: {
     agent: { id: 'a2', key: 'cong-no', name: 'cong-no' }, reason: 'router_kept', candidates: [],
@@ -85,24 +104,22 @@ it('routes a message and continues the chat with the chosen agent', async () => 
   await vm.run()
   await flushPromises()
   expect(mocks.post.mock.calls[1][1]).toMatchObject({ current_agent: 'cong-no', reply: true })
-  expect(wrapper.get('[data-testid="test-reply-text"]').text()).toBe('Dạ anh còn nợ...')
+  expect(vm.lines.at(-1)).toMatchObject({ from: 'bot', text: 'Dạ anh còn nợ...', label: 'cong-no · ag_test_reason_router_kept' })
 })
 
 it('tests as a selected Zalo group and renders the actual tool calls and returned SKUs', async () => {
-  const wrapper = mountDialog(true)
-  const vm = wrapper.vm as unknown as { message: string, reply: boolean, run: () => Promise<void> }
-  mocks.get.mockImplementation((_url, { params }) => Promise.resolve({ data: { items: params.search ? [
+  const { wrapper, vm } = await openTest('owner')
+  contexts.mockImplementation((_url, { params }) => Promise.resolve({ data: { items: params.search ? [
     { id: 'zalo-1', type: 'group', name: 'Cửa hàng Việt', customer_codes: ['S007', 'S014'] },
   ] : [] } }))
 
-  await wrapper.setProps({ modelValue: true })
   vm.reply = true
   vm.message = 'Mẫu này có size XL không?'
   await wrapper.vm.$nextTick()
   const picker = wrapper.get('[data-testid="test-context"]')
   await picker.get('input').setValue('Cửa hàng')
   await vi.waitFor(() => expect(picker.find('button').exists()).toBe(true))
-  expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/ai-agents/test-contexts', expect.objectContaining({ params: { search: 'Cửa hàng' } }))
+  expect(contexts).toHaveBeenLastCalledWith('/tenants/tenant-1/ai-agents/test-contexts', expect.objectContaining({ params: { search: 'Cửa hàng' } }))
   await picker.get('button').trigger('click')
 
   await vm.run()
@@ -126,11 +143,9 @@ it('tests as a selected Zalo group and renders the actual tool calls and returne
 })
 
 it('discards an in-flight ERP result when switching to staff', async () => {
-  const wrapper = mountDialog(true)
-  const vm = wrapper.vm as unknown as { audience: string, message: string, reply: boolean, run: () => Promise<void> }
-  mocks.get.mockResolvedValue({ data: { items: [{ id: 'customer-1', type: 'customer', name: 'Cửa hàng Việt', customer_codes: ['S007'] }] } })
+  const { wrapper, vm } = await openTest('owner')
+  contexts.mockResolvedValue({ data: { items: [{ id: 'customer-1', type: 'customer', name: 'Cửa hàng Việt', customer_codes: ['S007'] }] } })
 
-  await wrapper.setProps({ modelValue: true })
   vm.reply = true
   vm.message = 'Cho hỏi mã hàng này'
   await wrapper.vm.$nextTick()
@@ -156,6 +171,9 @@ it('discards an in-flight ERP result when switching to staff', async () => {
 
   expect(wrapper.find('[data-testid="test-context"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="test-tool-calls"]').exists()).toBe(false)
+  // A new sender starts a new chat, empty box included.
+  expect(vm.lines).toEqual([])
+  vm.message = 'Cho hỏi mã hàng này'
   mocks.post.mockResolvedValueOnce({ data: { silent: true } })
   await vm.run()
   expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/ai-agents/test', {
@@ -165,9 +183,7 @@ it('discards an in-flight ERP result when switching to staff', async () => {
 })
 
 it('keeps the routing result when the reply cannot run', async () => {
-  const wrapper = mountDialog()
-  await wrapper.setProps({ modelValue: true })
-  const vm = wrapper.vm as unknown as { message: string, reply: boolean, run: () => Promise<void> }
+  const { wrapper, vm } = await openTest()
   mocks.post.mockRejectedValueOnce({ response: { data: {
     error: 'console_flow_not_configured',
     routing: { agent: { id: 'a1', key: 'ban-hang', name: 'ban-hang' }, reason: 'team_default', candidates: [] },
@@ -176,21 +192,19 @@ it('keeps the routing result when the reply cannot run', async () => {
   vm.message = 'chào shop'
   await vm.run()
   await flushPromises()
-  expect(wrapper.get('[data-testid="test-error"]').text()).toBe('ag_test_err_console_flow_not_configured')
+  expect(vm.error).toBe('ag_test_err_console_flow_not_configured')
   expect(wrapper.get('[data-testid="test-agent"]').text()).toBe('ban-hang')
 })
 
 it('opts a reply into native budget feedback and shows its measurements', async () => {
-  const wrapper = mountDialog()
-  await wrapper.setProps({ modelValue: true })
-  const vm = wrapper.vm as unknown as { message: string, reply: boolean, run: () => Promise<void> }
+  const { wrapper, vm } = await openTest()
   vm.reply = true
   vm.message = 'đổi trả thế nào?'
   await wrapper.vm.$nextTick()
   expect(wrapper.find('[data-testid="test-budget-feedback"]').exists()).toBe(false)
-  await wrapper.setProps({
-    team: { ...team, members: [{ ...agent('a1', 'ban-hang'), runtime: 'native', tools: ['search_knowledge'] }] },
-  })
+  teams = [{ ...team, members: [{ ...agent('a1', 'ban-hang'), runtime: 'native', tools: ['search_knowledge'] }] }]
+  useTestChatStore().open('team', team.id)
+  await flushPromises()
   vm.message = 'đổi trả thế nào?'
   await wrapper.get('[data-testid="test-budget-feedback"]').trigger('click')
 
@@ -210,4 +224,55 @@ it('opts a reply into native budget feedback and shows its measurements', async 
   expect(meter.text()).toContain('ag_test_meter_partial_usage')
   expect(wrapper.get('[data-testid="test-cost-unavailable"]').text()).toContain('ag_test_cost_unavailable')
   expect(wrapper.text()).not.toContain('$0.0000')
+})
+
+it('starts with the team the page asked for, and leaves out Sales teams and empty ones', async () => {
+  teams = [team, { ...team, id: 't2', name: 'Tối', is_default: false }, { ...team, id: 't3', kind: 'sales' } as Team, { ...team, id: 't4', members: [] }]
+  useTestChatStore().teamId = 't2'
+  const { wrapper, vm } = await openTest()
+  expect(vm.teamId).toBe('t2')
+  expect(wrapper.get('[data-testid="test-team"]').findAll('button').map(button => button.text())).toEqual(['Mặc định', 'Tối'])
+})
+
+it('gives a message back to the box when nobody could answer it', async () => {
+  const { vm } = await openTest()
+  mocks.post.mockRejectedValueOnce({ response: { data: { error: 'boom' } } })
+  vm.message = 'chào shop'
+  const running = vm.run()
+  vm.message = 'có ai không'
+  await running
+  expect(vm.lines).toEqual([])
+  expect(vm.message).toBe('chào shop\ncó ai không')
+})
+
+it('starts over when a page asks to try the same team again', async () => {
+  const { vm } = await openTest()
+  mocks.post.mockResolvedValueOnce({ data: { agent: { id: 'a2', key: 'cong-no', name: 'cong-no' }, reason: 'router', candidates: [] } })
+  vm.message = 'em còn nợ bao nhiêu?'
+  await vm.run()
+  expect(vm.currentAgent).toBe('cong-no')
+  // From the menu the chat goes on, unless its agent has left the team.
+  useTestChatStore().open('team')
+  await flushPromises()
+  expect(vm.currentAgent).toBe('cong-no')
+  useTestChatStore().open('team', team.id)
+  await flushPromises()
+  expect(vm.currentAgent).toBe('')
+  expect(vm.lines).toEqual([])
+})
+
+it('does not write to another team when the one asked for did not load', async () => {
+  const { wrapper, vm } = await openTest()
+  expect(vm.teamId).toBe('t1')
+  // Made after this list was read.
+  teams = [team, { ...team, id: 't2', name: 'Tối', is_default: false }]
+  mocks.get.mockRejectedValueOnce(new Error('offline'))
+  useTestChatStore().open('team', 't2')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="test-teams-failed"]').exists()).toBe(true)
+  expect(wrapper.getComponent({ name: 'TestPhone' }).props('closed')).toBe(true)
+  useTestChatStore().open('team')
+  await flushPromises()
+  expect(vm.teamId).toBe('t2')
+  expect(wrapper.getComponent({ name: 'TestPhone' }).props('closed')).toBe(false)
 })
