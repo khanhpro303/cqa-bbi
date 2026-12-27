@@ -1965,8 +1965,8 @@ onMounted(async () => {
     fetchCustomerCodes() // non-blocking
   }
   await Promise.all([
-    jobStore.fetchJobRuns(tenantId.value, jobId.value),
-    reloadResults(),
+    // Runs first: a run that ends in between has all its results by the time they are read.
+    jobStore.fetchJobRuns(tenantId.value, jobId.value).finally(reloadResults),
     // Load tenant AI settings (jobs use global settings)
     api.get(`/tenants/${tenantId.value}/jobs/${jobId.value}/ai-status`).then(({ data }) => {
       tenantAIProvider.value = data?.provider || 'claude'
