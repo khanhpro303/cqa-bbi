@@ -4,6 +4,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import SalesTest from '../components/test-chat/SalesTest.vue'
+import { useTestChatStore } from '../stores/testChat'
 import viMessages from '../i18n/ai-agents-vi'
 import enMessages from '../i18n/ai-agents-en'
 
@@ -35,6 +36,7 @@ function openTest() {
 describe('trying a Sales agent', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    useTestChatStore().visible = true
     // Reduced motion: every message comes at once.
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     for (const m of Object.values(mocks)) m.mockReset()

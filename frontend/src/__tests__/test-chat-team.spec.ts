@@ -84,7 +84,6 @@ it('routes a message and continues the chat with the chosen agent', async () => 
     agent: { id: 'a2', key: 'cong-no', name: 'cong-no' }, reason: 'router', router_reason: 'hỏi công nợ', routed: true,
     candidates: [{ id: 'a1', key: 'ban-hang', name: 'ban-hang' }, { id: 'a2', key: 'cong-no', name: 'cong-no' }],
   } })
-  vm.reply = false
   vm.message = 'em còn nợ bao nhiêu?'
   await vm.run()
   await flushPromises()
@@ -244,4 +243,36 @@ it('gives a message back to the box when nobody could answer it', async () => {
   await running
   expect(vm.lines).toEqual([])
   expect(vm.message).toBe('chào shop\ncó ai không')
+})
+
+it('starts over when a page asks to try the same team again', async () => {
+  const { vm } = await openTest()
+  mocks.post.mockResolvedValueOnce({ data: { agent: { id: 'a2', key: 'cong-no', name: 'cong-no' }, reason: 'router', candidates: [] } })
+  vm.message = 'em còn nợ bao nhiêu?'
+  await vm.run()
+  expect(vm.currentAgent).toBe('cong-no')
+  // From the menu the chat goes on, unless its agent has left the team.
+  useTestChatStore().open('team')
+  await flushPromises()
+  expect(vm.currentAgent).toBe('cong-no')
+  useTestChatStore().open('team', team.id)
+  await flushPromises()
+  expect(vm.currentAgent).toBe('')
+  expect(vm.lines).toEqual([])
+})
+
+it('does not write to another team when the one asked for did not load', async () => {
+  const { wrapper, vm } = await openTest()
+  expect(vm.teamId).toBe('t1')
+  // Made after this list was read.
+  teams = [team, { ...team, id: 't2', name: 'Tối', is_default: false }]
+  mocks.get.mockRejectedValueOnce(new Error('offline'))
+  useTestChatStore().open('team', 't2')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="test-teams-failed"]').exists()).toBe(true)
+  expect(wrapper.getComponent({ name: 'TestPhone' }).props('closed')).toBe(true)
+  useTestChatStore().open('team')
+  await flushPromises()
+  expect(vm.teamId).toBe('t2')
+  expect(wrapper.getComponent({ name: 'TestPhone' }).props('closed')).toBe(false)
 })

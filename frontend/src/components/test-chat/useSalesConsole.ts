@@ -54,7 +54,7 @@ export function useSalesConsole(tenantId: string, t: Translate) {
   const agentName = computed(() => agents.value?.find(a => a.key === state.value?.mission.agent_key)?.name || state.value?.mission.agent_key || '')
   const waitingQuestion = computed(() => state.value?.questions.find(q => q.status === 'pending' && new Date(q.expires_at) > new Date()) || null)
   /** The question can be answered once it has arrived. */
-  const pendingQuestion = computed(() => (flight.value === 'out' || typing.value === 'manager' ? null : waitingQuestion.value))
+  const pendingQuestion = computed(() => (answering.value || flight.value === 'out' || typing.value === 'manager' ? null : waitingQuestion.value))
 
   // ---- setup ----
   const draft = ref({
@@ -242,6 +242,11 @@ export function useSalesConsole(tenantId: string, t: Translate) {
       const code = e?.response?.data?.error
       chatError.value = code === 'console_flow_not_configured' ? t('sc_err_flow') : code === 'console_reply_failed' ? t('sc_err_reply')
         : code === 'invalid_console_group' ? t('sc_err_group') : t('sc_err_generic')
+      // Unanswered: it goes back to the box, before anything written since.
+      if (messages.value.at(-1)?.from === 'me') {
+        messages.value.pop()
+        input.value = [text, input.value].filter(Boolean).join('\n')
+      }
     } finally {
       if (mine === run) {
         sending.value = false

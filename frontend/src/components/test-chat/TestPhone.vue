@@ -20,7 +20,7 @@
       <slot name="head" />
     </header>
 
-    <ChatThread ref="thread" :messages="messages" :platform="platform" :loading="false" :images="NO_IMAGES" :work-ids="NO_IDS" :direct="!group" :typing="typing ? botName || title : ''">
+    <ChatThread ref="thread" :messages="messages" :platform="platform" :loading="false" :images="NO_IMAGES" :work-ids="NO_IDS" :direct="!group" :typing="typing ? botName || title : ''" :label="title">
       <template #empty><slot name="empty" /></template>
       <template #before="{ message }">
         <p v-if="labels.get(message.id)" class="phone-label"><span>{{ labels.get(message.id) }}</span></p>
@@ -147,7 +147,7 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) })
 </script>
 
 <style scoped>
-.test-phone { position: relative; display: flex; flex: 1 1 0; flex-direction: column; min-block-size: 0; min-inline-size: 0; overflow: hidden; background: rgb(var(--v-theme-surface)); }
+.test-phone { position: relative; display: flex; flex: 1 0 0; flex-direction: column; min-block-size: 200px; min-inline-size: 0; overflow: hidden; background: rgb(var(--v-theme-surface)); }
 .phone-head { display: flex; flex: none; align-items: center; gap: 10px; min-block-size: 56px; padding: 8px 12px; border-block-end: 1px solid var(--cqa-line); background: var(--head-bg); color: var(--head-text); }
 /* On a phone Zalo wears its blue. */
 .test-phone[data-platform='zalo'] { --head-bg: linear-gradient(100deg, #0062e6, #0a56c9); --head-text: #fff; --head-muted: #fff; --head-accent: #fff; }
@@ -180,6 +180,9 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) })
 .phone-send:disabled { opacity: 0.35; cursor: default; }
 .phone-send:not(:disabled):hover { transform: scale(1.08); }
 .phone-send:focus-visible, .phone-back:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
-@media (pointer: coarse) { .phone-write textarea { font-size: 16px; } }
+@media (pointer: coarse) {
+  .phone-write textarea { font-size: 16px; }
+  .phone-head :deep(.v-btn) { inline-size: 44px; block-size: 44px; }
+}
 @media (prefers-reduced-motion: reduce) { .phone-send { transition: none; } }
 </style>

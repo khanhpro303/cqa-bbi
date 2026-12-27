@@ -12,8 +12,8 @@
       <div
         ref="scroller"
         class="messages-thread"
-        role="region"
-        :aria-label="t('nav_messages')"
+        :role="label ? 'log' : 'region'"
+        :aria-label="label || t('nav_messages')"
         :aria-busy="loading"
         tabindex="0"
       >
@@ -189,6 +189,8 @@ const props = defineProps<{
   direct?: boolean
   /** Who is writing now; empty when nobody is. */
   typing?: string
+  /** The name of a chat that goes on while it is open: each new message is read out. */
+  label?: string
 }>()
 
 const { t, locale } = useI18n()

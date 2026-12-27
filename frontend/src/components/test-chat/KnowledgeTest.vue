@@ -4,16 +4,19 @@
     <details class="test-config">
       <summary><v-icon size="18" aria-hidden="true">mdi-tune-variant</v-icon><span>{{ summary }}</span><v-icon size="18" class="test-config__fold" aria-hidden="true">mdi-chevron-down</v-icon></summary>
       <div class="test-config__body">
-        <ChannelSelect
-          v-if="channelItems.length" :model-value="channelId" :items="channelItems" :label="t('kb_chat_channel')" density="compact" variant="outlined" hide-details
-          data-testid="kb-chat-channel" @update:model-value="selectChannel"
-        />
+        <div v-if="channelItems.length" class="test-config__named">
+          <ChannelAvatar channel-type="zalo_oa" size="24" aria-hidden="true" />
+          <ChannelSelect
+            :model-value="channelId" :items="channelItems" :label="t('kb_chat_channel')" density="compact" variant="outlined" hide-details
+            data-testid="kb-chat-channel" @update:model-value="selectChannel"
+          />
+        </div>
         <v-select v-model="role" :items="roles" :label="t('kb_as_label')" density="compact" variant="outlined" hide-details data-testid="kb-chat-role" />
         <p>{{ t('kb_chat_description') }}</p>
       </div>
     </details>
     <p v-if="channelsLoading" class="test-note" role="status">{{ t('kb_chat_channels_loading') }}</p>
-    <v-alert v-else-if="channelsFailed" type="warning" variant="tonal" density="compact" role="status" class="ma-3 mb-0">{{ t('kb_chat_channels_fallback') }}</v-alert>
+    <v-alert v-else-if="channelsFailed && !channelId" type="warning" variant="tonal" density="compact" role="status" class="ma-3 mb-0">{{ t('kb_chat_channels_fallback') }}</v-alert>
 
     <TestPhone
       ref="phone" v-model="question" testid="kb-chat" :platform="skin" :title="channel?.name || t('kb_chat_bot')" :channel="channel" :subtitle="t('tc_online')" :lines="lines"
@@ -45,6 +48,7 @@ import api from '../../api'
 import type { KnowledgeImage } from '../../api/knowledgeImages'
 import { useTestChatStore, type TestSkin } from '../../stores/testChat'
 import { channelTypeLabel } from '../../utils/channel'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import KnowledgeImagePreview from '../KnowledgeImagePreview.vue'
 import TestPhone from './TestPhone.vue'
@@ -181,6 +185,7 @@ defineExpose({ send, question, lines })
 .test-note { flex: none; margin: 0; padding: 8px 16px; color: var(--cqa-muted); font-size: 0.8125rem; }
 .test-start { margin: 0 0 4px; font-size: 0.875rem; }
 .test-example { max-width: 100%; min-height: 38px; padding: 8px 16px; border: 1px solid var(--bubble-border); border-radius: 19px; background: rgb(var(--v-theme-surface)); color: var(--thread-accent); font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; box-shadow: 0 1px 2px rgba(8, 28, 54, 0.1); }
+@media (pointer: coarse) { .test-example { min-height: 44px; } }
 .test-example:hover { background: var(--thread-tint); }
 .test-example:focus-visible { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
 .test-image { margin: 8px 0 0; overflow-wrap: anywhere; }

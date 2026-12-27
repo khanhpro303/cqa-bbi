@@ -35,15 +35,15 @@
       <v-col cols="12">
         <SalesLotFields v-model:lot="draft" :tenant-id="tenantId" :customer="draft.customer_code" :errors="errors" id-prefix="sc" @check="lotCheck = $event" />
       </v-col>
-      <v-col cols="12" sm="4">
+      <v-col cols="12">
         <v-text-field v-model.number="draft.opening_price" type="number" :label="$t('sm_field_opening')" :error-messages="fieldError('opening_price')"
           :suffix="vndSuffix(draft.opening_price)" variant="outlined" density="compact" data-testid="sc-field-opening" />
       </v-col>
-      <v-col cols="12" sm="4">
+      <v-col cols="12">
         <v-text-field v-model.number="draft.floor_price" type="number" :label="$t('sm_field_floor')" :error-messages="fieldError('floor_price')"
           :suffix="vndSuffix(draft.floor_price)" prepend-inner-icon="mdi-eye-off-outline" variant="outlined" density="compact" data-testid="sc-field-floor" />
       </v-col>
-      <v-col cols="12" sm="4">
+      <v-col cols="12">
         <v-text-field v-model.number="draft.max_step" type="number" :label="$t('sm_field_step')" :suffix="vndSuffix(draft.max_step)"
           variant="outlined" density="compact" />
       </v-col>

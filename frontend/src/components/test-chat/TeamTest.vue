@@ -1,10 +1,10 @@
 <!-- Writing to a team of agents, to see which one answers, why, and with which tools. -->
 <template>
   <div class="team-test">
-    <details class="test-config" :open="!team || undefined">
+    <details class="test-config" name="team-test" :open="!team || undefined">
       <summary><v-icon size="18" aria-hidden="true">mdi-tune-variant</v-icon><span>{{ summary }}</span><v-icon size="18" class="test-config__fold" aria-hidden="true">mdi-chevron-down</v-icon></summary>
       <div class="test-config__body">
-        <v-select v-model="teamId" :items="teamItems" :label="t('tc_team')" :loading="teamsLoading" :no-data-text="t('tc_team_none')" :error-messages="teamsFailed ? [t('ag_load_failed')] : []"
+        <v-select v-model="teamId" :items="teamItems" :label="t('tc_team')" :loading="teamsLoading" :no-data-text="t('tc_team_none')"
           density="compact" variant="outlined" hide-details="auto" data-testid="test-team" />
         <v-btn-toggle v-model="audience" mandatory density="compact" variant="outlined" divided color="primary" :aria-label="t('tc_sender')" data-testid="test-audience">
           <v-btn value="customer" size="small" class="text-none" prepend-icon="mdi-account-group-outline">{{ t('ag_sender_customer') }}</v-btn>
@@ -15,6 +15,8 @@
         <template v-if="reply">
           <p>{{ t(selectedContext ? 'ag_test_erp_hint' : 'ag_test_reply_hint') }}</p>
           <template v-if="showERPContext">
+            <div class="test-config__named">
+            <ChannelAvatar channel-type="zalo_oa" size="24" aria-hidden="true" />
             <v-autocomplete
               :model-value="selectedContext"
               v-model:search="contextSearch"
@@ -35,6 +37,7 @@
               data-testid="test-context"
               @update:model-value="chooseContext"
             />
+            </div>
             <v-select
               v-if="(selectedContext?.customer_codes?.length ?? 0) > 1"
               :model-value="customerCode"
@@ -53,9 +56,14 @@
       </div>
     </details>
 
+    <v-alert v-if="teamsFailed" type="error" variant="tonal" density="compact" role="alert" class="ma-3" data-testid="test-teams-failed">
+      {{ t('ag_load_failed') }}
+      <template #append><v-btn size="small" variant="text" class="text-none" @click="loadTeams">{{ t('retry') }}</v-btn></template>
+    </v-alert>
+
     <TestPhone
       ref="phone" v-model="message" testid="test" :platform="skin" :title="team?.name || t('tc_mode_team')" :bot-name="result?.agent?.name" :subtitle="t('tc_online')" :lines="lines"
-      :typing="running" :busy="running || contextNeedsCode" :closed="!team" :error="error" :hint="contextNeedsCode ? t('ag_test_context_code') : ''"
+      :typing="running" :busy="running || contextNeedsCode" :closed="!team || missed" :error="error" :hint="contextNeedsCode ? t('ag_test_context_code') : ''"
       :placeholder="t(skin === 'messenger' ? 'tc_write_messenger' : 'tc_write_zalo', { name: team?.name || '' })" @send="run"
     >
       <template #head>
@@ -63,7 +71,7 @@
       </template>
       <template #empty><p class="team-empty">{{ t(team ? 'tc_team_start' : 'tc_team_pick') }}</p></template>
       <template #default>
-        <details v-if="result && !result.silent" class="test-config team-last" data-testid="test-last">
+        <details v-if="result && !result.silent" name="team-test" class="test-config team-last" data-testid="test-last">
           <summary><v-icon size="18" aria-hidden="true">mdi-timeline-text-outline</v-icon><span>{{ t('tc_last_turn', { name: result.agent?.name || '—' }) }}</span><v-icon size="18" class="test-config__fold" aria-hidden="true">mdi-chevron-down</v-icon></summary>
           <div class="team-last__body"><TeamTurn :result="result" :reason-text="reasonText" /></div>
         </details>
@@ -78,6 +86,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTestChatStore, type TestSkin } from '../../stores/testChat'
 import type { Team } from '../ai-agents/types'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import TeamTurn from './TeamTurn.vue'
 import TestPhone from './TestPhone.vue'
 import type { ConsoleResult } from './teamResult'
@@ -103,11 +112,12 @@ const teamsFailed = ref(false)
 const teamId = ref('')
 const team = computed(() => teams.value.find(({ id }) => id === teamId.value))
 const teamItems = computed(() => teams.value.map(({ id, name, is_active }) => ({ title: is_active ? name : `${name} (${t('ag_inactive').toLowerCase()})`, value: id })))
+/** The team a page asked for did not load: what is written would go to another one. */
+const missed = computed(() => teamsFailed.value && !!store.teamId && store.teamId !== teamId.value)
 let teamsSeq = 0
 async function loadTeams() {
   const seq = ++teamsSeq
   const wanted = store.teamId
-  store.teamId = ''
   teamsLoading.value = true
   teamsFailed.value = false
   try {
@@ -122,8 +132,14 @@ async function loadTeams() {
   }
   if (seq !== teamsSeq) return
   const has = (id: string) => teams.value.some(({ id: other }) => other === id)
-  if (has(wanted)) teamId.value = wanted
-  else if (!has(teamId.value)) teamId.value = (teams.value.find(({ is_default }) => is_default) ?? teams.value[0])?.id ?? ''
+  if (!teamsFailed.value || has(wanted)) store.teamId = ''
+  if (has(wanted)) {
+    teamId.value = wanted
+    // Asked for by a page: a new test, of the team as it is now.
+    restart()
+  } else if (!has(teamId.value)) teamId.value = (teams.value.find(({ is_default }) => is_default) ?? teams.value[0])?.id ?? ''
+  // The agent this chat is with may have left the team meanwhile.
+  if (currentAgent.value && !eligibleAgents.value.some(({ key }) => key === currentAgent.value)) restart()
 }
 watch(() => store.asked, loadTeams, { immediate: true })
 
@@ -131,7 +147,7 @@ watch(() => store.asked, loadTeams, { immediate: true })
 const audience = ref<'customer' | 'staff'>('customer')
 const currentAgent = ref('')
 const message = ref('')
-const reply = ref(true)
+const reply = ref(false)
 const budgetFeedback = ref(false)
 const running = ref(false)
 const error = ref('')
@@ -301,11 +317,9 @@ async function run() {
     const code = resp?.error || ''
     error.value = te(`ag_test_err_${code}`) ? t(`ag_test_err_${code}`) : t('ag_test_err_generic')
     if (resp?.routing) show({ ...resp.routing, reply: undefined })
-    // Nobody saw it: it goes back to the box, before anything written since.
-    else {
-      lines.value.pop()
-      message.value = [text, message.value].filter(Boolean).join('\n')
-    }
+    else lines.value.pop()
+    // Unanswered: it goes back to the box, before anything written since.
+    message.value = [text, message.value].filter(Boolean).join('\n')
   } finally {
     if (version === conversationVersion) running.value = false
   }
@@ -318,6 +332,11 @@ defineExpose({ run, result, lines, currentAgent, audience, message, reply, teamI
 .team-test { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
 .team-empty { max-width: 300px; margin: 0; font-size: 0.875rem; line-height: 1.5; text-align: center; }
 .team-last { border-top: 1px solid var(--cqa-line); border-bottom: 0; }
-.team-last__body { max-height: 40vh; padding: 4px 16px 14px; overflow-y: auto; }
+.team-last__body { padding: 4px 16px 14px; }
+@media (max-width: 380px) {
+  .team-test :deep(.v-btn-toggle) { width: 100%; }
+  .team-test :deep(.v-btn-toggle .v-btn) { flex: 1 1 auto; min-width: 0; padding-inline: 6px; letter-spacing: 0; }
+  .team-test :deep(.v-btn-toggle .v-btn__prepend) { display: none; }
+}
 </style>
 <style src="./config.css"></style>

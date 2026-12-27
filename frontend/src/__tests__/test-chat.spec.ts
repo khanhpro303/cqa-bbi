@@ -12,11 +12,16 @@ import { useGuideStore } from '../stores/guide'
 import { useTestChatStore } from '../stores/testChat'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
+const nav = { guard: (): unknown => undefined, pop: (_to: string, _from: string, _how: { direction: string }): void => {} }
+const rect = ref({ left: 56, right: 460, top: 0, bottom: 0 })
 const route = reactive({ path: '/t1/crm' })
 const display = { width: ref(1440), mdAndUp: ref(true) }
 vi.mock('../api', () => ({ default: api }))
-vi.mock('vue-router', () => ({ useRoute: () => route }))
-vi.mock('vuetify', () => ({ useDisplay: () => display }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({
+  beforeEach: (guard: () => unknown) => { nav.guard = guard; return () => {} }, afterEach: () => () => {},
+  options: { history: { listen: (tell: typeof nav.pop) => { nav.pop = tell; return () => {} } } },
+}) }))
+vi.mock('vuetify', () => ({ useDisplay: () => display, useLayout: () => ({ mainRect: rect }) }))
 enableAutoUnmount(afterEach)
 
 const box = { template: '<div><slot /></div>' }
@@ -43,6 +48,7 @@ beforeEach(() => {
   i18n.global.locale.value = 'vi'
   display.width.value = 1440
   display.mdAndUp.value = true
+  rect.value = { left: 56, right: 460, top: 0, bottom: 0 }
   route.path = '/t1/crm'
   // Reduced motion: every message comes at once.
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }))
@@ -180,6 +186,19 @@ describe('the test chat beside the page', () => {
     expect(main.hasAttribute('inert')).toBe(false)
     main.remove()
   })
+
+  it('closes with the Back button of a phone, and the page behind it stays', async () => {
+    display.width.value = 390
+    display.mdAndUp.value = false
+    panel()
+    const test = useTestChatStore()
+    test.open('knowledge')
+    await flushPromises()
+    nav.pop('/t1', '/t1/crm', { direction: 'back' })
+    expect(nav.guard()).toBe(false)
+    expect(test.isOpen).toBe(false)
+    expect(nav.guard()).toBeUndefined()
+  })
 })
 
 describe('the person in charge', () => {
@@ -216,5 +235,59 @@ describe('the person in charge', () => {
     expect(wrapper.get(find('sc-manager')).classes()).not.toContain('is-beside')
     expect(wrapper.find(find('tc-push')).exists()).toBe(false)
     expect(useTestChatStore().beside).toBe(false)
+  })
+
+  it('leaves the page with the panel, and comes back with it', async () => {
+    const wrapper = await salesChat()
+    const test = useTestChatStore()
+    expect(wrapper.find(find('tc-manager-head')).exists()).toBe(true)
+    test.close()
+    await flushPromises()
+    expect(wrapper.find(find('tc-manager-head')).exists()).toBe(false)
+    test.open()
+    await flushPromises()
+    await ask(wrapper)
+    expect(wrapper.find(find('sc-manager')).exists()).toBe(true)
+    test.close()
+    await flushPromises()
+    expect(wrapper.find(find('sc-manager')).exists()).toBe(false)
+    expect(test.beside).toBe(false)
+    test.open()
+    await flushPromises()
+    expect(wrapper.get(find('sc-manager')).text()).toContain('Khách trả 1tr45, bán không?')
+  })
+
+  it('takes the focus only from a person who is in the panel', async () => {
+    const wrapper = await salesChat()
+    const field = document.body.appendChild(document.createElement('input'))
+    await wrapper.get(find('sc-input')).setValue('1tr45 được không')
+    field.focus()
+    await ask(wrapper)
+    expect(document.activeElement).toBe(field)
+    field.remove()
+  })
+
+  it('shows on one screen why the customer got nothing after the answer', async () => {
+    display.width.value = 390
+    display.mdAndUp.value = false
+    const wrapper = await salesChat()
+    await ask(wrapper)
+    await wrapper.get(find('tc-push')).trigger('click')
+    api.post.mockResolvedValueOnce({ data: { answer: { ack: 'Đã nhận', follow_up_error: 'Bot chưa nhắn được cho khách' }, state: { mission, events: [], questions: [] } } })
+    await wrapper.get(find('sc-answer-input')).setValue('ok bán')
+    await wrapper.get(find('sc-answer-send')).trigger('submit')
+    await flushPromises()
+    expect(wrapper.find(find('sc-manager')).exists()).toBe(false)
+    expect(wrapper.get(find('sc-chat')).text()).toContain('Bot chưa nhắn được cho khách')
+  })
+
+  it('gives a message back to the box when the bot could not answer it', async () => {
+    const wrapper = await salesChat()
+    api.post.mockRejectedValueOnce({ response: { data: { error: 'console_reply_failed' } } })
+    await wrapper.get(find('sc-input')).setValue('giá sao em')
+    await wrapper.get(find('sc-input')).trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect((wrapper.get(find('sc-input')).element as HTMLTextAreaElement).value).toBe('giá sao em')
+    expect(wrapper.getComponent(TestPhone).props('lines')).toEqual([])
   })
 })

@@ -9,15 +9,15 @@
 
     <template v-else>
       <div class="role-bar">
-        <div v-if="!roomy && managerLog.length" class="role-switch" role="tablist" :aria-label="t('tc_roles')">
-          <button type="button" role="tab" :aria-selected="side === 'customer'" @click="show('customer')">{{ t('tc_role_customer') }}</button>
-          <button type="button" role="tab" :aria-selected="side === 'manager'" data-testid="tc-to-manager" @click="show('manager')">
+        <div v-if="!roomy && managerLog.length" class="role-switch" role="group" :aria-label="t('tc_roles')">
+          <button type="button" :aria-pressed="side === 'customer'" @click="show('customer')">{{ t('tc_role_customer') }}</button>
+          <button type="button" :aria-pressed="side === 'manager'" data-testid="tc-to-manager" @click="show('manager')">
             {{ t('tc_role_manager') }}<span v-if="unread" class="role-new">{{ unread }}</span>
           </button>
         </div>
         <p v-else class="role-name"><v-icon size="18" aria-hidden="true">mdi-account-outline</v-icon><span>{{ $t('sc_customer_side') }}: {{ state.mission.customer_code }} {{ state.mission.customer_name }}</span></p>
         <button type="button" class="role-tool" :aria-expanded="details" data-testid="sc-details" @click="details = !details">
-          <span class="cqa-state" :style="{ color: `rgb(var(--v-theme-${statusColor}))` }" data-testid="sc-status">{{ statusText }}</span>
+          <span class="cqa-state" :style="{ '--tone': `var(--v-theme-${statusColor})` }" data-testid="sc-status">{{ statusText }}</span>
           <v-icon size="18" aria-hidden="true">{{ details ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           <span class="d-sr-only">{{ $t('sc_state_title') }}</span>
         </button>
@@ -26,6 +26,7 @@
 
       <div v-if="details" class="sales-details">
         <h3>{{ $t('sc_state_title') }}</h3>
+        <p class="sales-who">{{ $t('sc_customer_side') }}: {{ state.mission.customer_code }} {{ state.mission.customer_name }}</p>
         <div v-if="liveGrant" class="sales-grant" data-testid="sc-live-grant">
           <p :class="{ 'text-warning': !grantUsable(liveGrant) }"><v-icon size="16" aria-hidden="true">{{ grantIcon(liveGrant) }}</v-icon>{{ grantText(liveGrant) }}</p>
           <p v-if="preloaded.length" data-testid="sc-preloaded"><v-icon size="16" aria-hidden="true">mdi-account-search-outline</v-icon>{{ $t('sc_preloaded', { list: preloaded.map(toolName).join(', ') }) }}</p>
@@ -49,8 +50,8 @@
         </TestPhone>
 
         <!-- With no room beside it, the message comes the way a phone tells of one. -->
-        <Transition name="push">
-          <button v-if="!roomy && pushed" type="button" class="phone-push" data-testid="tc-push" @click="show('manager')">
+        <div role="status"><Transition name="push">
+          <button v-if="!roomy && pushed && pushing" type="button" class="phone-push" data-testid="tc-push" @click="show('manager')">
             <ChannelAvatar channel-type="zalo_oa" size="36" class="phone-push__app" aria-hidden="true" />
             <span class="phone-push__text">
               <small>Zalo · {{ t('tc_role_manager') }}</small>
@@ -58,11 +59,11 @@
               <span>{{ pushed.text }}</span>
             </span>
           </button>
-        </Transition>
+        </Transition></div>
       </div>
 
       <Transition name="beside" :css="roomy">
-        <aside v-if="roomy ? managerOpen : side === 'manager'" class="manager-chat" :class="{ 'is-beside': roomy }" :aria-label="$t('sc_manager_side')" data-testid="sc-manager">
+        <aside v-if="roomy ? managerOpen && store.visible : side === 'manager'" class="manager-chat" :class="{ 'is-beside': roomy }" :aria-label="$t('sc_manager_side')" data-testid="sc-manager">
           <div v-if="roomy" class="manager-bar">
             <v-icon size="18" aria-hidden="true">mdi-account-tie-outline</v-icon>
             <span>{{ $t('sc_manager_side') }}</span>
@@ -79,7 +80,7 @@
         </aside>
       </Transition>
       <Transition name="head">
-        <button v-if="roomy && !managerOpen" type="button" class="manager-head" :aria-label="unread ? t('tc_manager_open_new', { n: unread }) : t('tc_manager_open')" :title="t('tc_manager_open')" data-testid="tc-manager-head" @click="show('manager')">
+        <button v-if="roomy && !managerOpen && store.visible" type="button" class="manager-head" :aria-label="unread ? t('tc_manager_open_new', { n: unread }) : t('tc_manager_open')" :title="t('tc_manager_open')" data-testid="tc-manager-head" @click="show('manager')">
           <v-icon size="24">mdi-account-tie-outline</v-icon><span v-if="unread" class="role-new">{{ unread }}</span>
         </button>
       </Transition>
@@ -131,8 +132,15 @@ const read = ref(0)
 const incoming = computed(() => managerLog.value.filter(line => line.from === 'bot').length)
 const unread = computed(() => Math.max(0, incoming.value - read.value))
 const pushed = computed(() => (unread.value ? managerLog.value.filter(line => line.from === 'bot').at(-1) : undefined))
-const reading = computed(() => (props.roomy ? managerOpen.value : side.value === 'manager'))
+const reading = computed(() => store.visible && (props.roomy ? managerOpen.value : side.value === 'manager'))
 watch([reading, incoming], ([open, count]) => { if (open) read.value = count })
+/** The push message leaves after a while, as on a phone; the count beside the role stays. */
+const pushing = ref(false)
+watch(() => pushed.value?.id, (id, _, onCleanup) => {
+  pushing.value = !!id
+  const timer = setTimeout(() => { pushing.value = false }, 8000)
+  onCleanup(() => clearTimeout(timer))
+})
 
 const touch = () => window.matchMedia?.('(pointer: coarse)').matches
 function show(who: 'customer' | 'manager') {
@@ -143,11 +151,15 @@ function show(who: 'customer' | 'manager') {
 // The question is on its way: its window opens to receive it.
 watch(flight, now => {
   if (now === 'out') managerOpen.value = true
-  // On one screen, go back with the answer to see the customer get it.
-  else if (now === 'back') side.value = 'customer'
 })
+// On one screen, go back with the answer to see what the customer got, or why nothing.
+watch(() => [flight.value === 'back', messages.value.length], ([back, count], [, before]) => {
+  if (back || count! > before!) side.value = 'customer'
+})
+/** The page beside the panel stays in use: only a person already in the panel is moved within it. */
+const here = () => document.activeElement === document.body || !!document.activeElement?.closest('.test-chat')
 watch(() => !!pendingQuestion.value, async asked => {
-  if (touch() || !props.roomy) return
+  if (touch() || !props.roomy || !here()) return
   await nextTick()
   // The turn of the other one, unless the tester is in the middle of a message.
   if (asked && !input.value) manager.value?.focus()
@@ -180,8 +192,8 @@ defineExpose({ test })
 .role-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .role-switch { display: flex; flex: 1; gap: 2px; min-width: 0; padding: 3px; border-radius: 10px; background: var(--cqa-tint); }
 .role-switch button { flex: 1; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
-.role-switch button[aria-selected='true'] { background: rgb(var(--v-theme-surface)); color: inherit; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16); }
-.v-theme--dark .role-switch button[aria-selected='true'] { background: rgba(255, 255, 255, 0.14); }
+.role-switch button[aria-pressed='true'] { background: rgb(var(--v-theme-surface)); color: inherit; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16); }
+.v-theme--dark .role-switch button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.14); }
 .role-tool { display: inline-flex; flex: none; align-items: center; gap: 2px; min-height: 32px; padding: 0 6px 0 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .role-tool:hover { background: var(--cqa-tint); }
 :is(.role-switch button, .role-tool, .phone-push, .manager-head):focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
@@ -189,6 +201,7 @@ defineExpose({ test })
 
 .sales-details { flex: 0 1 auto; max-height: 55%; padding: 12px 16px; overflow-y: auto; border-bottom: 1px solid var(--cqa-line); background: var(--cqa-tint); }
 .sales-details h3 { margin: 0 0 8px; font-size: 0.875rem; font-weight: 650; }
+.sales-who { margin: 0 0 8px; font-size: 0.8125rem; font-weight: 600; }
 .sales-grant p { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 8px; font-size: 0.8125rem; line-height: 1.45; }
 .sales-grant .v-icon { flex: none; margin-top: 1px; }
 .sales-cost { margin: 8px 0 0; color: var(--cqa-muted); font-size: 0.75rem; }
@@ -211,7 +224,7 @@ defineExpose({ test })
 .manager-head .role-new { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px rgb(var(--v-theme-background)); }
 
 .phone-push {
-  position: absolute; inset: 8px 8px auto; z-index: 3; display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--cqa-line); border-radius: 18px; cursor: pointer;
+  position: absolute; inset: 64px 8px auto; z-index: 3; display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--cqa-line); border-radius: 18px; cursor: pointer;
   background: color-mix(in srgb, rgb(var(--v-theme-surface)) 92%, transparent); backdrop-filter: blur(14px); color: inherit; font: inherit; text-align: start; box-shadow: 0 18px 40px -14px rgba(15, 23, 42, 0.5);
 }
 .phone-push__app { flex: none; }
@@ -219,6 +232,11 @@ defineExpose({ test })
 .phone-push__text small { color: var(--cqa-muted); font-size: 0.75rem; }
 .phone-push__text strong { font-weight: 650; }
 .phone-push__text > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+
+@media (pointer: coarse) {
+  .role-switch button, .role-tool { min-height: 40px; }
+  .role-bar > .v-btn, .manager-bar .v-btn { width: 44px; height: 44px; }
+}
 
 /* A message crossing from one chat to the other. */
 .flight {
@@ -234,7 +252,7 @@ defineExpose({ test })
   .beside-leave-to { opacity: 0; transform: translateX(60px) scale(0.7); }
   .push-enter-active { transition: opacity 0.2s ease, transform 0.45s cubic-bezier(0.2, 1.2, 0.35, 1); }
   .push-leave-active { transition: opacity 0.15s ease, transform 0.2s ease; }
-  .push-enter-from, .push-leave-to { opacity: 0; transform: translateY(-110%); }
+  .push-enter-from, .push-leave-to { opacity: 0; transform: translateY(-60%); }
   .head-enter-active, .head-leave-active { transition: opacity 0.2s ease, scale 0.25s cubic-bezier(0.2, 1.3, 0.35, 1); }
   .head-enter-from, .head-leave-to { opacity: 0; scale: 0.5; }
 }
