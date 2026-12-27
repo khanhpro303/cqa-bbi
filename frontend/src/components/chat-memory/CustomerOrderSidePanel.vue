@@ -48,22 +48,22 @@
         </div>
       </v-card-title>
 
-      <div class="order-side-summary px-4 py-3 border-b">
-        <div class="order-summary-stat">
+      <div v-ascii-reveal class="order-side-summary px-4 py-3 border-b">
+        <div class="order-summary-stat" data-ascii="surface">
           <span class="order-summary-label">Giá trị mặt hàng hiển thị</span>
-          <span class="order-summary-value tabular text-primary">
+          <span class="order-summary-value tabular text-primary" data-ascii-value>
             {{ totalAmount !== null ? formatRecommendMoney(totalAmount) : '—' }}
           </span>
         </div>
-        <div class="order-summary-stat">
+        <div class="order-summary-stat" data-ascii="surface">
           <span class="order-summary-label">Số items đã mua</span>
-          <span class="order-summary-value tabular">
+          <span class="order-summary-value tabular" data-ascii-value>
             {{ formatRecommendNumber(itemCount) }} mặt hàng
           </span>
         </div>
-        <div class="order-summary-stat">
+        <div class="order-summary-stat" data-ascii="surface">
           <span class="order-summary-label">Tổng sản lượng</span>
-          <span class="order-summary-value tabular">
+          <span class="order-summary-value tabular" data-ascii-value>
             {{ formatRecommendNumber(totalQuantity) }} sản phẩm
           </span>
         </div>
@@ -173,6 +173,7 @@ import {
   orderTotalQuantity,
   safeProductImageUrl,
 } from '../../utils/recommend-job'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   modelValue: boolean

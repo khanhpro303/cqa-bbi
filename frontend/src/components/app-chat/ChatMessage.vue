@@ -7,12 +7,12 @@
     </template>
     <ChatReport v-else-if="message.report" :report="message.report" @go="emit('go', $event)">
       <!-- eslint-disable-next-line vue/no-v-html -- cleaned in answer.ts -->
-      <div v-if="message.text" class="chat-answer" @click="follow" v-html="html" />
+      <div v-if="message.text" v-ascii-reveal.chat class="chat-message__words"><div class="chat-answer" @click="follow" v-html="html" /></div>
     </ChatReport>
     <template v-else>
       <ChatSteps :steps="message.steps ?? []" :live="message.status === 'running'" />
       <!-- eslint-disable-next-line vue/no-v-html -- cleaned in answer.ts -->
-      <div v-if="message.text" ref="body" class="chat-answer" @click="follow" v-html="html" />
+      <div v-if="message.text" v-ascii-reveal.chat class="chat-message__words"><div ref="body" class="chat-answer" @click="follow" v-html="html" /></div>
       <ChatChart v-for="(chart, i) in message.charts" :key="i" :chart="chart" />
       <p v-if="message.status === 'failed'" class="chat-message__problem">
         <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(message.error || 'ai_failed', { t, te }) }}
@@ -53,6 +53,7 @@ import { renderAnswer, tableText } from './answer'
 import { tagPieces } from './tagging'
 import type { ChatAction as Action, ChatFile, ChatMessage } from './types'
 import { chatError, dayAndTime } from './words'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ message: ChatMessage; actions: Action[]; last: boolean; canAskAgain: boolean }>()
 const emit = defineEmits<{ edit: []; again: []; go: [path: string] }>()
@@ -100,6 +101,7 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 @keyframes chat-in { from { opacity: 0; transform: translateY(8px); } }
 .is-user { justify-items: end; }
 .chat-message__bubble { max-width: 88%; margin: 0; padding: 10px 14px; border-radius: 18px 18px 5px 18px; background: rgba(var(--v-theme-primary), 0.1); overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-message__words { min-width: 0; }
 .chat-message__tag { color: var(--chat-link); font-weight: 650; }
 .chat-message__files { justify-content: flex-end; }
 .chat-message__page { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-inline-start: 4px; font-size: 0.75rem; }

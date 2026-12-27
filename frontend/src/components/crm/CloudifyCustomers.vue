@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vAsciiReveal } from '../../utils/asciiReveal'
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
@@ -211,14 +212,14 @@ async function saveAssign() {
       <!-- Always one page of tiles, so the customers below never move. -->
       <Transition :name="`turn-${turn}`" mode="out-in">
         <div :key="provincePage" v-touch="{ left: () => turnProvinces('next'), right: () => turnProvinces('prev') }"
-          class="tiles" role="group" aria-labelledby="cloudify-provinces-title">
-          <button v-for="item in shownProvinces" :key="item.key || 'unknown'" type="button" class="tile"
+          v-ascii-reveal class="tiles" role="group" aria-labelledby="cloudify-provinces-title">
+          <button v-for="item in shownProvinces" :key="item.key || 'unknown'" type="button" class="tile" data-ascii="surface"
             :class="{ 'is-empty': !item.count }" :aria-pressed="province === item.key"
             :data-testid="`cloudify-province-${item.key || 'unknown'}`" @click="province = province === item.key ? null : item.key">
             <ProvinceShape :code="item.code" :name="item.name" />
             <span class="tile-text">
               <span class="tile-name">{{ item.name || t('crm_cloudify_province_unknown') }}</span>
-              <span class="tile-count">{{ t('crm_cloudify_province_count', { count: item.count.toLocaleString('vi') }) }}</span>
+              <span class="tile-count" data-ascii-value>{{ t('crm_cloudify_province_count', { count: item.count.toLocaleString('vi') }) }}</span>
             </span>
           </button>
         </div>

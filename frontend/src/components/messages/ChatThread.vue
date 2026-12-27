@@ -79,7 +79,7 @@
                 </div>
 
                 <div v-else class="message-bubble">
-                  <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
+                  <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
                   <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
                     <template v-for="({ file, image, url }, i) in body.files" :key="i">
@@ -158,8 +158,9 @@ import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   messages: readonly Message[]
   platform: 'messenger' | 'zalo' | 'default'
   loading: boolean
@@ -168,7 +169,9 @@ const props = defineProps<{
   /** The messages a piece of work came from, and the one being read. */
   workIds: ReadonlySet<string>
   activeWorkId?: string
-}>()
+  /** Whose words decode into place. Unless told otherwise the chatbot's, whose replies are saved under one name (BotSenderName in backend/chatmemory/recorder.go). */
+  reveal?: (msg: Message) => boolean
+}>(), { activeWorkId: undefined, reveal: (msg: Message) => msg.sender_type === 'agent' && msg.sender_name === 'Chatbot AI' })
 
 const { t, locale } = useI18n()
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: '' })[props.platform])

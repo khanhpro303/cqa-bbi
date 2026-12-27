@@ -60,13 +60,13 @@
       </div>
 
       <template v-else-if="report">
-        <div class="scorecards">
-          <v-card v-for="tile in tiles" :key="tile.label" class="pa-4">
+        <div v-ascii-reveal class="scorecards">
+          <v-card v-for="tile in tiles" :key="tile.label" class="pa-4" data-ascii="surface">
             <div class="stat-content">
               <div class="info-label">{{ tile.label }}</div>
               <v-icon :color="tile.color" size="28">{{ tile.icon }}</v-icon>
             </div>
-            <div class="stat-value" :class="{ 'debt-late': tile.late }">{{ tile.value }}</div>
+            <div class="stat-value" data-ascii-value :class="{ 'debt-late': tile.late }">{{ tile.value }}</div>
             <div class="text-caption text-medium-emphasis mt-1">{{ tile.hint }}</div>
           </v-card>
         </div>
@@ -76,7 +76,7 @@
           <template v-if="report.totals.total_outstanding > 0">
             <p class="text-caption text-medium-emphasis mt-1 mb-3">{{ $t('debt_breakdown_hint') }}</p>
             <CustomerDebtBar tall :totals="report.totals" :currency="report.currency" :soon-days="soonDays" :active="shownPart" />
-            <div class="debt-groups mt-3">
+            <div v-ascii-reveal class="debt-groups mt-3">
               <button
                 v-for="part in parts"
                 :key="part.key"
@@ -90,8 +90,8 @@
                 @pointerleave="hovered = ''"
               >
                 <span class="debt-group-name"><span class="debt-swatch debt-part-fill" aria-hidden="true" />{{ part.label }}</span>
-                <span class="debt-group-amount">{{ amount(part.amount) }}</span>
-                <span class="debt-group-share">{{ share(part.amount) }}</span>
+                <span class="debt-group-amount" data-ascii-value>{{ amount(part.amount) }}</span>
+                <span class="debt-group-share" data-ascii-value>{{ share(part.amount) }}</span>
               </button>
             </div>
           </template>
@@ -222,6 +222,7 @@ import { formatJobSchedule } from '../../utils/job-schedule'
 import CustomerDebtBar from './CustomerDebtBar.vue'
 import CustomerDebtCustomerDialog from './CustomerDebtCustomerDialog.vue'
 import './debt.css'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ job: Job; tenantId: string }>()
 const { t, locale } = useI18n()

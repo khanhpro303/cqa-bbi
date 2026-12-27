@@ -12,10 +12,10 @@
         </v-btn>
       </v-card-title>
       <v-card-text class="debt-dialog-content">
-        <dl class="debt-dialog-summary">
+        <dl v-ascii-reveal class="debt-dialog-summary">
           <div v-for="figure in figures" :key="figure.label">
             <dt>{{ figure.label }}</dt>
-            <dd :class="{ 'debt-late': figure.late }">{{ amount(figure.value) }}</dd>
+            <dd data-ascii-value :class="{ 'debt-late': figure.late }">{{ amount(figure.value) }}</dd>
           </div>
         </dl>
         <CustomerDebtBar v-if="totals.total_outstanding > 0" :totals="totals" :currency="details?.currency || currency" :soon-days="soonDays || 7" class="mt-3" />
@@ -121,6 +121,7 @@ import api from '../../api'
 import { customerDebtAmount, customerDebtDate, customerDebtDaysBetween, type CustomerDebtCustomer } from '../../utils/customer-debt'
 import CustomerDebtBar from './CustomerDebtBar.vue'
 import './debt.css'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface DebtDocument {
   document_number: string

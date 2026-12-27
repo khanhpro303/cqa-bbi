@@ -15,9 +15,9 @@
             <div class="atd-sub">{{ $t('at_given_by', { who: refName(root.assigner), agent: refName(root.agent) }) }} · {{ formatTime(root.created_at) }}<template v-if="root.runs > 1"> · {{ $t('at_runs', { n: root.runs }) }}</template></div>
             <div class="atd-facts">
               <span class="cqa-pill" :class="statusPill(stateNow)" data-testid="task-detail-status">{{ $t(stateNow === 'waiting_human' && !asksViewer ? 'at_waiting_owner' : `at_status_${stateNow}`) }}</span>
-              <span class="atd-cost" :title="$t('at_field_budget')">
+              <span v-ascii-reveal class="atd-cost" :title="$t('at_field_budget')">
                 <span v-if="root.budget_usd" class="atd-meter" aria-hidden="true"><i :class="{ 'is-high': spent > .8 }" :style="{ transform: `scaleX(${spent})` }" /></span>
-                {{ formatUSD(root.spent_usd) }}<template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
+                <span data-ascii-value>{{ formatUSD(root.spent_usd) }}</span><template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
               </span>
               <div class="atd-actions">
                 <v-btn v-if="canWatchLive && root.status === 'running'" size="small" variant="tonal" prepend-icon="mdi-eye-outline" class="text-none"
@@ -61,7 +61,7 @@
         <!-- What came out of it -->
         <section v-if="root.result || root.error" class="atd-section">
           <h3 class="atd-h">{{ $t(root.result ? 'at_result' : 'at_why_failed') }}</h3>
-          <div v-if="root.result" class="atd-text atd-result" :data-testid="`task-result-${root.id}`">{{ root.result }}</div>
+          <div v-if="root.result" v-ascii-reveal="root.result" class="atd-text atd-result" :data-testid="`task-result-${root.id}`">{{ root.result }}</div>
           <v-alert v-if="root.error" type="error" variant="tonal" density="compact" class="mt-2">{{ root.error }}</v-alert>
         </section>
 
@@ -110,7 +110,7 @@
                 </template>
                 <template v-if="task.result">
                   <div class="atd-label">{{ $t('at_result') }}</div>
-                  <div class="atd-text atd-result" :data-testid="`task-result-${task.id}`">{{ task.result }}</div>
+                  <div v-ascii-reveal="task.result" class="atd-text atd-result" :data-testid="`task-result-${task.id}`">{{ task.result }}</div>
                 </template>
                 <v-alert v-if="task.error" type="error" variant="tonal" density="compact" class="mt-2">{{ task.error }}</v-alert>
               </div>
@@ -137,7 +137,7 @@
                 </div>
                 <time class="atd-time" :datetime="event.at" :title="formatTime(event.at)">{{ eventTime(event.at) }}</time>
               </div>
-              <div v-for="task in atWork" :key="`work-${task.id}`" class="atd-working" role="status"><span class="atd-spark" aria-hidden="true">✻</span><span class="atd-shimmer">{{ $t('at_working', { who: refName(task.agent) }) }}</span></div>
+              <div v-for="task in atWork" :key="`work-${task.id}`" class="atd-working" role="status"><BotWaiting /><span class="atd-shimmer">{{ $t('at_working', { who: refName(task.agent) }) }}</span></div>
             </div>
           </v-expand-transition>
         </section>
@@ -168,8 +168,10 @@ import { glow } from '../../utils/glow'
 import { artifactIcon } from '../artifacts/artifactKinds'
 import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import AgentTile from './AgentTile.vue'
+import BotWaiting from '../BotWaiting.vue'
 import { STATUS_COLOR, formatSize, formatUSD, isOpen, statusPill, treeOrder } from './types'
 import type { AgentTask, TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   tenantId: string
@@ -451,7 +453,7 @@ defineExpose({ load })
 .atd-working { display: flex; align-items: center; gap: 13px; padding: 2px 5px 6px; font-size: .86rem; font-weight: 600; }
 .atd button:focus-visible, .atd-link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 6px; }
 
-/* Who is at work now: light runs over the words, beside a star that turns. */
+/* Who is at work now: light runs over the words, beside the dots of BotWaiting. */
 .atd-shimmer {
   --shade: color-mix(in srgb, rgb(var(--v-theme-info)) 62%, rgb(var(--v-theme-on-surface)));
   color: transparent;
@@ -463,11 +465,6 @@ defineExpose({ load })
 @keyframes atd-shimmer {
   from { background-position: 125% 0; }
   to { background-position: -25% 0; }
-}
-.atd-spark { display: inline-block; color: rgb(var(--v-theme-info)); line-height: 1; animation: atd-spark 2.4s ease-in-out infinite; }
-@keyframes atd-spark {
-  0%, 100% { transform: rotate(0) scale(.72); opacity: .6; }
-  50% { transform: rotate(180deg) scale(1.15); opacity: 1; }
 }
 .atd-in-enter-active { transition: opacity .22s, transform .3s cubic-bezier(.2, .8, .2, 1); }
 .atd-in-enter-from { opacity: 0; transform: translateY(8px); }
@@ -481,7 +478,6 @@ defineExpose({ load })
 @media (prefers-reduced-motion: reduce) {
   .atd-in-enter-active, .atd-file, .atd-chevron, .atd-meter i, .atd-progress i { transition: none; }
   .atd-shimmer { color: var(--shade); background: none; animation: none; }
-  .atd-spark { animation: none; }
 }
 @media (forced-colors: active) { .atd-shimmer { color: CanvasText; background: none; } }
 </style>

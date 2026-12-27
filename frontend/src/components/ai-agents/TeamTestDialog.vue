@@ -150,6 +150,7 @@
           />
         </template>
 
+        <div v-if="running" class="field-hint mt-4" role="status" data-testid="test-waiting"><BotWaiting>{{ $t('sc_typing') }}</BotWaiting></div>
         <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="test-error">{{ error }}</v-alert>
 
         <v-alert v-if="result?.silent" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="test-silent">
@@ -161,13 +162,13 @@
             <v-chip color="primary" variant="flat" size="small" data-testid="test-agent">{{ result.agent?.name }}</v-chip>
             <span class="field-hint">{{ reasonText(result.reason) }}</span>
           </div>
-          <div v-if="result.router_reason" class="router-reason text-body-2 mt-3" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
+          <div v-if="result.router_reason" v-ascii-reveal="result" class="router-reason text-body-2 mt-3" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
           <div class="field-hint mt-2">
             {{ $t('ag_test_candidates') }}: {{ (result.candidates || []).map(c => c.name).join(', ') }}
           </div>
           <template v-if="result.reply !== undefined">
             <v-divider class="my-3" />
-            <div class="reply-box text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
+            <div v-ascii-reveal="result" class="reply-box text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
             <div v-if="result.usage" class="d-flex align-center flex-wrap ga-1 field-hint tabular mt-2">
               <span v-if="result.usage.provider" class="d-inline-flex align-center ga-1">
                 <AIProviderIcon :provider="result.usage.provider" :size="14" variant="mark" />
@@ -221,7 +222,9 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
+import BotWaiting from '../BotWaiting.vue'
 import type { Team } from './types'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface Brief { id: string, key: string, name: string }
 interface ERPContext {

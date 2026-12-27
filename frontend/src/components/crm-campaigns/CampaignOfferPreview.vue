@@ -31,6 +31,7 @@
         </v-btn>
       </div>
 
+      <BotWaiting v-if="loading" class="mt-3" data-testid="offer-waiting" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">
         {{ error }}
       </v-alert>
@@ -50,7 +51,7 @@
         <p v-else class="text-body-2 text-medium-emphasis mt-2">{{ $t('campaign_offer_preview_empty') }}</p>
         <template v-if="preview.draft">
           <div class="text-caption font-weight-medium mt-3 mb-1">{{ $t('campaign_offer_preview_draft') }}</div>
-          <div class="offer-draft text-body-2 pa-3 rounded bg-surface-variant" v-text="preview.draft" />
+          <div v-ascii-reveal="preview.draft" class="offer-draft text-body-2 pa-3 rounded bg-surface-variant" v-text="preview.draft" />
         </template>
         <p v-else-if="preview.eligible" class="text-body-2 text-medium-emphasis mt-2">
           {{ offerError(preview.draftError, 'campaign_offer_preview_no_draft') }}
@@ -61,6 +62,8 @@
 </template>
 
 <script setup lang="ts">
+import BotWaiting from '../BotWaiting.vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 import { isAxiosError } from 'axios'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

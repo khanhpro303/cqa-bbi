@@ -26,6 +26,7 @@
             <v-btn value="empty" size="small">Chưa có mã ({{ withoutCodes.length }})</v-btn>
           </v-btn-toggle>
           <v-spacer />
+          <BotWaiting v-if="aiBusy" />
           <v-btn
             color="primary"
             variant="tonal"
@@ -195,6 +196,7 @@
 </template>
 
 <script setup lang="ts">
+import BotWaiting from '../BotWaiting.vue'
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import api from '../../api'

@@ -268,7 +268,7 @@
           </div>
           <v-sheet v-if="selectedSession.summary" border rounded="lg" class="session-summary-panel pa-3">
             <h3 class="text-subtitle-2 mb-1">{{ $t('cm_summary') }}</h3>
-            <p class="session-summary-text">{{ selectedSession.summary }}</p>
+            <p v-ascii-reveal="selectedSession.summary" class="session-summary-text">{{ selectedSession.summary }}</p>
             <div class="d-flex flex-wrap align-center ga-2 mt-2">
               <v-chip v-if="selectedSession.outcome" size="small" variant="tonal">{{ outcomeLabel(selectedSession.outcome) }}</v-chip>
               <v-chip v-if="selectedSession.sentiment" size="small" variant="tonal" :color="sentimentColor(selectedSession.sentiment)">{{ sentimentLabel(selectedSession.sentiment) }}</v-chip>
@@ -318,6 +318,7 @@
             :loading="resummarizing"
             @click="resummarize"
           >{{ $t('cm_resummarize') }}</v-btn>
+          <BotWaiting v-if="resummarizing" />
           <v-btn
             v-if="canDeleteMemory && selectedSession.status === 'summarized'"
             color="error"
@@ -381,6 +382,7 @@
 </template>
 
 <script setup lang="ts">
+import BotWaiting from '../components/BotWaiting.vue'
 import { isAxiosError } from 'axios'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -402,6 +404,7 @@ import {
   customerCodes, parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
 } from '../components/chat-memory/labels'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()

@@ -8,6 +8,7 @@
         <h2 :id="headingId">{{ t('sepay_home_title') }}</h2>
         <p>{{ t('sepay_home_source') }}</p>
       </div>
+      <img src="/assets/sepay-blue.svg" alt="" class="cashflow-provider" />
     </div>
 
     <DashboardChartSkeleton v-if="loading" :label="t('loading')" />
@@ -16,13 +17,13 @@
       <v-btn size="small" variant="tonal" @click="load">{{ t('retry') }}</v-btn>
     </div>
     <template v-else-if="report?.totals.transaction_count">
-      <dl class="cashflow-totals">
-        <div v-for="metric in metrics" :key="metric.key" :class="`cashflow-total--${metric.key}`">
+      <dl v-ascii-reveal class="cashflow-totals">
+        <div v-for="metric in metrics" :key="metric.key" :class="`cashflow-total--${metric.key}`" data-ascii="surface">
           <dt>
             <span v-if="metric.color" class="cashflow-swatch" :style="{ backgroundColor: metric.color }" />
             {{ metric.label }}
           </dt>
-          <dd>{{ money.format(metric.amount) }}</dd>
+          <dd data-ascii-value>{{ money.format(metric.amount) }}</dd>
         </div>
       </dl>
 
@@ -112,6 +113,7 @@ import { resolveSePayBank } from '../../utils/sepay-bank'
 import { formatCashflowPeriod } from './chartDate'
 import DashboardChartSkeleton from './DashboardChartSkeleton.vue'
 import SePayCashflowChart from './SePayCashflowChart.vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface CashflowAmounts {
   money_in: number
@@ -195,6 +197,7 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <style scoped>
+.cashflow-provider { flex: none; width: 68px; margin-inline-start: auto; padding: 4px 6px; border-radius: 6px; background: white; }
 .cashflow-card {
   container-type: inline-size;
   --cashflow-border: rgba(var(--v-theme-on-surface), 0.13);

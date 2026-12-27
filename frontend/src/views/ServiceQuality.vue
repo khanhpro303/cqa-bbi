@@ -373,7 +373,7 @@
           <template v-if="selectedRow.insight">
             <section class="sq-block">
               <h3>{{ t('sq_summary') }}</h3>
-              <p>{{ selectedRow.insight.summary || t('sq_no_summary') }}</p>
+              <p v-ascii-reveal="selectedRow.insight.summary">{{ selectedRow.insight.summary || t('sq_no_summary') }}</p>
             </section>
             <section class="sq-block">
               <h3>{{ t('sq_intents') }}</h3>
@@ -441,7 +441,7 @@
                   <v-icon v-if="selectedRow.insight.lead_quality.level === 'converted'" size="small" color="primary">mdi-check-decagram</v-icon>
                   <strong>{{ leadLabel(selectedRow.insight.lead_quality.level) }}</strong>
                 </div>
-                <div>{{ selectedRow.insight.lead_quality.reason || selectedRow.insight.lead_quality.evidence || t('sq_no_reason') }}</div>
+                <div v-ascii-reveal="selectedRow.insight.lead_quality.reason || selectedRow.insight.lead_quality.evidence">{{ selectedRow.insight.lead_quality.reason || selectedRow.insight.lead_quality.evidence || t('sq_no_reason') }}</div>
                 <div v-if="selectedRow.insight.lead_quality.reason && selectedRow.insight.lead_quality.evidence" class="text-caption mt-1">{{ selectedRow.insight.lead_quality.evidence }}</div>
               </v-alert>
             </section>
@@ -473,6 +473,7 @@
                   </div>
                   <v-alert
                     v-if="selectedRow.quality_analysis.review"
+                    v-ascii-reveal="selectedRow.quality_analysis.review"
                     :type="selectedRow.quality_analysis.verdict === 'PASS' ? 'success' : 'warning'"
                     variant="tonal"
                     density="compact"
@@ -495,8 +496,8 @@
                       v-bind="evidenceChannel(selectedRow.channel_id, { channelType: 'facebook', channelName: selectedRow.channel_name })"
                       :customer-name="selectedRow.customer_name"
                     />
-                    <p v-if="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
-                    <p v-if="violation.suggestion" class="text-body-2 cqa-state is-success mb-0">
+                    <p v-if="violation.explanation" v-ascii-reveal="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
+                    <p v-if="violation.suggestion" v-ascii-reveal="violation.suggestion" class="text-body-2 cqa-state is-success mb-0">
                       <v-icon size="small" class="mr-1">mdi-lightbulb</v-icon>{{ violation.suggestion }}
                     </p>
                     <v-alert v-if="violation.detail_error" type="warning" variant="tonal" density="compact" class="mt-2">
@@ -542,6 +543,7 @@
         <v-card-actions>
           <span v-if="selectedRow.resolution_note" class="text-caption text-medium-emphasis px-2">{{ t('sq_resolution_note', { note: selectedRow.resolution_note }) }}</span>
           <v-spacer />
+          <BotWaiting v-if="reanalysingRow" class="mr-2" />
           <v-btn
             v-if="authStore.canEdit('jobs')"
             variant="tonal"
@@ -611,6 +613,7 @@
 </template>
 
 <script setup lang="ts">
+import BotWaiting from '../components/BotWaiting.vue'
 import MetaLabelsPanel from '../components/MetaLabelsPanel.vue'
 import ServiceQualityCharts from '../components/ServiceQualityCharts.vue'
 import InsightWordcloudPanel from '../components/InsightWordcloudPanel.vue'
@@ -637,6 +640,7 @@ import QualityNav from '../components/service-quality/QualityNav.vue'
 import TonePill from '../components/service-quality/TonePill.vue'
 import { toneOf } from '../components/service-quality/tones'
 import '../components/service-quality/quality.css'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 interface Policy {
   timezone: string

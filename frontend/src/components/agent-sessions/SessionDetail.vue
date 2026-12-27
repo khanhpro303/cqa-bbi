@@ -190,7 +190,7 @@
       </v-alert>
       <v-progress-linear v-if="loading && !events.length" indeterminate color="primary" class="mb-2" />
       <SessionTimeline :session="session" :events="events" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" />
-      <div v-if="active" class="sd-working"><span class="sd-spinner">✻</span> {{ status.label }}…</div>
+      <div v-if="active" class="sd-working"><BotWaiting>{{ status.label }}…</BotWaiting></div>
     </section>
   </div>
 </template>
@@ -201,6 +201,7 @@ import { getActivePinia } from 'pinia'
 import SessionTimeline from './SessionTimeline.vue'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import BotWaiting from '../BotWaiting.vue'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
 import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
@@ -428,8 +429,6 @@ function inputReady(action: SessionAction): boolean {
   font-size: 13px;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
 }
-.sd-spinner { display: inline-block; color: rgb(var(--v-theme-info)); animation: sd-spin 2.4s linear infinite; }
-@keyframes sd-spin { to { transform: rotate(360deg) } }
 @container (max-width: 880px) {
   .sd-back { display: inline-flex; }
 }

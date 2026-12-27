@@ -38,18 +38,18 @@
         </div>
       </header>
 
-      <div class="channel-metrics">
+      <div v-ascii-reveal class="channel-metrics">
         <button type="button" class="metric conversations" @click="goToMessages">
           <v-icon icon="mdi-forum-outline" />
-          <span>{{ $t('total_conversations') }}<strong>{{ channel.conversation_count || 0 }} <v-icon icon="mdi-arrow-top-right" size="16" /></strong></span>
+          <span>{{ $t('total_conversations') }}<strong data-ascii-value>{{ channel.conversation_count || 0 }} <v-icon icon="mdi-arrow-top-right" size="16" /></strong></span>
         </button>
         <div class="metric" :class="{ success: channel.last_sync_status === 'success', error: channel.last_sync_status === 'error' }">
           <v-icon :icon="channel.last_sync_status === 'success' ? 'mdi-check-circle-outline' : channel.last_sync_status === 'error' ? 'mdi-alert-circle-outline' : 'mdi-sync'" />
-          <span>{{ $t('sync_status') }}<strong>{{ syncStatusLabel }}</strong></span>
+          <span>{{ $t('sync_status') }}<strong data-ascii-value>{{ syncStatusLabel }}</strong></span>
         </div>
         <div class="metric last-sync">
           <v-icon icon="mdi-clock-outline" />
-          <span>{{ $t('last_sync') }}<strong>{{ channel.last_sync_at ? formatDateTime(channel.last_sync_at) : $t('sync_never') }}</strong></span>
+          <span>{{ $t('last_sync') }}<strong data-ascii-value>{{ channel.last_sync_at ? formatDateTime(channel.last_sync_at) : $t('sync_never') }}</strong></span>
         </div>
       </div>
 
@@ -411,6 +411,7 @@ import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprova
 import PersonalZaloSalesAssignmentSettings from '../../components/channels/PersonalZaloSalesAssignmentSettings.vue'
 import { readPersonalZaloBotSettings } from '../../components/channels/personalZaloBotSettings'
 import { channelAvatarRefreshIntervalMs } from '../../composables/useChannelAvatarRefresh'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()
