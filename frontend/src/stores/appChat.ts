@@ -464,7 +464,8 @@ export const useAppChatStore = defineStore('appChat', () => {
           if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
           if (name === 'chart') setChart(messageId, data as { index: number; chart: Chart })
           // The stream tells everything again when it is joined again; the card on screen may be further.
-          if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
+          // One that no longer waits was taken back for a newer card.
+          if (name === 'action' && chat.value?.id === chatId && ((data as ChatAction).status !== 'pending' || !actions.value.some(a => a.id === (data as ChatAction).id))) setAction(data as ChatAction)
           if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
           if (name === 'gone') ended = true
         })

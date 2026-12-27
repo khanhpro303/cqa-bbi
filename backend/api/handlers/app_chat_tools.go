@@ -41,6 +41,7 @@ const appChatMaxActions = 6
 // run. A tool that writes prepares an action instead.
 type appChatTools struct {
 	erp    native.ToolServer
+	pages  *appPages
 	person workspacePerson
 	// scope is the turn's grant as signed.
 	scope  engine.GroupPermissionContext
@@ -65,7 +66,7 @@ type appChatTools struct {
 var _ native.ToolServer = (*appChatTools)(nil)
 
 // appChatToolNames are the catalog tools of a member in a turn with scope.
-func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext) ([]string, error) {
+func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext, pages *appPages) ([]string, error) {
 	names := agents.AppChatTools(person.role, person.may)
 	staff, err := appChatOrderStaff(ctx, person)
 	if err != nil {
@@ -83,6 +84,12 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 		if tool, ok := findOrderTool(name); ok {
 			allowed, _ := orderactions.WriteScope(scope, tool.resource)
 			return !staff || !allowed
+		}
+		if name == agents.ToolAppFind {
+			return len(pages.readable(person)) == 0
+		}
+		if name == agents.ToolAppDo {
+			return len(pages.offers(person)) == 0
 		}
 		if name == agents.ToolAssignShipment {
 			allowed, _ := orderactions.WriteScope(scope, resourceOrderUpdate)
@@ -134,6 +141,17 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		if s.signed(spec.Name) {
 			out = append(out, spec)
 		}
+	}
+	// The Zalo bots create orders through a cart and no longer list this tool;
+	// here a card shows the whole order instead.
+	if tool, ok := findOrderTool("draft_order_create"); ok && s.signed(tool.Name) {
+		out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
+	}
+	if s.signed(agents.ToolAppFind) {
+		out = append(out, appPageFindTool(s.pages.readable(s.person)))
+	}
+	if s.signed(agents.ToolAppDo) {
+		out = append(out, appPageDoTool(s.pages.offers(s.person)))
 	}
 	for i, spec := range out {
 		if text, ok := appChatDescriptions[spec.Name]; ok {
@@ -227,6 +245,12 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, nil
 		}
 		return appChatResult(body, false), false, nil
+	case name == agents.ToolAppFind:
+		body, err := s.pages.find(ctx, person, args)
+		if err != nil {
+			return appChatResult(appChatRefusalBody(name, appPageRefusal(err)), true), false, nil
+		}
+		return appChatResult(body, false), false, nil
 	case name == agents.ToolDrawChart:
 		result, err = s.draw(ctx, tenantID, auth, raw)
 		return result, false, err
@@ -256,7 +280,7 @@ func (s *appChatTools) live(ctx context.Context, name string) (workspacePerson, 
 	if person.agentTaskGrant, err = agentTaskPerson(ctx, person.tenantID, person.userID); err != nil {
 		return person, false, err
 	}
-	names, err := appChatToolNames(ctx, person, &s.scope)
+	names, err := appChatToolNames(ctx, person, &s.scope, s.pages)
 	return person, slices.Contains(names, name), err
 }
 
@@ -321,7 +345,7 @@ func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name
 		return appChatResult(gin.H{"error": "too_many_actions", "message": "Mỗi câu trả lời chỉ soạn được " +
 			"vài thao tác. Nhờ người dùng xác nhận các thẻ đang có rồi nhắn tiếp."}, true), false, nil
 	}
-	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, s.chatID, name, args)
+	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, s.pages, s.chatID, name, args)
 	if err != nil {
 		return appChatResult(appChatRefusalBody(name, err), true), false, nil
 	}
@@ -340,6 +364,7 @@ func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name
 	s.mu.Lock()
 	s.prepared[name+string(key)] = action.ID
 	s.mu.Unlock()
+	s.supersede(ctx, person, action)
 	s.emit("action", appChatActionView(action, time.Now()))
 	return appChatWaiting(), true, nil
 }

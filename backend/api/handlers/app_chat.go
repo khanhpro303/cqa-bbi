@@ -62,6 +62,8 @@ type AppChatAPI struct {
 	title func(ctx context.Context, tenantID, question string) string
 	// naming holds a place for each chat being named by this server.
 	naming chan struct{}
+	// pages are the app's own routes; nil leaves their tools out.
+	pages *appPages
 }
 
 // maxAppChatNamings bounds the chats named at once by this server, as the hub
@@ -73,6 +75,12 @@ func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
 	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true},
 		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
 		naming: make(chan struct{}, maxAppChatNamings)}
+}
+
+// WithPages lets the chat use the pages of the app, by the routes behind them.
+func (a *AppChatAPI) WithPages(routes http.Handler) *AppChatAPI {
+	a.pages = newAppPages(routes)
+	return a
 }
 
 // Register mounts the routes for every member: what the assistant may do is
@@ -182,7 +190,7 @@ func (a *AppChatAPI) about(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	listed, err := (&appChatTools{erp: a.erp, person: person, scope: scope}).ListTools(ctx, person.tenantID, auth)
+	listed, err := (&appChatTools{erp: a.erp, pages: a.pages, person: person, scope: scope}).ListTools(ctx, person.tenantID, auth)
 	if err != nil {
 		appChatFail(c, err)
 		return
@@ -193,7 +201,16 @@ func (a *AppChatAPI) about(c *gin.Context) {
 			tools = append(tools, gin.H{"name": spec.Name, "writes": agents.AppChatRuleFor(spec.Name).Mode == agents.AppChatConfirm})
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "max_text": appchat.MaxText})
+	actions := []gin.H{}
+	for _, action := range a.pages.offers(person) {
+		actions = append(actions, gin.H{"name": action.Name, "module": action.Module})
+	}
+	blocked, err := appChatOrdersBlocked(ctx, person)
+	if err != nil {
+		appChatFail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "max_text": appchat.MaxText})
 }
 
 func (a *AppChatAPI) chats(c *gin.Context) {
@@ -369,7 +386,7 @@ type appChatTurn struct {
 
 // answer runs the turn and saves how it ended.
 func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTurn) {
-	tools := &appChatTools{erp: a.erp, person: t.person, chatID: t.chat.ID, answerID: t.answer.ID, emit: live.Emit,
+	tools := &appChatTools{erp: a.erp, pages: a.pages, person: t.person, chatID: t.chat.ID, answerID: t.answer.ID, emit: live.Emit,
 		cfg: a.cfg, usage: a.usage(ctx, t.person), web: a.web}
 	status, text, code := appchat.Failed, "", "app_chat_failed"
 	defer func() {
@@ -433,7 +450,7 @@ func (a *AppChatAPI) grant(ctx context.Context, person workspacePerson, turnID s
 	if scope, err = engine.ResolvePrivateERPPermissions(ctx, person.tenantID); err != nil {
 		return scope, auth, err
 	}
-	names, err := appChatToolNames(ctx, person, &scope)
+	names, err := appChatToolNames(ctx, person, &scope, a.pages)
 	if err != nil {
 		return scope, auth, err
 	}
@@ -531,6 +548,11 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 			Assistants: &engine.AssistantsGrant{UserID: t.person.userID, ChatID: "app-chat"}}
 		parts = append(parts, agenttask.AssistantsPrompt(ctx, &theirs))
 	}
+	if blocked, err := appChatOrdersBlocked(ctx, t.person); err != nil { // the answer goes on without it
+		log.Printf("[app-chat] turn %s: what blocks orders: %v", t.answer.ID, err)
+	} else {
+		parts = append(parts, appChatOrdersNote(blocked))
+	}
 	return append(parts, agentmemory.PromptBlock(ctx, scope, agentmemory.TurnScope{GuidesOnDemand: true}))
 }
 
@@ -568,6 +590,7 @@ func (a *AppChatAPI) events(c *gin.Context) {
 
 	heartbeat := time.NewTicker(realtimeHeartbeat)
 	defer heartbeat.Stop()
+	told := false
 	if live, ok := a.hub.Find(owner, id); ok {
 		for sent, ended := 0, false; !ended; {
 			var news []appchat.Event
@@ -588,13 +611,22 @@ func (a *AppChatAPI) events(c *gin.Context) {
 				flusher.Flush()
 			}
 		}
-		message.Status = appchat.Running // read it again
+		message.Status, told = appchat.Running, true // read it again
 	}
 	// Saved, or being worked on by another server.
 	poll := time.NewTicker(appchat.Wait)
 	defer poll.Stop()
 	for {
 		if message.Status != appchat.Running {
+			if !told { // joined after the answer: its cards are only in the database
+				cards, err := a.store().Cards(ctx, owner, message)
+				if err != nil {
+					log.Printf("[app-chat] cards of %s: %v", id, err)
+				}
+				for _, card := range cards {
+					send("action", appChatActionView(card, time.Now()))
+				}
+			}
 			send("end", appChatMessageView(message))
 			return
 		}
@@ -649,7 +681,7 @@ func (a *AppChatAPI) confirm(c *gin.Context) {
 		return
 	}
 	// Once started it finishes, whatever the page does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), appChatRunTime(action))
 	defer cancel()
 	if action, err = a.store().Claim(ctx, owner, id); errors.Is(err, appchat.ErrActionClosed) {
 		c.JSON(http.StatusConflict, gin.H{"error": "action_closed", "action": appChatActionView(action, time.Now())})
@@ -658,7 +690,7 @@ func (a *AppChatAPI) confirm(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	outcome := runAppChatAction(ctx, a.cfg, a.erp, person, action)
+	outcome := runAppChatAction(ctx, a.cfg, a.erp, a.pages, person, action)
 	save, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancelSave()
 	if outcome.Again {

@@ -168,6 +168,10 @@ var appChatRules = map[string]AppChatRule{
 	ToolMyAssistantWork: appConfirm("personal_assistants:w"),
 	// Company agents take work from whoever may give it on their page.
 	ToolGiveAgentWork: appConfirm(models.PermAIAgentManagement + ":w"),
+	// The routes of the pages decide, for each page and each button
+	// (handlers.appPages): no permission is named here.
+	ToolAppFind: appRead(),
+	ToolAppDo:   appConfirm(),
 	// The files the member sent in this chat, no others.
 	ToolReadFile: appRead(),
 	// Only while the owner lets this chat use the web

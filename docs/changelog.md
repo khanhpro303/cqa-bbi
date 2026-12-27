@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
+
+- **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.
+- **[Thao tác trên các trang](/admin/app-chat#thao-tac-tren-cac-trang)**: chiến dịch, nhóm, khách, kênh, tác vụ AI, khiếu nại, giao dịch, tài liệu và nhiều trang khác. Trợ lý chỉ làm sau khi bạn bấm xác nhận, theo đúng quyền của bạn trên trang đó.
+
 ## 27/12/2026 · Chatbot Zalo đọc file người nhắn gửi
 
 Bot trên Zalo OA, Zalo cá nhân và Internbot đọc file PDF, Word, Excel, CSV, TXT và ảnh mà người nhắn gửi trong 6 giờ gần nhất, không cần trích dẫn tin có file. Trên Zalo OA, file của khách chưa xác thực mặc định không được tự đọc, bật trong **Cài đặt kênh chat**. Xem [cách hoạt động và giới hạn](/usage/personal-zalo#bot-doc-file).

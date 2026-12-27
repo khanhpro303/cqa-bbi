@@ -14,11 +14,12 @@
       </div>
     </dl>
     <p v-if="action.card.body" class="chat-action__body" tabindex="0">{{ action.card.body }}</p>
+    <p v-if="effect && status === 'pending'" class="chat-action__note">{{ effect }}</p>
     <p v-if="note" class="chat-action__note" :class="{ 'is-problem': status === 'failed' || (problem && status === 'pending') }" role="status">{{ note }}</p>
     <footer v-if="status === 'pending'">
       <small>{{ t('apc_act_until', { time: clock(action.expires_at, locale) }) }}</small>
       <v-btn variant="text" size="small" :disabled="working" data-testid="chat-action-dismiss" @click="run(chat.dismiss)">{{ t('apc_act_dismiss') }}</v-btn>
-      <v-btn color="primary" variant="flat" size="small" :loading="working" data-testid="chat-action-confirm" @click="run(chat.confirm)">{{ doing }}</v-btn>
+      <v-btn :color="deletes ? 'error' : 'primary'" variant="flat" size="small" :loading="working" data-testid="chat-action-confirm" @click="run(chat.confirm)">{{ doing }}</v-btn>
     </footer>
   </section>
 </template>
@@ -46,7 +47,13 @@ const status = computed<ActionStatus>(() =>
 const tones: Record<ActionStatus, string> = {
   pending: 'is-warning', executing: 'is-info is-live', done: 'is-success', failed: 'is-error', unknown: 'is-warning', dismissed: 'is-quiet', expired: 'is-quiet',
 }
-const title = computed(() => chatToolLabel(props.action.tool, { t, te }))
+const title = computed(() => {
+  const key = `apc_a_${props.action.card.action}`
+  return te(key) ? t(key) : chatToolLabel(props.action.tool, { t, te })
+})
+/** What the person should know before they press. */
+const effect = computed(() => (te(`apc_e_${props.action.card.action}`) ? t(`apc_e_${props.action.card.action}`) : ''))
+const deletes = computed(() => !!props.action.card.action?.endsWith('_delete'))
 const doing = computed(() => t(te(`apc_do_${props.action.tool}`) ? `apc_do_${props.action.tool}` : 'apc_do_other'))
 const note = computed(() => {
   // Only while it can still be pressed: a card that turned out to be done says so.
@@ -56,8 +63,12 @@ const note = computed(() => {
   return ''
 })
 
-const label = (key: string) => (te(`apc_f_${key}`) ? t(`apc_f_${key}`) : key)
-function value({ key, value: raw }: { key: string; value: string }): string {
+function label(key: string): string {
+  if (props.action.card.action && te(`apc_pf_${key}`)) return t(`apc_pf_${key}`)
+  return te(`apc_f_${key}`) ? t(`apc_f_${key}`) : key
+}
+function value({ key, value: raw, coded }: { key: string; value: string; coded?: boolean }): string {
+  if (coded) return te(`apc_v_${key}_${raw}`) ? t(`apc_v_${key}_${raw}`) : te(`apc_v_${raw}`) ? t(`apc_v_${raw}`) : raw
   if (key === 'tools' && raw !== 'none') return raw.split(',').map(tool => chatToolLabel(tool.trim(), { t, te })).join(', ')
   if (key === 'assistant_action') return te(`apc_v_work_${raw}`) ? t(`apc_v_work_${raw}`) : raw
   // Only these fields hold a code; elsewhere "none" or "now" is what someone wrote.
