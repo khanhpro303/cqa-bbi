@@ -1,6 +1,6 @@
 # Khuyến mãi B2B trong CQA
 
-**CRM → Khuyến mãi B2B** có hai nguồn **Mini App** và **Web Dealer**. Mỗi nguồn có lịch đồng bộ, lịch sử tác vụ và trạng thái dữ liệu riêng. Có thể lọc chương trình theo mã đại lý, tên dòng hoặc SKU.
+**CRM → Khuyến mãi B2B** có hai nguồn **Mini App** và **Web Dealer**. Mỗi nguồn có lịch đồng bộ, lịch sử tác vụ và trạng thái dữ liệu riêng. Trong danh sách tác vụ, hai tác vụ này tên là **Đồng bộ khuyến mãi Mini App** và **Đồng bộ khuyến mãi Web Dealer**. Có thể lọc chương trình theo mã đại lý, tên dòng hoặc SKU.
 
 ## Ai được xem và quản lý
 

@@ -27,7 +27,7 @@ const (
 	WebDealerPromotionJobType = "web_dealer_promotion_sync"
 )
 const promotionSchedule = "*/10 * * * *"
-const promotionJobManagedMessage = "Quản lý tác vụ này tại CRM → Khách hàng → Khuyến mãi B2B."
+const promotionJobManagedMessage = "Quản lý tác vụ này tại CRM → Khuyến mãi B2B."
 
 var promotionService, webDealerPromotionService *promotions.Service
 
@@ -44,10 +44,10 @@ type promotionJobSource struct {
 func promotionSourceForJob(jobType string) promotionJobSource {
 	if jobType == WebDealerPromotionJobType {
 		return promotionJobSource{promotions.SourceWebDealer, jobType, "Web Dealer", "Đồng bộ khuyến mãi Web Dealer",
-			"Cập nhật thể lệ và phạm vi đại lý từ WordPress Web Dealer.", webDealerPromotionService}
+			"Web đại lý (WordPress): lấy thể lệ và phạm vi đại lý, bot dùng để tư vấn mà không cần duyệt trong CRM.", webDealerPromotionService}
 	}
-	return promotionJobSource{promotions.SourceMiniApp, PromotionJobType, "CDP", "Đồng bộ khuyến mãi B2B",
-		"Phát hiện chương trình từ CDP và cập nhật khuyến mãi đã duyệt cho đại lý.", promotionService}
+	return promotionJobSource{promotions.SourceMiniApp, PromotionJobType, "CDP", "Đồng bộ khuyến mãi Mini App",
+		"Mini App (CDP): lấy chương trình khuyến mãi, cần duyệt trong CRM thì bot mới dùng để tư vấn.", promotionService}
 }
 
 func requestedPromotionSource(c *gin.Context) (promotionJobSource, bool) {
@@ -78,8 +78,9 @@ func promotionJobID(tenantID string) string {
 	return promotionSourceForJob(PromotionJobType).id(tenantID)
 }
 
-// EnsureCRMPromotionJob starts discovery for a newly configured workspace while
-// retaining the schedule selected by an operator for an existing job.
+// EnsureCRMPromotionJob starts discovery for a newly configured workspace. An
+// existing job keeps the schedule selected by an operator and takes the current
+// name and description, which only this file defines.
 func EnsureCRMPromotionJob(ctx context.Context, tenantID string) error {
 	return ensurePromotionJob(ctx, tenantID, promotionSourceForJob(PromotionJobType))
 }
@@ -93,7 +94,11 @@ func ensurePromotionJob(ctx context.Context, tenantID string, source promotionJo
 		return nil
 	}
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return seedPromotionJob(tx, tenantID, source)
+		if err := seedPromotionJob(tx, tenantID, source); err != nil {
+			return err
+		}
+		return tx.Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", source.id(tenantID), tenantID, source.jobType).
+			UpdateColumns(map[string]any{"name": source.jobName, "description": source.description}).Error
 	})
 }
 

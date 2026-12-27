@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -158,8 +159,26 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	if res := request(http.MethodPut, base+"/config", paused, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"is_active":false`) {
 		t.Fatalf("pause auto discovery: %d %s", res.Code, res.Body)
 	}
+	// A job created before a rename takes the new name and description on the
+	// next start, and nothing else about it changes.
+	var before, after models.Job
+	promotionJob := database.Where("id = ? AND tenant_id = ?", promotionJobID(tenantID), tenantID).Session(&gorm.Session{})
+	if err := promotionJob.Model(&models.Job{}).UpdateColumns(map[string]any{"name": "Đồng bộ khuyến mãi B2B", "description": "Mô tả cũ"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := promotionJob.First(&before).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := EnsureCRMPromotionJob(context.Background(), tenantID); err != nil {
 		t.Fatal(err)
+	}
+	if err := promotionJob.First(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	renamed := promotionSourceForJob(PromotionJobType)
+	before.Name, before.Description = renamed.jobName, renamed.description
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("renamed job: want %+v, got %+v", before, after)
 	}
 	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"approval_revision":1`) || !strings.Contains(res.Body.String(), `"is_active":false`) {
 		t.Fatalf("admin approved discovered code: %d %s", res.Code, res.Body)
