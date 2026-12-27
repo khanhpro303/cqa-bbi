@@ -45,6 +45,8 @@ type appChatDraft struct {
 // tool and the fields in the member's language; every value comes from the
 // server's data or is the exact text that will be written.
 type appChatCard struct {
+	// Action is the button of a page (appPageAction) that the card presses.
+	Action string `json:"action,omitempty"`
 	// Subject names the thing in a few words, for the history the model reads.
 	Subject string         `json:"subject,omitempty"`
 	Fields  []appChatField `json:"fields,omitempty"`
@@ -55,12 +57,21 @@ type appChatCard struct {
 type appChatField struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+	// Coded: the value is a code the app has words for.
+	Coded bool `json:"coded,omitempty"`
 }
 
 // add adds a field unless it says nothing.
 func (c *appChatCard) add(key, value string) {
 	if value = strings.TrimSpace(value); value != "" {
-		c.Fields = append(c.Fields, appChatField{key, value})
+		c.Fields = append(c.Fields, appChatField{Key: key, Value: value})
+	}
+}
+
+// code adds a value the app has words for.
+func (c *appChatCard) code(key, value string) {
+	if value != "" {
+		c.Fields = append(c.Fields, appChatField{Key: key, Value: value, Coded: true})
 	}
 }
 
@@ -87,7 +98,7 @@ func appChatAgain() appChatOutcome { return appChatOutcome{Text: appChatTryAgain
 // prepareAppChatAction checks what name would do with args for the member.
 // answer, when not nil, is for the agent instead of a card (something to
 // choose or fix first). chatID is the chat it is for.
-func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext, chatID, name string,
+func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext, pages *appPages, chatID, name string,
 	args map[string]json.RawMessage) (draft appChatDraft, answer gin.H, err error) {
 	switch name {
 	case "draft_order_create", "draft_order_update", "draft_order_cancel":
@@ -114,6 +125,9 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 	case agents.ToolGiveAgentWork:
 		draft, err = prepareAppChatAgentWork(ctx, person, args)
 		return draft, nil, err
+	case agents.ToolAppDo:
+		draft, err = pages.prepareAppPageAction(ctx, person, args)
+		return draft, nil, err
 	case agents.ToolAssignShipment:
 		return prepareAppChatShipment(ctx, person, scope, args)
 	}
@@ -122,7 +136,7 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 
 // runAppChatAction does what the member confirmed. The caller holds the claim
 // on the action, so it runs once.
-func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolServer, person workspacePerson, action models.AppChatAction) appChatOutcome {
+func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolServer, pages *appPages, person workspacePerson, action models.AppChatAction) appChatOutcome {
 	if work, ok := appChatGives(action); ok {
 		return runAppChatGive(ctx, person, action, work)
 	}
@@ -139,6 +153,8 @@ func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolSe
 		return runAppChatMemory(ctx, cfg, erp, person, action)
 	case agents.ToolAssignShipment:
 		return runAppChatShipment(ctx, cfg, person, action)
+	case agents.ToolAppDo:
+		return pages.runAppPageAction(ctx, person, action)
 	case agents.ToolSaveMyAssistant, agents.ToolMyAssistantWork:
 		return runAppChatAssistant(ctx, person, action)
 	}
@@ -545,13 +561,16 @@ var appChatActionNames = map[string]string{
 	agents.ToolInternalWorkProgress: "cập nhật việc nội bộ", agents.ToolInternalWorkReminder: "đổi lịch nhắc việc",
 	agents.ToolRemember: "lưu ghi nhớ", agents.ToolForgetMemory: "bỏ ghi nhớ",
 	agents.ToolSaveMyAssistant: "lưu trợ lý riêng", agents.ToolMyAssistantWork: "việc của trợ lý riêng",
-	agents.ToolGiveAgentWork: "giao việc cho agent của công ty",
+	agents.ToolGiveAgentWork: "giao việc cho agent của công ty", agents.ToolAppDo: "thao tác trong ứng dụng",
 }
 
 func appChatActionTitle(action models.AppChatAction) string {
 	var card appChatCard
 	_ = json.Unmarshal(action.Card, &card)
 	title := appChatActionNames[action.Tool]
+	if does, ok := findAppPageAction(card.Action); ok {
+		title = strings.TrimSuffix(does.Name+": "+does.Does, ".")
+	}
 	if card.Subject != "" {
 		title += ", " + appChatShort(card.Subject)
 	}

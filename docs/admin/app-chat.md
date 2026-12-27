@@ -1,6 +1,6 @@
 # Chat trong app (Hỏi CQA)
 
-**Hỏi CQA** giúp bạn tra số liệu, đọc file, tra web, tìm đơn, soạn đơn và giao việc cho agent ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
+**Hỏi CQA** giúp bạn tra số liệu, đọc file, tra web, tìm đơn, lập, sửa, hủy đơn, thao tác trên các trang và giao việc cho agent ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
 
 ## Mở khung chat
 
@@ -18,7 +18,8 @@
 - **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#biểu-đồ) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
-- Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ của người đang xem.
+- **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).
+- Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ và thao tác của người đang xem. Thao tác đơn hàng nào đang bị khóa thì ở đó ghi rõ lý do và nơi mở.
 
 ## Gửi file {#gui-file}
 
@@ -82,6 +83,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Đơn hàng, giao hàng | Xem Đơn hàng và CRM |
 | Vận đơn, tài khoản nhận chuyển khoản | Xem Đơn hàng |
 | Lập, sửa, hủy đơn nháp | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn. Ngoài Owner và Admin, người đó phải là nhân viên đã liên kết Zalo |
+| Thao tác trên các trang | Đúng quyền mà trang đó đòi hỏi, xem [Thao tác trên các trang](#thao-tac-tren-cac-trang) |
 | Gán vận đơn cho khách | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
@@ -103,6 +105,25 @@ Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, ch
 
 Đơn lập từ đây không gửi tin báo cho khách. Duyệt và hủy duyệt đơn Cloudify vẫn làm qua chat Zalo của nhân viên được cấp quyền. Hỏi về nhóm nội bộ và báo tin cho cả nhóm cũng làm trong chat Zalo riêng với bot, xem [Đồng nghiệp](./dong-nghiep.md).
 
+## Thao tác trên các trang {#thao-tac-tren-cac-trang}
+
+Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới tháng 12” hay “gắn mã S052 cho nhóm Anh Huy”. Trợ lý tìm đúng mục, soạn thẻ ghi giá trị cũ và mới, bạn bấm xác nhận thì ứng dụng làm **như khi chính bạn bấm nút trên trang đó**: cùng quyền, cùng kiểm tra, cùng dòng trong **Nhật ký hoạt động**. Trang không cho bạn làm thì trợ lý cũng không làm được.
+
+| Trang | Nhờ được |
+| --- | --- |
+| Chiến dịch | Tạo bản nháp, sửa, chạy, tạm dừng, kết thúc, gửi ngay, xóa |
+| Nhóm khách hàng | Sửa tên, mô tả, mã khách; đặt chủ nhóm; thêm, bớt người; lưu trữ, khôi phục |
+| Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
+| Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
+| Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát |
+| Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
+| Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
+| Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |
+| Khác | Trạng thái nhiệm vụ bán hàng, cập nhật vận đơn, đội agent mặc định, duyệt chat Zalo cá nhân, bật tắt nơi nhận thông báo, trợ lý riêng và lịch của trợ lý, tính lại gợi ý, kiểm tra đơn Cloudify, đồng bộ khuyến mãi |
+
+- Dữ liệu đổi sau khi thẻ được soạn thì thẻ không chạy, để không ghi đè thay đổi của người khác. Nhờ trợ lý soạn lại. Soạn thẻ mới cho cùng một việc thì thẻ cũ tự bỏ.
+- **Vẫn phải làm trên trang**: khóa API, mật khẩu, kết nối kênh; mời người dùng và phân quyền; xóa hàng loạt; tải file lên kho; cài đặt chung của công ty; tạo agent, tác vụ AI, nhiệm vụ bán hàng và nhóm mới; đặt vận đơn trực tiếp với hãng.
+
 ## Riêng tư, chi phí và giới hạn
 
 - Chỉ người chat xem được các cuộc trò chuyện và file của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
@@ -117,6 +138,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 
 - **Thêm công cụ vào danh mục**: phải thêm một dòng vào `appChatRules` (`backend/agents/app_chat.go`), chọn đọc ngay, chờ xác nhận hay không mở, và cần quyền gì. Thiếu dòng này thì test không đạt.
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
+- **Thao tác trên trang**: `app_find` và `app_do` không giữ danh sách quyền nào. `middleware.RouteOpen` hỏi chính các chốt chặn của route xem người đó có qua được không, rồi `appPages.do` gọi route đó dưới tên họ. Thêm thao tác ở `backend/api/handlers/app_chat_page_actions.go`, thêm trang ở `app_chat_page_modules.go`, nhãn `apc_a_`, `apc_f_`, `apc_v_` ở `frontend/src/i18n/app-chat-*.ts`. Route ghi mới mà không có thao tác thì phải ghi lý do vào `appPageNotHere` (`app_chat_pages_routes_test.go`), nếu không test sẽ không đạt. Chốt chặn mới của route phải có tên trong `guardNames` (`backend/api/middleware/probe.go`), nếu không route được coi là đóng.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
 - **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng. Dữ liệu vào cuộc chat bằng đường khác (trong prompt, hoặc trí nhớ đi kèm kết quả) thì gọi `markPrivate` (`backend/api/handlers/app_chat_web.go`).

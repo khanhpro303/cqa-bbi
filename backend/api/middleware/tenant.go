@@ -11,8 +11,14 @@ import (
 )
 
 // TenantContext extracts tenant_id from URL param and verifies user has access.
+//
+//go:noinline
 func TenantContext() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if p := probeOf(c); p != nil {
+			p.enter(c)
+			return
+		}
 		tenantID := c.Param("tenantId")
 		if tenantID == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "tenant_id_required"})
@@ -62,6 +68,8 @@ func GetTenantRole(c *gin.Context) string {
 }
 
 // RequireRole checks that the user has at least the specified role.
+//
+//go:noinline
 func RequireRole(roles ...string) gin.HandlerFunc {
 	roleMap := make(map[string]bool)
 	for _, r := range roles {
@@ -70,11 +78,11 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role := GetTenantRole(c)
 		if !roleMap[role] {
-			log.Printf("[security] RBAC denied: user=%s role=%s required=%v path=%s", GetUserID(c), role, roles, c.Request.URL.Path)
+			denied(c, "RBAC denied: user=%s role=%s required=%v path=%s", GetUserID(c), role, roles, c.Request.URL.Path)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "insufficient_role"})
 			return
 		}
-		c.Next()
+		pass(c)
 	}
 }
 
@@ -98,20 +106,24 @@ func IsTenantManager(c *gin.Context) bool {
 }
 
 // RequirePermission protects a route with the same policy as handler-level checks.
+//
+//go:noinline
 func RequirePermission(resource, action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !HasTenantPermission(c, resource, action) {
-			log.Printf("[security] permission denied: user=%s resource=%s action=%s path=%s", GetUserID(c), resource, action, c.Request.URL.Path)
+			denied(c, "permission denied: user=%s resource=%s action=%s path=%s", GetUserID(c), resource, action, c.Request.URL.Path)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 			return
 		}
-		c.Next()
+		pass(c)
 	}
 }
 
 // RequireAnyPermission passes when any one of the "resource:action" pairs is
 // granted, e.g. RequireAnyPermission("settings:r", "channels:r"). Use it for
 // read endpoints that several pages share.
+//
+//go:noinline
 func RequireAnyPermission(pairs ...string) gin.HandlerFunc {
 	type grant struct{ resource, action string }
 	grants := make([]grant, 0, len(pairs))
@@ -125,11 +137,11 @@ func RequireAnyPermission(pairs ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		for _, g := range grants {
 			if HasTenantPermission(c, g.resource, g.action) {
-				c.Next()
+				pass(c)
 				return
 			}
 		}
-		log.Printf("[security] permission denied: user=%s required_any=%v path=%s", GetUserID(c), pairs, c.Request.URL.Path)
+		denied(c, "permission denied: user=%s required_any=%v path=%s", GetUserID(c), pairs, c.Request.URL.Path)
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 	}
 }

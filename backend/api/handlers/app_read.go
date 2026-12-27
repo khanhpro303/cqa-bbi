@@ -398,7 +398,10 @@ func (w appReadWindow) describe(in appReadInput) gin.H {
 // cleanAppRead writes an answer with every text in it made safe to put before
 // the model: names people typed cannot open a line that reads as an
 // instruction, nor run on.
-func cleanAppRead(out gin.H) ([]byte, error) {
+func cleanAppRead(out gin.H) ([]byte, error) { return cleanAppReadTo(out, appReadMaxText) }
+
+// cleanAppReadTo does so with room for longer texts.
+func cleanAppReadTo(out gin.H, longest int) ([]byte, error) {
 	data, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
@@ -414,8 +417,8 @@ func cleanAppRead(out gin.H) ([]byte, error) {
 		switch v := value.(type) {
 		case string:
 			text := []rune(engine.UntrustedText(v))
-			if len(text) > appReadMaxText {
-				text = append(text[:appReadMaxText-1], '…')
+			if len(text) > longest {
+				text = append(text[:longest-1], '…')
 			}
 			return string(text)
 		case []any:
