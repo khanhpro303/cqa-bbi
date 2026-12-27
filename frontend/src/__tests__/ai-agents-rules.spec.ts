@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  diffLines, diffStats, foldText, groupTools, moveItem, normalizeTags, pickAgent, silentAudiences, slugify, unusableTools,
+  diffLines, diffStats, foldText, groupTools, moveItem, normalizeTags, pickAgent, silentAudiences, unusableTools,
 } from '../components/ai-agents/agentRules'
+import { slugify } from '../utils/slug'
 import type { ToolInfo } from '../components/ai-agents/types'
 
 const both = ['public', 'private'] as const

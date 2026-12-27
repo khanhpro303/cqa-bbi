@@ -53,7 +53,7 @@ export interface AgentTask {
   can_decide?: boolean
   /** The viewer may answer what the task asks; a personal assistant's question is its owner's. */
   can_answer?: boolean
-  /** The tree read customers' data the viewer may not see: only the task as it was given is here. */
+  /** The viewer may not read what the tree holds: only the task as it was given is here, and of someone's personal assistant not even that (no goal; no title when it only repeats the goal). */
   restricted?: boolean
 }
 

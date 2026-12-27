@@ -221,6 +221,22 @@ export default {
   apc_begin_give_work: 'Hand a task to ',
   apc_begin_knowledge: 'Search the company documents about ',
 
+  // Charts in an answer
+  apc_chart_table: 'Show the numbers',
+  apc_chart_plot: 'Show the chart',
+  apc_chart_save: 'Download as a picture',
+  apc_chart_failed: 'The picture could not be downloaded. Try again.',
+  apc_chart_others: 'Others ({n} items)',
+  apc_chart_up: 'Increase',
+  apc_chart_down: 'Decrease',
+  apc_chart_total: 'Total',
+  apc_chart_item: 'Item',
+  apc_chart_value: 'Value',
+  apc_chart_share: 'Share',
+  apc_chart_of_first: 'Of the first step',
+  apc_chart_size: 'Size',
+  apc_chart_unit: 'Unit',
+
   // Names of the tools that read CQA data
   as_tool_cqa_list_tenants: 'List companies',
   as_tool_cqa_get_tenant: 'Company details',

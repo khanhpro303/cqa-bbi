@@ -918,49 +918,12 @@ func TestOutput(c *gin.Context) {
 	}
 }
 
-func ListJobResults(c *gin.Context) {
-	tenantID := middleware.GetTenantID(c)
-	runID := c.Param("runId")
-
-	var results []models.JobResult
-	db.DB.Where("job_run_id = ? AND tenant_id = ?", runID, tenantID).
-		Order("created_at DESC").Find(&results)
-
-	c.JSON(http.StatusOK, results)
-}
-
 // JobResultWithConvDate extends JobResult with the conversation's start date and customer name.
 type JobResultWithConvDate struct {
 	models.JobResult
 	ConversationDate *time.Time `json:"conversation_date"`
 	CustomerName     string     `json:"customer_name"`
 	ChannelID        string     `json:"channel_id"`
-}
-
-// ListAllJobResults returns all results across all runs for a job.
-func ListAllJobResults(c *gin.Context) {
-	tenantID := middleware.GetTenantID(c)
-	jobID := c.Param("jobId")
-
-	// Get all run IDs for this job
-	var runIDs []string
-	db.DB.Model(&models.JobRun{}).Where("job_id = ? AND tenant_id = ?", jobID, tenantID).
-		Pluck("id", &runIDs)
-
-	if len(runIDs) == 0 {
-		c.JSON(http.StatusOK, []interface{}{})
-		return
-	}
-
-	var results []JobResultWithConvDate
-	db.DB.Model(&models.JobResult{}).
-		Select("job_results.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.conversation_id = job_results.conversation_id) as conversation_date, conversations.customer_name as customer_name, conversations.channel_id as channel_id").
-		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
-		Where("job_results.job_run_id IN ? AND job_results.tenant_id = ?", runIDs, tenantID).
-		Order("job_results.created_at DESC").
-		Find(&results)
-
-	c.JSON(http.StatusOK, results)
 }
 
 // exportConvRow holds one grouped conversation row for export.

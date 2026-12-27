@@ -40,7 +40,10 @@ function replaceFirstSegment(location: string, names: Map<string, string>): stri
 const toBrowser = (location: string) => replaceFirstSegment(location, pathByID)
 const toApp = (location: string) => replaceFirstSegment(location, idByPath)
 
-export function withTenantPaths(history: RouterHistory): RouterHistory {
+/** A history whose addresses differ between the browser and the app. */
+export function translateHistory(
+  history: RouterHistory, toBrowser: (location: string) => string, toApp: (location: string) => string,
+): RouterHistory {
   return {
     base: history.base,
     get location() { return toApp(history.location) },
@@ -52,4 +55,8 @@ export function withTenantPaths(history: RouterHistory): RouterHistory {
     createHref: location => history.createHref(toBrowser(location)),
     destroy: () => history.destroy(),
   }
+}
+
+export function withTenantPaths(history: RouterHistory): RouterHistory {
+  return translateHistory(history, toBrowser, toApp)
 }

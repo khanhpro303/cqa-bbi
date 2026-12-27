@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +49,7 @@ type appChatTools struct {
 	mu       sync.Mutex
 	steps    []appchat.Step
 	prepared map[string]string // tool and arguments to action ID
+	charts   []appchat.Chart
 }
 
 var _ native.ToolServer = (*appChatTools)(nil)
@@ -203,6 +206,9 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, nil
 		}
 		return appChatResult(body, false), false, nil
+	case name == agents.ToolDrawChart:
+		result, err = s.draw(ctx, tenantID, auth, raw)
+		return result, false, err
 	}
 	result, err = s.erp.CallTool(ctx, tenantID, auth, name, raw)
 	return result, false, err
@@ -235,6 +241,36 @@ func (s *appChatTools) assistants(ctx context.Context, person workspacePerson, a
 		return nil, err
 	}
 	return assistantChat{person: person, turnID: s.answerID}.show(ctx, args)
+}
+
+// draw has the server check a chart, then shows it under the answer.
+func (s *appChatTools) draw(ctx context.Context, tenantID string, auth native.Auth, raw json.RawMessage) (native.ToolResult, error) {
+	if len(s.Charts()) >= appchat.MaxCharts {
+		return appChatResult(gin.H{"error": "too_many_charts", "message": fmt.Sprintf("Câu trả lời này đã có %d biểu đồ, là mức tối đa. "+
+			"Trả lời bằng những gì đang có, phần còn lại để người dùng hỏi tiếp.", appchat.MaxCharts)}, true), nil
+	}
+	result, err := s.erp.CallTool(ctx, tenantID, auth, agents.ToolDrawChart, raw)
+	if err != nil || result.IsError {
+		return result, err
+	}
+	chart, err := appchat.ParseChart(raw) // as the server has just read it
+	if err != nil {
+		return native.ToolResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.ContainsFunc(s.charts, func(shown appchat.Chart) bool { return reflect.DeepEqual(shown, chart) }) {
+		s.charts = append(s.charts, chart)
+		s.emit("chart", gin.H{"index": len(s.charts) - 1, "chart": chart})
+	}
+	return result, nil
+}
+
+// Charts are the charts drawn so far.
+func (s *appChatTools) Charts() []appchat.Chart {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.charts)
 }
 
 // prepare checks what a tool that writes would do and puts it on a card.
