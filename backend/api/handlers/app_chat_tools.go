@@ -116,7 +116,9 @@ const appChatCardSuffix = " Công cụ chỉ soạn sẵn: ứng dụng hiện t
 
 // appChatDescriptions replace the words of tools that describe a Zalo chat.
 var appChatDescriptions = map[string]string{
-	"draft_order_create": "Soạn đơn đặt hàng mới cho một khách hàng. Trước đó xác định đúng mã SKU (màu, size) bằng search_product_variants và mã khách bằng find_customer. " +
+	"draft_order_create": "Soạn đơn đặt hàng mới cho một khách hàng. Đã có mã khách, mã SKU đúng màu, size và số lượng (người dùng đưa, hoặc đã tra được trong cuộc chat này) thì gọi luôn, công cụ báo rõ nếu mã khách hoặc mã SKU không có. " +
+		"Chưa có mã SKU thì tìm bằng search_products rồi search_product_variants. Mã trong parent_codes là mã cha, không dùng làm mã SKU; mã người dùng đưa kèm màu hoặc size thì đối chiếu bằng search_product_variants trước. " +
+		"Chưa có mã khách thì tìm bằng find_customer. Người dùng chưa nói số lượng thì hỏi. " +
 		"Khi người dùng chỉ rõ đơn muốn đặt thêm, truyền parent_order_code. Giá do hệ thống lấy từ ERP." + appChatCardSuffix,
 	"draft_order_update": "Soạn việc sửa một đơn đặt hàng đã có: đổi số lượng, thêm hoặc bỏ dòng, ghi chú, trạng thái. items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). " +
 		"Ghi chú mặc định được thêm vào sau ghi chú đang có." + appChatCardSuffix,

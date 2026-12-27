@@ -103,6 +103,8 @@ Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đ�
 
 Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
 
+**Lập đơn**: nói mã khách, mẫu, màu, size và số lượng, ví dụ “tạo đơn cho khách MKT001, FF818 đen bóng size XL, 1 cái”. Có sẵn mã SKU thì đưa luôn mã đó. Mã khách và mã SKU được đối chiếu với danh sách khách hàng và sản phẩm trong ứng dụng, đồng bộ từ Cloudify; khách vừa tạo trên Cloudify thì chờ lần đồng bộ kế tiếp. Vừa được mở quyền thì nhắn “làm lại” ngay trong cuộc chat đó. Khi bạn bấm xác nhận trên thẻ, hệ thống kiểm tra lại rồi ghi đơn vào Cloudify.
+
 Đơn lập từ đây không gửi tin báo cho khách. Duyệt và hủy duyệt đơn Cloudify vẫn làm qua chat Zalo của nhân viên được cấp quyền. Hỏi về nhóm nội bộ và báo tin cho cả nhóm cũng làm trong chat Zalo riêng với bot, xem [Đồng nghiệp](./dong-nghiep.md).
 
 ## Thao tác trên các trang {#thao-tac-tren-cac-trang}
