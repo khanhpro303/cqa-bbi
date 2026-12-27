@@ -67,6 +67,9 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   cần thêm `sales_agent_management`. Phiên được xét theo id agent đã ghi (phiên
   Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
   không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
+- Phiên của [trợ lý riêng](./my-assistants.md#ai-thay-va-lam-đuoc-gi) chỉ chủ của trợ lý đó và chủ
+  tài khoản thấy, mở, soát hay xóa được; admin khác không thấy. Phiên việc giao mà cả agent lẫn việc
+  đều đã xóa thì không biết của ai, nên cũng chỉ người giao và chủ tài khoản thấy.
 - Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
   dịch vụ ngoài (model, Langflow) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong

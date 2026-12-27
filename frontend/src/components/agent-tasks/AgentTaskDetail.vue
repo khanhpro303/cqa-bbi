@@ -11,7 +11,7 @@
         <header class="atd-head">
           <AgentTile :name="refName(root.agent)" :size="42" :status="stateNow" />
           <div class="flex-grow-1 min-w-0">
-            <h2 class="atd-title" data-testid="task-detail-title">{{ root.title }}</h2>
+            <h2 class="atd-title" data-testid="task-detail-title">{{ root.title || $t('at_private_title') }}</h2>
             <div class="atd-sub">{{ $t('at_given_by', { who: refName(root.assigner), agent: refName(root.agent) }) }} · {{ formatTime(root.created_at) }}<template v-if="root.runs > 1"> · {{ $t('at_runs', { n: root.runs }) }}</template></div>
             <div class="atd-facts">
               <span class="cqa-pill" :class="statusPill(stateNow)" data-testid="task-detail-status">{{ $t(stateNow === 'waiting_human' && !asksViewer ? 'at_waiting_owner' : `at_status_${stateNow}`) }}</span>
@@ -26,18 +26,18 @@
                   :loading="acting === 'cancel'" data-testid="task-cancel" @click="ask('cancel')">{{ $t('at_cancel') }}</v-btn>
                 <v-btn v-if="takers?.includes(root.agent.id) && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
                   data-testid="task-again" @click="unsent ? ask('again') : again()">{{ $t('at_again') }}</v-btn>
-                <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
+                <v-btn v-if="canEdit && root.goal && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
                   :loading="acting === 'delete'" data-testid="task-delete" @click="ask('delete')">{{ $t('at_delete') }}</v-btn>
               </div>
             </div>
           </div>
         </header>
         <v-alert v-if="root.restricted" type="info" variant="tonal" density="compact" class="mx-5 mb-4" data-testid="task-restricted">
-          {{ $t('at_restricted') }}
+          {{ $t(root.goal ? 'at_restricted' : 'at_restricted_personal') }}
         </v-alert>
 
         <!-- What was asked for -->
-        <section class="atd-section">
+        <section v-if="root.goal" class="atd-section">
           <div class="atd-request">
             <div class="atd-text" :class="{ 'atd-clamp': longGoal && !wholeGoal }">{{ root.goal }}</div>
             <div v-if="root.expected && (wholeGoal || !longGoal)" class="atd-expected"><b>{{ $t('at_field_expected') }}:</b> {{ root.expected }}</div>
