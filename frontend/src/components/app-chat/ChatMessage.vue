@@ -8,6 +8,7 @@
       <ChatSteps :steps="message.steps ?? []" :live="message.status === 'running'" />
       <!-- eslint-disable-next-line vue/no-v-html -- cleaned in answer.ts -->
       <div v-if="message.text" ref="body" class="chat-answer" @click="follow" v-html="html" />
+      <ChatChart v-for="(chart, i) in message.charts" :key="i" :chart="chart" />
       <p v-if="message.status === 'failed'" class="chat-message__problem">
         <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(message.error || 'ai_failed', { t, te }) }}
       </p>
@@ -37,6 +38,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatAction from './ChatAction.vue'
+import ChatChart from './ChatChart.vue'
 import ChatSteps from './ChatSteps.vue'
 import { renderAnswer, tableText } from './answer'
 import type { ChatAction as Action, ChatMessage } from './types'

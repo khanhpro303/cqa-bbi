@@ -221,6 +221,22 @@ export default {
   apc_begin_give_work: 'Giao việc cho ',
   apc_begin_knowledge: 'Tìm trong tài liệu công ty về ',
 
+  // Biểu đồ trong câu trả lời
+  apc_chart_table: 'Xem bảng số',
+  apc_chart_plot: 'Xem biểu đồ',
+  apc_chart_save: 'Tải ảnh biểu đồ',
+  apc_chart_failed: 'Chưa tải được ảnh. Hãy thử lại.',
+  apc_chart_others: 'Khác ({n} mục)',
+  apc_chart_up: 'Tăng',
+  apc_chart_down: 'Giảm',
+  apc_chart_total: 'Tổng',
+  apc_chart_item: 'Mục',
+  apc_chart_value: 'Giá trị',
+  apc_chart_share: 'Tỷ trọng',
+  apc_chart_of_first: 'So với bước đầu',
+  apc_chart_size: 'Độ lớn',
+  apc_chart_unit: 'Đơn vị',
+
   // Tên công cụ đọc dữ liệu CQA
   as_tool_cqa_list_tenants: 'Xem danh sách công ty',
   as_tool_cqa_get_tenant: 'Xem thông tin công ty',

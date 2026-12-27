@@ -4,7 +4,7 @@ import axios from 'axios'
 import api from '../api'
 import { readEventStream } from '../utils/eventStream'
 import { readJsonStorage, writeJsonStorage } from '../utils/storage'
-import type { Chat, ChatAbilities, ChatAction, ChatMessage, ChatStep, Mood } from '../components/app-chat/types'
+import type { Chart, Chat, ChatAbilities, ChatAction, ChatMessage, ChatStep, Mood } from '../components/app-chat/types'
 
 const WIDTH_KEY = 'cqa_app_chat_width'
 export const CHAT_MIN_WIDTH = 360
@@ -369,6 +369,7 @@ export const useAppChatStore = defineStore('appChat', () => {
           if (run.signal.aborted) return
           misses = 0
           if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
+          if (name === 'chart') setChart(messageId, data as { index: number; chart: Chart })
           // The stream tells everything again when it is joined again; the card on screen may be further.
           if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
           if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
@@ -397,6 +398,15 @@ export const useAppChatStore = defineStore('appChat', () => {
       const steps = [...(m.steps ?? [])]
       steps[index] = step
       return { ...m, steps }
+    })
+  }
+  /** By its number: a stream joined again tells of it again. */
+  function setChart(messageId: string, { index, chart }: { index: number; chart: Chart }) {
+    messages.value = messages.value.map(m => {
+      if (m.id !== messageId) return m
+      const charts = [...(m.charts ?? [])]
+      charts[index] = chart
+      return { ...m, charts }
     })
   }
   function setAction(action: ChatAction) {

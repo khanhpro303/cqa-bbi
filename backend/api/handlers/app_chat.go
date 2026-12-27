@@ -112,13 +112,17 @@ func appChatFail(c *gin.Context, err error) {
 
 type appChatMessageJSON struct {
 	models.AppChatMessage
-	Steps json.RawMessage `json:"steps,omitempty"`
+	Steps  json.RawMessage `json:"steps,omitempty"`
+	Charts json.RawMessage `json:"charts,omitempty"`
 }
 
 func appChatMessageView(m models.AppChatMessage) appChatMessageJSON {
 	view := appChatMessageJSON{AppChatMessage: m}
 	if len(m.Steps) > 0 && string(m.Steps) != "null" {
 		view.Steps = json.RawMessage(m.Steps)
+	}
+	if len(m.Charts) > 0 && string(m.Charts) != "null" {
+		view.Charts = json.RawMessage(m.Charts)
 	}
 	return view
 }
@@ -303,7 +307,7 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 		// Also after a panic of the turn, which the hub logs.
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if _, err := a.store().Finish(save, appChatOwner(t.person), t.answer.ID, status, text, code, tools.Steps()); err != nil {
+		if _, err := a.store().Finish(save, appChatOwner(t.person), t.answer.ID, status, text, code, tools.Steps(), tools.Charts()); err != nil {
 			log.Printf("[app-chat] save answer %s: %v", t.answer.ID, err)
 		}
 	}()
@@ -320,7 +324,7 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 	case err != nil:
 		code = "ai_failed"
 		log.Printf("[app-chat] turn %s: %v", t.answer.ID, err)
-	case text == "" && !tools.preparedAny():
+	case text == "" && !tools.preparedAny() && len(tools.Charts()) == 0:
 		code = "empty_answer"
 	default:
 		status, code = appchat.Done, ""
@@ -497,7 +501,7 @@ func (a *AppChatAPI) stop(c *gin.Context) {
 	owner, id := appChatOwner(requestPerson(c)), c.Param("messageId")
 	if live, ok := a.hub.Find(owner, id); ok {
 		live.Stop()
-	} else if _, err := a.store().Finish(c.Request.Context(), owner, id, appchat.Stopped, "", "", nil); err != nil {
+	} else if _, err := a.store().Finish(c.Request.Context(), owner, id, appchat.Stopped, "", "", nil, nil); err != nil {
 		appChatFail(c, err)
 		return
 	}

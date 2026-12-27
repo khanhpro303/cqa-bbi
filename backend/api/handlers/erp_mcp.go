@@ -283,6 +283,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
 		listed = append(listed, visibleAppReadMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleChartMCPTools(turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -391,6 +392,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if params.Name == agents.ToolAppRead {
 			reply(handleAppReadTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
+			return
+		}
+		if params.Name == agents.ToolDrawChart {
+			reply(handleChartTool(turn, params.Arguments))
 			return
 		}
 		if agents.IsAssistantTool(params.Name) {
