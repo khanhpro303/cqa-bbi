@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",
+    "ascii-reveal": "0.3.0",
     "axios": "^1.13.6",
     "chart.js": "^4.5.1",
     "docx-preview": "^0.4.1",

@@ -84,7 +84,7 @@
                 </div>
 
                 <div v-else class="message-bubble">
-                  <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
+                  <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
                   <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
                     <template v-for="({ file, image, url }, i) in body.files" :key="i">
@@ -124,7 +124,7 @@
             <div class="message-avatar" aria-hidden="true"><IdentityAvatar :name="typing" :size="platform === 'zalo' ? 34 : 28" /></div>
             <div class="message-stack">
               <div class="message-bubble">
-                <span class="message-typing" aria-hidden="true"><i /><i /><i /></span>
+                <BotWaiting class="message-typing" />
                 <span class="d-sr-only">{{ t('msg_typing', { name: typing }) }}</span>
               </div>
             </div>
@@ -171,12 +171,14 @@ import {
 } from '../../utils/message-render'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import MessageText from '../channels/MessageText.vue'
+import BotWaiting from '../BotWaiting.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   messages: readonly Message[]
   platform: 'messenger' | 'zalo' | 'default'
   loading: boolean
@@ -187,11 +189,13 @@ const props = defineProps<{
   activeWorkId?: string
   /** A chat of two: the names stay out of the bubbles, as in the apps. */
   direct?: boolean
-  /** Who is writing now; empty when nobody is. */
+  /** The bot that is writing now; empty when none is. */
   typing?: string
   /** The name of a chat that goes on while it is open: each new message is read out. */
   label?: string
-}>()
+  /** Whose words decode into place. Unless told otherwise the chatbot's, whose replies are saved under one name (BotSenderName in backend/chatmemory/recorder.go). */
+  reveal?: (msg: Message) => boolean
+}>(), { activeWorkId: undefined, typing: '', label: '', reveal: (msg: Message) => msg.sender_type === 'agent' && msg.sender_name === 'Chatbot AI' })
 
 const { t, locale } = useI18n()
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: '' })[props.platform])
@@ -476,8 +480,7 @@ defineExpose({ showWorkMessage, toLatest })
 .message-text { white-space: pre-wrap; font-size: 0.9063rem; line-height: 1.42; }
 .message-note { font-size: 0.8125rem; font-style: italic; opacity: 0.8; }
 
-.message-typing { display: inline-flex; align-items: center; gap: 4px; block-size: 1.2rem; }
-.message-typing i { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--thread-muted); opacity: 0.55; }
+.message-typing :deep(canvas) { color: var(--thread-accent); }
 
 /* ---------- Pictures and files ---------- */
 .message-files { display: grid; justify-items: start; gap: 6px; }
@@ -610,11 +613,7 @@ defineExpose({ showWorkMessage, toLatest })
   .chat-ghost { animation: ghost 1.1s ease-in-out infinite alternate; }
   .chat-ghost:nth-child(even) { animation-delay: 0.25s; }
   .message-row--typing { animation: bubble-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: 0 100%; }
-  .message-typing i { animation: typing 1.2s ease-in-out infinite; }
-  .message-typing i:nth-child(2) { animation-delay: 0.15s; }
-  .message-typing i:nth-child(3) { animation-delay: 0.3s; }
 }
-@keyframes typing { 0%, 60%, 100% { opacity: 0.4; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 @keyframes bubble-in { from { opacity: 0; transform: scale(0.92); } }
 @keyframes ghost { to { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {

@@ -13,7 +13,7 @@
         <dd>{{ value(field) }}</dd>
       </div>
     </dl>
-    <p v-if="action.card.body" class="chat-action__body" tabindex="0">{{ action.card.body }}</p>
+    <p v-if="action.card.body" v-ascii-reveal class="chat-action__body" tabindex="0">{{ action.card.body }}</p>
     <p v-if="effect && status === 'pending'" class="chat-action__note">{{ effect }}</p>
     <p v-if="note" class="chat-action__note" :class="{ 'is-problem': status === 'failed' || (problem && status === 'pending') }" role="status">{{ note }}</p>
     <footer v-if="status === 'pending'">
@@ -30,6 +30,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppChatStore } from '../../stores/appChat'
 import type { ActionStatus, ChatAction } from './types'
 import { chatError, chatToolLabel, clock } from './words'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ action: ChatAction }>()
 const { t, te, locale } = useI18n()

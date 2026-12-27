@@ -40,11 +40,11 @@
       </div>
     </v-card>
 
-    <div class="scorecards mb-4">
-      <v-card class="pa-4"><div class="stat-content"><div><div class="info-label">{{ t('pg_products') }}</div><div class="stat-value">{{ report?.grouping_ready ? namedGroups.length : '—' }}</div></div><v-icon color="primary" size="30">mdi-package-variant-closed</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_selected_scope') }}</div></v-card>
-      <v-card class="pa-4"><div class="stat-content"><div><div class="info-label">{{ t('pg_source_conversations') }}</div><div class="stat-value">{{ report?.grouping_ready ? conversationCount : '—' }}</div></div><v-icon color="info" size="30">mdi-message-text</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_unique_conversations') }}</div></v-card>
-      <v-card class="pa-4"><div class="stat-content"><div><div class="info-label">{{ t('pg_successful_runs') }}</div><div class="stat-value">{{ historyLoaded ? successfulRuns : '—' }}</div></div><v-icon color="success" size="30">mdi-check-circle</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_recent_runs') }}</div></v-card>
-      <v-card class="pa-4"><div class="stat-content"><div><div class="info-label">{{ t('pg_run_errors') }}</div><div class="stat-value" :class="{ 'text-error': failedRuns.length }">{{ historyLoaded ? failedRuns.length : '—' }}</div></div><v-icon :color="failedRuns.length ? 'error' : 'success'" size="30">{{ failedRuns.length ? 'mdi-alert-circle' : 'mdi-check-circle-outline' }}</v-icon></div><v-btn v-if="failedRuns.length" variant="text" color="error" size="x-small" class="mt-1 px-0" @click="tab = 'history'; errorsOnly = true">{{ t('pg_view_errors') }}</v-btn><div v-else class="text-caption text-medium-emphasis mt-1">{{ t('pg_recent_runs') }}</div></v-card>
+    <div v-ascii-reveal class="scorecards mb-4">
+      <v-card class="pa-4" data-ascii="surface"><div class="stat-content"><div><div class="info-label">{{ t('pg_products') }}</div><div class="stat-value" data-ascii-value>{{ report?.grouping_ready ? namedGroups.length : '—' }}</div></div><v-icon color="primary" size="30">mdi-package-variant-closed</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_selected_scope') }}</div></v-card>
+      <v-card class="pa-4" data-ascii="surface"><div class="stat-content"><div><div class="info-label">{{ t('pg_source_conversations') }}</div><div class="stat-value" data-ascii-value>{{ report?.grouping_ready ? conversationCount : '—' }}</div></div><v-icon color="info" size="30">mdi-message-text</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_unique_conversations') }}</div></v-card>
+      <v-card class="pa-4" data-ascii="surface"><div class="stat-content"><div><div class="info-label">{{ t('pg_successful_runs') }}</div><div class="stat-value" data-ascii-value>{{ historyLoaded ? successfulRuns : '—' }}</div></div><v-icon color="success" size="30">mdi-check-circle</v-icon></div><div class="text-caption text-medium-emphasis mt-1">{{ t('pg_recent_runs') }}</div></v-card>
+      <v-card class="pa-4" data-ascii="surface"><div class="stat-content"><div><div class="info-label">{{ t('pg_run_errors') }}</div><div class="stat-value" data-ascii-value :class="{ 'text-error': failedRuns.length }">{{ historyLoaded ? failedRuns.length : '—' }}</div></div><v-icon :color="failedRuns.length ? 'error' : 'success'" size="30">{{ failedRuns.length ? 'mdi-alert-circle' : 'mdi-check-circle-outline' }}</v-icon></div><v-btn v-if="failedRuns.length" variant="text" color="error" size="x-small" class="mt-1 px-0" @click="tab = 'history'; errorsOnly = true">{{ t('pg_view_errors') }}</v-btn><div v-else class="text-caption text-medium-emphasis mt-1">{{ t('pg_recent_runs') }}</div></v-card>
     </div>
 
     <v-alert v-if="latestRun && isFailure(latestRun.status)" type="error" variant="tonal" class="mb-4" data-testid="latest-run-error">
@@ -158,6 +158,7 @@ import ChannelLabel from './channels/ChannelLabel.vue'
 import ChannelSelect from './channels/ChannelSelect.vue'
 import { useEvidenceChannels } from '../composables/useEvidenceChannels'
 import api from '../api'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const props = defineProps<{ job: Record<string, any>; tenantId: string }>()
 const { ensureEvidenceChannels, evidenceChannel } = useEvidenceChannels(toRef(props, 'tenantId'))

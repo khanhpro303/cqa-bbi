@@ -65,7 +65,7 @@
 
       <!-- Final answer -->
       <template v-else-if="event.kind === 'answer'">
-        <div class="ev-text ev-answer-text">{{ event.text }}</div>
+        <div v-ascii-reveal class="ev-text ev-answer-text">{{ event.text }}</div>
       </template>
 
       <!-- Everything else: plan, check, status, error -->
@@ -112,6 +112,7 @@ import {
   argsPreview, clockTime, errorLabel, eventColor, eventTitle, formatDuration, isLong, pretty, previewText, toolLabel,
   type Translator,
 } from './sessionFormat'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   event: SessionEvent

@@ -203,10 +203,11 @@
           <div v-if="selected.tags?.length" class="document-tags mt-0 mb-5"><span v-for="tag in selected.tags" :key="tag" class="tag">{{ tag }}</span></div>
           <section aria-live="polite">
             <h3 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kb_summary_title') }}</h3>
-            <p v-if="summary?.text" class="document-summary">{{ summary.text }}</p>
+            <p v-if="summary?.text" v-ascii-reveal="summary.text" class="document-summary">{{ summary.text }}</p>
             <template v-else-if="loadingDetail || generatingSummary || summary?.status === 'queued' || summary?.status === 'processing'">
               <div class="d-flex align-center ga-3 text-medium-emphasis" role="status">
-                <v-progress-circular indeterminate size="18" width="2" color="primary" />
+                <v-progress-circular v-if="loadingDetail" indeterminate size="18" width="2" color="primary" />
+                <BotWaiting v-else />
                 {{ $t(loadingDetail ? 'kb_summary_loading' : summary?.status === 'queued' ? 'kb_summary_queued' : 'kb_summary_processing') }}
               </div>
             </template>
@@ -311,6 +312,8 @@ import { matchesFoldedSearch } from '../components/chat-memory/labels'
 import { fileKind, type FileKind } from '../components/knowledgeFiles'
 import type { HeroGoal } from '../components/module-hero/goal'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import BotWaiting from '../components/BotWaiting.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 export interface KnowledgeDoc {
   id: string

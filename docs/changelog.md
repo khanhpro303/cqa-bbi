@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
+
+- **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.
+- **Thẻ số liệu**: áp dụng cho [Trang chủ](/usage/dashboard), **Chất lượng CSKH**, **Báo cáo vận hành**, CRM, Dropship và trang chi tiết tác vụ AI. Số nào đổi thì chỉ số đó chạy lại.
+- Chỉ thay đổi cách hiển thị. Nội dung, số liệu và quyền giữ nguyên. Máy bật chế độ giảm chuyển động thì chữ hiện ngay, chấm đứng yên.
+
 ## 27/12/2026 · Chat thử với bot ở một chỗ
 
 - Mục **Chat thử** trong menu bên trái mở khung chat bên phải ở mọi trang. Chọn thử [Sales agent](/usage/sales-missions#thu-sales-agent-truoc-khi-dung-that), [Tài liệu](/admin/knowledge-base) hoặc [Bộ điều phối](/admin/agents#thu-bo-đieu-phoi) theo quyền của bạn.

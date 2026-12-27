@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="T extends string">
+import { vAsciiReveal } from '../utils/asciiReveal'
 /**
  * The head of a floating card: a few counts side by side that filter what is
  * below. Without a chosen value they only tell, and nothing can be pressed.
@@ -24,16 +25,16 @@ const shown = (count?: number | string) => typeof count === 'number' ? count.toL
 </script>
 
 <template>
-  <div class="status-tiles">
+  <div v-ascii-reveal class="status-tiles">
     <div class="strip" :class="{ 'is-three': items.length === 3 }" :style="{ '--tiles': items.length }" role="group" :aria-label="label">
-      <component :is="chosen === undefined ? 'div' : 'button'" v-for="item in items" :key="item.value" class="status"
+      <component :is="chosen === undefined ? 'div' : 'button'" v-for="item in items" :key="item.value" class="status" data-ascii="surface"
         :type="chosen === undefined ? undefined : 'button'" :style="item.tone && { '--tone': `var(--v-theme-${item.tone})` }"
         :class="{ 'is-plain': !item.tone }" :aria-pressed="chosen === undefined ? undefined : chosen === item.value"
         :data-testid="testid && `${testid}-${item.value}`" @click="chosen !== undefined && (chosen = item.value)">
         <span class="status-icon" aria-hidden="true"><v-icon size="20">{{ item.icon }}</v-icon></span>
         <span class="status-text">
-          <!-- A new number rolls in, so a refresh or another filter is noticed. -->
-          <span class="status-count"><span :key="shown(item.count)">{{ shown(item.count) }}</span></span>
+          <!-- A new number decodes into place, so a refresh or another filter is noticed. -->
+          <span class="status-count" data-ascii-value>{{ shown(item.count) }}</span>
           <span class="status-name">{{ item.label }}</span>
         </span>
       </component>
@@ -44,6 +45,7 @@ const shown = (count?: number | string) => typeof count === 'number' ? count.toL
 <style scoped>
 .status-tiles { container: status-tiles / inline-size; border-bottom: 1px solid var(--cqa-line); }
 /* The gaps are the lines, so tiles are divided however many rows they take. */
+.strip:has([data-ar-s]) { background: rgb(var(--v-theme-surface)); }
 .strip { display: grid; gap: 1px; grid-template-columns: repeat(var(--tiles), minmax(0, 1fr)); background: var(--cqa-line); }
 .status {
   --tone: var(--v-theme-on-surface);
@@ -67,9 +69,7 @@ button.status:hover .status-icon { transform: scale(1.06); }
 .is-plain .status-icon { color: var(--cqa-muted); background: rgba(var(--v-theme-on-surface), .06); }
 .status-text { min-width: 0; }
 .status-count { display: block; overflow: hidden; font-size: 1.25rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.status-count > span { display: inline-block; animation: roll-in .35s cubic-bezier(.2, .8, .2, 1); }
 .status-name { display: block; font-size: .8125rem; line-height: 1.4; color: var(--cqa-muted); }
-@keyframes roll-in { from { transform: translateY(70%); opacity: 0; } }
 
 @container status-tiles (max-width: 860px) { .status { gap: 10px; padding-inline: 14px; } }
 @container status-tiles (max-width: 600px) {
@@ -83,6 +83,6 @@ button.status:hover .status-icon { transform: scale(1.06); }
   .status-name { font-size: .75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .status::after, .status-icon, .status-count > span { transition: none !important; animation: none !important; }
+  .status::after, .status-icon { transition: none !important; }
 }
 </style>

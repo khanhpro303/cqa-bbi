@@ -20,7 +20,7 @@
       <slot name="head" />
     </header>
 
-    <ChatThread ref="thread" :messages="messages" :platform="platform" :loading="false" :images="NO_IMAGES" :work-ids="NO_IDS" :direct="!group" :typing="typing ? botName || title : ''" :label="title">
+    <ChatThread ref="thread" :messages="messages" :platform="platform" :loading="false" :images="NO_IMAGES" :work-ids="NO_IDS" :direct="!group" :typing="typing ? botName || title : ''" :label="title" :reveal="fromBot">
       <template #empty><slot name="empty" /></template>
       <template #before="{ message }">
         <p v-if="labels.get(message.id)" class="phone-label"><span>{{ labels.get(message.id) }}</span></p>
@@ -116,6 +116,8 @@ const messages = computed<Message[]>(() => props.lines.map(line => ({
   attachments: '[]',
   sent_at: line.at,
 })))
+/** Their words decode into place, in the customer's chat and in the one of the person in charge. */
+const fromBot = (message: Message) => message.sender_type === 'customer'
 
 function submit() {
   if (!text.value.trim() || props.busy || props.closed) return

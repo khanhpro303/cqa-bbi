@@ -7,11 +7,11 @@
         :loading="loading" @click="load(page)" />
     </header>
 
-    <div class="summary mb-4">
-      <div v-for="tile in tiles" :key="tile.label" class="metric border rounded-lg">
+    <div v-ascii-reveal class="summary mb-4">
+      <div v-for="tile in tiles" :key="tile.label" class="metric border rounded-lg" data-ascii="surface">
         <v-icon :color="tile.color" size="20">{{ tile.icon }}</v-icon>
         <span class="text-body-2">{{ tile.label }}</span>
-        <strong :class="'text-' + tile.color">{{ result ? money(tile.amount) : '—' }}</strong>
+        <strong data-ascii-value :class="'text-' + tile.color">{{ result ? money(tile.amount) : '—' }}</strong>
       </div>
     </div>
 
@@ -102,6 +102,7 @@ import { useAuthStore } from '../../stores/auth'
 import BankLogo from './BankLogo.vue'
 import SePayCustomerDialog from './SePayCustomerDialog.vue'
 import { customerLabel, type SePayCustomerFields } from '../../utils/sepay-customer'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface Account { gateway: string; account_number: string; sub_account?: string }
 interface Transaction extends Account, SePayCustomerFields {
@@ -277,8 +278,8 @@ load(1)
   .filters, .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .filters > :first-child { grid-column: 1 / -1; }
   .metric { padding: 10px; }
-  .metric:last-child { grid-column: 1 / -1; display: flex; align-items: center; }
-  .metric:last-child strong { margin: 0 0 0 auto; }
+  .metric:nth-child(3) { grid-column: 1 / -1; display: flex; align-items: center; }
+  .metric:nth-child(3) strong { margin: 0 0 0 auto; }
   .headings { display: none; }
   .entry { grid-template-columns: 1fr auto 36px; gap: 6px; padding: 12px; }
   .bank { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }

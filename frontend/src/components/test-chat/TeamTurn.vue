@@ -6,7 +6,7 @@
       <v-chip color="primary" variant="flat" size="small" data-testid="test-agent">{{ result.agent?.name }}</v-chip>
       <span class="field-hint">{{ reasonText(result.reason) }}</span>
     </div>
-    <div v-if="result.router_reason" class="router-reason text-body-2 mt-3" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
+    <div v-if="result.router_reason" v-ascii-reveal.chat="result" class="router-reason text-body-2 mt-3" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
     <div class="field-hint mt-2">
       {{ $t('ag_test_candidates') }}: {{ (result.candidates || []).map(c => c.name).join(', ') }}
     </div>
@@ -58,6 +58,7 @@
 <script setup lang="ts">
 import AIModelIcon from '../AIModelIcon.vue'
 import AIProviderIcon from '../AIProviderIcon.vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 import type { ConsoleResult } from './teamResult'
 
 defineProps<{ result: ConsoleResult, reasonText: (reason?: string) => string }>()

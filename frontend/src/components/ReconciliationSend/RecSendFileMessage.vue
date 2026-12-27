@@ -98,6 +98,7 @@
       <v-btn color="primary" variant="tonal" prepend-icon="mdi-eye" :loading="previewing" :disabled="!config.recipients.length" @click="runPreview">
         Xem thử
       </v-btn>
+      <BotWaiting v-if="previewing && config.message.mode === 'ai'" />
     </div>
     <v-alert v-if="previewError" type="error" variant="tonal" density="compact" style="max-width: 720px">{{ previewError }}</v-alert>
     <v-card v-if="preview" variant="outlined" class="pa-4" style="max-width: 720px" data-testid="rec-preview">
@@ -111,7 +112,7 @@
         <span v-else class="text-body-2 text-warning">{{ preview.file_problem }}</span>
       </div>
       <div v-if="preview.subject" class="text-body-2 mb-1"><b>Tiêu đề:</b> {{ preview.subject }}</div>
-      <div v-if="preview.message" class="preview-message">{{ preview.message }}</div>
+      <div v-if="preview.message" v-ascii-reveal="preview.source === 'ai' && preview.message" class="preview-message">{{ preview.message }}</div>
       <div v-else class="text-body-2 text-medium-emphasis">(Không kèm lời nhắn)</div>
       <div class="mt-2 d-flex align-center ga-2">
         <v-chip size="x-small" variant="tonal" :color="preview.source === 'ai' ? 'primary' : 'grey'">
@@ -125,8 +126,10 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import BotWaiting from '../BotWaiting.vue'
 import api from '../../api'
 import { monthsBackLabel, type RecConfig } from '../../utils/reconciliation-send'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ tenantId: string }>()
 const config = defineModel<RecConfig>('config', { required: true })

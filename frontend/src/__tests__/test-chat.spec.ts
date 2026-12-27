@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
+import ChatThread from '../components/messages/ChatThread.vue'
 import TestChat from '../components/test-chat/TestChat.vue'
 import TestPhone from '../components/test-chat/TestPhone.vue'
 import i18n from '../i18n'
@@ -237,6 +238,27 @@ describe('the person in charge', () => {
     expect(useTestChatStore().beside).toBe(false)
   })
 
+  it('shows the dots while the bot writes, and decodes what the bot says in both chats', async () => {
+    const wrapper = await salesChat()
+    let answer!: (value: unknown) => void
+    api.post.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    await wrapper.get(find('sc-input')).setValue('giá sao em')
+    await wrapper.get(find('sc-input')).trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.find(`${find('sc-chat')} ${find('bot-waiting')}`).exists()).toBe(true)
+    answer({ data: { reply: 'Dạ 1tr7 ạ', state: { mission, events: [], questions: [] } } })
+    await flushPromises()
+    expect(wrapper.find(find('bot-waiting')).exists()).toBe(false)
+
+    await ask(wrapper)
+    const chats = wrapper.findAllComponents(ChatThread)
+    expect(chats).toHaveLength(2)
+    for (const chat of chats) {
+      const { messages, reveal } = chat.props() as any
+      expect(messages.some(reveal)).toBe(true)
+      for (const message of messages) expect(reveal(message)).toBe(message.sender_type === 'customer')
+    }
+  })
   it('leaves the page with the panel, and comes back with it', async () => {
     const wrapper = await salesChat()
     const test = useTestChatStore()

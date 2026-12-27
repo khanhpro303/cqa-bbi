@@ -66,10 +66,10 @@
       </template>
     </v-card>
 
-    <div class="scorecards mb-4">
-      <v-card v-for="tile in tiles" :key="tile.label" class="pa-4">
+    <div v-ascii-reveal class="scorecards mb-4">
+      <v-card v-for="tile in tiles" :key="tile.label" class="pa-4" data-ascii="surface">
         <div class="stat-content">
-          <div><div class="info-label">{{ tile.label }}</div><div class="stat-value">{{ tile.value }}</div></div>
+          <div><div class="info-label">{{ tile.label }}</div><div class="stat-value" data-ascii-value>{{ tile.value }}</div></div>
           <v-icon :color="tile.color" size="30">{{ tile.icon }}</v-icon>
         </div>
         <div class="text-caption text-medium-emphasis mt-1">{{ tile.hint }}</div>
@@ -254,6 +254,7 @@ import RecommendationTableHeader from './RecommendationTableHeader.vue'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { cronDailyTime, dailyTimeCron, describeSchedule, nextTableSort, parseRunSummary, sortTableRows, trendPoints, type RecommendRun, type TableSort, type TrendMetric } from '../utils/recommend-job'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
 

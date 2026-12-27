@@ -106,25 +106,25 @@
                 <template #sku-facts>
                   <v-card variant="tonal" density="compact" class="pa-3" data-testid="sm-product-facts">
                   <div v-if="factsLoading" class="text-caption text-medium-emphasis">{{ $t('sm_facts_loading') }}</div>
-                  <div v-else-if="facts" class="facts">
+                  <div v-else-if="facts" v-ascii-reveal class="facts">
                     <div>
                       <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_price') }}</div>
-                      <div class="font-weight-medium tabular" data-testid="sm-facts-price">{{ facts.list_price ? vnd(facts.list_price) : $t('sm_facts_no_price') }}</div>
+                      <div class="font-weight-medium tabular" data-ascii-value data-testid="sm-facts-price">{{ facts.list_price ? vnd(facts.list_price) : $t('sm_facts_no_price') }}</div>
                       <div class="text-caption text-medium-emphasis">{{ facts.live ? $t('sm_facts_live') : $t('sm_facts_synced', { time: formatTime(facts.synced_at) }) }}</div>
                     </div>
                     <div>
                       <div class="text-caption text-medium-emphasis">{{ draft.lot_warehouses.length ? $t('sm_facts_stock_chosen') : $t('sm_facts_stock') }}</div>
-                      <div class="font-weight-medium tabular" data-testid="sm-facts-stock">{{ stockShown === null ? $t('sm_facts_stock_unknown') : `${stockShown} ${(facts.unit || '').toLowerCase()}` }}</div>
+                      <div class="font-weight-medium tabular" data-ascii-value data-testid="sm-facts-stock">{{ stockShown === null ? $t('sm_facts_stock_unknown') : `${stockShown} ${(facts.unit || '').toLowerCase()}` }}</div>
                       <div class="text-caption text-medium-emphasis">{{ facts.copy_sku ? $t('sm_facts_stock_with_copy', { copy: facts.copy_sku }) : $t('sm_facts_stock_main') }}</div>
                     </div>
                     <div>
                       <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-off-outline" /> {{ $t('sm_facts_purchase') }}</div>
-                      <div class="font-weight-medium tabular" data-testid="sm-facts-purchase">{{ facts.purchase_price ? vnd(facts.purchase_price) : $t('sm_facts_no_price') }}</div>
+                      <div class="font-weight-medium tabular" data-ascii-value data-testid="sm-facts-purchase">{{ facts.purchase_price ? vnd(facts.purchase_price) : $t('sm_facts_no_price') }}</div>
                       <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_purchase_hint') }}</div>
                     </div>
                     <div>
                       <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-outline" /> {{ $t('sm_facts_customer_last') }}</div>
-                      <div class="font-weight-medium tabular" data-testid="sm-facts-customer-last">{{ facts.customer_last ? vnd(facts.customer_last.price) : (draft.customer_code ? $t('sm_facts_customer_none') : $t('sm_facts_pick_customer')) }}</div>
+                      <div class="font-weight-medium tabular" data-ascii-value data-testid="sm-facts-customer-last">{{ facts.customer_last ? vnd(facts.customer_last.price) : (draft.customer_code ? $t('sm_facts_customer_none') : $t('sm_facts_pick_customer')) }}</div>
                       <div v-if="facts.customer_last" class="text-caption text-medium-emphasis">
                         {{ $t('sm_facts_customer_last_detail', { qty: facts.customer_last.quantity, unit: (facts.unit || '').toLowerCase(), date: formatDate(facts.customer_last.date) }) }}
                       </div>
@@ -307,7 +307,7 @@
               </tbody>
             </v-table>
           </template>
-          <v-alert v-if="detail.mission.outcome" variant="tonal" density="compact" class="mb-3">
+          <v-alert v-if="detail.mission.outcome" v-ascii-reveal="detail.mission.outcome" variant="tonal" density="compact" class="mb-3">
             <strong>{{ $t('sm_detail_outcome') }}:</strong> {{ detail.mission.outcome }}
           </v-alert>
           <div v-if="detail.mission.owner_user_id" class="text-body-2 mb-2 d-flex align-center ga-2">
@@ -326,7 +326,7 @@
                 <tr v-for="q in detail.questions" :key="q.id">
                   <td class="text-no-wrap"><code>{{ q.code }}</code></td>
                   <td>
-                    <div>
+                    <div v-ascii-reveal>
                       <v-chip v-if="q.kind === 'opening'" size="x-small" variant="tonal" color="primary" class="mr-1">{{ $t('sm_question_kind_opening') }}</v-chip>
                       {{ q.question }}<span v-if="q.price"> · {{ vnd(q.price) }}</span>
                     </div>
@@ -391,6 +391,7 @@ import UserSelect from '../users/UserSelect.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import SalesOpeningPanel from './SalesOpeningPanel.vue'
 import type { LotCheck, LotItem } from './SalesLotCard.vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 export interface SalesMission {
   id: string

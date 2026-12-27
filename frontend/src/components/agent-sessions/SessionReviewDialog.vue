@@ -7,18 +7,17 @@
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('as_close')" data-testid="session-review-close" @click="$emit('update:modelValue', false)" />
       </v-card-title>
       <v-card-text>
-        <div v-if="loading" class="py-6 text-center text-medium-emphasis" data-testid="session-review-loading">
-          <v-progress-linear indeterminate color="primary" class="mb-4" />
-          {{ $t('as_review_running') }}
+        <div v-if="loading" class="py-6 text-center text-medium-emphasis" role="status" data-testid="session-review-loading">
+          <BotWaiting large>{{ $t('as_review_running') }}</BotWaiting>
         </div>
         <v-alert v-else-if="error" type="error" variant="tonal" density="compact" data-testid="session-review-error">
           {{ error }}
           <template #append><v-btn size="small" variant="text" @click="review">{{ $t('retry') }}</v-btn></template>
         </v-alert>
         <template v-else-if="report">
-          <p v-if="report.summary" class="text-body-1 mt-0 mb-4" data-testid="session-review-summary">{{ report.summary }}</p>
+          <p v-if="report.summary" v-ascii-reveal="report.summary" class="text-body-1 mt-0 mb-4" data-testid="session-review-summary">{{ report.summary }}</p>
           <v-alert v-if="!report.findings.length" type="success" variant="tonal" density="compact" data-testid="session-review-none">{{ $t('as_review_none') }}</v-alert>
-          <section v-for="(finding, index) in report.findings" :key="index" class="sr-finding" :data-testid="`session-review-finding-${index}`">
+          <section v-for="(finding, index) in report.findings" :key="index" v-ascii-reveal class="sr-finding" :data-testid="`session-review-finding-${index}`">
             <div class="d-flex align-center flex-wrap ga-2 mb-1">
               <v-chip size="small" variant="tonal" color="primary">{{ causeLabel(finding.cause) }}</v-chip>
               <h4 class="sr-title">{{ finding.title }}</h4>
@@ -50,9 +49,11 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import BotWaiting from '../BotWaiting.vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import type { AgentSession, ReviewReport, ReviewRule } from './types'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 // Has the workspace's AI read the picked sessions and shows what it found.
 // Nothing is saved: a manager copies a suggested rule into the rule editor.

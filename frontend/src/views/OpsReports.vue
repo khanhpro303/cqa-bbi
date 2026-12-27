@@ -42,19 +42,19 @@
 
       <!-- Zalo -->
       <template v-if="r.zalo?.included">
-        <div class="text-h6 mb-2">Zalo</div>
-        <v-row dense class="mb-2">
+        <div class="d-flex align-center ga-2 text-h6 mb-2"><img :src="ZALO_LOGO_URL" alt="" width="22" height="22" />Zalo</div>
+        <v-row v-ascii-reveal dense class="mb-2">
           <v-col v-for="tile in zaloTiles" :key="tile.label" cols="6" sm="4" md="2">
-            <v-card variant="outlined" class="pa-3 h-100">
+            <v-card variant="outlined" class="pa-3 h-100" data-ascii="surface">
               <div class="text-caption text-grey-darken-1">{{ tile.label }}</div>
-              <div class="text-h5 font-weight-bold">{{ tile.value }}</div>
+              <div class="text-h5 font-weight-bold" data-ascii-value>{{ tile.value }}</div>
               <div v-if="tile.sub" class="text-caption text-grey">{{ tile.sub }}</div>
             </v-card>
           </v-col>
         </v-row>
         <v-card v-if="r.zalo.overview" variant="tonal" color="primary" class="pa-4 mb-4">
           <div class="text-subtitle-2 mb-1">Tổng quan</div>
-          <div class="text-body-2" style="white-space: pre-wrap">{{ r.zalo.overview }}</div>
+          <div v-ascii-reveal="r.zalo.overview" class="text-body-2" style="white-space: pre-wrap">{{ r.zalo.overview }}</div>
         </v-card>
 
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
@@ -80,7 +80,7 @@
               </div>
             </v-expansion-panel-title>
             <v-expansion-panel-text>
-              <div class="text-body-2 mb-2">{{ c.summary || 'Chưa có tóm tắt.' }}
+              <div v-ascii-reveal="c.summary" class="text-body-2 mb-2">{{ c.summary || 'Chưa có tóm tắt.' }}
                 <span class="text-caption text-grey">({{ c.summary_source === 'ai' ? 'AI tóm tắt trong báo cáo' : c.summary_source === 'sessions' ? 'tóm tắt phiên Insights khách' : 'không có tóm tắt' }})</span>
               </div>
               <div v-if="c.open_issues.length" class="mb-2"><b>Chưa xử lý:</b>
@@ -109,13 +109,13 @@
 
       <!-- Messenger -->
       <template v-if="r.messenger?.included">
-        <div class="text-h6 mb-2">Messenger</div>
+        <div class="d-flex align-center ga-2 text-h6 mb-2"><v-icon size="22" color="blue" aria-hidden="true">mdi-facebook-messenger</v-icon>Messenger</div>
         <v-card v-if="chartUrl" variant="outlined" class="pa-2 mb-4">
           <img :src="chartUrl" alt="Biểu đồ tin nhắn khách Messenger theo mức tiềm năng" style="width: 100%; max-width: 1200px; display: block" />
         </v-card>
         <v-card v-if="r.messenger.note" variant="tonal" color="primary" class="pa-4 mb-4">
           <div class="text-subtitle-2 mb-1">Nhận xét</div>
-          <div class="text-body-2" style="white-space: pre-wrap">{{ r.messenger.note }}</div>
+          <div v-ascii-reveal="r.messenger.note" class="text-body-2" style="white-space: pre-wrap">{{ r.messenger.note }}</div>
         </v-card>
         <v-table density="compact" class="mb-6">
           <thead>
@@ -155,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import { ZALO_LOGO_URL } from '../utils/channel'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
@@ -162,6 +163,7 @@ import api from '../api'
 import SePayJournal from '../components/ops-report/SePayJournal.vue'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const tab = ref('reports')
 const route = useRoute()
