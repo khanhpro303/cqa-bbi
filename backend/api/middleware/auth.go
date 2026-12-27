@@ -94,19 +94,19 @@ func ParseRefreshToken(tokenString string) (string, int, error) {
 	return "", 0, jwt.ErrTokenInvalidClaims
 }
 
+// bearerToken returns the token of the Authorization header, or "".
+func bearerToken(c *gin.Context) string {
+	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
+	if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
+		return parts[1]
+	}
+	return ""
+}
+
 // JWTAuth is Gin middleware that validates JWT bearer tokens.
 func JWTAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var tokenString string
-
-		authHeader := c.GetHeader("Authorization")
-		if authHeader != "" {
-			parts := strings.SplitN(authHeader, " ", 2)
-			if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
-				tokenString = parts[1]
-			}
-		}
-
+		tokenString := bearerToken(c)
 		if tokenString == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authorization_required"})
 			return

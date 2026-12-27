@@ -175,4 +175,4 @@ Các route dưới `/api/internal` và `/mcp` phục vụ sidecar, relay hoặc 
 
 ## Giới hạn request
 
-Router có rate limit toàn cục theo IP và nhiều endpoint nhạy cảm có giới hạn riêng. Khi nhận `429`, client nên chờ rồi thử lại với backoff. Không dùng retry tức thời theo vòng lặp vì có thể kéo dài thời gian bị giới hạn.
+Router có rate limit toàn cục, tính theo từng người đã đăng nhập (request chưa đăng nhập tính theo IP), và nhiều endpoint nhạy cảm có giới hạn riêng. Khi nhận `429`, client nên chờ rồi thử lại với backoff. Không dùng retry tức thời theo vòng lặp vì có thể kéo dài thời gian bị giới hạn.
