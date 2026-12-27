@@ -5,6 +5,7 @@ import api from '../api'
 import { readEventStream } from '../utils/eventStream'
 import { readJsonStorage, writeJsonStorage } from '../utils/storage'
 import { ATTACH_MAX_FILES, formWithFiles, giveTaskError, sameFile } from '../components/agent-tasks/giveTask'
+import { taggedIn } from '../components/app-chat/tagging'
 import type { Chart, Chat, ChatAbilities, ChatAction, ChatAgent, ChatFile, ChatMention, ChatMessage, ChatNews, ChatStep, Mood } from '../components/app-chat/types'
 
 const WIDTH_KEY = 'cqa_app_chat_width'
@@ -88,6 +89,11 @@ export const useAppChatStore = defineStore('appChat', () => {
   function hush() { hushed.value = Math.max(hushed.value, ...news.value.map(n => Date.parse(n.news_at))) }
   /** How many works given in chats are not done yet: news may come. */
   const awaited = ref(0)
+  /** The person reads the end of the chat on screen: what comes is seen as it comes. */
+  const atEnd = ref(true)
+  /** Rises when they came for news: the panel goes to it, wherever they were reading. */
+  const called = ref(0)
+  let calling = ''
   /** Whom the person can tag; null until asked for. */
   const agents = ref<ChatAgent[] | null>(null)
   /** A moment the mascot reacts to. */
@@ -221,6 +227,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   function openChat(id: string) {
     view.value = 'chat'
     problem.value = ''
+    calling = news.value.some(n => n.id === id) ? id : ''
     return read(id)
   }
 
@@ -248,6 +255,11 @@ export const useAppChatStore = defineStore('appChat', () => {
       if (asking && !answer && messages.value.length) return
       messages.value = saved
       loading.value = false
+      if (calling === id) {
+        calling = ''
+        atEnd.value = true
+        called.value++
+      }
       const last = messages.value.find(m => m.status === 'running')
       if (last) {
         // From its first step: what was read has none of them yet.
@@ -324,7 +336,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     const kept = keep ?? asked?.files ?? []
     if (!text && !files.length && !kept.length || !tenantId.value) return false
     // Someone tagged whose name is no longer in the text is not meant.
-    mentions = mentions.filter(m => text.includes(`@${m.name}`))
+    mentions = taggedIn(text, mentions)
     const written: ChatDraft = { text, files, mentions }
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
@@ -595,23 +607,30 @@ export const useAppChatStore = defineStore('appChat', () => {
       news.value = data.chats ?? []
       awaited.value = data.waiting ?? 0
       brought = ''
-      await lookAtNews()
+      // A question that was answered elsewhere waits no more: its report says so once read again.
+      const id = shownId.value
+      if (!await lookAtNews() && id && looksAt(id) && messages.value.some(m => m.report?.open)) await read(id)
     } catch { /* Asked again soon. */ }
   }
   /** The news the chat was last read for. */
   let brought = ''
-  /** News of the chat the person looks at is shown to them, then it is none any more. */
-  async function lookAtNews() {
+  /** The person has this chat before them, and no answer is on its way. */
+  const looksAt = (id: string) => shownId.value === id && visible.value && view.value === 'chat' && !document.hidden && !running.value && !loading.value
+  /** News of the chat the person looks at is shown to them, then it is none any more. True when it read the chat for that. */
+  async function lookAtNews(): Promise<boolean> {
     const item = news.value.find(n => n.id === shownId.value)
-    if (!item || !visible.value || view.value !== 'chat' || document.hidden || running.value || loading.value) return
+    if (!item || !looksAt(item.id)) return false
     if (!messages.value.some(m => m.role === 'report' && Date.parse(m.created_at) >= Date.parse(item.news_at))) {
-      if (brought === item.id + item.news_at) return
+      if (brought === item.id + item.news_at) return false
       brought = item.id + item.news_at
       await read(item.id)
-      return
+      return true
     }
+    // It came below what they are reading.
+    if (!atEnd.value) return false
     news.value = news.value.filter(n => n !== item)
     await api.post(`${base.value}/chats/${encodeURIComponent(item.id)}/seen`, { until: item.news_at }).catch(() => { /* The next look at the news brings it back. */ })
+    return false
   }
 
   /** Reads whom the person can tag. */
@@ -630,7 +649,7 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
-    unread, news, tidings, awaited, alert, agents, pulse, busy, running,
+    unread, news, tidings, awaited, alert, atEnd, called, agents, pulse, busy, running,
     enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
   }
 })

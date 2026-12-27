@@ -460,12 +460,23 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
+	open, err := appChatStillAsked(ctx, earlier)
+	if err != nil {
+		return none, err
+	}
 	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
-		appchat.Reports(earlier, agenttask.ScheduleZone(tenantID))}, func(note string) bool { return note == "" })
+		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID))}, func(note string) bool { return note == "" })
 	a.noteOwnLinks(ctx, t, &scope)
 	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
 	known := a.context(ctx, t, &scope)
+	if asked, err := tools.askedOfCustomers(ctx, person); err != nil {
+		return none, err
+	} else if asked {
+		if err := tools.markPrivate(ctx, person); err != nil {
+			return none, err
+		}
+	}
 	if len(with) > 0 || slices.Contains(scope.AgentTools, agents.ToolSearchWeb) {
 		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatAbilities)))
 	}

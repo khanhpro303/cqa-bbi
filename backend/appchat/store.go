@@ -320,14 +320,24 @@ func (s Store) Finish(ctx context.Context, owner Owner, id, status, text, code s
 }
 
 // History is what the model reads before the question: the chat's last
-// messages with the outcome of the actions prepared in them.
+// messages with the outcome of the actions prepared in them, and its last
+// reports, which take no place of theirs.
 func (s Store) History(ctx context.Context, owner Owner, chatID string, before time.Time) ([]models.AppChatMessage, []models.AppChatAction, error) {
-	var messages []models.AppChatMessage
-	if err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ? AND created_at < ?", chatID, before).
-		Order("created_at DESC").Limit(historyMessages).Find(&messages).Error; err != nil {
+	last := func(limit int, role string) (messages []models.AppChatMessage, err error) {
+		err = owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ? AND created_at < ?", chatID, before).Where(role, RoleReport).
+			Order("created_at DESC").Limit(limit).Find(&messages).Error
+		return messages, err
+	}
+	messages, err := last(historyMessages, "role <> ?")
+	if err != nil {
 		return nil, nil, err
 	}
-	slices.Reverse(messages)
+	reports, err := last(promptReports, "role = ?")
+	if err != nil {
+		return nil, nil, err
+	}
+	messages = append(messages, reports...)
+	slices.SortFunc(messages, func(a, b models.AppChatMessage) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	actions, err := s.actions(ctx, owner, chatID)
 	return messages, actions, err
 }
@@ -363,7 +373,7 @@ func (s Store) Name(ctx context.Context, owner Owner, question models.AppChatMes
 // place to be written.
 func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
 	now := time.Now().UTC()
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		// In line with Ask and Propose of the same chat.
 		var chat models.AppChat
 		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", chatID).Take(&chat).Error); err != nil {
@@ -407,7 +417,7 @@ func deleteContents(tx *gorm.DB, chatIDs []string) error {
 	if err := deleteMessages(tx, "chat_id IN ?", chatIDs); err != nil {
 		return err
 	}
-	for _, model := range []any{&models.AppChatFileReading{}, &models.AppChatFile{}, &models.AppChatTask{}, &models.AppChatAction{}} {
+	for _, model := range []any{&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{}, &models.AppChatAction{}} {
 		if err := tx.Where("chat_id IN ?", chatIDs).Delete(model).Error; err != nil {
 			return err
 		}
@@ -426,9 +436,10 @@ func DeleteOf(tx *gorm.DB, tenantID, userID string) error {
 	return nil
 }
 
-// Tables are the chat's tables; every row carries its tenant.
+// Tables are the chat's tables; every row carries its tenant. The files go
+// before their readings, as KeepReading writes one only for a file it finds.
 func Tables() []any {
-	return []any{&models.AppChatFileReading{}, &models.AppChatFile{}, &models.AppChatTask{},
+	return []any{&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{},
 		&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{}}
 }
 

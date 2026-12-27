@@ -80,10 +80,10 @@ func deleteFiles(tx *gorm.DB, owner Owner, where string, args ...any) error {
 	if err := owner.scope(tx.Model(&models.AppChatFile{})).Where(where, args...).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return err
 	}
-	if err := tx.Where("file_id IN ?", ids).Delete(&models.AppChatFileReading{}).Error; err != nil {
+	if err := tx.Where("id IN ?", ids).Delete(&models.AppChatFile{}).Error; err != nil {
 		return err
 	}
-	return tx.Where("id IN ?", ids).Delete(&models.AppChatFile{}).Error
+	return tx.Where("file_id IN ?", ids).Delete(&models.AppChatFileReading{}).Error
 }
 
 // Readings are the pages of a file that were copied out before.

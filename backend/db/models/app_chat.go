@@ -15,6 +15,9 @@ type AppChat struct {
 	// NewsAt is when the last report came that the member has not seen yet
 	// (AppChatMessage.Report); nil when there is none.
 	NewsAt *time.Time `gorm:"type:datetime(3)" json:"news_at,omitempty"`
+	// Private: a customer's data came into the chat by a way its messages do
+	// not tell (appchat.Store.MarkPrivate). It stays closed to the web.
+	Private bool `gorm:"not null;default:false" json:"-"`
 }
 
 // AppChatMessage is one message. An answer is written when its turn starts

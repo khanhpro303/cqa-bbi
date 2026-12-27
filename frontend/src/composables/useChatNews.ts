@@ -32,7 +32,7 @@ export function useChatNews(chat: ReturnType<typeof useAppChatStore>) {
   // More work was given, or some ended: soon again.
   watch(() => chat.awaited, () => { since = 0; plan() })
   // What is on screen by now is no news.
-  watch(() => [chat.visible, chat.view, chat.chat?.id, chat.running, chat.loading, chat.messages.length], () => { void chat.lookAtNews() })
+  watch(() => [chat.visible, chat.view, chat.chat?.id, chat.running, chat.loading, chat.atEnd, chat.messages.length], () => { void chat.lookAtNews() })
   onMounted(() => { document.addEventListener('visibilitychange', back) })
   onBeforeUnmount(() => {
     clearTimeout(timer)

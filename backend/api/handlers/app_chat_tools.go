@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
@@ -237,6 +238,10 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		return result, false, err
 	}
 	result, err = s.erp.CallTool(ctx, tenantID, auth, name, raw)
+	// What the company taught about a customer may come along with any result.
+	if err == nil && agentmemory.HasAddendum(result.Text) {
+		err = s.markPrivate(ctx, person)
+	}
 	return result, false, err
 }
 

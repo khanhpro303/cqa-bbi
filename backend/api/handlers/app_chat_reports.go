@@ -51,17 +51,21 @@ func RunAppChatReports(ctx context.Context) {
 }
 
 func reportAppChatWork(ctx context.Context, now time.Time) error {
-	due, err := appchat.Store{DB: db.DB}.Due(ctx, now, appChatReportBatch)
-	if err != nil {
-		return err
-	}
-	for _, news := range due {
-		// ErrBusy: an answer is being written there; it is due again soon.
-		if err := reportAppChatNews(ctx, news); err != nil && !errors.Is(err, appchat.ErrBusy) && ctx.Err() == nil {
-			log.Printf("[app-chat] report of task %s: %v", news.TaskID, err)
+	for skip := 0; ; skip += appChatReportBatch { // some stay due: they must not stand before the others
+		due, err := appchat.Store{DB: db.DB}.Due(ctx, now, skip, appChatReportBatch)
+		if err != nil {
+			return err
+		}
+		for _, news := range due {
+			// ErrBusy: an answer is being written there; it is due again soon.
+			if err := reportAppChatNews(ctx, news); err != nil && !errors.Is(err, appchat.ErrBusy) && ctx.Err() == nil {
+				log.Printf("[app-chat] report of task %s: %v", news.TaskID, err)
+			}
+		}
+		if len(due) < appChatReportBatch {
+			return nil
 		}
 	}
-	return nil
 }
 
 // reportAppChatNews writes one report, with what its member may read of the

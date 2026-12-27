@@ -66,7 +66,7 @@ export default {
   apc_tag: 'Tag trợ lý để giao việc',
   apc_tag_mine: 'Trợ lý của bạn',
   apc_tag_company: 'Agent của công ty',
-  apc_tag_none: 'Chưa có trợ lý nào nhận việc. Tạo ở mục Trợ lý của tôi rồi quay lại nhé.',
+  apc_tag_none: 'Chưa có agent nào bạn giao việc được.',
   apc_tag_files: '{name} là agent của công ty nên không nhận file. Mình sẽ đọc file và ghi phần cần thiết vào việc.',
 
   // Báo cáo của trợ lý được giao việc
@@ -78,7 +78,7 @@ export default {
   apc_report_question: 'Đang hỏi bạn',
   apc_report_approval: 'Chờ bạn duyệt',
   apc_report_budget: 'Xin thêm ngân sách',
-  apc_report_answered: 'Đã trả lời',
+  apc_report_answered: 'Không còn chờ',
   apc_report_reply_question: 'Trả lời',
   apc_report_reply_approval: 'Xem và duyệt',
   apc_report_reply_budget: 'Xem và quyết định',
@@ -104,6 +104,7 @@ export default {
   apc_edit: 'Sửa câu hỏi',
   apc_from_page: 'Hỏi khi đang xem: {page}',
   apc_to_end: 'Xuống tin mới nhất',
+  apc_to_report: 'Có báo cáo mới, xuống xem',
   apc_answered: 'Trợ lý đã trả lời.',
   apc_thinking: 'Đang suy nghĩ',
   apc_looking: 'Đang tra giúp bạn',

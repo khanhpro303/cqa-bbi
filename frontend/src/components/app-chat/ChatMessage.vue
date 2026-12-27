@@ -20,7 +20,7 @@
       <p v-if="message.status === 'stopped'" class="chat-message__stopped">{{ t('apc_stopped') }}</p>
       <ChatAction v-for="action in actions" :key="action.id" :action="action" />
     </template>
-    <div v-if="message.status !== 'running'" class="chat-message__tools" :class="{ 'is-last': last }">
+    <div v-if="message.status !== 'running'" class="chat-message__tools" :class="{ 'is-last': last || message.report }">
       <time :datetime="message.created_at">{{ dayAndTime(message.created_at, locale) }}</time>
       <button v-if="message.text" type="button" :aria-label="t('apc_copy')" :title="t(copied ? 'apc_copied' : 'apc_copy')" @click="copy(message.text)">
         <v-icon size="16">{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>

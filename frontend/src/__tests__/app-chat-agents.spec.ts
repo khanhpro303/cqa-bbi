@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import ChatLauncher from '../components/app-chat/ChatLauncher.vue'
 import ChatPanel from '../components/app-chat/ChatPanel.vue'
-import { agentsLike, tagAt, tagPieces } from '../components/app-chat/tagging'
+import { agentsLike, tagAt, taggedIn, tagPieces } from '../components/app-chat/tagging'
 import type { ChatAgent, ChatMessage, ChatNews, ChatReport } from '../components/app-chat/types'
 import { useChatNews } from '../composables/useChatNews'
 import i18n from '../i18n'
@@ -28,7 +28,7 @@ const report = (over: Partial<ChatReport> = {}): ChatReport => ({ kind: 'done', 
 const file = (name: string, size = 10) => { const f = new File(['x'], name, { lastModified: 1 }); Object.defineProperty(f, 'size', { value: size }); return f }
 const find = (id: string) => `[data-testid=${id}]`
 
-let messages: ChatMessage[], unseen: { chats: ChatNews[]; waiting: number }, streams: { emit: Emit }[]
+let messages: ChatMessage[], unseen: { chats: ChatNews[]; waiting: number }, streams: { emit: Emit }[], agents: ChatAgent[]
 beforeEach(() => {
   setActivePinia(createPinia())
   localStorage.clear()
@@ -36,9 +36,10 @@ beforeEach(() => {
   messages = [message('q1', 'user', { files: [{ id: 'f1', name: 'nợ.csv', size: 20 }] }), message('r1', 'assistant')]
   unseen = { chats: [], waiting: 0 }
   streams = []
+  agents = [mine, company]
   mocks.stream.mockReset().mockImplementation((_path: string, _signal: AbortSignal, emit: Emit) => { streams.push({ emit }); return new Promise(() => {}) })
   mocks.api.get.mockReset().mockImplementation((path: string) => Promise.resolve({ data:
-    path.endsWith('/news') ? unseen : path.endsWith('/agents') ? { agents: [mine, company] }
+    path.endsWith('/news') ? unseen : path.endsWith('/agents') ? { agents }
       : path.endsWith('/chats/k1') ? { chat: { id: 'k1', title: 'Công nợ', created_at: at, updated_at: at }, messages, actions: [] }
         : { ready: true, problem: '', max_text: 4000, tools: [{ name: 'my_assistant_work', writes: true }] } }))
   let n = 0
@@ -188,6 +189,41 @@ describe('tagging an agent', () => {
     expect(asked()).not.toHaveProperty('mentions')
   })
 
+  it('keeps the name picked while the keyboard still builds the word', async () => {
+    const { chat, wrapper } = await panel()
+    const field = wrapper.get<HTMLTextAreaElement>(find('chat-input'))
+    await field.trigger('compositionstart')
+    field.element.value = '@kế'
+    field.element.setSelectionRange(3, 3)
+    await field.trigger('input')
+    await flushPromises()
+    await wrapper.get(find('chat-tag-option')).trigger('click')
+    await field.trigger('compositionend')
+    expect([field.element.value, chat.writing.text, chat.writing.mentions.map(m => m.id)]).toEqual(['@Kế toán nội bộ ', '@Kế toán nội bộ ', ['g1']])
+  })
+
+  it('means the one chosen last of two with one name, and nobody whose name only begins another', async () => {
+    const twin = { ...company, name: mine.name }, longer = { ...company, id: 'g3', name: 'Kế toán nội bộ 2' }
+    expect(taggedIn('@Kế toán nội bộ 2 làm nhé', [mine, longer]).map(m => m.id)).toEqual(['g3'])
+    const { chat, wrapper } = await panel()
+    agents = [mine, twin]
+    for (const at of [0, 1]) {
+      chat.write({ text: '' })
+      await wrapper.get(find('chat-tag')).trigger('click')
+      await flushPromises()
+      await wrapper.findAll(find('chat-tag-option'))[at]!.trigger('click')
+    }
+    expect(chat.writing.mentions.map(m => m.id)).toEqual(['g2'])
+  })
+
+  it('says why nothing can be sent when what waited comes back with too many files', async () => {
+    const { chat, wrapper } = await panel()
+    chat.write({ text: 'ba', files: [1, 2, 3, 4, 5, 6].map(n => file(`${n}.txt`)) })
+    await nextTick()
+    expect(wrapper.get('.chat-foot__problem').text()).toContain('5')
+    expect(wrapper.get(find('chat-send')).attributes('disabled')).toBeDefined()
+  })
+
   it('closes the list, not the chat, on Escape, and says that a company agent takes no files', async () => {
     const { chat, wrapper } = await panel()
     await wrapper.get(find('chat-tag')).trigger('click')
@@ -228,13 +264,56 @@ describe('reports of agents', () => {
     expect(open!.findAll('li').map(li => li.text())).toEqual(['11', '12'])
     await open!.get(find('chat-report-open')).trigger('click')
     expect(wrapper.emitted('go')).toEqual([['/t1/ai-agents?tab=tasks&task=t9']])
-    expect(answered!.text()).toContain('Đã trả lời')
+    expect(answered!.text()).toContain('Không còn chờ')
     expect(hidden!.text()).toContain('không còn quyền xem')
     expect(hidden!.find(find('chat-report-open')).exists()).toBe(false)
   })
 })
 
 describe('news', () => {
+  it('waits below for a person who reads further up, who is told of it there', async () => {
+    const { chat, wrapper } = await panel()
+    chat.atEnd = false
+    unseen = { chats: [news], waiting: 0 }
+    messages.push(message('p1', 'report', { created_at: later, report: report() }))
+    await chat.checkNews()
+    await chat.lookAtNews()
+    await nextTick()
+    expect([chat.messages.at(-1)!.id, seen().length, chat.alert]).toEqual(['p1', 0, true])
+    expect(wrapper.get(find('chat-to-end')).attributes('aria-label')).toBe('Có báo cáo mới, xuống xem')
+    chat.atEnd = true
+    await chat.lookAtNews()
+    expect([seen().length, chat.alert]).toEqual([1, false])
+  })
+
+  it('takes a person who comes for a report to it, wherever they were reading', async () => {
+    const { chat } = await panel()
+    chat.view = 'history'
+    unseen = { chats: [news], waiting: 0 }
+    await chat.checkNews()
+    chat.atEnd = false
+    messages.push(message('p1', 'report', { created_at: later, report: report() }))
+    await chat.openChat('k1')
+    await chat.lookAtNews()
+    expect([chat.atEnd, chat.called, seen().length]).toEqual([true, 1, 1])
+    chat.atEnd = false
+    await chat.openChat('k1') // no news: the place they read at stays
+    expect([chat.atEnd, chat.called]).toEqual([false, 1])
+  })
+
+  it('stops asking on a card once the question was answered elsewhere', async () => {
+    messages.push(message('p1', 'report', { text: 'Tháng nào?', report: report({ kind: 'question', open: true }) }))
+    const { chat, wrapper } = await panel()
+    expect(wrapper.get(find('chat-report')).text()).toContain('Đang hỏi bạn')
+    messages = [...messages.slice(0, -1), message('p1', 'report', { text: 'Tháng nào?', report: report({ kind: 'question' }) })]
+    await chat.checkNews()
+    await nextTick()
+    expect(wrapper.get(find('chat-report')).text()).toContain('Không còn chờ')
+    const reads = mocks.api.get.mock.calls.length
+    await chat.checkNews()
+    expect(mocks.api.get.mock.calls.length - reads).toBe(1)
+  })
+
   it('brings a report into the chat on screen and notes it as seen; elsewhere it stays news', async () => {
     const { chat, wrapper } = await panel()
     unseen = { chats: [news], waiting: 0 }
@@ -279,6 +358,23 @@ describe('news', () => {
     await wrapper.get(find('chat-news-open')).trigger('click')
     await wrapper.get(find('chat-news-close')).trigger('click')
     expect([wrapper.emitted('news'), wrapper.emitted('hush')?.length]).toEqual([[['k1']], 1])
+  })
+
+  it('stays under the pointer: only the button calls the mascot out', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(ChatLauncher, {
+        props: { mascot: 'fox', person: 'Anh', plain: false, unread: true, working: false, covered: false, firstGreeting: () => false, news, others: 0 },
+        global: { plugins: [i18n], stubs: { VIcon: true, IdentityAvatar: true, MascotStage: true, Transition: false } },
+      })
+      expect(wrapper.get(find('chat-launcher')).element.contains(wrapper.get(find('chat-news')).element)).toBe(false)
+      for (let on: Element | null = wrapper.get(find('chat-news')).element; on && on !== document.body; on = on.parentElement) on.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.find(find('chat-news')).exists()).toBe(true)
+      await wrapper.get(find('chat-launcher')).trigger('pointerenter', { pointerType: 'mouse' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.find('.chat-launcher__scene').exists()).toBe(true)
+    } finally { vi.useRealTimers() }
   })
 
   it('is asked for on coming, and again only while an agent works', async () => {

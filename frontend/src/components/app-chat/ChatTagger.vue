@@ -1,6 +1,6 @@
 <!-- The agents to tag, above the field where "@" was typed. The field keeps the focus. -->
 <template>
-  <div v-if="tag && (found.length || empty)" class="chat-tagger" data-testid="chat-tagger" @mousedown.prevent>
+  <div v-if="tag && (found.length || empty)" ref="box" class="chat-tagger" :style="{ maxHeight: `${room}px` }" data-testid="chat-tagger" @mousedown.prevent>
     <p v-if="empty" class="chat-tagger__none">{{ t('apc_tag_none') }}</p>
     <ul v-else :id="listId" ref="list" role="listbox" :aria-label="t('apc_tag')">
       <template v-for="(agent, i) in found" :key="agent.id">
@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppChatStore } from '../../stores/appChat'
 import { agentsLike, tagAt, type Tag } from './tagging'
@@ -26,8 +26,23 @@ const { t } = useI18n()
 const chat = useAppChatStore()
 const listId = useId()
 const list = useTemplateRef('list')
+const box = useTemplateRef('box')
 const tag = ref<Tag | null>(null)
 const active = ref(0)
+/** How high it may be: it stands on the field, and the keyboard of a phone leaves little above that. */
+const HIGHEST = 264
+const room = ref(HIGHEST)
+function fit() {
+  const foot = box.value?.parentElement, panel = foot?.parentElement
+  if (foot && panel) room.value = Math.min(HIGHEST, Math.max(100, foot.getBoundingClientRect().top - Math.max(panel.getBoundingClientRect().top, window.visualViewport?.offsetTop ?? 0) - 8))
+}
+const size = new ResizeObserver(fit) // the keyboard may come after the list
+watch(box, there => {
+  size.disconnect()
+  if (there?.parentElement?.parentElement) size.observe(there.parentElement.parentElement)
+  fit()
+}, { flush: 'post' })
+onBeforeUnmount(() => size.disconnect())
 /** Closed with Escape: this "@" stays a letter. */
 let closed = -1
 
@@ -66,7 +81,7 @@ defineExpose({ look, hide, onKey, listId, option, isOpen: computed(() => !!tag.v
 </script>
 
 <style scoped>
-.chat-tagger { position: absolute; right: 12px; bottom: calc(100% - 2px); left: 12px; z-index: 3; max-height: 264px; padding: 6px; overflow-y: auto; border: 1px solid var(--cqa-line); border-radius: 16px; background: rgb(var(--v-theme-surface)); box-shadow: var(--cqa-shadow-float); }
+.chat-tagger { position: absolute; right: 12px; bottom: calc(100% - 2px); left: 12px; z-index: 3; padding: 6px; overflow-y: auto; border: 1px solid var(--cqa-line); border-radius: 16px; background: rgb(var(--v-theme-surface)); box-shadow: var(--cqa-shadow-float); }
 ul { margin: 0; padding: 0; list-style: none; }
 li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: 10px; cursor: pointer; }
 li[aria-selected=true] { background: rgba(var(--v-theme-primary), 0.1); }

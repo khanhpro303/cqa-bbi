@@ -214,7 +214,13 @@ func runAppChatGive(ctx context.Context, person workspacePerson, action models.A
 				err = nil
 			}
 			if err != nil {
-				if gone := store.Unfollow(context.WithoutCancel(ctx), person.tenantID, id); gone != nil {
+				// It may be there all the same, when only the word of it was lost.
+				after := context.WithoutCancel(ctx)
+				_, gone := AgentTaskStore().Get(after, person.tenantID, id)
+				if errors.Is(gone, agenttask.ErrNotFound) {
+					gone = store.Unfollow(after, person.tenantID, id)
+				}
+				if gone != nil {
 					log.Printf("[app-chat] action %s: %v", action.ID, gone)
 				}
 			}

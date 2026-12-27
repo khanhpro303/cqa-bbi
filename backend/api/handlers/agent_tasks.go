@@ -1145,7 +1145,7 @@ func (a AgentTasksAPI) remove(c *gin.Context) {
 		return
 	}
 	agenttask.ForgetWeb(c.Request.Context(), tenantID, c.Param("taskId"))
-	if err := (appchat.Store{DB: db.DB}).ForgetWork(c.Request.Context(), tenantID, c.Param("taskId")); err != nil {
+	if err := (appchat.Store{DB: db.DB}).ForgetWork(context.WithoutCancel(c.Request.Context()), tenantID, c.Param("taskId")); err != nil {
 		log.Printf("[agent-tasks] %s: forget its reports in the in-app chat: %v", c.Param("taskId"), err)
 	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.delete", "agent_task", c.Param("taskId"), "", "", c.ClientIP())

@@ -49,8 +49,8 @@ func appChatWebMCPTool() ai.ToolSpec {
 var (
 	errAppChatWebData = appChatRefusal{"customer_data", "Cuộc chat này đã đọc dữ liệu khách hàng nên không ra web được nữa, để dữ liệu đó không lọt ra ngoài. " +
 		"Trả lời với những gì đã có, và mời người dùng mở cuộc chat mới cho phần tìm web."}
-	errAppChatWebAsked = appChatRefusal{"customer_data", "Trợ lý riêng của người dùng đang chờ họ trả lời về một việc có dữ liệu khách hàng, và câu hỏi đó có trong cuộc chat này nên chưa ra web được. " +
-		"Mời người dùng trả lời hoặc dừng việc đang chờ rồi hỏi lại."}
+	errAppChatWebAsked = appChatRefusal{"customer_data", "Trợ lý riêng của người dùng đang chờ họ trả lời về một việc có dữ liệu khách hàng, và câu hỏi đó có trong cuộc chat này nên không ra web được. " +
+		"Mời người dùng trả lời hoặc dừng việc đang chờ, rồi mở cuộc chat mới cho phần tìm web."}
 )
 
 // searchWeb answers search_web while the chat holds no customer's data.
@@ -76,6 +76,11 @@ func (s *appChatTools) searchWeb(ctx context.Context, person workspacePerson, ar
 // webClosed says why the chat may not use the web (any more): what the model
 // reads in it, now or before, may hold customers' data.
 func (s *appChatTools) webClosed(ctx context.Context, person workspacePerson) (*appChatRefusal, error) {
+	if asked, err := s.askedOfCustomers(ctx, person); err != nil {
+		return nil, err
+	} else if asked {
+		return &errAppChatWebAsked, s.markPrivate(ctx, person)
+	}
 	used, private, err := (appchat.Store{DB: db.DB}).Used(ctx, appChatOwner(person), s.chatID)
 	if err != nil {
 		return nil, err
@@ -86,20 +91,38 @@ func (s *appChatTools) webClosed(ctx context.Context, person workspacePerson) (*
 	if private || slices.ContainsFunc(used, func(tool string) bool { return !agents.AppChatKeepsWeb(tool) }) {
 		return &errAppChatWebData, nil
 	}
+	return nil, nil
+}
+
+// askedOfCustomers reports whether one of the member's assistants waits for
+// their answer in a work that read customers' data they may read. What it asks
+// is in the prompt of every chat (agenttask.AssistantsPrompt), and the answer
+// may repeat it.
+func (s *appChatTools) askedOfCustomers(ctx context.Context, person workspacePerson) (bool, error) {
 	if !s.signed(agents.ToolMyAssistants) {
-		return nil, nil
+		return false, nil
 	}
-	// What the member's assistants ask is in the prompt (agenttask.AssistantsPrompt).
 	tasks := AgentTaskStore()
 	waiting, err := tasks.Waiting(ctx, person.tenantID, agenttask.Scope{OwnerUserID: person.userID})
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	hold, err := tasks.DataHidden(ctx, person.tenantID, waiting, noRights)
 	if err != nil || len(hold) == 0 {
-		return nil, err
+		return false, err
 	}
-	return &errAppChatWebAsked, nil
+	may, err := agents.MemberRights(ctx, person.tenantID, person.userID)
+	if err != nil {
+		return false, err
+	}
+	hidden, err := tasks.DataHidden(ctx, person.tenantID, waiting, may) // from the prompt too
+	return len(hold) > len(hidden), err
+}
+
+// markPrivate closes the chat to the web for good, for data that came into it
+// by a way its messages do not tell (webClosed).
+func (s *appChatTools) markPrivate(ctx context.Context, person workspacePerson) error {
+	return appchat.Store{DB: db.DB}.MarkPrivate(ctx, appChatOwner(person), s.chatID)
 }
 
 // noRights sees no customer's data: what is hidden from it holds some.

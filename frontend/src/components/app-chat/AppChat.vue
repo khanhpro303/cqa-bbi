@@ -167,6 +167,7 @@ function open() {
 }
 function openNews(chatId: string) {
   if (artifact.isOpen) artifact.close()
+  writing.value = !phone.value
   chat.open()
   void chat.openChat(chatId)
 }

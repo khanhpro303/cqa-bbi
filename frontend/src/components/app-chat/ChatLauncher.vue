@@ -3,29 +3,26 @@
   out onto the page and says hello; a click opens the chat.
 -->
 <template>
-  <div
-    class="chat-launcher"
-    :class="{ 'is-out': out }"
-    data-testid="chat-launcher"
-    @pointerenter="arrive"
-    @pointerleave="depart"
-  >
+  <div class="chat-launcher" :class="{ 'is-out': out }">
     <Transition name="say">
       <ChatNews v-if="news && !out" class="chat-launcher__news" :news="news" :others="others ?? 0" @open="emit('news', $event)" @close="emit('hush')" />
     </Transition>
-    <Transition name="mascot">
-      <div v-if="out" class="chat-launcher__scene">
-        <Transition name="say">
-          <div v-if="words" class="chat-launcher__say">{{ words }}</div>
-        </Transition>
-        <MascotStage class="chat-launcher__stage" :name="mascot" :first="['enter', 'greet']" @ready="speak" />
-        <span class="chat-launcher__touch" @click="emit('open')" />
-      </div>
-    </Transition>
-    <button ref="button" type="button" class="chat-launcher__button" :aria-label="label" data-guide="assistant" data-testid="chat-open" @click="emit('open')">
-      <IdentityAvatar :src="`mascot:${mascot}`" :size="48" />
-      <span v-if="unread || working" class="chat-launcher__dot" :class="{ 'is-working': working }" />
-    </button>
+    <!-- Not the news: it is there to be pressed, and goes when the mascot steps out. -->
+    <div data-testid="chat-launcher" @pointerenter="arrive" @pointerleave="depart">
+      <Transition name="mascot">
+        <div v-if="out" class="chat-launcher__scene">
+          <Transition name="say">
+            <div v-if="words" class="chat-launcher__say">{{ words }}</div>
+          </Transition>
+          <MascotStage class="chat-launcher__stage" :name="mascot" :first="['enter', 'greet']" @ready="speak" />
+          <span class="chat-launcher__touch" @click="emit('open')" />
+        </div>
+      </Transition>
+      <button ref="button" type="button" class="chat-launcher__button" :aria-label="label" data-guide="assistant" data-testid="chat-open" @click="emit('open')">
+        <IdentityAvatar :src="`mascot:${mascot}`" :size="48" />
+        <span v-if="unread || working" class="chat-launcher__dot" :class="{ 'is-working': working }" />
+      </button>
+    </div>
   </div>
 </template>
 

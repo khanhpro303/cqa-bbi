@@ -24,7 +24,7 @@
       <v-btn icon variant="text" size="small" :aria-label="t('apc_close')" :title="t('apc_close')" data-testid="chat-close" @click="emit('close')"><v-icon size="20">{{ full ? 'mdi-close' : 'mdi-chevron-double-right' }}</v-icon></v-btn>
     </header>
 
-    <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="chat.openChat($event)" @close="chat.hush()" />
+    <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
 
@@ -67,10 +67,10 @@
 
       <footer class="chat-foot">
         <Transition name="to-end">
-          <button v-if="!atEnd && chat.messages.length" type="button" class="chat-to-end" :aria-label="t('apc_to_end')" :title="t('apc_to_end')" @click="toEnd(true)"><v-icon size="20">mdi-arrow-down</v-icon></button>
+          <button v-if="!chat.atEnd && chat.messages.length" type="button" class="chat-to-end" :aria-label="t(below ? 'apc_to_report' : 'apc_to_end')" :title="t(below ? 'apc_to_report' : 'apc_to_end')" data-testid="chat-to-end" @click="toEnd(true); onScroll()"><v-icon size="20">mdi-arrow-down</v-icon><i v-if="below" class="chat-to-end__new" /></button>
         </Transition>
-        <p v-if="chat.problem || blocked" class="chat-foot__problem" role="alert">
-          <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(chat.problem || blocked, { t, te }, chat.problemFile) }}
+        <p v-if="problem" class="chat-foot__problem" role="alert">
+          <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(problem, { t, te }, chat.problemFile) }}
         </p>
         <div v-if="chat.waiting" class="chat-foot__queued">
           <v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>
@@ -156,7 +156,7 @@ import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
 import { suggestionsFor } from './suggestions'
-import type { Tag } from './tagging'
+import { taggedIn, type Tag } from './tagging'
 import type { Chat, ChatAgent, ChatFile, ChatMessage as Message } from './types'
 import { chatError } from './words'
 
@@ -205,7 +205,10 @@ const tooLong = computed(() => [...text.value].length > limit.value)
 /** Why nothing can be asked at all. */
 const blocked = computed(() => (chat.abilities && !chat.abilities.ready ? chat.abilities.problem : ''))
 const canAsk = computed(() => !blocked.value)
-const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && shownFiles.value.length <= ATTACH_MAX_FILES)
+/** What waited for its turn may come back to a draft that has files of its own. */
+const tooMany = computed(() => shownFiles.value.length > ATTACH_MAX_FILES)
+const problem = computed(() => chat.problem || blocked.value || (tooMany.value ? 'too_many_files' : ''))
+const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && !tooMany.value)
 /** The number of the newest answer: it alone can be asked for again. */
 const lastAnswer = computed(() => chat.messages.reduce((last, m, i) => (m.role === 'assistant' ? i : last), -1))
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
@@ -220,7 +223,7 @@ async function submit() {
   else chat.write({ text: '', files: [], mentions: [] })
   tagger.value?.hide()
   void fit()
-  atEnd.value = true
+  chat.atEnd = true
   await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id, '', { files, mentions, keep: asked?.keep })
   void fit()
 }
@@ -283,7 +286,7 @@ function onDrop(event: DragEvent) {
 // ---------- Tagging an agent ----------
 const canTag = computed(() => !!chat.abilities?.tools.some(({ name }) => name === 'my_assistant_work' || name === 'give_agent_work'))
 /** An agent of the company that is tagged while files are there: it takes none. */
-const noFiles = computed(() => (shownFiles.value.length ? chat.writing.mentions.find(m => !m.personal && text.value.includes(`@${m.name}`))?.name : undefined))
+const noFiles = computed(() => (shownFiles.value.length ? taggedIn(text.value, chat.writing.mentions).find(m => !m.personal)?.name : undefined))
 function look() { if (canTag.value && field.value) tagger.value?.look(field.value) }
 function onInput() { void fit(); look() }
 function onKey(event: KeyboardEvent) {
@@ -295,6 +298,8 @@ function onKey(event: KeyboardEvent) {
 function put(from: number, to: number, words: string) {
   const value = field.value?.value ?? text.value
   text.value = value.slice(0, from) + words + value.slice(to)
+  // v-model leaves the field alone while a keyboard builds a word, and then reads the old text from it.
+  if (field.value) field.value.value = text.value
   void fit()
   void nextTick(() => {
     field.value?.focus({ preventScroll: true })
@@ -310,14 +315,15 @@ function startTag() {
 }
 function tag(agent: ChatAgent, { from, query }: Tag) {
   const { id, name, personal } = agent
-  chat.write({ mentions: [...chat.writing.mentions.filter(m => m.id !== id), { id, name, personal }] })
+  // Of two with one name, the one chosen now is meant.
+  chat.write({ mentions: [...chat.writing.mentions.filter(m => m.id !== id && m.name !== name), { id, name, personal }] })
   put(from, from + 1 + query.length, `@${name} `)
 }
 /** Asks a suggested question; one that lacks its order, product or person is begun, for the person to finish. */
 function suggest(key: string) {
   const begun = key.replace('apc_ask_', 'apc_begin_')
   if (te(begun)) { chat.draft = [chat.draft.trim(), t(begun)].filter(Boolean).join('\n'); focus(); return }
-  atEnd.value = true
+  chat.atEnd = true
   void chat.send(t(key), withPage.value ? props.page.text : '')
   if (!touch) focus()
 }
@@ -334,7 +340,7 @@ function again(index: number) {
   const question = chat.messages.slice(0, index).reverse().find(m => m.role === 'user')
   if (!question) return
   chat.editing = null
-  atEnd.value = true
+  chat.atEnd = true
   void chat.send(question.text, question.page, question.id, '', { mentions: question.mentions })
 }
 
@@ -378,18 +384,24 @@ let place = 0
 watch(() => chat.view, (view, before) => {
   if (before === 'chat') place = list.value?.scrollTop ?? 0
   refocus()
-  if (view === 'chat') void nextTick(() => { if (!atEnd.value) list.value?.scrollTo?.({ top: place }) })
+  if (view === 'chat') void nextTick(() => { if (!chat.atEnd) list.value?.scrollTo?.({ top: place }) })
 })
 function startNew() {
   chat.newChat()
   focus()
 }
+function openNews(id: string) {
+  void chat.openChat(id)
+  refocus() // the notice that was pressed is gone
+}
 
 // ---------- Reading ----------
-const atEnd = ref(true)
+/** A report came below what is being read. */
+const below = computed(() => !chat.atEnd && chat.news.some(n => n.id === chat.chat?.id))
 function onScroll() {
   const box = list.value
-  if (box) atEnd.value = box.scrollHeight - box.scrollTop - box.clientHeight < 72
+  // A report that waits below is read once all of it shows: the mascot under it need not.
+  if (box) chat.atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < (below.value ? 130 : 72)
 }
 function toEnd(smooth = false) {
   const box = list.value
@@ -406,12 +418,12 @@ function toNewest() {
 }
 // Only what is new moves the view: a card that is confirmed stays where it was pressed.
 const newest = () => chat.messages.at(-1)
-watch([() => newest()?.id, () => newest()?.status, () => newest()?.steps?.length, () => newest()?.charts?.length, () => chat.actions.length, () => chat.view], async () => {
-  if (!atEnd.value || chat.view !== 'chat') return
+watch([() => newest()?.id, () => newest()?.status, () => newest()?.steps?.length, () => newest()?.charts?.length, () => chat.actions.length, () => chat.view, () => chat.called], async () => {
+  if (!chat.atEnd || chat.view !== 'chat') return
   await nextTick()
   toNewest()
 })
-watch(() => chat.chat?.id, () => { atEnd.value = true })
+watch(() => chat.chat?.id, () => { chat.atEnd = true })
 
 const doing = computed(() => {
   const step = chat.messages.at(-1)?.steps?.at(-1)
@@ -425,9 +437,10 @@ watch(() => chat.running, running => {
   else if (chat.messages.at(-1)?.status === 'done') said.value = t('apc_answered')
 })
 
-watch(() => newest()?.id, () => {
+watch(() => newest()?.id, (_, before) => {
   const report = newest()?.report
-  if (report) said.value = t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
+  // Not in a chat that is just being opened.
+  if (report && before) said.value = t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
 })
 
 // ---------- The mascot ----------
@@ -468,6 +481,7 @@ async function remove() {
 }
 
 onMounted(() => {
+  chat.atEnd = true
   if (props.focusFirst) focus()
   else void fit()
   if (props.full && props.fresh) title.value?.focus({ preventScroll: true })
@@ -514,6 +528,7 @@ onMounted(() => {
 
 .chat-to-end { position: absolute; bottom: calc(100% + 8px); left: 50%; display: grid; place-items: center; width: 36px; height: 36px; margin-left: -18px; border: 1px solid var(--cqa-line); border-radius: 50%; background: rgb(var(--v-theme-surface)); box-shadow: var(--cqa-shadow-float); cursor: pointer; }
 .to-end-enter-active, .to-end-leave-active { transition: opacity 0.18s, transform 0.18s; }
+.chat-to-end__new { position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; border: 2px solid rgb(var(--v-theme-surface)); border-radius: 50%; background: rgb(var(--v-theme-primary)); }
 .to-end-enter-from, .to-end-leave-to { opacity: 0; transform: translateY(8px); }
 
 .chat-foot { position: relative; flex: none; padding: 6px 12px 8px; }

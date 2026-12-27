@@ -15,7 +15,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/appchat"
@@ -278,6 +280,79 @@ func TestAppChatSearchesWebMySQL(t *testing.T) {
 	if out := setting(gin.H{"api_key": "fc-other"}); !strings.Contains(out, `"app_chat":false`) {
 		t.Errorf("a new key opens the web by itself: %s", out)
 	}
+}
+
+// taughtERP adds what the company taught about a customer to a harmless result.
+type taughtERP struct{ native.ToolServer }
+
+func (e taughtERP) CallTool(ctx context.Context, tenantID string, auth native.Auth, name string, args json.RawMessage) (native.ToolResult, error) {
+	result, err := e.ToolServer.CallTool(ctx, tenantID, auth, name, args)
+	result.Text += agentmemory.ToolAddendum([]models.AgentMemory{{Content: "Huy hay trả chậm"}})
+	return result, err
+}
+
+// Customers' data also comes by ways that no tool name tells: it closes the
+// chat to the web for good.
+func TestAppChatClosesTheWebForGoodMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	testRedis(t)
+	web := &webStub{found: []agenttask.WebPage{{Link: "https://shop.vn/mu", Title: "Mũ", Text: "Giá 2 triệu"}}}
+	f.api.web = web
+	lan := f.member(t, "Lan", "member", `{"personal_assistants":"rw","crm":"r"}`)
+	minh := f.member(t, "Minh", "member", personalGrant)
+	for _, body := range []string{`{"api_key":"fc-key"}`, `{"app_chat":true}`} {
+		callKnowledgeFirecrawl(f.tenant, http.MethodPut, body, SaveKnowledgeFirecrawl)
+	}
+	var got string
+	search := toolOnce(&got, agents.ToolSearchWeb, gin.H{"query": "giá mũ"})
+	closed := func(what string, want bool, who *appChatMember, ask gin.H) string {
+		t.Helper()
+		made := len(web.calls)
+		chat, _, _ := who.ask(ask, search)
+		if refused := strings.Contains(got, "customer_data"); refused != want || refused == (len(web.calls) > made) {
+			t.Errorf("%s: %s", what, got)
+		}
+		return chat
+	}
+
+	// An assistant waits for an answer about a customer: its question is in the prompt.
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	until, id := now.Add(time.Hour), pkg.NewUUID()
+	asked, _ := json.Marshal(agenttask.Question{Kind: agenttask.AskQuestion, Text: "Huy nợ 1500, nhắc không?", At: now})
+	task := models.AgentTask{ID: id, TenantID: f.tenant, RootID: id, AssignerKind: "user", AssignerID: lan.id, CreatedBy: lan.id, OwnerUserID: lan.id, DataPermissions: "crm",
+		AgentID: lan.assistant("Kế toán"), Title: "Công nợ", Goal: "Soạn", GoalHash: id, Status: agenttask.WaitingHuman, Question: asked, BudgetUSD: 1, WaitUntil: &until, CreatedAt: now, UpdatedAt: now}
+	if err := db.DB.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	chat, _, _ := lan.ask(gin.H{"text": "Có việc gì đang chờ?"}, appChatOK)
+	if !strings.Contains(f.told(), "Huy nợ 1500") {
+		t.Fatal("the question is not in the prompt")
+	}
+	closed("while it waits", true, lan, gin.H{"text": "Giá mũ?"})
+	// One who may not read the question has none of it in the prompt.
+	theirs := task
+	theirs.ID, theirs.OwnerUserID, theirs.AgentID = pkg.NewUUID(), minh.id, minh.assistant("Của Minh")
+	theirs.RootID, theirs.GoalHash = theirs.ID, theirs.ID
+	if err := db.DB.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if closed("without the right to read it", false, minh, gin.H{"text": "Giá mũ?"}); strings.Contains(f.told(), "Huy nợ 1500") {
+		t.Error("the prompt tells what its member may not read")
+	}
+	if err := db.DB.Model(&task).Updates(map[string]any{"status": agenttask.Succeeded}).Error; err != nil {
+		t.Fatal(err)
+	}
+	closed("the chat that held the question", true, lan, gin.H{"chat_id": chat, "text": "Giá mũ?"})
+	chat = closed("a new chat", false, lan, gin.H{"text": "Giá mũ?"})
+
+	// What was taught about a customer comes with a product.
+	erp := f.api.erp
+	f.api.erp = taughtERP{erp}
+	lan.ask(gin.H{"chat_id": chat, "text": "Còn mũ LS2?"}, toolOnce(&got, "search_products", gin.H{"query": "LS2"}))
+	if f.api.erp = erp; !strings.Contains(got, "Huy hay trả chậm") {
+		t.Fatalf("the tool said %s", got)
+	}
+	closed("after a memory of a customer", true, lan, gin.H{"chat_id": chat, "text": "Giá mũ ngoài kia?"})
 }
 
 // Work given to a tagged agent is the work the pages give; the chat it was

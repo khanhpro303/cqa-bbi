@@ -66,7 +66,7 @@ export default {
   apc_tag: 'Tag an assistant to give it work',
   apc_tag_mine: 'Your assistants',
   apc_tag_company: 'Company agents',
-  apc_tag_none: 'No assistant takes work yet. Create one under My assistants, then come back.',
+  apc_tag_none: 'There is no agent you can give work to.',
   apc_tag_files: '{name} is a company agent and takes no files. I will read them and write what is needed into the task.',
 
   // Reports of assistants that were given work
@@ -78,7 +78,7 @@ export default {
   apc_report_question: 'Asks you',
   apc_report_approval: 'Waits for your approval',
   apc_report_budget: 'Asks for more budget',
-  apc_report_answered: 'Answered',
+  apc_report_answered: 'No longer waiting',
   apc_report_reply_question: 'Answer',
   apc_report_reply_approval: 'Review and approve',
   apc_report_reply_budget: 'Review and decide',
@@ -104,6 +104,7 @@ export default {
   apc_edit: 'Edit question',
   apc_from_page: 'Asked while viewing: {page}',
   apc_to_end: 'Go to the latest message',
+  apc_to_report: 'New report, go and see it',
   apc_answered: 'The assistant has answered.',
   apc_thinking: 'Thinking',
   apc_looking: 'Looking it up',

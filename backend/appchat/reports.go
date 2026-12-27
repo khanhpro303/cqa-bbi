@@ -106,14 +106,15 @@ func (s Store) Unfollow(ctx context.Context, tenantID, rootID string) error {
 // Due lists the news the chats have not told yet, oldest first: every question
 // of a work's tasks, and the end of the whole, which a part's end is not. A
 // question that is too late to answer ends the work, which is the next news.
-func (s Store) Due(ctx context.Context, now time.Time, limit int) ([]News, error) {
+// skip passes over those that were read before and stay due.
+func (s Store) Due(ctx context.Context, now time.Time, skip, limit int) ([]News, error) {
 	var due []News
 	err := s.DB.WithContext(ctx).Table("app_chat_tasks AS c").
 		Select("c.tenant_id, c.user_id, c.chat_id, c.root_id, t.id AS task_id, t.runs, t.status, t.status <> ? AS last", agenttask.WaitingHuman).
 		Joins("JOIN agent_tasks t ON t.tenant_id = c.tenant_id AND t.root_id = c.root_id").
 		Joins("LEFT JOIN app_chat_messages m ON m.task_id = t.id AND m.task_run = t.runs AND m.task_status = t.status").
 		Where("(t.status = ? AND (t.wait_until IS NULL OR t.wait_until > ?)) OR (t.id = c.root_id AND t.status IN ?)", agenttask.WaitingHuman, now, agenttask.Ended).
-		Where("m.id IS NULL").Order("t.updated_at, t.id").Limit(limit).Scan(&due).Error
+		Where("m.id IS NULL").Order("t.updated_at, t.id").Offset(skip).Limit(limit).Scan(&due).Error
 	return due, err
 }
 
@@ -131,10 +132,21 @@ func (s Store) AskedToRaise(ctx context.Context, news News) (bool, error) {
 	}), err
 }
 
+// MarkPrivate notes that a customer's data came into the chat by a way that
+// neither its tools nor its reports tell. Nothing takes that back.
+func (s Store) MarkPrivate(ctx context.Context, owner Owner, chatID string) error {
+	return owner.scope(s.DB.WithContext(ctx).Model(&models.AppChat{})).Where("id = ?", chatID).UpdateColumn("private", true).Error
+}
+
 // Used lists the tools behind what a chat holds: those its answers used and
-// those of its cards. private: one of its reports is of a work that read
-// customers' data.
+// those of its cards. private: it is marked so, or it has a report nobody can
+// read the privacy of.
 func (s Store) Used(ctx context.Context, owner Owner, chatID string) (tools []string, private bool, err error) {
+	var chat models.AppChat
+	if err := found(owner.scope(s.DB.WithContext(ctx)).Select("private").Where("id = ?", chatID).Take(&chat).Error); err != nil {
+		return nil, false, err
+	}
+	private = chat.Private
 	var messages []models.AppChatMessage
 	if err := owner.scope(s.DB.WithContext(ctx)).Select("role", "steps", "report").
 		Where("chat_id = ? AND role <> ?", chatID, RoleUser).Find(&messages).Error; err != nil {
@@ -142,8 +154,8 @@ func (s Store) Used(ctx context.Context, owner Owner, chatID string) (tools []st
 	}
 	for _, message := range messages {
 		if message.Role == RoleReport {
-			report, ok := ReportOf(message)
-			private = private || !ok || report.Private
+			_, ok := ReportOf(message)
+			private = private || !ok
 			continue
 		}
 		var steps []Step
@@ -161,12 +173,47 @@ func (s Store) Used(ctx context.Context, owner Owner, chatID string) (tools []st
 	return append(tools, cards...), private, err
 }
 
-// Shown are the texts of a chat that its member did not write.
+// Shown is what a chat put before its member that they did not write: answers
+// and reports, with their charts and options, and cards.
 func (s Store) Shown(ctx context.Context, owner Owner, chatID string) ([]string, error) {
-	var texts []string
-	err := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatMessage{})).
-		Where("chat_id = ? AND role <> ? AND text <> ''", chatID, RoleUser).Pluck("text", &texts).Error
-	return texts, err
+	var messages []models.AppChatMessage
+	if err := owner.scope(s.DB.WithContext(ctx)).Select("text", "charts", "report").
+		Where("chat_id = ? AND role <> ?", chatID, RoleUser).Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	var shown []string
+	for _, m := range messages {
+		shown = append(append(append(shown, m.Text), textsIn(m.Charts)...), textsIn(m.Report)...)
+	}
+	actions, err := s.actions(ctx, owner, chatID)
+	for _, action := range actions {
+		shown = append(append(shown, action.Result), textsIn(action.Card)...)
+	}
+	return shown, err
+}
+
+// textsIn lists the texts of a JSON value.
+func textsIn(raw []byte) (texts []string) {
+	var walk func(value any)
+	walk = func(value any) {
+		switch value := value.(type) {
+		case string:
+			texts = append(texts, value)
+		case []any:
+			for _, v := range value {
+				walk(v)
+			}
+		case map[string]any:
+			for _, v := range value {
+				walk(v)
+			}
+		}
+	}
+	var value any
+	if json.Unmarshal(raw, &value) == nil {
+		walk(value)
+	}
+	return texts
 }
 
 // AddReport writes the report of news to its chat, once whoever else tries.
@@ -199,6 +246,10 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 		if running > 0 {
 			return ErrBusy
 		}
+		// ForgetWork takes this row first: a work deleted meanwhile has no news.
+		if err := found(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("root_id = ?", news.RootID).Take(&models.AppChatTask{}).Error); err != nil {
+			return err
+		}
 		at, err := after(tx, owner, chat.ID, now)
 		if err != nil {
 			return err
@@ -211,7 +262,11 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 			return written.Error
 		}
 		if written.RowsAffected > 0 {
-			if err := tx.Model(&chat).UpdateColumns(map[string]any{"updated_at": now, "news_at": at}).Error; err != nil {
+			change := map[string]any{"updated_at": now, "news_at": at}
+			if report.Private { // stays when the work is deleted: an answer may repeat it
+				change["private"] = true
+			}
+			if err := tx.Model(&chat).UpdateColumns(change).Error; err != nil {
 				return err
 			}
 		}
@@ -220,7 +275,7 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 		}
 		return tx.Where("root_id = ?", news.RootID).Delete(&models.AppChatTask{}).Error
 	})
-	if errors.Is(err, ErrNotFound) { // the chat or its member is gone
+	if errors.Is(err, ErrNotFound) { // the chat, its member or the work is gone
 		return s.Unfollow(ctx, news.TenantID, news.RootID)
 	}
 	return err
@@ -277,6 +332,10 @@ func (s Store) Seen(ctx context.Context, owner Owner, chatID string, until time.
 // ForgetWork removes the reports of a work that was deleted, from every chat.
 func (s Store) ForgetWork(ctx context.Context, tenantID, rootID string) error {
 	return db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
+		// First: a report being written now is waited for, and read below.
+		if err := tx.Where("tenant_id = ? AND root_id = ?", tenantID, rootID).Delete(&models.AppChatTask{}).Error; err != nil {
+			return err
+		}
 		var reports []models.AppChatMessage
 		if err := tx.Select("id", "chat_id", "created_at").Where("tenant_id = ? AND task_root_id = ?", tenantID, rootID).Find(&reports).Error; err != nil {
 			return err
@@ -290,7 +349,7 @@ func (s Store) ForgetWork(ctx context.Context, tenantID, rootID string) error {
 				return err
 			}
 		}
-		return tx.Where("tenant_id = ? AND root_id = ?", tenantID, rootID).Delete(&models.AppChatTask{}).Error
+		return nil
 	})
 }
 
@@ -314,8 +373,9 @@ var reportOutcome = map[string]string{
 
 // Reports tell the model of the last reports among messages. They stay out of
 // Turns, where they would read as the model's own words: an agent wrote them,
-// from data that others wrote.
-func Reports(messages []models.AppChatMessage, zone *time.Location) string {
+// from data that others wrote. open names those whose question still waits for
+// an answer.
+func Reports(messages []models.AppChatMessage, open map[string]bool, zone *time.Location) string {
 	var reports []string
 	for i := len(messages) - 1; i >= 0 && len(reports) < promptReports; i-- {
 		message := messages[i]
@@ -323,8 +383,12 @@ func Reports(messages []models.AppChatMessage, zone *time.Location) string {
 		if !ok || report.Hidden {
 			continue
 		}
+		outcome := reportOutcome[report.Kind]
+		if message.TaskStatus == agenttask.WaitingHuman && !open[message.ID] {
+			outcome += ", nay đã được trả lời hoặc không còn chờ"
+		}
 		line := fmt.Sprintf("- Lúc %s, %s báo về việc \"%s\" (task_id %s): %s.", message.CreatedAt.In(zone).Format("15:04 02/01"),
-			engine.UntrustedText(report.Agent), engine.UntrustedText(report.Title), message.TaskID, reportOutcome[report.Kind])
+			engine.UntrustedText(report.Agent), engine.UntrustedText(report.Title), message.TaskID, outcome)
 		if text := engine.UntrustedText(clip(message.Text, messageRunes)); text != "" {
 			line += " Nội dung: " + text
 		}

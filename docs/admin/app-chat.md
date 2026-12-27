@@ -34,7 +34,8 @@ Bấm nút kẹp giấy, kéo thả file vào khung chat, hoặc dán ảnh ch�
 
 Trợ lý tìm và đọc trang web công khai: giá thị trường, đối thủ, quy định, thông số. Câu trả lời kèm link nguồn. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho trợ lý Hỏi CQA tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Công tắc này riêng với công tắc của trợ lý riêng.
 
-- **Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa**, để dữ liệu đó không lọt ra ngoài qua câu tìm. Đơn hàng, khách hàng, công nợ, hội thoại, báo cáo đều tính là dữ liệu khách hàng; sản phẩm, giá, tồn kho, tài liệu và file bạn gửi thì không. Muốn tra web tiếp thì mở cuộc chat mới.
+- **Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa**, để dữ liệu đó không lọt ra ngoài qua câu tìm. Chỉ sản phẩm, giá, tồn kho, tài liệu và file bạn gửi là không tính; tra bất cứ thứ gì khác (đơn, khách hàng, công nợ, hội thoại, báo cáo, việc nội bộ, danh sách trợ lý) đều đóng web của cuộc chat đó. Điều đã dạy trợ lý về một khách hiện ra cùng kết quả cũng vậy. Muốn tra web tiếp thì mở cuộc chat mới.
+- Trợ lý riêng của bạn đang chờ trả lời về một việc có dữ liệu khách hàng thì chưa cuộc chat nào ra web được, vì câu hỏi đó có trong mọi cuộc chat. Trả lời hoặc dừng việc đó, rồi mở cuộc chat mới.
 - Trợ lý chỉ mở trang vừa tìm được hoặc link chính bạn gửi.
 - Câu tìm được gửi tới Firecrawl. Mỗi câu trả lời tối đa 6 lần tìm hoặc đọc trang, tốn credit của công ty.
 
@@ -53,11 +54,11 @@ Danh sách sau dấu @ chỉ gồm những agent bạn được giao việc:
 | Trợ lý riêng của bạn | Có quyền sửa **Trợ lý cá nhân** | Bạn và chủ tài khoản | Được |
 | Agent của công ty | Có quyền sửa **AI Agents** | Mọi người có quyền **AI Agents** | Không. Trợ lý đọc file rồi ghi phần cần dùng vào việc giao |
 
-**Biết có cập nhật mới**: linh vật hiện lời nhắn “agent nào vừa làm xong việc gì”, nút linh vật và cuộc chat trong **Lịch sử** có chấm đỏ. Bấm lời nhắn để mở đúng cuộc chat. Chấm mất khi bạn mở cuộc chat đó. Thông báo hiện trong vòng khoảng 20 giây khi bạn đang mở ứng dụng.
+**Biết có cập nhật mới**: linh vật hiện lời nhắn “agent nào vừa làm xong việc gì”, nút linh vật và cuộc chat trong **Lịch sử** có chấm đỏ. Bấm lời nhắn để mở đúng cuộc chat. Chấm mất khi bạn đã xem báo cáo. Trên điện thoại chỉ có chấm cam ở avatar góc phải thanh trên cùng; bấm vào là mở đúng cuộc chat có báo cáo. Khi bạn đang mở ứng dụng, thông báo hiện sau khoảng 20 giây; việc chạy lâu hơn 10 phút thì sau khoảng 1 phút.
 
 - Trợ lý riêng đang hỏi thì trả lời ngay trong chat hoặc bấm nút trong báo cáo. Agent của công ty hỏi thì trả lời ở trang của việc, bằng nút trong báo cáo.
 - Hỏi tiếp về kết quả ngay trong cuộc chat đó; trợ lý đọc được báo cáo.
-- Mất quyền xem việc thì báo cáo sau đó chỉ ghi là có cập nhật, không kèm nội dung. Xóa việc thì báo cáo của việc cũng bị xóa.
+- Mất quyền xem việc thì báo cáo sau đó chỉ ghi là có cập nhật, không kèm nội dung. Xóa việc thì báo cáo của việc cũng bị xóa. Việc tự xóa theo thời hạn lưu phiên agent thì báo cáo vẫn ở lại cùng cuộc chat.
 - Công tắc **Agents AI** tắt thì không tag được ai.
 
 ## Biểu đồ
@@ -118,6 +119,6 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
-- **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng.
+- **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng. Dữ liệu vào cuộc chat bằng đường khác (trong prompt, hoặc trí nhớ đi kèm kết quả) thì gọi `markPrivate` (`backend/api/handlers/app_chat_web.go`).
 - **Giao việc và báo cáo**: `backend/api/handlers/app_chat_agents.go` giao qua `giveAgentTask` như hai trang kia. `app_chat_reports.go` đọc trạng thái việc 5 giây một lần rồi ghi báo cáo vào cuộc chat; engine giao việc không biết tới chat này. Hướng dẫn cho AI sửa ở **AI Engines → Prompt**, mục **Chat trong app: file, web và giao việc cho agent**.
 - **Thêm linh vật**: vẽ thân 3D trong `frontend/src/components/app-chat/mascot/zoo`. Test không đạt khi một linh vật trong hồ sơ chưa có thân 3D.

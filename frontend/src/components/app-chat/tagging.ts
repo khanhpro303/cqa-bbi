@@ -25,6 +25,12 @@ export function agentsLike(agents: ChatAgent[], query: string): ChatAgent[] {
   return agents.filter(({ name }) => ` ${plain(name)}`.includes(` ${asked}`))
 }
 
+/** Those of the mentions whose names are in the text still. */
+export function taggedIn(text: string, mentions: ChatMention[]): ChatMention[] {
+  const tags = tagPieces(text, mentions).filter(piece => piece.tag).map(piece => piece.text)
+  return mentions.filter(m => tags.includes(`@${m.name}`))
+}
+
 /** A text in pieces: the names tagged in it stand out. */
 export function tagPieces(text: string, mentions: ChatMention[] = []): { text: string; tag: boolean }[] {
   const names = mentions.map(m => `@${m.name}`).sort((a, b) => b.length - a.length)
