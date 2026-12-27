@@ -24,6 +24,10 @@
         </div>
       </dl>
     </section>
+    <section v-if="chat.abilities?.telegram" data-testid="chat-abilities-telegram">
+      <h3 class="chat-abilities__brand"><img :src="TELEGRAM_LOGO_URL" alt="" width="18" height="18" />{{ t('apc_tg') }}</h3>
+      <p>{{ t('apc_tg_can') }} <button type="button" @click="chat.view = 'telegram'">{{ t('apc_tg_see') }}</button></p>
+    </section>
     <section v-if="blocked.length" data-testid="chat-abilities-blocked">
       <h3>{{ t('apc_can_blocked') }}</h3>
       <dl>
@@ -40,6 +44,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppChatStore } from '../../stores/appChat'
+import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
 import { chatToolLabel } from './words'
 
 const { t, te } = useI18n()
@@ -64,6 +69,9 @@ const blocked = computed(() => under(chat.abilities?.orders_blocked ?? [], b => 
 .chat-abilities { flex: 1; min-height: 0; padding: 14px 18px 20px; overflow-y: auto; overscroll-behavior: contain; font-size: 0.875rem; }
 p { margin: 0; color: var(--cqa-muted); }
 h3 { margin: 18px 0 8px; font-size: 0.875rem; font-weight: 650; }
+.chat-abilities__brand { display: flex; align-items: center; gap: 8px; }
+.chat-abilities__brand img { border-radius: 50%; }
+button { padding: 0; border: 0; background: none; color: var(--chat-link); font: inherit; font-weight: 600; cursor: pointer; }
 ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 li { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 dl { display: grid; gap: 10px; margin: 0; }

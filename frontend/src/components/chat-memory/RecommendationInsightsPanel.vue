@@ -39,12 +39,12 @@
     </v-alert>
 
     <!-- 4 KPI Scorecards (consistent with RecommendationJob) -->
-    <div class="scorecards mb-4">
-      <v-card v-for="tile in tiles" :key="tile.label" class="pa-4">
+    <div v-ascii-reveal class="scorecards mb-4">
+      <v-card v-for="tile in tiles" :key="tile.label" class="pa-4" data-ascii="surface">
         <div class="stat-content">
           <div>
             <div class="info-label">{{ tile.label }}</div>
-            <div class="stat-value tabular">{{ tile.value }}</div>
+            <div class="stat-value tabular" data-ascii-value>{{ tile.value }}</div>
           </div>
           <v-icon :color="tile.color" size="30">{{ tile.icon }}</v-icon>
         </div>
@@ -477,6 +477,7 @@ import {
   rfmSegmentColor,
   sortTableRows,
 } from '../../utils/recommend-job'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   tenantId: string

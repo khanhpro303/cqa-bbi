@@ -224,46 +224,46 @@
     </v-alert>
 
     <!-- KPI Stat Cards: QC -->
-    <v-row class="mb-4" v-if="!isPromotionSyncJob && resultSummary?.conversations && !isClassification">
+    <v-row v-ascii-reveal class="mb-4" v-if="!isPromotionSyncJob && resultSummary?.conversations && !isClassification">
       <v-col cols="6" sm="3">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('conversations_analyzed') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.evaluated }}</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.evaluated }}</div>
             </div>
             <v-icon color="primary" size="32" class="opacity-50">mdi-message-text</v-icon>
           </div>
         </v-card>
       </v-col>
       <v-col cols="6" sm="3">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('job_pass_rate') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ passRate }}%</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ passRate }}%</div>
             </div>
             <v-icon color="success" size="32" class="opacity-50">mdi-check-circle</v-icon>
           </div>
         </v-card>
       </v-col>
       <v-col cols="6" sm="3">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('issues_found') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.issues }}</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.issues }}</div>
             </div>
             <v-icon color="error" size="32" class="opacity-50">mdi-alert-circle</v-icon>
           </div>
         </v-card>
       </v-col>
       <v-col cols="6" sm="3">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('job_avg_score') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.average_score }}/100</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.average_score }}/100</div>
             </div>
             <v-icon color="warning" size="32" class="opacity-50">mdi-star</v-icon>
           </div>
@@ -272,35 +272,35 @@
     </v-row>
 
     <!-- KPI Stat Cards: Classification -->
-    <v-row class="mb-4" v-if="resultSummary?.conversations && isClassification">
+    <v-row v-ascii-reveal class="mb-4" v-if="resultSummary?.conversations && isClassification">
       <v-col cols="6" sm="4">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Tổng cuộc chat</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.conversations }}</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.conversations }}</div>
             </div>
             <v-icon color="primary" size="32" class="opacity-50">mdi-message-text</v-icon>
           </div>
         </v-card>
       </v-col>
       <v-col cols="6" sm="4">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Đã phân loại</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.evaluated }}</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.evaluated }}</div>
             </div>
             <v-icon color="secondary" size="32" class="opacity-50">mdi-tag-check</v-icon>
           </div>
         </v-card>
       </v-col>
       <v-col cols="6" sm="4">
-        <v-card class="pa-4">
+        <v-card class="pa-4" data-ascii="surface">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Bỏ qua</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.skipped }}</div>
+              <div class="text-h5 font-weight-bold mt-1" data-ascii-value>{{ resultSummary.skipped }}</div>
             </div>
             <v-icon color="grey" size="32" class="opacity-50">mdi-tag-off</v-icon>
           </div>
@@ -937,7 +937,7 @@
                     <v-icon size="x-small" class="mr-1">mdi-alert-circle</v-icon>
                     Đánh giá chi tiết
                   </div>
-                  <v-alert v-if="group.review" :type="group.verdict === 'PASS' ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3 text-body-2">
+                  <v-alert v-if="group.review" v-ascii-reveal="group.review" :type="group.verdict === 'PASS' ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3 text-body-2">
                     {{ group.review }}
                   </v-alert>
                   <div v-for="(v, idx) in group.violations" :key="idx" class="mb-3">
@@ -955,10 +955,10 @@
                       v-bind="evidenceChannel(group.channelId)"
                       :customer-name="group.customerName"
                     />
-                    <div v-if="parseDetail(v.detail)?.explanation" class="text-caption text-grey-darken-1">
+                    <div v-if="parseDetail(v.detail)?.explanation" v-ascii-reveal class="text-caption text-grey-darken-1">
                       {{ parseDetail(v.detail).explanation }}
                     </div>
-                    <div v-if="parseDetail(v.detail)?.suggestion" class="text-caption text-success mt-1">
+                    <div v-if="parseDetail(v.detail)?.suggestion" v-ascii-reveal class="text-caption text-success mt-1">
                       <v-icon size="x-small" class="mr-1">mdi-lightbulb</v-icon>
                       {{ parseDetail(v.detail).suggestion }}
                     </div>
@@ -1156,7 +1156,7 @@
                 <v-icon size="x-small" class="mr-1">mdi-alert-circle</v-icon>
                 Đánh giá chi tiết
               </div>
-              <v-alert v-if="dialogGroup.review" :type="dialogGroup.verdict === 'PASS' ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3 text-body-2">
+              <v-alert v-if="dialogGroup.review" v-ascii-reveal="dialogGroup.review" :type="dialogGroup.verdict === 'PASS' ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3 text-body-2">
                 {{ dialogGroup.review }}
               </v-alert>
               <div v-for="(v, idx) in dialogGroup.violations" :key="idx" class="mb-3">
@@ -1174,8 +1174,8 @@
                   v-bind="evidenceChannel(dialogGroup.channelId)"
                   :customer-name="dialogGroup.customerName"
                 />
-                <div v-if="parseDetail(v.detail)?.explanation" class="text-caption text-grey-darken-1">{{ parseDetail(v.detail).explanation }}</div>
-                <div v-if="parseDetail(v.detail)?.suggestion" class="text-caption text-success mt-1">
+                <div v-if="parseDetail(v.detail)?.explanation" v-ascii-reveal class="text-caption text-grey-darken-1">{{ parseDetail(v.detail).explanation }}</div>
+                <div v-if="parseDetail(v.detail)?.suggestion" v-ascii-reveal class="text-caption text-success mt-1">
                   <v-icon size="x-small" class="mr-1">mdi-lightbulb</v-icon>{{ parseDetail(v.detail).suggestion }}
                 </div>
               </div>
@@ -1343,6 +1343,7 @@ import { archivedMediaCaption, parseImageMessagePayload, parseStructuredMessageT
 import { Line } from 'vue-chartjs'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Filler, Legend } from 'chart.js'
 import '../../plugins/chart-font'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Filler, Legend)
 

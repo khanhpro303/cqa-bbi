@@ -151,13 +151,13 @@
               <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-currency-usd</v-icon></span>
               <h2>{{ $t('ai_cost') }}</h2>
             </div>
-            <dl class="home-cost__totals">
-              <div v-for="total in costTotals" :key="total.label">
+            <dl v-ascii-reveal="!showInitialSkeleton" class="home-cost__totals">
+              <div v-for="total in costTotals" :key="total.label" data-ascii="surface">
                 <dt>{{ $t(total.label) }}</dt>
                 <dd v-if="showInitialSkeleton" class="dash-skel-line" aria-hidden="true">
                   <span class="dash-skel" style="width: 88px; height: 0.85em;" />
                 </dd>
-                <dd v-else>{{ vnd(total.usd) }}</dd>
+                <dd v-else data-ascii-value>{{ vnd(total.usd) }}</dd>
               </div>
             </dl>
 
@@ -278,6 +278,7 @@ import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import '../components/dashboard/dashboard-charts.css'
 import '../components/dashboard/dashboard-skeleton.css'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()

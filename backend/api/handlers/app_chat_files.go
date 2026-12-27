@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
@@ -48,6 +49,9 @@ type appChatAsk struct {
 	KeepFiles *[]string `json:"keep_files"`
 
 	files []agenttask.GivenFile
+	// onTelegram is set for a question from the member's Telegram bot, and
+	// runs with the saving of it (appchat.AskedOnTelegram).
+	onTelegram func(tx *gorm.DB, chat models.AppChat, answer models.AppChatMessage) error
 }
 
 func readAppChatAsk(c *gin.Context) (in appChatAsk, err error) {

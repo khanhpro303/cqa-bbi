@@ -1,10 +1,10 @@
 <template>
   <!-- One quality check of a conversation: verdict, score, what was found. -->
   <article class="qc-card cqa-panel" :class="{ 'is-latest': latest }">
-    <div class="qc-card__head">
+    <div v-ascii-reveal class="qc-card__head">
       <v-progress-circular v-if="snapshot.score != null" class="qc-card__score" :model-value="snapshot.score" :size="latest ? 58 : 46" width="5"
         :color="tone === 'quiet' ? 'grey' : tone" :aria-label="t('msg_qc_score', { score: snapshot.score })" :title="t('msg_qc_score', { score: snapshot.score })">
-        <strong>{{ snapshot.score }}</strong>
+        <strong data-ascii-value>{{ snapshot.score }}</strong>
       </v-progress-circular>
       <div class="qc-card__title">
         <h3>{{ snapshot.jobName }}</h3>
@@ -17,7 +17,7 @@
       </div>
     </div>
 
-    <p v-if="snapshot.review" class="qc-card__review">{{ snapshot.review }}</p>
+    <p v-if="snapshot.review" v-ascii-reveal="snapshot.review" class="qc-card__review">{{ snapshot.review }}</p>
 
     <div v-if="facts" class="qc-card__facts">
       <span v-if="snapshot.sourceMessageCount != null"><v-icon size="14" aria-hidden="true">mdi-message-text-outline</v-icon>{{ snapshot.sourceMessageCount }} {{ t('msg_messages_count') }}</span>
@@ -62,6 +62,7 @@ import AIModelIcon from '../AIModelIcon.vue'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import EvidenceTranscript from '../EvidenceTranscript.vue'
 import { qcDeltaLabel, qcVerdictLabel, qcVerdictTone } from './qcLabels'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   snapshot: QcSnapshot

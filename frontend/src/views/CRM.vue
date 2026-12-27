@@ -1244,7 +1244,7 @@
         <v-card-text class="pa-6 bg-grey-lighten-5" style="max-height: 550px;">
           <!-- Loading state -->
           <div v-if="loadingAnalysis" class="d-flex flex-column align-center justify-center py-12">
-            <v-progress-circular indeterminate color="teal" size="64" width="6" class="mb-4" />
+            <BotWaiting large class="mb-4" />
             <div class="text-subtitle-1 font-weight-medium text-teal-darken-2 mb-1">
               Đang phân tích lịch sử trò chuyện...
             </div>
@@ -1286,7 +1286,7 @@
             </v-card>
 
             <!-- Rendered Markdown style analysis text -->
-            <div class="markdown-body text-body-1 text-grey-darken-3 px-2 line-height-relaxed" v-html="formattedAnalysis"></div>
+            <div v-ascii-reveal="formattedAnalysis"><div class="markdown-body text-body-1 text-grey-darken-3 px-2 line-height-relaxed" v-html="formattedAnalysis"></div></div>
           </div>
 
           <!-- Error / Empty state -->
@@ -1412,6 +1412,8 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import BotWaiting from '../components/BotWaiting.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const { t } = useI18n()

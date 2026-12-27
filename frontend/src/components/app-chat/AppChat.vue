@@ -1,7 +1,7 @@
 <!--
   The in-app chat: a panel on the right that pushes the page aside, and the
   mascot that opens it. The layout mounts it on every page of a company.
-  An open artifact stands in the same place, so it covers the chat until it closes.
+  An open artifact and the test chat stand in the same place, so they cover the chat until they close.
 -->
 <template>
   <template v-if="present">
@@ -54,7 +54,7 @@
       </div>
     </v-navigation-drawer>
     <ChatLauncher
-      v-if="!phone && !shown && guide.view !== 'home'"
+      v-if="!phone && !shown && !test.beside && guide.view !== 'home'"
       ref="launcher"
       :mascot="mascot"
       :person="person"
@@ -63,7 +63,7 @@
       :news="guide.view === 'tour' ? undefined : chat.tidings[0]"
       :others="chat.tidings.length - 1"
       :working="chat.busy"
-      :covered="chat.isOpen && artifact.isOpen"
+      :covered="chat.isOpen && (artifact.isOpen || test.visible)"
       :first-greeting="chat.firstGreeting"
       @open="open"
       @news="openNews"
@@ -80,10 +80,12 @@ import { useI18n } from 'vue-i18n'
 import ChatLauncher from './ChatLauncher.vue'
 import { useChatNews } from '../../composables/useChatNews'
 import { usePanelResize } from '../../composables/usePanelResize'
+import { usePhoneScreen } from '../../composables/usePhoneScreen'
 import { CHAT_MIN_WIDTH, useAppChatStore } from '../../stores/appChat'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import { useAuthStore } from '../../stores/auth'
 import { useGuideStore } from '../../stores/guide'
+import { useTestChatStore } from '../../stores/testChat'
 import { mascotOf } from '../../utils/avatar'
 
 const ChatPanel = defineAsyncComponent(() => import('./ChatPanel.vue'))
@@ -101,6 +103,7 @@ const auth = useAuthStore()
 const guide = useGuideStore()
 const artifact = useArtifactPanelStore()
 const chat = useAppChatStore()
+const test = useTestChatStore()
 const { width: viewport, mdAndUp } = useDisplay()
 const { mainRect } = useLayout()
 
@@ -118,7 +121,7 @@ const present = computed(() => !!props.tenantId && !!auth.user?.id && !!auth.ten
 // The guide normally makes room for the page. Only the chat walkthrough needs the panel.
 const shown = computed(() => present.value && (guide.view === 'tour'
   ? !!guide.chatPanel
-  : guide.view !== 'home' && chat.isOpen && !artifact.isOpen))
+  : guide.view !== 'home' && chat.isOpen && !artifact.isOpen && !test.isOpen))
 watch(() => shown.value && !guide.chatPanel, value => {
   chat.visible = value
   if (value) chat.unread = false
@@ -159,6 +162,7 @@ function open() {
   // The guide already handled the launcher click and opened a temporary panel.
   if (guide.chatPanel) return
   if (artifact.isOpen) artifact.close()
+  test.close()
   fresh.value = !chat.isOpen
   writing.value = !phone.value
   chat.open()
@@ -167,6 +171,7 @@ function open() {
 }
 function openNews(chatId: string) {
   if (artifact.isOpen) artifact.close()
+  test.close()
   writing.value = !phone.value
   chat.open()
   void chat.openChat(chatId)
@@ -194,13 +199,6 @@ function onKey(event: KeyboardEvent) {
 const side = computed(() => (shown.value && phone.value ? '100vw' : `${docked.value || !shown.value ? mainRect.value.right : panelWidth.value}px`))
 watch(side, value => document.documentElement.style.setProperty('--cqa-side', value), { immediate: true })
 
-/** The keyboard of a phone covers the page without telling it: stay in what is left. */
-const keyboardRoom = ref<Record<string, string>>()
-function fitKeyboard() {
-  const view = window.visualViewport
-  keyboardRoom.value = view ? { maxHeight: `${view.offsetTop + view.height - mainRect.value.top}px` } : undefined
-}
-
 /** Room at the end of a page that scrolls, so that the round button covers no last row for good. */
 const FOOT = 128
 const main = () => document.querySelector<HTMLElement>('.v-main')
@@ -217,37 +215,19 @@ const pageSize = new ResizeObserver(fitFoot)
 watch([shown, phone], () => { void nextTick(fitFoot) })
 
 // ---------- On a phone the chat is a screen of its own ----------
-watch(() => shown.value && phone.value, over => { main()?.toggleAttribute('inert', over) }, { flush: 'post' })
-watch(() => route.path, () => { if (phone.value && chat.visible) chat.close() })
-/** The phone's Back button closes the chat, and the page behind it stays. The history tells of it before any guard runs. */
-let back = false
-const leaveBack = [
-  router.options.history.listen((_to, _from, { direction }) => { back = direction !== 'forward' }),
-  router.beforeEach(() => {
-    if (!back || !phone.value || !shown.value) return
-    if (guide.chatPanel) guide.close()
-    else chat.close()
-    return false
-  }),
-  router.afterEach(() => { back = false }),
-]
+const { keyboardRoom } = usePhoneScreen(computed(() => shown.value && phone.value), () => {
+  if (guide.chatPanel) guide.close()
+  else chat.close()
+}, () => { if (chat.visible) chat.close() })
 
 onMounted(() => {
-  main()?.toggleAttribute('inert', shown.value && phone.value)
   if (main()) pageSize.observe(main()!)
   window.addEventListener('keydown', onKey)
-  window.visualViewport?.addEventListener('resize', fitKeyboard)
-  window.visualViewport?.addEventListener('scroll', fitKeyboard)
-  fitKeyboard()
 })
 onBeforeUnmount(() => {
-  leaveBack.forEach(leave => leave())
   pageSize.disconnect()
-  main()?.removeAttribute('inert')
   main()?.style.removeProperty('--cqa-foot')
   window.removeEventListener('keydown', onKey)
-  window.visualViewport?.removeEventListener('resize', fitKeyboard)
-  window.visualViewport?.removeEventListener('scroll', fitKeyboard)
   document.documentElement.style.removeProperty('--cqa-side')
   chat.visible = false
   chat.enter('', '', false)

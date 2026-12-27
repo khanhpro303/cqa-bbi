@@ -15,6 +15,9 @@
         </template>
         <v-list density="compact" min-width="240">
           <v-list-item prepend-icon="mdi-star-four-points-outline" :title="t('apc_abilities')" data-testid="chat-abilities-open" @click="chat.view = 'abilities'" />
+          <v-list-item v-if="chat.abilities?.telegram" :title="t('apc_tg')" data-testid="chat-telegram-open" @click="chat.view = 'telegram'">
+            <template #prepend><v-icon class="opacity-100"><img :src="TELEGRAM_LOGO_URL" alt="" width="22" height="22" /></v-icon></template>
+          </v-list-item>
           <v-list-item :prepend-icon="chat.plain ? 'mdi-emoticon-happy-outline' : 'mdi-emoticon-neutral-outline'" :title="t(chat.plain ? 'apc_mascot_show' : 'apc_mascot_hide')" data-testid="chat-plain" @click="chat.setPlain(!chat.plain)" />
           <v-list-item v-if="chat.chat?.title" prepend-icon="mdi-delete-outline" :title="t('apc_delete')" @click="removing = chat.chat" />
           <v-divider class="my-1" />
@@ -27,6 +30,7 @@
     <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
+    <ChatTelegram v-else-if="view === 'telegram'" />
 
     <template v-else>
       <div ref="list" class="chat-list" tabindex="-1" @scroll.passive="onScroll">
@@ -60,6 +64,7 @@
           <!-- The mascot stands under the last message: at work, glad, sorry, or just there. -->
           <div class="chat-live">
             <MascotStage :key="`live-${chat.plain}`" ref="stage" class="chat-live__stage" :name="mascot" :plain="chat.plain" :working="chat.running" @click="pet" />
+            <BotWaiting v-if="chat.running" class="chat-live__dots" />
             <p v-if="chat.running" class="chat-live__now" data-testid="chat-now">{{ doing }}</p>
           </div>
         </template>
@@ -151,9 +156,12 @@ import ChatHistory from './ChatHistory.vue'
 import ChatMessage from './ChatMessage.vue'
 import ChatNews from './ChatNews.vue'
 import ChatTagger from './ChatTagger.vue'
+import ChatTelegram from './ChatTelegram.vue'
 import MascotStage from './MascotStage.vue'
+import BotWaiting from '../BotWaiting.vue'
 import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
+import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
 import { suggestionsFor } from './suggestions'
 import { taggedIn, type Tag } from './tagging'
@@ -190,6 +198,7 @@ const view = computed(() => props.tourView ?? chat.view)
 const heading = computed(() => {
   if (view.value === 'history') return t('apc_history')
   if (view.value === 'abilities') return t('apc_abilities')
+  if (view.value === 'telegram') return 'Telegram'
   return chat.chat?.title || t('apc_name')
 })
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
@@ -516,6 +525,7 @@ onMounted(() => {
 
 .chat-live { display: flex; flex: none; align-items: center; gap: 4px; margin: 0 0 0 -12px; }
 .chat-live__stage { flex: none; width: 100px; height: 100px; cursor: pointer; }
+.chat-live__dots { margin-inline-end: 6px; }
 .chat-live__now {
   margin: 0;
   background: linear-gradient(90deg, var(--cqa-muted) 35%, rgb(var(--v-theme-on-surface)) 50%, var(--cqa-muted) 65%) 0 0 / 220% 100%;

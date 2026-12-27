@@ -1,5 +1,27 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
+
+- **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.
+- **Thẻ số liệu**: áp dụng cho [Trang chủ](/usage/dashboard), **Chất lượng CSKH**, **Báo cáo vận hành**, CRM, Dropship và trang chi tiết tác vụ AI. Số nào đổi thì chỉ số đó chạy lại.
+- Chỉ thay đổi cách hiển thị. Nội dung, số liệu và quyền giữ nguyên. Máy bật chế độ giảm chuyển động thì chữ hiện ngay, chấm đứng yên.
+
+## 28/12/2026 · Sửa lỗi không lập được đơn cho khách và mẫu có thật
+
+- **[Hỏi CQA](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)**: có mã khách, mã SKU và số lượng thì trợ lý soạn thẻ đơn luôn. Vừa được mở quyền thì trợ lý làm lại được ngay trong cuộc chat đó.
+- **Hỏi CQA, bot nội bộ trên Zalo và trợ lý được giao việc**: tìm thấy cả khách có trong danh sách khách hàng của ứng dụng mà Cloudify tìm không ra; tra màu, size được bằng mã SKU, không chỉ mã cha. Bot trả lời khách không đổi.
+
+## 28/12/2026 · Hỏi CQA trên Telegram
+
+**[Dùng qua Telegram](/admin/app-chat#telegram)**: tự tạo bot Telegram của riêng bạn, dán token vào Hỏi CQA là chat được như trong ứng dụng, kể cả gửi file, bấm xác nhận thẻ và nhận báo cáo của trợ lý. Owner cấp quyền **Hỏi CQA qua Telegram** cho từng người ở trang **Người dùng**.
+
+## 27/12/2026 · Chat thử với bot ở một chỗ
+
+- Mục **Chat thử** trong menu bên trái mở khung chat bên phải ở mọi trang. Chọn thử [Sales agent](/usage/sales-missions#thu-sales-agent-truoc-khi-dung-that), [Tài liệu](/admin/knowledge-base) hoặc [Bộ điều phối](/admin/agents#thu-bo-đieu-phoi) theo quyền của bạn.
+- Khung có giao diện **Zalo** hoặc **Messenger**. Giao diện chỉ đổi hình thức, bot trả lời như nhau.
+- Khi Sales agent xin ý kiến, khung Zalo của người phụ trách tự mở và nhận câu hỏi. Trả lời ở đó, bot nhắn tiếp cho khách.
+- Trang **Tài liệu chatbot** giữ khung **Tra nhanh đoạn tài liệu** cạnh danh sách.
+
 ## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
 
 - **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.

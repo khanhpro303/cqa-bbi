@@ -28,33 +28,33 @@
       <v-alert v-else-if="failed" type="error" variant="tonal" density="compact" data-testid="sm-lot-failed">{{ failed }}</v-alert>
       <template v-else-if="check">
         <!-- Totals -->
-        <div class="kpis">
-          <div class="kpi kpi--primary">
+        <div v-ascii-reveal class="kpis">
+          <div class="kpi kpi--primary" data-ascii="surface">
             <div class="kpi-label">{{ $t('sm_lot_quantity') }}</div>
-            <div class="kpi-value tabular" data-testid="sm-lot-quantity">{{ check.quantity }} <span class="kpi-unit">{{ unit }}</span></div>
+            <div class="kpi-value tabular" data-ascii-value data-testid="sm-lot-quantity">{{ check.quantity }} <span class="kpi-unit">{{ unit }}</span></div>
             <div class="kpi-sub">{{ mode === 'line' ? $t('sm_lot_skus', { n: lotSkuCount }) : check.name }}</div>
           </div>
-          <div class="kpi">
+          <div class="kpi" data-ascii="surface">
             <div class="kpi-label">{{ $t('sm_lot_usable') }}</div>
-            <div class="kpi-value tabular" data-testid="sm-lot-usable">
+            <div class="kpi-value tabular" data-ascii-value data-testid="sm-lot-usable">
               <template v-if="check.stock_known">{{ qty(check.usable) }} <span class="kpi-unit">{{ unit }}</span></template>
               <template v-else>{{ $t('sm_facts_stock_unknown') }}</template>
             </div>
             <div class="kpi-sub">{{ check.default_warehouses ? $t('sm_lot_usable_default') : $t('sm_lot_usable_chosen') }}</div>
           </div>
-          <div class="kpi">
+          <div class="kpi" data-ascii="surface">
             <div class="kpi-label">{{ $t('sm_lot_elsewhere') }}</div>
-            <div class="kpi-value tabular" data-testid="sm-lot-elsewhere">{{ qty(check.elsewhere) }} <span class="kpi-unit">{{ unit }}</span></div>
+            <div class="kpi-value tabular" data-ascii-value data-testid="sm-lot-elsewhere">{{ qty(check.elsewhere) }} <span class="kpi-unit">{{ unit }}</span></div>
             <div class="kpi-sub">{{ $t('sm_lot_elsewhere_hint') }}</div>
           </div>
-          <div v-if="mode === 'line'" class="kpi">
+          <div v-if="mode === 'line'" class="kpi" data-ascii="surface">
             <div class="kpi-label">{{ $t('sm_facts_price') }}</div>
-            <div class="kpi-value kpi-value--sm tabular" data-testid="sm-lot-price">{{ priceRange }}</div>
+            <div class="kpi-value kpi-value--sm tabular" data-ascii-value data-testid="sm-lot-price">{{ priceRange }}</div>
             <div class="kpi-sub">{{ $t('sm_lot_price_hint') }}</div>
           </div>
-          <div v-if="mode === 'line'" class="kpi">
+          <div v-if="mode === 'line'" class="kpi" data-ascii="surface">
             <div class="kpi-label"><v-icon size="12" icon="mdi-eye-off-outline" /> {{ $t('sm_lot_purchase') }}</div>
-            <div class="kpi-value kpi-value--sm tabular" data-testid="sm-lot-purchase">{{ check.purchase_price ? vnd(check.purchase_price) : $t('sm_facts_no_price') }}</div>
+            <div class="kpi-value kpi-value--sm tabular" data-ascii-value data-testid="sm-lot-purchase">{{ check.purchase_price ? vnd(check.purchase_price) : $t('sm_facts_no_price') }}</div>
             <div class="kpi-sub">{{ check.purchase_sku ? $t('sm_lot_purchase_hint', { sku: check.purchase_sku }) : $t('sm_lot_purchase_none') }}</div>
           </div>
         </div>
@@ -282,6 +282,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 export interface LotItem { sku: string, quantity: number }
 

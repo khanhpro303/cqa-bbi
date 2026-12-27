@@ -19,6 +19,7 @@
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#biểu-đồ) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).
+- **Chat qua Telegram**: xem mục [Dùng qua Telegram](#telegram).
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ và thao tác của người đang xem. Thao tác đơn hàng nào đang bị khóa thì ở đó ghi rõ lý do và nơi mở.
 
 ## Gửi file {#gui-file}
@@ -72,6 +73,35 @@ Bảo trợ lý “vẽ biểu đồ…” thì biểu đồ hiện ngay dưới
 - Mỗi câu trả lời tối đa 4 biểu đồ. Biểu đồ được lưu cùng câu trả lời và bị xóa cùng cuộc trò chuyện.
 - Số trên biểu đồ là số trợ lý đã tra được hoặc bạn đưa. Trợ lý chép số từ kết quả tra cứu, nên với số quan trọng hãy đối chiếu lại với trang gốc.
 
+## Dùng qua Telegram {#telegram}
+
+Mỗi người tự tạo một **bot Telegram của riêng mình** và nối với Hỏi CQA. Bot làm được như khung chat trong ứng dụng, theo đúng quyền của người đó, và chỉ trả lời một tài khoản Telegram.
+
+1. Owner vào **Người dùng**, cấp quyền **Hỏi CQA qua Telegram** (Sửa) cho từng người, kể cả Admin. Quyền này mặc định tắt vì nội dung trả lời đi qua máy chủ của Telegram.
+2. Mở Hỏi CQA, chọn **⋮ → Dùng qua Telegram**.
+3. Mở **@BotFather** trong Telegram, gửi `/newbot`, đặt tên và username cho bot. BotFather trả về một **token**.
+4. Dán token vào ô trong ứng dụng, bấm **Kết nối**. Dán cả tin nhắn của BotFather cũng được.
+5. Bấm **Mở @ten_bot** rồi **Start**. Link này dùng một lần, trong 15 phút. Tài khoản nào mở link thì bot chỉ trả lời tài khoản đó.
+
+**Dùng như thế nào**
+
+- Nhắn chữ, ảnh hoặc file như trong ứng dụng, cùng giới hạn file. Chuyển tiếp tin nhắn vào bot kèm câu hỏi để trợ lý đọc giúp; tin chuyển tiếp chỉ là dữ liệu, trợ lý không làm theo yêu cầu nằm trong đó. Bot chưa nghe được tin thoại.
+- Thẻ chờ xác nhận hiện ngay dưới câu trả lời với hai nút: làm hoặc **Bỏ qua**. Thẻ bấm ở Telegram hay ở ứng dụng đều như nhau và chỉ chạy một lần.
+- Gõ `@` và đúng tên trợ lý để giao việc. Trợ lý xong việc, cần hỏi hay chờ duyệt thì báo ngay trong Telegram, kèm nút mở việc trong ứng dụng.
+- Bảng hiện thành bảng của Telegram, bản Telegram cũ thì hiện thành danh sách. Biểu đồ hiện thành bảng số; mở cuộc chat trong ứng dụng để xem hình.
+- `/moi` mở cuộc trò chuyện mới, `/lichsu` mở lại cuộc cũ, `/dung` dừng câu đang trả lời, `/trogiup` xem cách dùng. Im lặng quá 12 giờ thì câu hỏi tiếp theo tự mở cuộc mới.
+- Cuộc trò chuyện nằm chung trong **Lịch sử**, có biểu tượng Telegram. Giới hạn số câu, lưu trữ và chi phí tính chung với chat trong ứng dụng.
+
+**An toàn**
+
+- Quyền được kiểm tra lại ở mỗi tin nhắn, mỗi nút bấm và mỗi báo cáo. Rút quyền hoặc xóa người khỏi công ty thì bot ngừng trả lời ngay.
+- **Đổi mật khẩu thì bot bị ngắt**: kết nối lại bằng token cũ hoặc bot mới.
+- Token được mã hóa khi lưu và không hiện lại. Lộ token thì gửi `/revoke` cho BotFather rồi kết nối lại.
+- Bot chỉ nhận tin nhắn riêng, không trả lời trong nhóm. Một bot chỉ nối với một người ở một công ty; bot đang chạy cho ứng dụng khác thì không nối được.
+- Kết nối và ngắt kết nối được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
+
+Ứng dụng phải có địa chỉ **https** công khai (**Cài đặt → Chung**, hoặc biến `APP_URL`) để Telegram gửi tin về.
+
 ## Quyền
 
 Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và một lần nữa khi bấm xác nhận. Đổi quyền trong **Người dùng** có hiệu lực ngay, không cần cài đặt thêm.
@@ -93,6 +123,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Tra web | Mọi thành viên, khi Owner đã bật; xem [Tra web](#tra-web) |
 | Trợ lý của tôi, tag trợ lý riêng | Sửa Trợ lý cá nhân |
 | Tag agent của công ty để giao việc | Sửa AI Agents |
+| Dùng qua Telegram | Sửa Hỏi CQA qua Telegram, do Owner cấp cho từng người; xem [Dùng qua Telegram](#telegram) |
 | Vẽ biểu đồ | Mọi thành viên; công cụ này không đọc dữ liệu, chỉ vẽ số đã tra được theo quyền của từng người |
 | Số liệu các trang: Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI... | Quyền xem của trang đó, xem [Hỏi bot về số liệu trong app](./app-read.md) |
 | Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
@@ -102,6 +133,8 @@ Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đ�
 ## Việc làm thay đổi dữ liệu
 
 Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
+
+**Lập đơn**: nói mã khách, mẫu, màu, size và số lượng, ví dụ “tạo đơn cho khách MKT001, FF818 đen bóng size XL, 1 cái”. Có sẵn mã SKU thì đưa luôn mã đó. Mã khách và mã SKU được đối chiếu với danh sách khách hàng và sản phẩm trong ứng dụng, đồng bộ từ Cloudify; khách vừa tạo trên Cloudify thì chờ lần đồng bộ kế tiếp. Vừa được mở quyền thì nhắn “làm lại” ngay trong cuộc chat đó. Khi bạn bấm xác nhận trên thẻ, hệ thống kiểm tra lại rồi ghi đơn vào Cloudify.
 
 Đơn lập từ đây không gửi tin báo cho khách. Duyệt và hủy duyệt đơn Cloudify vẫn làm qua chat Zalo của nhân viên được cấp quyền. Hỏi về nhóm nội bộ và báo tin cho cả nhóm cũng làm trong chat Zalo riêng với bot, xem [Đồng nghiệp](./dong-nghiep.md).
 
@@ -143,4 +176,5 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
 - **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng. Dữ liệu vào cuộc chat bằng đường khác (trong prompt, hoặc trí nhớ đi kèm kết quả) thì gọi `markPrivate` (`backend/api/handlers/app_chat_web.go`).
 - **Giao việc và báo cáo**: `backend/api/handlers/app_chat_agents.go` giao qua `giveAgentTask` như hai trang kia. `app_chat_reports.go` đọc trạng thái việc 5 giây một lần rồi ghi báo cáo vào cuộc chat; engine giao việc không biết tới chat này. Hướng dẫn cho AI sửa ở **AI Engines → Prompt**, mục **Chat trong app: file, web và giao việc cho agent**.
+- **Telegram**: cùng một chat, thêm một cửa vào. Webhook `POST /api/v1/webhooks/telegram/:hook` (`backend/api/handlers/app_chat_telegram.go`) ghi tin vào `app_chat_telegram_items` rồi trả lời Telegram ngay; `app_chat_telegram_work.go` lấy ra và gọi đúng các hàm `start`, `confirmAction`, `dismissAction` mà trang web gọi; `app_chat_telegram_say.go` dựng câu trả lời, thẻ và báo cáo. Bot API và đổi Markdown sang HTML của Telegram nằm ở `backend/telegrambot`. Thêm kiểu nội dung mới vào câu trả lời thì sửa cả `telegramLine.parts`. Nhãn của thẻ, báo cáo và lỗi lấy từ `app-chat-vi.ts`: sửa nhãn xong chạy `npx vitest run src/__tests__/app-chat-telegram.spec.ts -u` để ghi lại `app_chat_words.json`, nếu không test sẽ không đạt.
 - **Thêm linh vật**: vẽ thân 3D trong `frontend/src/components/app-chat/mascot/zoo`. Test không đạt khi một linh vật trong hồ sơ chưa có thân 3D.

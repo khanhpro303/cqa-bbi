@@ -35,7 +35,7 @@
         </button>
       </header>
 
-      <div v-if="hasContent" class="cm-thermal-body">{{ normalizedCard }}</div>
+      <div v-if="hasContent" v-ascii-reveal="normalizedCard" class="cm-thermal-body">{{ normalizedCard }}</div>
       <div v-else class="cm-thermal-body cm-thermal-body--empty">{{ $t('cm_card_empty') }}</div>
     </div>
   </section>
@@ -43,6 +43,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   card?: string | null

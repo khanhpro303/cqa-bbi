@@ -3,6 +3,8 @@
   them: `platform` picks the skin. The colors of a skin (`--thread-*`, `--bubble-*`)
   come from the card around it, so its header can wear them too; what differs in
   shape is in the `.is-messenger` and `.is-zalo` rules below.
+  The Messages page only reads. The test chat (components/test-chat) writes too: it
+  fills the slots, says who is typing, and leaves names out of a chat of two.
 -->
 <template>
   <div class="chat-thread" :class="`is-${platform}`">
@@ -10,8 +12,8 @@
       <div
         ref="scroller"
         class="messages-thread"
-        role="region"
-        :aria-label="t('nav_messages')"
+        :role="label ? 'log' : 'region'"
+        :aria-label="label || t('nav_messages')"
         :aria-busy="loading"
         tabindex="0"
       >
@@ -19,13 +21,16 @@
           <span v-for="n in 6" :key="n" class="chat-ghost" aria-hidden="true" />
           <span class="d-sr-only">{{ t('loading') }}</span>
         </div>
-        <div v-else-if="!rows.length" class="cqa-empty chat-empty" role="status">
-          <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
-          <span>{{ t('msg_empty_conversation') }}</span>
+        <div v-else-if="!rows.length && !typing" class="cqa-empty chat-empty" role="status">
+          <slot name="empty">
+            <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
+            <span>{{ t('msg_empty_conversation') }}</span>
+          </slot>
         </div>
         <div v-else ref="list" class="chat-rows">
           <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, fullTime, late } in rows" :key="msg.id">
             <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
+            <slot name="before" :message="msg" />
             <div
               class="message-row"
               :data-message-id="msg.id"
@@ -47,7 +52,7 @@
                 <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
               </div>
               <div class="message-stack">
-                <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
+                <div v-if="groupStart && msg.sender_name && !direct" class="message-sender">{{ msg.sender_name }}</div>
 
                 <div v-if="body.reminder" class="message-bubble message-card is-reminder">
                   <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
@@ -79,7 +84,7 @@
                 </div>
 
                 <div v-else class="message-bubble">
-                  <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
+                  <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
                   <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
                     <template v-for="({ file, image, url }, i) in body.files" :key="i">
@@ -102,6 +107,7 @@
                       <ChatAttachmentLink v-else :file-name="file.name || file.type || 'File'" :local-path="file.local_path" :external-url="file.url" />
                     </template>
                   </div>
+                  <slot name="extra" :message="msg" />
                 </div>
 
                 <div v-if="clock || workIds.has(msg.id)" class="message-meta">
@@ -114,14 +120,25 @@
               </div>
             </div>
           </template>
+          <div v-if="typing" class="message-row message-row--start message-row--end message-row--typing" role="status">
+            <div class="message-avatar" aria-hidden="true"><IdentityAvatar :name="typing" :size="platform === 'zalo' ? 34 : 28" /></div>
+            <div class="message-stack">
+              <div class="message-bubble">
+                <BotWaiting class="message-typing" />
+                <span class="d-sr-only">{{ t('msg_typing', { name: typing }) }}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
     </div>
-    <p class="chat-readonly">
-      <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
-      <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
-    </p>
+    <slot name="foot">
+      <p class="chat-readonly">
+        <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
+        <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
+      </p>
+    </slot>
 
     <v-dialog
       :model-value="Boolean(lightboxSrc)"
@@ -154,12 +171,14 @@ import {
 } from '../../utils/message-render'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import MessageText from '../channels/MessageText.vue'
+import BotWaiting from '../BotWaiting.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   messages: readonly Message[]
   platform: 'messenger' | 'zalo' | 'default'
   loading: boolean
@@ -168,7 +187,15 @@ const props = defineProps<{
   /** The messages a piece of work came from, and the one being read. */
   workIds: ReadonlySet<string>
   activeWorkId?: string
-}>()
+  /** A chat of two: the names stay out of the bubbles, as in the apps. */
+  direct?: boolean
+  /** The bot that is writing now; empty when none is. */
+  typing?: string
+  /** The name of a chat that goes on while it is open: each new message is read out. */
+  label?: string
+  /** Whose words decode into place. Unless told otherwise the chatbot's, whose replies are saved under one name (BotSenderName in backend/chatmemory/recorder.go). */
+  reveal?: (msg: Message) => boolean
+}>(), { activeWorkId: undefined, typing: '', label: '', reveal: (msg: Message) => msg.sender_type === 'agent' && msg.sender_name === 'Chatbot AI' })
 
 const { t, locale } = useI18n()
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: '' })[props.platform])
@@ -313,7 +340,13 @@ function showWorkMessage(smooth: boolean): boolean {
   return true
 }
 
-defineExpose({ showWorkMessage })
+/** Down to the newest message, wherever the reader was: they just wrote one. */
+function toLatest() {
+  const container = scroller.value
+  if (container) container.scrollTop = container.scrollHeight
+}
+
+defineExpose({ showWorkMessage, toLatest })
 </script>
 
 <style scoped>
@@ -447,6 +480,8 @@ defineExpose({ showWorkMessage })
 .message-text { white-space: pre-wrap; font-size: 0.9063rem; line-height: 1.42; }
 .message-note { font-size: 0.8125rem; font-style: italic; opacity: 0.8; }
 
+.message-typing :deep(canvas) { color: var(--thread-accent); }
+
 /* ---------- Pictures and files ---------- */
 .message-files { display: grid; justify-items: start; gap: 6px; }
 .message-text + .message-files { margin-block-start: 8px; }
@@ -577,6 +612,7 @@ defineExpose({ showWorkMessage })
   .message-row--late.message-row--outgoing > .message-stack { transform-origin: 100% 100%; }
   .chat-ghost { animation: ghost 1.1s ease-in-out infinite alternate; }
   .chat-ghost:nth-child(even) { animation-delay: 0.25s; }
+  .message-row--typing { animation: bubble-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: 0 100%; }
 }
 @keyframes bubble-in { from { opacity: 0; transform: scale(0.92); } }
 @keyframes ghost { to { opacity: 0.35; } }

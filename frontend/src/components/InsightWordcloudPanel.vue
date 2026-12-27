@@ -146,7 +146,7 @@
 
                     <section>
                       <h3 class="detail-title"><v-icon size="small" icon="mdi-alert-circle-outline" />{{ t('qualityInsight.evaluationDetail') }}</h3>
-                      <v-alert type="success" variant="tonal" density="compact" class="mb-3">
+                      <v-alert v-ascii-reveal="row.insight?.summary || false" type="success" variant="tonal" density="compact" class="mb-3">
                         {{ row.insight?.summary || t('qualityInsight.noSummary') }}
                       </v-alert>
                       <div v-if="evaluationError" class="evaluation-error text-error">
@@ -159,7 +159,7 @@
                           <strong class="text-body-2">{{ citation.label }}</strong>
                         </div>
                         <blockquote class="classification-evidence evidence">{{ citation.evidence }}</blockquote>
-                        <p v-if="citation.explanation" class="classification-explanation text-body-2 text-medium-emphasis">
+                        <p v-if="citation.explanation" v-ascii-reveal="citation.explanation" class="classification-explanation text-body-2 text-medium-emphasis">
                           {{ citation.explanation }}
                         </p>
                       </div>
@@ -192,6 +192,7 @@ import ShapeWordcloud from './ShapeWordcloud.vue'
 import ChannelLabel from './channels/ChannelLabel.vue'
 import './service-quality/quality.css'
 import { messengerIntentEntry, normalizeInsightLabel, type AggregateItem, type InsightRow } from '../utils/service-quality'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const PHONE_RANK_LIMIT = 15
 const isPhone = ref(false)

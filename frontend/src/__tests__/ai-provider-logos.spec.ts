@@ -7,7 +7,7 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
-import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
+import TeamTurn from '../components/test-chat/TeamTurn.vue'
 import ProductGroupingJob from '../components/ProductGroupingJob.vue'
 import { resetAIModelCatalog } from '../composables/aiModelCatalog'
 import { useAuthStore } from '../stores/auth'
@@ -456,7 +456,7 @@ describe('AI provider brand logos', () => {
     expect(wrapper.find('[data-testid="ai-task-intent"] .v-select-selection img').exists()).toBe(false)
   })
 
-  it('renders provider and model icons in AgentEditorDialog, AIAgents, TeamTestDialog, and ProductGroupingJob', async () => {
+  it('renders provider and model icons in AgentEditorDialog, AIAgents, TeamTurn, and ProductGroupingJob', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     useAuthStore().tenantPerms = { role: 'owner', permissions: { jobs: 'rwd', messages: 'r', settings: 'r' } }
@@ -522,7 +522,6 @@ describe('AI provider brand logos', () => {
           AgentSwitchCard: PassThrough,
           AgentEditorDialog: PassThrough,
           TeamEditorDialog: PassThrough,
-          TeamTestDialog: PassThrough,
           TaskModelsPanel: PassThrough,
           ChannelAvatar: PassThrough,
         },
@@ -534,22 +533,21 @@ describe('AI provider brand logos', () => {
       '/assets/brand/gemini-logo.svg',
     ])
 
-    const testDialog = mount(TeamTestDialog, {
-      props: { modelValue: true, tenantId: 'tenant-1', team: null, canStaff: false },
-      global: {
-        mocks: { $t: (key: string) => key },
-        stubs: { ...commonStubs, VBtnToggle: PassThrough },
+    const turn = mount(TeamTurn, {
+      props: {
+        reasonText: (reason?: string) => reason || '',
+        result: {
+          agent: { id: 'a1', key: 'nat', name: 'Native Bot' },
+          reason: 'team_default',
+          candidates: [],
+          reply: 'Xin chào',
+          usage: { provider: '9router', model: 'gemini-4-hydrogen', input_tokens: 10, output_tokens: 5, estimated: false, cost_usd: 0.001 },
+        },
       },
+      global: { mocks: { $t: (key: string) => key }, stubs: commonStubs },
     })
-    ;(testDialog.vm as any).result = {
-      agent: { id: 'a1', key: 'nat', name: 'Native Bot' },
-      reason: 'team_default',
-      candidates: [],
-      reply: 'Xin chào',
-      usage: { provider: '9router', model: 'gemini-4-hydrogen', input_tokens: 10, output_tokens: 5, estimated: false, cost_usd: 0.001 },
-    }
     await flushPromises()
-    expect(testDialog.findAll('[data-testid="test-result"] img').map(img => img.attributes('src'))).toEqual([
+    expect(turn.findAll('img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/9router-logo.svg',
       '/assets/brand/gemini-logo.svg',
     ])

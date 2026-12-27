@@ -298,6 +298,9 @@ func main() {
 		}
 	}()
 	router := api.SetupRouter(cfg, browserAPI)
+	telegramCtx, stopTelegram := context.WithCancel(context.Background())
+	defer stopTelegram()
+	go handlers.RunAppChatTelegram(telegramCtx)
 
 	// Start server
 	log.Printf("CQA server starting on %s (env: %s)", cfg.ListenAddr(), cfg.Env)

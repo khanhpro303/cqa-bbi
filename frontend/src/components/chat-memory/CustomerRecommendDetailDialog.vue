@@ -34,10 +34,10 @@
 
       <v-card-text class="pa-4 detail-dialog-body" data-testid="customer-detail-body">
         <!-- Customer overview strip -->
-        <div class="detail-kpis mb-4">
-          <v-card variant="outlined" class="pa-3">
+        <div v-ascii-reveal class="detail-kpis mb-4">
+          <v-card variant="outlined" class="pa-3" data-ascii="surface">
             <div class="kpi-label">Tần suất 12 tháng</div>
-            <div class="kpi-value tabular">
+            <div class="kpi-value tabular" data-ascii-value>
               {{ effectiveFrequency != null ? `${formatRecommendNumber(effectiveFrequency)} ngày nhập` : '—' }}
             </div>
             <div class="text-caption text-medium-emphasis">
@@ -47,18 +47,18 @@
             </div>
           </v-card>
 
-          <v-card variant="outlined" class="pa-3">
+          <v-card variant="outlined" class="pa-3" data-ascii="surface">
             <div class="kpi-label">Doanh số 12 tháng</div>
-            <div class="kpi-value tabular">{{ effectiveMonetary != null ? formatRecommendMoney(effectiveMonetary) : '—' }}</div>
+            <div class="kpi-value tabular" data-ascii-value>{{ effectiveMonetary != null ? formatRecommendMoney(effectiveMonetary) : '—' }}</div>
             <div class="text-caption text-medium-emphasis">
               <template v-if="effectiveRecencyDays != null">Đơn cuối cách đây {{ formatRecommendNumber(effectiveRecencyDays) }} ngày</template>
               <template v-else>—</template>
             </div>
           </v-card>
 
-          <v-card variant="outlined" class="pa-3">
+          <v-card variant="outlined" class="pa-3" data-ascii="surface">
             <div class="kpi-label">Chu kỳ nhắc nhập</div>
-            <div class="kpi-value tabular">
+            <div class="kpi-value tabular" data-ascii-value>
               <span v-if="overdueCount > 0" class="text-error">{{ formatRecommendNumber(overdueCount) }} quá hạn</span>
               <span v-else class="text-success">0 quá hạn</span>
               <span class="text-body-2 text-medium-emphasis"> · {{ formatRecommendNumber(dueSoonCount) }} sắp đến hạn</span>
@@ -68,7 +68,7 @@
             </div>
           </v-card>
 
-          <v-card variant="outlined" class="pa-3">
+          <v-card variant="outlined" class="pa-3" data-ascii="surface">
             <div class="kpi-label">Khẩu vị nhóm hàng</div>
             <div v-if="topGroups.length" class="d-flex flex-wrap ga-1 mt-1">
               <v-chip v-for="g in topGroups.slice(0, 3)" :key="g.group" size="x-small" color="primary" variant="tonal">
@@ -414,6 +414,7 @@ import {
   recommendErrText,
   rfmSegmentColor,
 } from '../../utils/recommend-job'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{
   modelValue: boolean

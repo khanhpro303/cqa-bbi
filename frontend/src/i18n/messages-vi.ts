@@ -9,6 +9,7 @@ export default {
   msg_pick_title: 'Chọn một hội thoại để đọc',
   msg_pick_hint: 'Tin nhắn hiện ra theo đúng kiểu của kênh, cạnh đánh giá và phân loại.',
   msg_link_copied: 'Đã sao chép link',
+  msg_typing: '{name} đang soạn tin',
   msg_readonly: 'Bản lưu để đọc lại, không gửi tin từ đây.',
   msg_readonly_in: 'Bản lưu để đọc lại. Trả lời khách trong {app}.',
   msg_jump_latest: 'Về tin mới nhất',

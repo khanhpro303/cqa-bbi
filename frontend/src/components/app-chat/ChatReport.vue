@@ -9,7 +9,7 @@
     <p v-if="report.title" class="chat-report__title">{{ report.title }}</p>
     <p v-if="report.hidden" class="chat-report__note">{{ t('apc_report_hidden') }}</p>
     <slot />
-    <ul v-if="waits && report.options?.length" class="chat-report__options">
+    <ul v-if="waits && report.options?.length" v-ascii-reveal class="chat-report__options">
       <li v-for="option in report.options" :key="option">{{ option }}</li>
     </ul>
     <ChatFiles v-if="report.files?.length" :files="report.files" @open="openFile" />
@@ -27,6 +27,7 @@ import { useAppChatStore } from '../../stores/appChat'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import ChatFiles from './ChatFiles.vue'
 import type { ChatFile, ChatReport, ReportKind } from './types'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ report: ChatReport }>()
 const emit = defineEmits<{ go: [path: string] }>()

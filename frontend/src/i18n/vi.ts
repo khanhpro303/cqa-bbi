@@ -17,6 +17,7 @@ import googleAccount from './google-account-vi'
 import groupBots from './group-bots-vi'
 import activityLogs from './activity-logs-vi'
 import appChat from './app-chat-vi'
+import testChat from './test-chat-vi'
 
 export default {
   ...serviceQuality,
@@ -37,6 +38,7 @@ export default {
   ...groupBots,
   ...activityLogs,
   ...appChat,
+  ...testChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -2840,25 +2842,17 @@ export default {
   product_advisory_saved: "Đã lưu thông tin tư vấn sản phẩm.",
   product_advisory_save_failed: "Không lưu được thông tin sản phẩm.",
   kb_keyword_only: "Chưa cấu hình kho vector (Astra/Vectorize) nên bot đang tra tài liệu theo từ khoá. Tìm theo ý nghĩa sẽ bật khi có ASTRA_DB_* hoặc CHAT_MEMORY_VECTORIZE_*.",
-  kb_playground_label: "Thử tài liệu chatbot",
   kb_chat_tab: "Chat thử",
-  kb_search_tab: "Tìm tài liệu",
-  kb_chat_title: "Xem bot trả lời thế nào",
   kb_chat_description: "Dùng cấu hình bot và quyền tra tài liệu theo kênh, trong một phiên thử riêng.",
   kb_chat_channel: "Kênh Zalo",
   kb_chat_channel_default: "Bộ điều phối mặc định",
   kb_chat_channels_loading: "Đang tải danh sách kênh Zalo…",
   kb_chat_channels_fallback: "Chưa tải được danh sách kênh Zalo. Phiên thử dùng cấu hình mặc định.",
   kb_chat_reset: "Phiên mới",
-  kb_chat_transcript: "Hội thoại thử với chatbot",
   kb_chat_starter: "Gõ câu hỏi của khách hoặc chọn một ví dụ.",
   kb_chat_example_warranty: "Mũ được bảo hành bao lâu?",
   kb_chat_example_returns: "Đổi trả cần điều kiện gì?",
-  kb_chat_you: "Bạn",
   kb_chat_bot: "Chatbot",
-  kb_chat_waiting: "Đang soạn câu trả lời…",
-  kb_chat_input: "Nhập câu hỏi cho bot",
-  kb_chat_send: "Gửi",
   kb_chat_error: "Chưa nhận được câu trả lời. Bạn có thể gửi lại câu hỏi.",
   kb_chat_unconfigured: "Lưu flow ID cho vai trò này và API key Langflow trong AI Engine để chat thử.",
   kb_chat_agent_unavailable: "Chưa có agent phù hợp với vai trò này và có quyền tra tài liệu. Hãy kiểm tra Bộ điều phối của kênh.",

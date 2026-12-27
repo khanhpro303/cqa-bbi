@@ -686,7 +686,25 @@ func ERPQuery(c *gin.Context) {
 			}
 		}
 
-		response, err := buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName, skuName)
+		// Staff and their assistants name a line by one of its SKUs too.
+		var staffSKU []map[string]interface{}
+		unknownParent := false
+		if permCtx.AgentType == agents.TierPrivate {
+			var known bool
+			parentCode, known, staffSKU, err = staffCatalog{tenantID, productGroups, brandFilter, allBrands}.parentOf(c.Request.Context(), parentCode)
+			if err != nil {
+				log.Printf("[erp_query] parent of %q not read: %v", req.ParentCode, err)
+			}
+			unknownParent = err == nil && !known
+		}
+
+		var response gin.H
+		if len(staffSKU) > 0 && (!hasVariantAttribute(req.Color, req.Size, req.Brand) || getMapString(staffSKU[0], "MA_CHA", "ma_cha") == "") {
+			slim := slimVariantsForLLM(staffSKU)
+			response = gin.H{"status": "success", "data": slim, "source": "astradb_cache_variants", "resource": req.Resource, "parent_code": parentCode, "count": len(slim)}
+		} else {
+			response, err = buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName, skuName)
+		}
 		if err != nil {
 			log.Printf("[erp_query] variant attribute search error: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{
@@ -744,6 +762,10 @@ func ERPQuery(c *gin.Context) {
 
 		count, _ := response["count"].(int)
 		writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, parentCode, http.StatusOK, count, c.ClientIP())
+		// On Zalo an empty result starts that channel's own way of handing over.
+		if unknownParent && permCtx.AppChatTurnID != "" && count == 0 && !hasVariantChoices(response) {
+			response = unknownParentResponse()
+		}
 		c.JSON(http.StatusOK, response)
 		return
 	}
@@ -3230,6 +3252,9 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				partnerCtx = c.Request.Context()
 			}
 			data, err = client.SearchPartnersContext(partnerCtx, search, limit)
+			if err == nil && permCtx.AgentType == agents.TierPrivate && scopeType == "all" {
+				data = withMissedCustomers(partnerCtx, tenantID, search, limit, data)
+			}
 		}
 	case "debt":
 		exactGroupDebtCodes := permCtx.PersonalZalo && permCtx.AgentType == "public" && permCtx.ZaloGroupID != "" && scopeType == "own"

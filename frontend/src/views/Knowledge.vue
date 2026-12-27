@@ -27,7 +27,7 @@
           <h2 id="kb-library-title">{{ $t('kb_library') }}</h2>
           <p>{{ $t('kb_library_desc') }}</p>
         </div>
-        <v-btn class="to-playground text-none" variant="text" color="primary" prepend-icon="mdi-chat-outline" @click="toPlayground">{{ $t('kb_chat_tab') }}</v-btn>
+        <v-btn class="to-test-chat text-none" variant="tonal" color="primary" prepend-icon="mdi-message-flash-outline" data-guide="knowledge-try" data-testid="open-test-chat" @click="testChat.open('knowledge')">{{ $t('kb_chat_tab') }}</v-btn>
         <div v-if="canEdit" class="library-add" data-guide="knowledge-add">
           <v-btn class="text-none" color="primary" variant="flat" prepend-icon="mdi-upload" @click="uploadDialog = true">{{ $t('kb_upload') }}</v-btn>
           <v-btn class="text-none" variant="tonal" prepend-icon="mdi-text-box-plus-outline" @click="textDialog = true">{{ $t('kb_add_text') }}</v-btn>
@@ -109,8 +109,8 @@
       </div>
     </v-card>
 
-    <div ref="playground" class="knowledge-side">
-      <KnowledgePlayground ref="chat" :base="base" :is-admin="isAdmin" :known-tags="knownTags" />
+    <div class="knowledge-side">
+      <KnowledgePlayground :base="base" :known-tags="knownTags" />
     </div>
     </div>
 
@@ -203,10 +203,11 @@
           <div v-if="selected.tags?.length" class="document-tags mt-0 mb-5"><span v-for="tag in selected.tags" :key="tag" class="tag">{{ tag }}</span></div>
           <section aria-live="polite">
             <h3 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kb_summary_title') }}</h3>
-            <p v-if="summary?.text" class="document-summary">{{ summary.text }}</p>
+            <p v-if="summary?.text" v-ascii-reveal="summary.text" class="document-summary">{{ summary.text }}</p>
             <template v-else-if="loadingDetail || generatingSummary || summary?.status === 'queued' || summary?.status === 'processing'">
               <div class="d-flex align-center ga-3 text-medium-emphasis" role="status">
-                <v-progress-circular indeterminate size="18" width="2" color="primary" />
+                <v-progress-circular v-if="loadingDetail" indeterminate size="18" width="2" color="primary" />
+                <BotWaiting v-else />
                 {{ $t(loadingDetail ? 'kb_summary_loading' : summary?.status === 'queued' ? 'kb_summary_queued' : 'kb_summary_processing') }}
               </div>
             </template>
@@ -303,6 +304,7 @@ import KnowledgeSheets from '../components/KnowledgeSheets.vue'
 import KnowledgeTagsInput, { MAX_DOCUMENT_TAGS, tagsProblem } from '../components/KnowledgeTagsInput.vue'
 import ProductAdvisory from '../components/ProductAdvisory.vue'
 import { useAuthStore } from '../stores/auth'
+import { useTestChatStore } from '../stores/testChat'
 import StatusTiles, { type StatusTile } from '../components/StatusTiles.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import { useFocusBack } from '../utils/focusBack'
@@ -310,6 +312,8 @@ import { matchesFoldedSearch } from '../components/chat-memory/labels'
 import { fileKind, type FileKind } from '../components/knowledgeFiles'
 import type { HeroGoal } from '../components/module-hero/goal'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import BotWaiting from '../components/BotWaiting.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 export interface KnowledgeDoc {
   id: string
@@ -337,6 +341,7 @@ type DocumentPatch = Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'enabled'
 const { t } = useI18n()
 const route = useRoute()
 const authStore = useAuthStore()
+const testChat = useTestChatStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const base = computed(() => `/tenants/${tenantId.value}/knowledge`)
 const canEdit = computed(() => authStore.canEdit('knowledge'))
@@ -391,15 +396,6 @@ function showAll() {
   tagFilter.value = null
   search.value = ''
   page.value = 1
-}
-
-const playground = useTemplateRef<HTMLElement>('playground')
-const chat = useTemplateRef<InstanceType<typeof KnowledgePlayground>>('chat')
-function toPlayground() {
-  chat.value?.openChat?.()
-  // The tab, not the box to write in: on a phone that would open the keyboard.
-  document.getElementById('kb-chat-tab')?.focus({ preventScroll: true })
-  playground.value?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
 }
 
 // New knowledge flies from the dialog it was given in into the book of the scene.
@@ -1127,18 +1123,16 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
 .document.is-off .document-icon { filter: grayscale(1); opacity: .6; }
 .document.is-off .document-link { color: var(--cqa-muted); }
 
-/* Wide enough for both: the chat stays beside the list while it scrolls. */
+/* Wide enough for both: the search stays beside the list while it scrolls. */
 @container knowledge (min-width: 1060px) {
   .knowledge-columns { grid-template-columns: minmax(0, 1fr) 372px; align-items: start; }
   .knowledge-side { position: sticky; top: 16px; }
-  .knowledge-side > :deep(.knowledge-playground) { height: min(640px, calc(100dvh - 32px)); }
-  .knowledge-side :deep(.transcript) { min-height: 120px; max-height: none; }
-  .to-playground { display: none; }
+  .knowledge-side > :deep(.knowledge-playground) { max-height: calc(100dvh - 32px); }
 }
 @container knowledge (max-width: 640px) {
   .library-add { width: 100%; }
   .library-add > .v-btn { flex: 1 1 auto; }
-  .to-playground { order: -1; margin-inline-start: auto; }
+  .to-test-chat { order: -1; margin-inline-start: auto; }
   .library-title { flex-basis: 0; order: -2; }
   .library-title p { display: none; }
   .tag-filter { flex: 1 1 190px; }

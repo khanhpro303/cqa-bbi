@@ -3,7 +3,7 @@
   of their own. With `lead` the first one is larger and can show its share.
 -->
 <template>
-  <div class="quality-figures">
+  <div v-ascii-reveal="!skeleton" class="quality-figures">
     <ul class="figures" :class="lead ? 'has-lead' : 'is-even'" role="list">
       <template v-if="skeleton">
         <li v-for="n in skeleton" :key="n" class="figure" :class="{ 'figure--lead': lead && n === 1 }" aria-hidden="true">
@@ -17,14 +17,15 @@
         v-for="(figure, index) in skeleton ? [] : items"
         :key="figure.icon"
         class="figure cqa-glow"
+        data-ascii="surface"
         :class="{ 'figure--lead': lead && index === 0 }"
         :style="{ '--tone': toneOf(figure.color), '--glow-tone': toneOf(figure.color) }"
         @pointermove="glow"
       >
         <span class="figure__label">{{ figure.label }}</span>
         <span class="figure__icon" aria-hidden="true"><v-icon size="18" :icon="figure.icon" /></span>
-        <!-- A new number rolls in, so a refresh is noticed (as in StatusTiles). -->
-        <strong class="figure__value"><span :key="figure.value">{{ figure.value }}</span></strong>
+        <!-- A new number decodes into place, so a refresh is noticed (as in StatusTiles). -->
+        <strong class="figure__value" data-ascii-value>{{ figure.value }}</strong>
         <span v-if="figure.share != null" class="figure__bar" :style="{ '--share': figure.share }" aria-hidden="true" />
         <span v-if="figure.hint" class="figure__hint">{{ figure.hint }}</span>
       </li>
@@ -36,6 +37,7 @@
 import { glow } from '../../utils/glow'
 import { toneOf } from './tones'
 import './quality.css'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 export interface QualityFigure {
   label: string
@@ -80,7 +82,6 @@ withDefaults(defineProps<{
   grid-column: 1 / -1; overflow: hidden; font-size: 1.1875rem; font-weight: 700; line-height: 1.3; letter-spacing: -.01em;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-.figure__value > span:not(.sq-skel) { display: inline-block; animation: figure-roll .4s cubic-bezier(.2, .8, .2, 1); }
 .figure__hint { grid-column: 1 / -1; color: var(--cqa-muted); font-size: .75rem; line-height: 1.45; }
 .figure__bar { grid-column: 1 / -1; height: 8px; margin: 10px 0 8px; overflow: hidden; border-radius: 4px; background: rgba(var(--v-theme-on-surface), .08); }
 .figure__bar::after {
@@ -116,8 +117,7 @@ withDefaults(defineProps<{
 }
 @media (prefers-reduced-motion: reduce) {
   .figure__bar::after { transition: none; }
-  .figure__value > span:not(.sq-skel), .figure__bar::after { animation: none; }
+  .figure__bar::after { animation: none; }
 }
-@keyframes figure-roll { from { transform: translateY(70%); opacity: 0; } }
 @keyframes figure-grow { from { transform: scaleX(0); } }
 </style>

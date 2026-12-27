@@ -53,8 +53,8 @@
               </div>
             </div>
             <div class="channel-summary">
-              <div class="channel-count">
-                <div class="text-h6 font-weight-bold">{{ ch.conversation_count || 0 }}</div>
+              <div v-ascii-reveal class="channel-count">
+                <div class="text-h6 font-weight-bold" data-ascii-value>{{ ch.conversation_count || 0 }}</div>
                 <div class="channel-count__unit text-caption text-grey">{{ $t('conversations_unit') }}</div>
               </div>
               <v-btn class="channel-details" size="small" color="primary" variant="text" append-icon="mdi-arrow-right"
@@ -398,6 +398,7 @@ import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../compon
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import { readLocalStorage, writeLocalStorage } from '../utils/storage'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()
