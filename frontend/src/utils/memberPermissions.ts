@@ -32,6 +32,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'ai_configuration', label: 'Cấu hình AI', icon: 'mdi-tune-variant', area: 'ai', hint: 'Kết nối nhà cung cấp, model, định tuyến dự phòng và chế độ phân tích', protected: true },
   { key: 'sales_agent_management', label: 'Sales agent', icon: 'mdi-robot-happy-outline', area: 'ai', hint: 'Agent và bộ điều phối bán hàng', protected: true },
   { key: 'personal_assistants', label: 'Trợ lý cá nhân', icon: 'mdi-account-star-outline', area: 'ai', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc, gửi file cho trợ lý đọc). Có tốn chi phí AI.', protected: true },
+  { key: 'app_chat_telegram', label: 'Hỏi CQA qua Telegram', icon: 'mdi-send-circle-outline', area: 'ai', hint: 'Tự kết nối bot Telegram riêng để chat với Hỏi CQA (cần Sửa). Trả lời theo đúng quyền của người đó, nhưng nội dung đi qua Telegram.', protected: true },
 ]
 
 export interface PermissionPreset {

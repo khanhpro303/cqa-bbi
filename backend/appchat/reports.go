@@ -269,6 +269,11 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 			if err := tx.Model(&chat).UpdateColumns(change).Error; err != nil {
 				return err
 			}
+			if chat.Telegram {
+				if err := sendOnTelegram(tx, owner, news.messageID(), now); err != nil {
+					return err
+				}
+			}
 		}
 		if !news.Last {
 			return nil

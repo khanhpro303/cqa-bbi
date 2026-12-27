@@ -203,6 +203,8 @@ export default {
   al_ev_app_chat_done: 'Làm một việc qua chat trong app',
   al_ev_app_chat_failed: 'Chưa làm được việc giao qua chat trong app',
   al_ev_app_chat_unknown: 'Việc giao qua chat trong app bị ngắt giữa chừng',
+  al_ev_app_chat_telegram_connected: 'Kết nối bot Telegram của mình với chat trong app',
+  al_ev_app_chat_telegram_disconnected: 'Ngắt bot Telegram khỏi chat trong app',
   al_ev_chat_memory_profile_deleted: 'Xoá hồ sơ khách',
   al_ev_chat_memory_session_deleted: 'Xoá phiên chat của khách',
   al_ev_cloudify_orders_settings_saved: 'Lưu cài đặt đơn Cloudify',

@@ -15,6 +15,9 @@
         </template>
         <v-list density="compact" min-width="240">
           <v-list-item prepend-icon="mdi-star-four-points-outline" :title="t('apc_abilities')" data-testid="chat-abilities-open" @click="chat.view = 'abilities'" />
+          <v-list-item v-if="chat.abilities?.telegram" :title="t('apc_tg')" data-testid="chat-telegram-open" @click="chat.view = 'telegram'">
+            <template #prepend><v-icon class="opacity-100"><img :src="TELEGRAM_LOGO_URL" alt="" width="22" height="22" /></v-icon></template>
+          </v-list-item>
           <v-list-item :prepend-icon="chat.plain ? 'mdi-emoticon-happy-outline' : 'mdi-emoticon-neutral-outline'" :title="t(chat.plain ? 'apc_mascot_show' : 'apc_mascot_hide')" data-testid="chat-plain" @click="chat.setPlain(!chat.plain)" />
           <v-list-item v-if="chat.chat?.title" prepend-icon="mdi-delete-outline" :title="t('apc_delete')" @click="removing = chat.chat" />
           <v-divider class="my-1" />
@@ -27,6 +30,7 @@
     <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
+    <ChatTelegram v-else-if="view === 'telegram'" />
 
     <template v-else>
       <div ref="list" class="chat-list" tabindex="-1" @scroll.passive="onScroll">
@@ -151,9 +155,11 @@ import ChatHistory from './ChatHistory.vue'
 import ChatMessage from './ChatMessage.vue'
 import ChatNews from './ChatNews.vue'
 import ChatTagger from './ChatTagger.vue'
+import ChatTelegram from './ChatTelegram.vue'
 import MascotStage from './MascotStage.vue'
 import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
+import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
 import { suggestionsFor } from './suggestions'
 import { taggedIn, type Tag } from './tagging'
@@ -190,6 +196,7 @@ const view = computed(() => props.tourView ?? chat.view)
 const heading = computed(() => {
   if (view.value === 'history') return t('apc_history')
   if (view.value === 'abilities') return t('apc_abilities')
+  if (view.value === 'telegram') return 'Telegram'
   return chat.chat?.title || t('apc_name')
 })
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'

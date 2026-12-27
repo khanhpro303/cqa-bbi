@@ -181,6 +181,8 @@ type Question struct {
 	// that stay with it, nil for all of them.
 	Files []models.AppChatFile
 	Keep  *[]string
+	// Then runs in the transaction that saves the question, when it is set.
+	Then func(tx *gorm.DB, chat models.AppChat, answer models.AppChatMessage) error
 }
 
 // Mention is an agent the member tagged in a question.
@@ -270,7 +272,10 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 			return err
 		}
 		chat.UpdatedAt = now
-		return tx.Model(&chat).UpdateColumn("updated_at", now).Error
+		if err := tx.Model(&chat).UpdateColumn("updated_at", now).Error; err != nil || q.Then == nil {
+			return err
+		}
+		return q.Then(tx, chat, answer)
 	})
 	return chat, question, answer, err
 }
@@ -446,7 +451,9 @@ func DeleteOf(tx *gorm.DB, tenantID, userID string) error {
 // before their readings, as KeepReading writes one only for a file it finds.
 func Tables() []any {
 	return []any{&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{},
-		&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{}}
+		&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{},
+		// In the order Queue and Sent take their rows.
+		&models.AppChatTelegram{}, &models.AppChatTelegramItem{}}
 }
 
 // Prune deletes a few chats nobody touched for keepFor. It runs with the

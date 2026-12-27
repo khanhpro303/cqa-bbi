@@ -147,6 +147,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |
 | `/my-assistants` | `personal_assistants:r`, trợ lý của người đang đăng nhập |
 | `/app-chat/chats`, `/app-chat/files`, `/app-chat/agents`, `/app-chat/news`, `/agent-memories` | Thành viên, giới hạn theo tài khoản và phạm vi dữ liệu |
+| `/app-chat/telegram` | Thành viên có quyền Sửa **Hỏi CQA qua Telegram**; ngắt kết nối thì ai có bot cũng làm được |
 | `/agent-guard-decisions` | `crm:r` |
 
 ## Ví dụ đọc danh sách kênh

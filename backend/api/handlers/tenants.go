@@ -288,6 +288,7 @@ func DeleteTenant(c *gin.Context) {
 			&models.AgentTaskNotice{}, &models.AgentTaskChat{}, &models.AssistantChat{}, &models.AssistantSchedule{},
 			&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{},
 			&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{},
+			&models.AppChatTelegram{}, &models.AppChatTelegramItem{},
 		} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err

@@ -203,6 +203,8 @@ export default {
   al_ev_app_chat_done: 'Did something through the in-app chat',
   al_ev_app_chat_failed: 'Could not do something asked in the in-app chat',
   al_ev_app_chat_unknown: 'Something asked in the in-app chat was cut short',
+  al_ev_app_chat_telegram_connected: 'Connected their Telegram bot to the in-app chat',
+  al_ev_app_chat_telegram_disconnected: 'Disconnected their Telegram bot from the in-app chat',
   al_ev_chat_memory_profile_deleted: 'Deleted a customer profile',
   al_ev_chat_memory_session_deleted: 'Deleted a customer chat session',
   al_ev_cloudify_orders_settings_saved: 'Saved Cloudify order settings',

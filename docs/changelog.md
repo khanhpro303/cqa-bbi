@@ -1,5 +1,9 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Hỏi CQA trên Telegram
+
+**[Dùng qua Telegram](/admin/app-chat#telegram)**: tự tạo bot Telegram của riêng bạn, dán token vào Hỏi CQA là chat được như trong ứng dụng, kể cả gửi file, bấm xác nhận thẻ và nhận báo cáo của trợ lý. Owner cấp quyền **Hỏi CQA qua Telegram** cho từng người ở trang **Người dùng**.
+
 ## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
 
 - **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.

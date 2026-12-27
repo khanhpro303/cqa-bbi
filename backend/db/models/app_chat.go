@@ -18,6 +18,9 @@ type AppChat struct {
 	// Private: a customer's data came into the chat by a way its messages do
 	// not tell (appchat.Store.MarkPrivate). It stays closed to the web.
 	Private bool `gorm:"not null;default:false" json:"-"`
+	// Telegram: the member used this chat on Telegram, so it says there too
+	// what an agent reports in it (AppChatTelegram).
+	Telegram bool `gorm:"not null;default:false" json:"telegram,omitempty"`
 }
 
 // AppChatMessage is one message. An answer is written when its turn starts
