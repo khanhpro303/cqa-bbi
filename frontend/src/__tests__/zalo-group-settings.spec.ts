@@ -65,6 +65,15 @@ describe('Zalo group settings', () => {
     })
   })
 
+  it('leaves unverified guests\' files unread until the channel turns it on', () => {
+    const settings = readZaloGroupSettings({})
+    expect(settings.guest_file_reading_enabled).toBe(false)
+    expect(zaloGroupSettingsPatch(settings, {})).toEqual({})
+
+    settings.guest_file_reading_enabled = true
+    expect(zaloGroupSettingsPatch(settings, {})).toEqual({ guest_file_reading_enabled: true })
+  })
+
   it('reads and saves independent Zalo recipients for each staff event', () => {
     const original = {
       staff_request_zalo_recipient: { kind: 'group', id: 'support' },

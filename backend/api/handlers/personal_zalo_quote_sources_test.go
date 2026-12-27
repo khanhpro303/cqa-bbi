@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,49 @@ func TestMySQLPersonalZaloQuoteArchiveUsesExactConversation(t *testing.T) {
 		if !ok || !personalZaloQuoteDeleted(row) {
 			return fmt.Errorf("quote archive did not recognize the recall")
 		}
+		t.Run("a recalled file is not read", func(t *testing.T) {
+			file := func(id, sender string, ago time.Duration) personalZaloRecentMessage {
+				return personalZaloRecentMessage{MessageID: id, SenderID: sender, SentAt: now.Add(-ago), SourceAttachments: []models.WorkAttachmentSource{
+					{MessageID: id, Type: "file", URL: "https://file.zdn.vn/" + id, Name: id + ".xlsx"},
+					{MessageID: id, Type: "image", URL: testPhotoURL},
+				}}
+			}
+			turn := req
+			turn.MessageID, turn.SenderID, turn.SentAt = "80", "khach", now
+			turn.SourceAttachments = file("80", "khach", 0).SourceAttachments
+			account := file("73", "khach", time.Minute)
+			account.FromAccount = true
+			turn.RecentMessages = []personalZaloRecentMessage{file("69", "khach", 7*time.Hour), file("70", "khach", time.Hour), file("71", "khach", time.Hour),
+				file("72", "nguoi khac", time.Minute), account, file("80", "khach", 0)}
+			// The archive has what the recent chat no longer reaches.
+			archive := func(id, sender string, ago time.Duration, deleted bool) {
+				if err := tx.Create(&models.Message{ID: uuid.NewString(), TenantID: tenant, ConversationID: convID, ExternalMessageID: id, SenderType: "customer",
+					ContentType: "file", SentAt: now.Add(-ago), RawData: fmt.Sprintf(`{"sender_uid":%q,"deleted":%t}`, sender, deleted),
+					Attachments: fmt.Sprintf(`[{"type":"file","url":"https://file.zdn.vn/%s","name":"%s.xlsx"}]`, id, id)}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive("60", "khach", 2*time.Hour, false)
+			archive("61", "nguoi khac", 2*time.Hour, false)
+			archive("62", "khach", 2*time.Hour, true)
+			archive("63", "khach", 2*time.Hour, false)
+			archive("recall:123:63", "khach", time.Hour, false)
+			archive("64", "khach", 5*time.Hour, false)
+			archive("65", "khach", 7*time.Hour, false)
+			archive("71", "khach", time.Hour, false)
+			turn.groupAccess = &engine.ZaloGroupAccess{GroupUpdatedMillis: now.Add(-3 * time.Hour).UnixMilli()}
+			var got []string
+			for _, f := range personalZaloSentFiles(t.Context(), turn, now) {
+				got = append(got, fmt.Sprint(f.Name, " ", f.Current))
+			}
+			if want := []string{"80.xlsx true", "71.xlsx false", "60.xlsx false"}; !slices.Equal(got, want) {
+				t.Errorf("files = %v, want %v", got, want)
+			}
+			turn.groupAccess = nil
+			if got := personalZaloSentFiles(t.Context(), turn, now); len(got) != 4 || got[3].Name != "64.xlsx" {
+				t.Errorf("without a change of the group's customer: %+v", got)
+			}
+		})
 		t.Run("recent photo recall takes precedence", func(t *testing.T) {
 			testRedis(t)
 			req.MessageID, req.SentAt = "80", now

@@ -21,6 +21,7 @@ import (
 // preview lists them apart, with when they are added.
 var previewContextParts = []struct{ key, when string }{
 	{engine.PromptChatMemoryContext, "Khi kênh bật Trí nhớ hội thoại và khách đã có hồ sơ."},
+	{engine.PromptChatFiles, "Khi người nhắn vừa gửi file hoặc đã gửi file trong 6 giờ trước đó (kèm nội dung đọc được từ file)."},
 	{engine.PromptGroupAssistant, "Khi khách nhắn trong nhóm Zalo."},
 	{engine.PromptOrderCart, "Khi khách đang có giỏ hàng."},
 	{engine.PromptOrderPricesHidden, "Khi khách đang có giỏ hàng trong một nhóm đã cấu hình chủ nhóm."},

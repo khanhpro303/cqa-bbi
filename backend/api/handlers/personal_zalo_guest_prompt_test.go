@@ -133,6 +133,9 @@ func TestPersonalZaloUnverifiedTurnsReadTheSharedPrompt(t *testing.T) {
 					TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser, ThreadID: "guest-1",
 					SenderID: "guest-1", MessageID: "m1", Text: "Bảo hành bao lâu?",
 				}
+				if inline {
+					req.SourceAttachments = []models.WorkAttachmentSource{{MessageID: "m1", Type: "file", URL: "https://file.zdn.vn/x", Name: "don-hang.zip"}}
+				}
 				ending := engine.PromptZaloClosingEnding
 				if tc.group {
 					req.ThreadType, req.ThreadID = personalZaloThreadGroup, "group-1"
@@ -156,6 +159,11 @@ func TestPersonalZaloUnverifiedTurnsReadTheSharedPrompt(t *testing.T) {
 				// fixture has no database for (see TestPersonalZaloNativeAgentAnswersGroup).
 				if !tc.group && !slices.Equal(tools, tc.tools) {
 					t.Errorf("tools = %v, want %v", tools, tc.tools)
+				}
+				// The file sent with the message follows the recent chat, on every path.
+				if got := strings.Contains(sent.System, conversation) && strings.Contains(sent.System[strings.Index(sent.System, conversation):],
+					"<file_da_gui>\n- File \"don-hang.zip\", gửi kèm tin đang trả lời:"); got != inline {
+					t.Errorf("told of the file sent = %t, want %t\n%s", got, inline, sent.System)
 				}
 				blocks := slices.Concat(tc.opens, []string{text(engine.PromptZaloFollowUp), text(ending)}, tc.channel)
 				at := 0

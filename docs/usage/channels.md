@@ -157,6 +157,8 @@ Quyền **"Quản lý tin nhắn người dùng"** là **bắt buộc** để CQ
 
 ### Lưu ý về Zalo OA
 
+- Bot tự đọc ảnh và file người nhắn gửi để hiểu ngữ cảnh. File của khách chưa xác thực mặc định không được tự đọc; bật bằng công tắc **Đọc file của khách chưa xác thực** trong **Cài đặt kênh chat**, tab **Nhóm Zalo**. Xem [loại file và giới hạn](./personal-zalo.md#bot-doc-file).
+
 ::: tip Khi thiếu tin nhắn
 Đối chiếu lần đồng bộ thành công gần nhất với tin gốc trên OA. Mỗi lần đồng bộ chỉ lấy được dữ liệu nguồn còn cung cấp. Nếu có lỗi xác thực, kiểm tra đúng OA rồi dùng **Xác thực lại**. Nếu kênh báo giới hạn lượt gọi, chờ trước khi thử lại.
 :::
