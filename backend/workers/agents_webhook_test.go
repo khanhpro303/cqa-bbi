@@ -202,8 +202,12 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
 	message := question
 	direct := false
+	var attached []ZaloWebhookAttachment
 	send := func() error {
 		payload := ZaloWebhookPayload{EventName: "user_send_group_text", OAID: "oa", SignatureVerified: true}
+		if payload.Message.Attachments = attached; attached != nil {
+			payload.Message.MsgID = "with-file"
+		}
 		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = "sender", group.ZaloGroupID, message
 		if direct {
 			payload.EventName, payload.Recipient.ID = "user_send_text", "oa"
@@ -250,6 +254,28 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	if len(runtime.inputs) != 1 {
 		t.Fatalf("runtime runs = %d", len(runtime.inputs))
 	}
+	// A file sent with the message is told of in the prompt, not in the words
+	// the turn is routed and recorded by.
+	const fileBlock = "<file_da_gui>\n- File \"don-hang.zip\", gửi kèm tin đang trả lời:"
+	if strings.Contains(runtime.inputs[0].SystemPrompt, "<file_da_gui>") {
+		t.Error("a turn without files is told of some")
+	}
+	var sent ZaloWebhookAttachment
+	sent.Type, sent.Payload.URL, sent.Payload.Name = "file", "https://file.zdn.vn/x", "don-hang.zip"
+	attached, replies = []ZaloWebhookAttachment{sent}, nil
+	if err := send(); err != nil || len(replies) != 1 || len(runtime.inputs) != 2 {
+		t.Fatalf("turn with a file: replies %v, %d runs, error %v", replies, len(runtime.inputs), err)
+	}
+	if withFile := runtime.inputs[1]; !strings.Contains(withFile.SystemPrompt, fileBlock) || strings.Contains(withFile.Input, "don-hang.zip") {
+		t.Errorf("turn with a file: input %q, prompt %q", withFile.Input, withFile.SystemPrompt)
+	}
+	select {
+	case <-usageDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("usage write of the turn with a file did not finish")
+	}
+	attached, runtime.inputs = nil, runtime.inputs[:1]
+
 	in := runtime.inputs[0]
 	if in.Agent.Key != "kho" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.Input, question) ||
 		!strings.HasPrefix(in.SystemPrompt, "CÁCH LÀM VIỆC") || !strings.Contains(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") {

@@ -103,6 +103,8 @@ var sharedRules = []string{
 	engine.PromptZaloClosingEnding,
 	engine.PromptGroupAssistant,
 	engine.PromptChatMemoryContext,
+	// The files the person sent in the chat: added when there are some.
+	engine.PromptChatFiles,
 	// What staff taught the AI (agentmemory): added on staff turns, whatever the agent.
 	engine.PromptAgentMemoryContext,
 	// The staff member's personal assistants: added when the turn may run them.

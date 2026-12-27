@@ -1097,7 +1097,7 @@ export default {
   personal_zalo_internbot_group_setup: 'Choose an internal supervisor group for draft replies.',
   personal_zalo_internbot_configure: 'Configure Internbot',
   internbot_caps_title: 'What can Internbot do?',
-  internbot_caps_intro: 'Internbot sends drafts to the supervisor group. Creating and editing orders are simulated in direct and group chats, even when ERP permissions are granted.',
+  internbot_caps_intro: 'Internbot sends drafts to the supervisor group. Creating and editing orders are simulated in direct and group chats, even when ERP permissions are granted. Like the Chatbot, it reads the pictures and files the person sends (PDF, Word, Excel, CSV, TXT), with no need to quote the message.',
   internbot_caps_unavailable: 'Could not load what Internbot can do.',
   internbot_caps_retry: 'Retry',
   internbot_caps_agents: 'Agents that may answer: {agents}',

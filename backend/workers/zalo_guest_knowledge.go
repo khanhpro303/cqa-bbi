@@ -188,6 +188,14 @@ func handleZaloOAGuestKnowledge(
 	if replyContext != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
 	}
+	if canAnswer {
+		if files := zaloOAChatFiles(ctx, cfg, channel, "", 0, payload); files != "" {
+			prompt = strings.TrimSpace(prompt + "\n\n" + files)
+			if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
+				return fmt.Errorf("guest session lock not renewed after reading files (sender=%s): %v", payload.Sender.ID, err)
+			}
+		}
+	}
 	// A native agent answers the guest itself, with the same prompt and
 	// knowledge-only tokens; it keeps the guest's conversation per session.
 	var runner engine.FlowRunner = langflow

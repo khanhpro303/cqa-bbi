@@ -1,5 +1,9 @@
 # Lịch sử cập nhật
 
+## 27/12/2026 · Chatbot Zalo đọc file người nhắn gửi
+
+Bot trên Zalo OA, Zalo cá nhân và Internbot đọc file PDF, Word, Excel, CSV, TXT và ảnh mà người nhắn gửi trong 6 giờ gần nhất, không cần trích dẫn tin có file. Xem [cách hoạt động và giới hạn](/usage/personal-zalo#bot-doc-file).
+
 ## 26/12/2026 · Tổng hợp thay đổi từ bản hướng dẫn tháng 3
 
 Bản tổng hợp đối chiếu với mã nguồn đến [PR #471](https://github.com/khanhpro303/cqa-bbi/pull/471). Các mục dưới đây giúp tìm hướng dẫn mới theo công việc. Tính năng hiển thị còn phụ thuộc vào phiên bản, kết nối và quyền tại từng công ty.

@@ -985,6 +985,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// session, isolated from verified OA and ERP state.
 		if !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == "" {
 			if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
+				keepZaloOAGuestFile(ctx, *matchedChannel, zaloCreds, payload)
 				return nil
 			}
 			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, meta, userText)
@@ -2423,7 +2424,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// A long run of small talk is answered more cheaply (casual_budget.go).
 		// Only a task's first attempt applies the budget: a retry answers as
 		// before this feature, so it can never skew or wipe a newer run.
-		if matchedGroup.ZaloGroupID == "" && turnContext == "" && casualBudgetActive(ctx) {
+		// A message with a file goes to the agent, which is told what it says.
+		if matchedGroup.ZaloGroupID == "" && turnContext == "" && !zaloOATurnHasFile(payload) && casualBudgetActive(ctx) {
 			casual := runCasualBudget(ctx, casualBudgetTurn{
 				TenantID: matchedChannel.TenantID, ChannelMetadata: matchedChannel.Metadata, WorkKey: workKey,
 				TurnID: casualTurnID(ctx, payload.Message.MsgID), Who: payload.Sender.ID, TimeoutMinutes: meta.SessionTimeout,
@@ -3499,6 +3501,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if staffHandoverEligible && !complaintHandover {
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."
+		}
+		if files := zaloOAChatFiles(ctx, cfg, *matchedChannel, matchedGroup.ZaloGroupID, groupAccess.GroupUpdatedMillis, payload); files != "" {
+			rules.ReplyContext += "\n\n" + files
+			// Reading files takes from the lock's lease, as images do.
+			if lockToken != "" {
+				if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
+					return fmt.Errorf("session lock not renewed after reading files (sender=%s): %v", payload.Sender.ID, err)
+				}
+			}
 		}
 		rules.Memory = agentmemory.PromptBlock(ctx, &permCtx, agentmemory.TurnScope{
 			CustomerCodes:  permCtx.CustomerCodes,

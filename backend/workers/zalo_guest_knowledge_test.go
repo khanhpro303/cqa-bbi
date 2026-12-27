@@ -114,6 +114,18 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				}
 			}
 			*row = models.Message{Content: originalText, ContentType: "text", SenderName: "Nhân viên thử"}
+		case *[]models.Message:
+			if !strings.Contains(tx.Statement.SQL.String(), "$.sender_uid") {
+				return // the chat's memory reads messages too
+			}
+			for _, value := range []string{tenantID, channelID, senderID, replyID} {
+				if !slices.Contains(tx.Statement.Vars, any(value)) {
+					t.Errorf("the guest's files are looked up without %q: %v", value, tx.Statement.Vars)
+				}
+			}
+			// What the guest sent before: a file of a kind that is not read.
+			*row = []models.Message{{ExternalMessageID: "sent-file", ContentType: "file", SentAt: time.Now().Add(-time.Minute),
+				Attachments: `[{"type":"file","url":"https://file.zdn.vn/x","name":"bao-hanh.zip"}]`}}
 		case *[]models.AppSetting:
 			settings[0].ValuePlain = fmt.Sprint(agentsOn)
 			*row = settings
@@ -200,6 +212,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if !strings.Contains(prompt, `Tin "reply-oa-message" trả lời tin gốc "original-oa-message"`) ||
 				!strings.Contains(prompt, originalText) {
 				t.Errorf("OA Langflow system prompt missing the native reply: %q", prompt)
+			}
+			if !strings.Contains(prompt, `- File "bao-hanh.zip", gửi lúc `) {
+				t.Errorf("the guest's own file is not told of: %q", prompt)
 			}
 			hasProductAdvice := strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") && strings.Contains(prompt, "Giữ nguyên mã tiêu chuẩn")
 			if wantAdvice := slices.Contains(agentTools, "search_products"); hasProductAdvice != wantAdvice {

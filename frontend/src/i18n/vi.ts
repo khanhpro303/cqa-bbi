@@ -1096,7 +1096,7 @@ export default {
   personal_zalo_internbot_group_setup: 'Chọn nhóm giám thị nội bộ để nhận bản nháp phản hồi.',
   personal_zalo_internbot_configure: 'Cấu hình Internbot',
   internbot_caps_title: 'Internbot làm được gì?',
-  internbot_caps_intro: 'Internbot gửi bản nháp vào nhóm giám thị. Tạo và sửa đơn chỉ là giả lập trong cả chat riêng và nhóm, kể cả khi đã cấp quyền ERP.',
+  internbot_caps_intro: 'Internbot gửi bản nháp vào nhóm giám thị. Tạo và sửa đơn chỉ là giả lập trong cả chat riêng và nhóm, kể cả khi đã cấp quyền ERP. Bot tự đọc ảnh và file người nhắn gửi (PDF, Word, Excel, CSV, TXT) như Chatbot, không cần trích dẫn tin.',
   internbot_caps_unavailable: 'Chưa tải được năng lực của Internbot.',
   internbot_caps_retry: 'Thử lại',
   internbot_caps_agents: 'Agent có thể trả lời: {agents}',

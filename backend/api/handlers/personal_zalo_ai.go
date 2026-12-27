@@ -278,8 +278,11 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			req.Text = "Khách gửi ảnh đính kèm."
 		} else if personalZaloHasVideo(personalZaloWorkAttachments(req)) {
 			req.Text = "Khách gửi video đính kèm."
+		} else if slices.ContainsFunc(personalZaloWorkAttachments(req), personalZaloFileAttachment) {
+			req.Text = "Khách gửi tệp đính kèm."
 		}
 	}
+	turnGuide = joinPersonalZaloPrompt(turnGuide, personalZaloChatFiles(flowCtx, ai.cfg, req))
 
 	switch {
 	case options.guest:
