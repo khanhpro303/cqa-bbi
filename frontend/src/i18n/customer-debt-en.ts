@@ -65,6 +65,7 @@ export default {
   debt_document_overdue_days: '{days} days overdue',
   debt_document: 'Document',
   debt_document_order: 'Order {number}',
+  debt_order_number: 'Order number',
   debt_document_balance: 'Open amount',
   debt_customers: 'Customers by collection priority',
   debt_filter_all: 'All',

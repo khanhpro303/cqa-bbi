@@ -251,10 +251,12 @@ const scopeChanged = computed(() => {
     || (!!config.branch.trim() && config.branch.trim() !== current.branch)
   )
 })
+const plainSchedule = /^\d{1,2}\s+\d{1,2}\s+(?:\d{1,2}\s+\*\s+\*|\*\s+\*\s+(?:\*|1-5|0-6|[0-6](?:,[0-6])*))$/
 const scheduleText = computed(() => {
   if (props.job.schedule_type === 'manual') return t('schedule_manual')
-  // The readable schedule is written in Vietnamese only.
-  return locale.value === 'vi' ? formatJobSchedule(props.job.schedule_type, props.job.schedule_cron) : props.job.schedule_cron
+  // The readable schedule is written in Vietnamese only, and only plain daily, weekly and monthly times read correctly.
+  const cron = props.job.schedule_cron
+  return locale.value === 'vi' && plainSchedule.test(cron.trim()) ? formatJobSchedule(props.job.schedule_type, cron) : cron
 })
 let poll: ReturnType<typeof setTimeout> | undefined
 const request = new AbortController()

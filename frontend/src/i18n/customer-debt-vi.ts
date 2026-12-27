@@ -65,6 +65,7 @@ export default {
   debt_document_overdue_days: 'Quá hạn {days} ngày',
   debt_document: 'Chứng từ',
   debt_document_order: 'Đơn hàng {number}',
+  debt_order_number: 'Số đơn hàng',
   debt_document_balance: 'Số tiền còn lại',
   debt_customers: 'Khách hàng theo mức ưu tiên thu',
   debt_filter_all: 'Tất cả',

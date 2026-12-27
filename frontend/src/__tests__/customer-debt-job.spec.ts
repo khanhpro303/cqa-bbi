@@ -53,9 +53,9 @@ const Table = defineComponent({
 const Button = defineComponent({ template: '<button><slot /></button>' })
 const Chip = defineComponent({ template: '<span class="chip"><slot /></span>' })
 
-async function mountJob() {
+async function mountJob(changes: Partial<Job> = {}) {
   const wrapper = mount(CustomerDebtJob, {
-    props: { job, tenantId: 't1' },
+    props: { job: { ...job, ...changes }, tenantId: 't1' },
     global: {
       plugins: [createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en } })],
       stubs: {
@@ -102,6 +102,19 @@ describe('customer debt report page', () => {
     expect(group(wrapper, 'Quá hạn trên 90 ngày').attributes('disabled')).toBeDefined()
     expect(rows(wrapper)).toHaveLength(3)
     expect(rows(wrapper)[0]).toContain('60 ngày')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['0 8 * * 1-5', 'Thứ 2-6 lúc 08:00'],
+    ['0 8 5 * *', 'Ngày 5 hàng tháng lúc 08:00'],
+    ['0 */6 * * *', '0 */6 * * *'],
+    ['0 8,14 * * *', '0 8,14 * * *'],
+    ['30 8 * 1 *', '30 8 * 1 *'],
+    ['0 8 * * 1-6', '0 8 * * 1-6'],
+  ])('words the schedule %s only when the words are right', async (schedule_cron, expected) => {
+    const wrapper = await mountJob({ schedule_cron })
+    expect(wrapper.find('.info-grid').text()).toContain(expected)
     wrapper.unmount()
   })
 

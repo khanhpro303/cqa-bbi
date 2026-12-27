@@ -58,13 +58,15 @@
           >
             <template #[`item.document_number`]="{ item }">
               <div class="font-weight-medium">{{ item.document_number || item.invoice_number || '—' }}</div>
-              <div v-if="item.order_number" class="text-caption text-medium-emphasis">{{ $t('debt_document_order', { number: item.order_number }) }}</div>
+              <div v-if="item.order_number" class="debt-document-inline text-caption text-medium-emphasis">{{ $t('debt_document_order', { number: item.order_number }) }}</div>
             </template>
+            <template #[`item.order_number`]="{ item }">{{ item.order_number || '—' }}</template>
             <template #[`item.due_date`]="{ item }">
-              <div class="debt-document-due">
-                <span v-if="item.due_date">{{ date(item.due_date) }}</span>
-                <span class="cqa-pill" :class="statusTone[item.status] ?? 'is-quiet'">{{ statusText(item) }}</span>
-              </div>
+              <div>{{ item.due_date ? date(item.due_date) : '—' }}</div>
+              <div class="debt-document-inline text-caption" :class="item.status === 'overdue' ? 'debt-late' : 'text-medium-emphasis'">{{ statusText(item) }}</div>
+            </template>
+            <template #[`item.status`]="{ item }">
+              <span class="cqa-pill" :class="statusTone[item.status] ?? 'is-quiet'">{{ statusText(item) }}</span>
             </template>
             <template #[`item.balance`]="{ item }"><span class="debt-document-amount">{{ amount(item.balance) }}</span></template>
           </v-data-table>
@@ -162,9 +164,13 @@ const figures = computed(() => [
   { label: t('debt_soon', { days: props.soonDays || 7 }), value: totals.value.due_soon_amount },
 ])
 const documentsPerPage = 10
+// In a narrow dialog these two columns give way to the same facts inside the document and due date cells.
+const wideOnly = { cellProps: { class: 'debt-document-wide' }, headerProps: { class: 'debt-document-wide' } }
 const documentHeaders = computed(() => [
   { title: t('debt_document'), key: 'document_number' },
+  { title: t('debt_order_number'), key: 'order_number', ...wideOnly },
   { title: t('debt_due_date'), key: 'due_date' },
+  { title: t('status'), key: 'status', ...wideOnly },
   { title: t('debt_document_balance'), key: 'balance', align: 'end' },
 ] as const)
 const statusTone: Record<string, string> = { overdue: 'is-error', due_today: 'is-warning' }
@@ -280,14 +286,16 @@ onUnmounted(() => request.abort())
 .debt-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .debt-documents { font-variant-numeric: tabular-nums; }
 .debt-documents :deep(td) { padding-block: 8px !important; }
-.debt-document-due { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-.debt-document-due .cqa-pill { white-space: nowrap; }
+.debt-documents .cqa-pill { white-space: nowrap; }
+.debt-document-inline { display: none; }
 .debt-document-amount { font-weight: 600; white-space: nowrap; }
 .debt-reminder-message { padding: 12px 14px; border-radius: 12px; background: var(--cqa-tint); white-space: pre-wrap; overflow-wrap: anywhere; }
 .debt-send-button { max-width: 100%; height: auto; min-height: 36px; padding-block: 6px; }
 .debt-send-button :deep(.v-btn__content) { min-width: 0; white-space: normal; }
 @container (max-width: 640px) {
   .debt-dialog-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .debt-documents :deep(:is(th, td)) { padding-inline: 10px !important; }
+  .debt-documents :deep(:is(th, td)) { padding-inline: 6px !important; letter-spacing: normal; }
+  .debt-documents :deep(.debt-document-wide) { display: none; }
+  .debt-document-inline { display: block; }
 }
 </style>
