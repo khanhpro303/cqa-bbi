@@ -102,6 +102,10 @@ func RateLimitCallers(perIP, perUser int) gin.HandlerFunc {
 	}
 	byIP, byUser := newRateLimiter(perIP, time.Minute), newRateLimiter(perUser, time.Minute)
 	return func(c *gin.Context) {
+		if probeOf(c) != nil { // it uses nothing up
+			pass(c)
+			return
+		}
 		if token := bearerToken(c); token != "" {
 			if claims, err := ParseToken(token); err == nil && claims.UserID != "" {
 				limitRequest(c, byUser, "user:"+claims.UserID)
