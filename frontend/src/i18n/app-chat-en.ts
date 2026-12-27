@@ -184,7 +184,7 @@ export default {
   apc_f_source: 'Source',
   apc_f_guards: 'Bring up whenever relevant',
   apc_f_replaces: 'Replaces',
-  apc_f_mention: 'Mentions (@)',
+  apc_f_mention: "Mentions ({'@'})",
   apc_f_reminder_text: 'Groups that already had it get',
   apc_f_current_owners: 'Current owners',
   apc_f_bot_opens: 'Bot writes to the customer first',
