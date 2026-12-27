@@ -61,12 +61,12 @@
       <div class="mt-1">{{ latestRunError.message }}</div>
     </v-alert>
 
-    <div class="scorecards mb-4">
-      <v-card v-for="tile in tiles" :key="tile.key" class="pa-4">
+    <div v-ascii-reveal class="scorecards mb-4">
+      <v-card v-for="tile in tiles" :key="tile.key" class="pa-4" data-ascii="surface">
         <div class="d-flex justify-space-between align-start">
           <div>
             <div class="info-label">{{ tile.label }}</div>
-            <div class="stat-value">{{ tile.value }}</div>
+            <div class="stat-value" data-ascii-value>{{ tile.value }}</div>
           </div>
           <v-icon :color="tile.color" size="28">{{ tile.icon }}</v-icon>
         </div>
@@ -191,6 +191,7 @@ import {
   SEND_STATUS, describeRecSchedule, formatDay, formatPeriod, formatRunAt, messageModeLabel, monthsBackLabel,
   parseRecConfig, recipientKey, senderKindLabel, viaLabel, type RecConfig, type RunPlan, type SenderOption,
 } from '../../utils/reconciliation-send'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ job: any; tenantId: string }>()
 const emit = defineEmits<{ updated: [job: any] }>()

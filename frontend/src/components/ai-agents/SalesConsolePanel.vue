@@ -100,10 +100,10 @@
             <div v-for="(m, i) in messages" :key="i" class="d-flex mb-2" :class="m.role === 'customer' ? 'justify-end' : 'justify-start'">
               <div class="bubble" :class="`bubble--${m.role}`" :data-testid="`sc-msg-${m.role}`">
                 <div v-if="m.label" class="text-caption font-weight-bold mb-1">{{ m.label }}</div>
-                <div class="bubble-text">{{ m.text }}</div>
+                <div v-ascii-reveal.chat="m.role === 'bot'" class="bubble-text">{{ m.text }}</div>
               </div>
             </div>
-            <div v-if="sending || opening" class="text-caption text-medium-emphasis" data-testid="sc-typing">{{ $t('sc_typing') }}</div>
+            <div v-if="sending || opening" class="text-caption text-medium-emphasis" data-testid="sc-typing"><BotWaiting>{{ $t('sc_typing') }}</BotWaiting></div>
           </div>
           <v-divider />
           <div class="pa-3">
@@ -129,7 +129,7 @@
           <div v-for="(item, i) in managerLog" :key="i" class="d-flex mb-2" :class="item.mine ? 'justify-end' : 'justify-start'">
             <div class="bubble" :class="item.mine ? 'bubble--customer' : 'bubble--manager'" :data-testid="`sc-manager-${item.kind}`">
               <div class="text-caption font-weight-bold mb-1">{{ item.label }}</div>
-              <div class="bubble-text">{{ item.text }}</div>
+              <div v-ascii-reveal.chat="!item.mine" class="bubble-text">{{ item.text }}</div>
             </div>
           </div>
           <template v-if="pendingQuestion">
@@ -219,6 +219,8 @@ import MissionPicker from './MissionPicker.vue'
 import SalesLotFields from './SalesLotFields.vue'
 import type { LotCheck, LotItem } from './SalesLotCard.vue'
 import type { SalesMission } from './SalesMissionsPanel.vue'
+import BotWaiting from '../BotWaiting.vue'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface MissionEvent { id: string, kind: string, price: number, quantity: number, text: string, created_at: string }
 interface Question { id: string, code: string, status: string, question: string, price: number, expires_at: string }

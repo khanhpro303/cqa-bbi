@@ -327,7 +327,7 @@
                 </v-chip>
                 <span v-if="getClassTags(g).length === 0" class="cqa-pill is-quiet">{{ t('msg_class_none') }}</span>
               </div>
-              <p v-if="getClassSummary(g)">{{ getClassSummary(g) }}</p>
+              <p v-if="getClassSummary(g)" v-ascii-reveal>{{ getClassSummary(g) }}</p>
             </article>
           </template>
         </div>
@@ -413,6 +413,7 @@ import { exactTime, shortTimeAgo } from '../components/messages/messageTime'
 import { qcDeltaLabel, qcVerdictLabel } from '../components/messages/qcLabels'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()

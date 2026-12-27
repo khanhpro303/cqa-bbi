@@ -5,6 +5,7 @@ import ProvinceRelief from '../geo/ProvinceRelief.vue'
 import ProvinceShape from '../geo/ProvinceShape.vue'
 import CloudifyProvinceSummary from './CloudifyProvinceSummary.vue'
 import { linkStatuses, type CustomerRow, type ProvinceTally } from './cloudifyCustomers'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 // Where the customers are: the country in blocks, and beside it the same
 // numbers as a list, or the chosen province. Search and status filter both.
@@ -90,7 +91,7 @@ function pick(code: string) {
         </section>
 
         <section v-else key="all" class="side" data-testid="cloudify-map-ranking">
-          <p class="total"><b>{{ all.toLocaleString('vi') }}</b> {{ t('crm_cloudify_map_customers') }}</p>
+          <p v-ascii-reveal class="total"><b data-ascii-value>{{ all.toLocaleString('vi') }}</b> {{ t('crm_cloudify_map_customers') }}</p>
           <p class="sub">{{ t('crm_cloudify_map_covered', { count: ranking.filter(item => item.key).length }) }}</p>
           <ul v-if="ranking.length" class="scroll ranks" @pointerleave="active = ''">
             <li v-for="item in ranking" :key="item.key || 'unknown'">

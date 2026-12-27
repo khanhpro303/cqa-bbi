@@ -1,0 +1,8 @@
+/* What `v-ascii-reveal` (utils/asciiReveal.ts) needs beside the styles its package brings. */
+
+/* A dialog is still opening: its text comes in once it stands still. */
+[data-ascii-wait] { -webkit-text-fill-color: transparent; }
+/* Icons are letters of a font: they stay when the text around them is hidden. */
+[data-ascii-wait] .v-icon, [data-ar-t] .v-icon { -webkit-text-fill-color: currentColor; }
+/* The package sets the opacity in every frame; a transition would lag behind it. */
+[data-ar-s], [data-ar-f], [data-ar-m] { transition: none !important; }

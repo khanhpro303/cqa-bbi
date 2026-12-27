@@ -12,12 +12,13 @@
     </div>
 
     <div v-if="mission.opening_status === 'sent' && mission.opening_text" class="bubble-row mt-2">
-      <div class="bubble" data-testid="sm-opening-text">{{ mission.opening_text }}</div>
+      <div v-ascii-reveal="mission.opening_text" class="bubble" data-testid="sm-opening-text">{{ mission.opening_text }}</div>
       <div class="text-body-small text-medium-emphasis mt-1">{{ mission.opening_via }}<span v-if="mission.opening_at"> · {{ when(mission.opening_at) }}</span></div>
     </div>
     <div v-else-if="['failed', 'no_contact'].includes(mission.opening_status || '')" class="text-body-medium text-error mt-2" data-testid="sm-opening-error">
       {{ mission.opening_error || $t('sm_open_status_failed') }}
     </div>
+    <div v-else-if="mission.opening_status === 'sending'" class="mt-2"><BotWaiting /></div>
     <div v-else-if="mission.opening_status === 'waiting'" class="text-body-medium mt-2" data-testid="sm-opening-busy">
       {{ $t('sm_open_busy', { where: mission.opening_via, at: mission.opening_next_at ? when(mission.opening_next_at) : '' }) }}
     </div>
@@ -38,6 +39,7 @@
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
         <div class="d-flex flex-wrap ga-2 mt-2">
           <v-btn variant="tonal" prepend-icon="mdi-creation-outline" :loading="drafting" data-testid="sm-opening-draft" @click="draftText">{{ $t('sm_open_ai_write') }}</v-btn>
+          <BotWaiting v-if="drafting" />
           <v-spacer />
           <v-btn variant="text" @click="composing = false">{{ $t('sm_cancel') }}</v-btn>
           <v-btn color="primary" prepend-icon="mdi-send" :loading="sending" :disabled="!hasUsable" data-testid="sm-opening-send" @click="send">
@@ -51,9 +53,11 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import BotWaiting from '../BotWaiting.vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { contactLabel, type OpeningContact } from './openingContacts'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 // SalesOpeningPanel shows on a mission what became of the bot's opening
 // message, and lets a manager send it now: picked chat, own text or one

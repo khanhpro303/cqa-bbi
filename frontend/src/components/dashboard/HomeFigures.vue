@@ -1,15 +1,15 @@
 <template>
-  <div class="home-figures">
+  <div v-ascii-reveal="!loading" class="home-figures">
     <ul class="figures" role="list" :aria-busy="loading">
-      <li v-for="(figure, index) in figures" :key="figure.label" class="figure" :class="{ 'figure--lead': index === 0 }"
+      <li v-for="(figure, index) in figures" :key="figure.label" class="figure" data-ascii="surface" :class="{ 'figure--lead': index === 0 }"
         :style="{ '--tone': `var(--v-theme-${figure.tone})` }">
         <span class="figure__icon" aria-hidden="true"><v-icon size="20">{{ figure.icon }}</v-icon></span>
         <span class="figure__label">{{ $t(figure.label) }}</span>
         <strong v-if="loading" class="figure__value dash-skel-line" aria-hidden="true">
           <span class="dash-skel" style="width: 3.6em; max-width: 100%; height: 0.8em;" />
         </strong>
-        <!-- A new number rolls in, so a refresh or another range is noticed (as in StatusTiles). -->
-        <strong v-else class="figure__value"><span :key="figure.value">{{ figure.value }}</span></strong>
+        <!-- A new number decodes into place, so a refresh or another range is noticed (as in StatusTiles). -->
+        <strong v-else class="figure__value" data-ascii-value>{{ figure.value }}</strong>
 
         <!-- Where the conversations came from: each kind of channel and its share. -->
         <ul v-if="index === 0 && (loading || channels.length)" class="channels" role="list">
@@ -29,7 +29,7 @@
               </v-icon>
               <span class="channel__name">{{ channelName(channel.channel_type) }}</span>
               <span class="channel__bar" aria-hidden="true" :style="{ '--share': channel.count / channelTotal }" />
-              <strong class="channel__count">{{ number(channel.count) }}</strong>
+              <strong class="channel__count" data-ascii-value>{{ number(channel.count) }}</strong>
             </li>
           </template>
         </ul>
@@ -44,6 +44,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ZALO_LOGO_URL, isZaloOaChannel } from '../../utils/channel'
 import './dashboard-skeleton.css'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface Stat { label: string; value: number; icon: string; color: string }
 
@@ -84,6 +85,7 @@ function channelName(type: string) {
 .home-figures { container: home-figures / inline-size; }
 .figures, .channels { margin: 0; padding: 0; list-style: none; }
 /* The gaps are the lines, so the numbers are divided however many rows they take. */
+.figures:has([data-ar-s]) { background: rgb(var(--v-theme-surface)); }
 .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--cqa-line); }
 .figure {
   display: grid;
@@ -116,7 +118,6 @@ function channelName(type: string) {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.figure__value > span:not(.dash-skel) { display: inline-block; animation: roll-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .figure__label { grid-area: 2 / 2; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
 
 /* Conversations: the number the page opens with. */
@@ -166,8 +167,6 @@ function channelName(type: string) {
   .channels { grid-area: 3 / 1 / auto / -1; align-self: auto; margin-top: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .figure__value > span:not(.dash-skel) { animation: none; }
   .channel__bar::after { transition: none; }
 }
-@keyframes roll-in { from { transform: translateY(70%); opacity: 0; } }
 </style>

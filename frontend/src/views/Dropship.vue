@@ -359,19 +359,20 @@
             </ShipmentMap>
           </section>
           <div class="board-list">
-            <div class="board-filters" role="group" :aria-label="t('dropship_board_filters')" data-guide="dropship-track">
+            <div v-ascii-reveal class="board-filters" role="group" :aria-label="t('dropship_board_filters')" data-guide="dropship-track">
               <button
                 v-for="filter in boardFilters"
                 :key="filter.key"
                 type="button"
                 class="board-filter"
+                data-ascii="surface"
                 :class="[`board-filter--${filter.color || 'neutral'}`, { 'is-active': boardFilter === filter.key }]"
                 :aria-pressed="boardFilter === filter.key"
                 @click="boardFilter = filter.key"
               >
                 <span class="board-filter__icon"><v-icon size="18">{{ filter.icon }}</v-icon></span>
                 <span class="board-filter__label">{{ filter.label }}</span>
-                <span class="board-filter__count">{{ filter.count }}</span>
+                <span class="board-filter__count" data-ascii-value>{{ filter.count }}</span>
               </button>
             </div>
             <div class="board-list__bar">
@@ -417,17 +418,18 @@
         <template v-else>
           <AccountingSettingsCard :accounting="accounting" :loaded="accountingLoaded" :load-error="accountingLoadError"
             :saving="savingAccounting" @save="saveAccounting" @retry="retryAccounting" />
-          <div class="board-filters connection-overview" role="list" :aria-label="t('dropship_connections_tab')" data-testid="connection-overview">
+          <div v-ascii-reveal class="board-filters connection-overview" role="list" :aria-label="t('dropship_connections_tab')" data-testid="connection-overview">
             <div
               v-for="stat in connectionStats"
               :key="stat.key"
               role="listitem"
               class="board-filter board-filter--static"
+              data-ascii="surface"
               :class="`board-filter--${stat.color || 'neutral'}`"
             >
               <span class="board-filter__icon"><v-icon size="18">{{ stat.icon }}</v-icon></span>
               <span class="board-filter__label">{{ stat.label }}</span>
-              <span class="board-filter__count" :class="{ 'board-filter__count--text': stat.text }">{{ stat.value }}</span>
+              <span class="board-filter__count" :class="{ 'board-filter__count--text': stat.text }" :data-ascii-value="stat.text ? undefined : ''">{{ stat.value }}</span>
             </div>
           </div>
           <p class="connection-intro"><v-icon size="16">mdi-information-outline</v-icon>{{ t('dropship_connections_intro') }}</p>
@@ -667,6 +669,7 @@ import {
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 type Provider = string
 

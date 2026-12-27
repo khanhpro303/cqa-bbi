@@ -47,7 +47,7 @@
         <div class="chat-log" role="log" :aria-label="t('kb_chat_transcript')">
           <div v-for="(message, index) in messages" :key="index" class="message" :class="{ 'message-user': message.role === 'user' }">
             <span class="message-label">{{ t(message.role === 'user' ? 'kb_chat_you' : 'kb_chat_bot') }}</span>
-            <div class="message-text">{{ message.text }}</div>
+            <div v-ascii-reveal.chat="message.role === 'bot'" class="message-text">{{ message.text }}</div>
             <figure v-for="image in message.images" :key="image.id" class="message-image">
               <KnowledgeImagePreview :base="base" :image="image" :alt="image.caption ? '' : t('kb_images_chat_alt')" @load="followChatImage" />
               <figcaption v-if="image.caption">{{ image.caption }}</figcaption>
@@ -56,8 +56,7 @@
           <div v-if="chatRequest" class="message">
             <span class="message-label">{{ t('kb_chat_bot') }}</span>
             <div class="message-text message-waiting">
-              <span class="typing" aria-hidden="true"><i /><i /><i /></span>
-              {{ t('kb_chat_waiting') }}
+              <BotWaiting>{{ t('kb_chat_waiting') }}</BotWaiting>
             </div>
           </div>
         </div>
@@ -140,6 +139,8 @@ import api from '../api'
 import type { KnowledgeImage } from '../api/knowledgeImages'
 import KnowledgeImagePreview from './KnowledgeImagePreview.vue'
 import ChannelSelect from './channels/ChannelSelect.vue'
+import BotWaiting from './BotWaiting.vue'
+import { vAsciiReveal } from '../utils/asciiReveal'
 
 type Agent = 'public' | 'private'
 type PreviewChannel = { id: string; name: string; channel_type?: string }
@@ -382,11 +383,6 @@ async function runSearch() {
 }
 .message-user .message-text { border-color: transparent; border-radius: 16px 4px 16px 16px; background: rgba(var(--v-theme-primary), .12); }
 .message-waiting { display: flex; align-items: center; gap: 10px; color: var(--cqa-muted); }
-.typing { display: inline-flex; gap: 4px; }
-.typing i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--v-theme-primary)); animation: typing 1.2s ease-in-out infinite; }
-.typing i:nth-child(2) { animation-delay: .15s; }
-.typing i:nth-child(3) { animation-delay: .3s; }
-@keyframes typing { 0%, 60%, 100% { opacity: .35; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 .message-image { margin: 8px 0 0; overflow-wrap: anywhere; }
 .message-image figcaption { margin-top: 4px; color: var(--cqa-muted); font-size: .75rem; }
 
@@ -410,5 +406,5 @@ async function runSearch() {
 .hit-preview { display: -webkit-box; overflow: hidden; color: var(--cqa-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .search-hit[open] .hit-preview { display: none; }
 .hit-full { margin: 0; padding: 0 14px 12px; }
-@media (prefers-reduced-motion: reduce) { .message, .typing i { animation: none; } .hit-chevron, .chat-empty button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .message { animation: none; } .hit-chevron, .chat-empty button { transition: none; } }
 </style>

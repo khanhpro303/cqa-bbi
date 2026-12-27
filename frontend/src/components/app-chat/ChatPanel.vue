@@ -60,6 +60,7 @@
           <!-- The mascot stands under the last message: at work, glad, sorry, or just there. -->
           <div class="chat-live">
             <MascotStage :key="`live-${chat.plain}`" ref="stage" class="chat-live__stage" :name="mascot" :plain="chat.plain" :working="chat.running" @click="pet" />
+            <BotWaiting v-if="chat.running" class="chat-live__dots" />
             <p v-if="chat.running" class="chat-live__now" data-testid="chat-now">{{ doing }}</p>
           </div>
         </template>
@@ -152,6 +153,7 @@ import ChatMessage from './ChatMessage.vue'
 import ChatNews from './ChatNews.vue'
 import ChatTagger from './ChatTagger.vue'
 import MascotStage from './MascotStage.vue'
+import BotWaiting from '../BotWaiting.vue'
 import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
@@ -516,6 +518,7 @@ onMounted(() => {
 
 .chat-live { display: flex; flex: none; align-items: center; gap: 4px; margin: 0 0 0 -12px; }
 .chat-live__stage { flex: none; width: 100px; height: 100px; cursor: pointer; }
+.chat-live__dots { margin-inline-end: 6px; }
 .chat-live__now {
   margin: 0;
   background: linear-gradient(90deg, var(--cqa-muted) 35%, rgb(var(--v-theme-on-surface)) 50%, var(--cqa-muted) 65%) 0 0 / 220% 100%;

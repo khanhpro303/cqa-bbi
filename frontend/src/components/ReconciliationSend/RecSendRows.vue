@@ -44,7 +44,7 @@
           <v-chip size="x-small" variant="tonal" class="mb-2" :color="shown.message_source === 'ai' ? 'primary' : 'grey'">
             {{ shown.message_source === 'ai' ? 'AI soạn' : 'Lời nhắn mẫu' }}
           </v-chip>
-          <div class="message-box">{{ shown.message }}</div>
+          <div v-ascii-reveal="shown.message_source === 'ai' && shown.message" class="message-box">{{ shown.message }}</div>
         </v-card-text>
         <v-card-actions><v-spacer /><v-btn variant="text" @click="shown = null">Đóng</v-btn></v-card-actions>
       </v-card>
@@ -53,6 +53,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAsciiReveal } from '../../utils/asciiReveal'
 import { ref } from 'vue'
 import { SEND_STATUS, viaLabel } from '../../utils/reconciliation-send'
 

@@ -1,6 +1,6 @@
 <template>
   <div class="ata" :data-testid="`task-answer-${task.id}`">
-    <div class="ata-text text-body-2">{{ question.text }}</div>
+    <div v-ascii-reveal="question.text" class="ata-text text-body-2">{{ question.text }}</div>
     <div v-if="question.until" class="text-caption text-medium-emphasis mt-1">
       {{ $t('at_answer_until', { time: formatTime(question.until) }) }}
     </div>
@@ -93,6 +93,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import SaveToInstructions from '../my-assistants/SaveToInstructions.vue'
 import type { AgentTask, TaskQuestion } from './types'
+import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = withDefaults(defineProps<{
   tenantId: string
