@@ -301,6 +301,18 @@ func (s Store) Rename(ctx context.Context, owner Owner, chatID, title string) er
 	return s.DB.WithContext(ctx).Model(&chat).UpdateColumn("title", title).Error
 }
 
+// Name gives the chat of question a title made from it, in place of was, the
+// one it started with. It reports whether it did: a title the member set
+// meanwhile stays, also one that differs only by accents or case, which the
+// column's collation ignores. Nor does a question they took back name the chat.
+func (s Store) Name(ctx context.Context, owner Owner, question models.AppChatMessage, was, title string) (bool, error) {
+	conn := s.DB.WithContext(ctx)
+	named := owner.scope(conn.Model(&models.AppChat{})).Where("id = ? AND CAST(title AS BINARY) = CAST(? AS BINARY)", question.ChatID, was).
+		Where("EXISTS (?)", owner.scope(conn.Model(&models.AppChatMessage{})).Select("1").Where("id = ?", question.ID)).
+		UpdateColumn("title", TitleOf(title))
+	return named.RowsAffected == 1, named.Error
+}
+
 // Delete removes a chat and everything in it. A chat being answered, or with
 // an action being carried out, is ErrBusy: what they end with must have a
 // place to be written.
@@ -480,7 +492,7 @@ func ActionStatus(action models.AppChatAction, now time.Time) string {
 	return action.Status
 }
 
-// TitleOf names a chat after its first question.
+// TitleOf names a chat after its first question, until a model names it.
 func TitleOf(text string) string {
 	return clip(strings.Join(strings.Fields(text), " "), maxTitle)
 }

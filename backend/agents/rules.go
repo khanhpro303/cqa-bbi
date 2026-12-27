@@ -186,6 +186,7 @@ var standalonePrompts = []string{
 	engine.PromptZaloProductDefect,
 	engine.PromptComplaintPhotos,
 	engine.PromptComplaintTitle,
+	engine.PromptAppChatTitle,
 	engine.PromptProductCodeMatch,
 	engine.PromptAttributeMatch,
 	engine.PromptOrderApproval,

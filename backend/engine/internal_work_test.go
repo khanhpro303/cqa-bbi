@@ -712,7 +712,7 @@ func TestRunInternalWorkClassifierUsesTaskModelOrTenantDefault(t *testing.T) {
 	}
 }
 
-func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
+func TestRunInternalWorkTitleSummarizerUsesNamingModel(t *testing.T) {
 	var seenModel, seenInput string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -751,7 +751,7 @@ func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
 				{SettingKey: "ai_model", ValuePlain: "gpt-5"},
 				{SettingKey: "ai_api_key_openrouter", ValuePlain: "sk-or"},
 				{SettingKey: "ai_base_url_openrouter", ValuePlain: server.URL},
-				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"openrouter","model":"google/gemini-2.5-flash"}`},
+				{SettingKey: AITaskModelSettingPrefix + AITaskNaming, ValuePlain: `{"provider":"openrouter","model":"google/gemini-2.5-flash"}`},
 			}
 		}
 	}); err != nil {
@@ -775,7 +775,7 @@ func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
 		t.Fatalf("title summarizer lost the exact reply or did not bound recent history: %q", seenInput)
 	}
 	if !strings.Contains(seenModel, "gemini-2.5-flash") {
-		t.Fatalf("expected group classifier model, got %q", seenModel)
+		t.Fatalf("expected the naming model, got %q", seenModel)
 	}
 	if title != "Thêm 1 quần vào đơn CTKM 2 món" {
 		t.Fatalf("title = %q", title)

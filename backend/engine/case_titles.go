@@ -16,9 +16,8 @@ import (
 
 // AI naming of complaints and internal work. Both lists show a short name
 // for each item; when the name is missing or just the words someone wrote
-// in the chat, a small model names it, with prompts the tenant can edit in
-// AI Engine. Both run on the model of PromptGroupClassifier, as internal work
-// naming always has.
+// in the chat, a small model (AITaskNaming) names it, with prompts the tenant
+// can edit in AI Engine.
 const (
 	// PromptInternalWorkTitle names an internal work item (and writes its
 	// detail when asked).
@@ -38,7 +37,7 @@ var caseTitleTaskPrompts = []TaskPrompt{
 		Key:         PromptInternalWorkTitle,
 		Group:       "internal_work",
 		Title:       "Đặt tên việc nội bộ",
-		Description: "Zalo OA, Zalo cá nhân và Internbot: khi việc nội bộ mới chưa có tên gọn (tên là nguyên văn câu chat, có lời chào, xưng hô hoặc @tag), model AI đặt lại tên ngắn gọn, khi cần thì viết luôn phần chi tiết. Chạy lúc tạo việc và trong lượt dọn tên chạy nền mỗi phút; tên nhân viên đã sửa tay thì giữ nguyên. Dùng model của tác vụ \"Phân loại tin nhắn nhóm\".",
+		Description: "Zalo OA, Zalo cá nhân và Internbot: khi việc nội bộ mới chưa có tên gọn (tên là nguyên văn câu chat, có lời chào, xưng hô hoặc @tag), model AI đặt lại tên ngắn gọn, khi cần thì viết luôn phần chi tiết. Chạy lúc tạo việc và trong lượt dọn tên chạy nền mỗi phút; tên nhân viên đã sửa tay thì giữ nguyên. Dùng model của tác vụ \"Đặt tên\".",
 		Instructions: `Đặt tên ngắn gọn cho một đầu việc nội bộ CQA từ tin nhắn hội thoại.
 - Tên việc là một cụm tiếng Việt rõ nghĩa, dạng hành động/nhiệm vụ (4–12 từ, tối đa 90 ký tự), ví dụ: "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra hỗ trợ đơn chờ lâu", "Kiểm tra găng Rust Man mất 1 chiếc", "Chốt đơn đặt thêm bao tay đủ 20tr".
 - Khi cần viết chi tiết: 1–2 câu rõ ràng mô tả việc nhân viên cần kiểm tra hoặc xử lý (giữ đủ tên sản phẩm, số lượng, mã hóa đơn/đơn hàng, tình trạng nếu có).
@@ -52,7 +51,7 @@ var caseTitleTaskPrompts = []TaskPrompt{
 		Key:         PromptComplaintTitle,
 		Group:       "complaints",
 		Title:       "Đặt tên khiếu nại",
-		Description: "Zalo OA, Zalo cá nhân, Internbot, Langflow và Agents AI: khi khiếu nại chưa có tên gọn (khách báo lỗi sản phẩm, bot ghi nhận không kèm tên, tóm tắt phiên chat, hay tên chỉ là nguyên văn lời khách), model AI đặt tên ngắn gọn trước khi lưu và báo nhân viên. Khiếu nại chưa đặt tên được thì lượt dọn tên chạy nền mỗi phút đặt lại; tên nhân viên đã sửa tay thì giữ nguyên. Dùng model của tác vụ \"Phân loại tin nhắn nhóm\".",
+		Description: "Zalo OA, Zalo cá nhân, Internbot, Langflow và Agents AI: khi khiếu nại chưa có tên gọn (khách báo lỗi sản phẩm, bot ghi nhận không kèm tên, tóm tắt phiên chat, hay tên chỉ là nguyên văn lời khách), model AI đặt tên ngắn gọn trước khi lưu và báo nhân viên. Khiếu nại chưa đặt tên được thì lượt dọn tên chạy nền mỗi phút đặt lại; tên nhân viên đã sửa tay thì giữ nguyên. Dùng model của tác vụ \"Đặt tên\".",
 		Instructions: `Đặt tên ngắn gọn cho một khiếu nại của khách để nhân viên nhìn là biết vấn đề.
 - Tên là một cụm tiếng Việt nêu đúng vấn đề: sản phẩm hoặc đơn nào, bị gì (4–12 từ, tối đa 90 ký tự). Ví dụ: "Kính FF800 bị nứt khi nhận hàng", "2 mũ E8 bể đuôi gió", "Dây gài và đường khâu kém chất lượng", "Đơn DH0565913-3 giao thiếu 1 áo".
 - Giữ mã đơn, mã sản phẩm, số lượng, màu, size nếu có. Nội dung ảnh trong ngoặc vuông cũng là dữ kiện.
@@ -101,7 +100,7 @@ func NameComplaintTitle(ctx context.Context, in ComplaintTitleInput) string {
 	if in.TenantID == "" || (detail == "" && evidence == "" && title == "") || ctx.Err() != nil {
 		return ""
 	}
-	provider, err := ResolveTaskClient(in.TenantID, PromptGroupClassifier)
+	provider, err := ResolveTaskClient(in.TenantID, AITaskNaming)
 	if err != nil || provider.Client == nil {
 		return ""
 	}

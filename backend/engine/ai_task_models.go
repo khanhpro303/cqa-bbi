@@ -19,7 +19,10 @@ const (
 	AITaskKnowledgeSummary      = "knowledge_document_summary"
 	AITaskKnowledgeImageCaption = "knowledge_image_caption"
 	AITaskAppChat               = "app_chat"
-	AITaskModelSettingPrefix    = "ai_task_model_"
+	// AITaskNaming is the one model that names things in the app: internal
+	// work, complaints and in-app chats, each with its own prompt.
+	AITaskNaming             = "item_naming"
+	AITaskModelSettingPrefix = "ai_task_model_"
 )
 
 type AITaskModel struct {
@@ -60,6 +63,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptAgentMemoryGuard}, "Trí nhớ dài hạn: AI kiểm tra tác vụ tự động", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptCasualReply}, "Trả lời xã giao", "Chatbot", "text"},
 		{AITaskModelSetting{Key: AITaskAppChat}, "Chat trong app: trợ lý CQA", "Chatbot", "text"},
+		{AITaskModelSetting{Key: AITaskNaming}, "Đặt tên: việc nội bộ, khiếu nại, cuộc chat", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptImageReader}, "Đọc ảnh khách gửi", "Chatbot", "vision"},
 		{AITaskModelSetting{Key: PromptAssistantFileReader}, "Trợ lý riêng: đọc ảnh và bản scan", "Chatbot", "vision"},
 		{AITaskModelSetting{Key: PromptComplaintMatch}, "Phân loại và gom khiếu nại", "Chatbot", "text"},

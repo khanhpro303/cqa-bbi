@@ -37,8 +37,8 @@ func TriggerInternalWorkRefinement() {
 
 // RunInternalWorkRefinement upgrades fallback/raw internal-work titles and
 // legacy duplicated details, and raw complaint titles, in the background
-// (PromptInternalWorkTitle and PromptComplaintTitle on the
-// PromptGroupClassifier model).
+// (PromptInternalWorkTitle and PromptComplaintTitle on the AITaskNaming
+// model).
 func RunInternalWorkRefinement(ctx context.Context) {
 	select {
 	case <-ctx.Done():

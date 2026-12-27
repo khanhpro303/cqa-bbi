@@ -240,10 +240,21 @@ func TestDailyLimitMySQL(t *testing.T) {
 	}
 }
 
+// A question the member replaced meanwhile does not name the chat.
+func TestNameOfAReplacedQuestionMySQL(t *testing.T) {
+	s, lan, _ := testStore(t)
+	chat, first, answer := s.mustAsk(t, lan, Question{Text: "Đơn của KH0123"})
+	s.mustFinish(t, lan, answer.ID, "Không có")
+	s.mustAsk(t, lan, Question{ChatID: chat.ID, Replaces: first.ID, Text: "Đơn hôm nay"})
+	if ok, err := s.Name(t.Context(), lan, first, chat.Title, "Đơn khách KH0123"); ok || err != nil {
+		t.Errorf("name = %t, %v", ok, err)
+	}
+}
+
 func TestChatsMySQL(t *testing.T) {
 	s, lan, minh := testStore(t)
 	ctx := t.Context()
-	chat, _, answer := s.mustAsk(t, lan, Question{Text: "Tồn kho 100% nón"})
+	chat, first, answer := s.mustAsk(t, lan, Question{Text: "Tồn kho 100% nón"})
 	s.mustFinish(t, lan, answer.ID, "Còn 5 cái FF901")
 	other, _, answer := s.mustAsk(t, lan, Question{Text: "Công nợ"})
 	s.mustFinish(t, lan, answer.ID, "Không có")
@@ -255,8 +266,20 @@ func TestChatsMySQL(t *testing.T) {
 	if chats, _, _ := s.Chats(ctx, minh, "", time.Time{}); len(chats) != 0 {
 		t.Error("a colleague's list shows them")
 	}
+	// The model names it, once, and for its owner only.
+	if ok, err := s.Name(ctx, minh, first, chat.Title, "Của Minh"); ok || err != nil {
+		t.Errorf("a colleague names it: %t, %v", ok, err)
+	}
+	if ok, err := s.Name(ctx, lan, first, chat.Title, " Tồn kho  nón "); !ok || err != nil {
+		t.Errorf("name = %t, %v", ok, err)
+	}
 	if err := s.Rename(ctx, lan, chat.ID, "  Kho  nón "); err != nil {
 		t.Fatal(err)
+	}
+	for _, was := range []string{"Tồn kho nón", "kho non"} { // the second is the same title to the collation
+		if ok, err := s.Name(ctx, lan, first, was, "Tên của AI"); ok || err != nil {
+			t.Errorf("the member's title was replaced for %q: %t, %v", was, ok, err)
+		}
 	}
 	if err := s.Rename(ctx, lan, chat.ID, " "); !errors.Is(err, ErrInvalid) {
 		t.Errorf("an empty title: %v", err)
