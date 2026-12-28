@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ type routeStub struct {
 	once bool
 	do   func(out Outgoing) (string, error)
 	got  []Outgoing
+	raw  map[string]any
 }
 
 func (r *routeStub) Ability(context.Context, *gorm.DB, models.Channel, models.Conversation) (Ability, error) {
@@ -51,6 +53,9 @@ func (r *routeStub) Send(_ context.Context, _ models.Channel, _ models.Conversat
 func (r *routeStub) Once() bool     { return r.once }
 func (r *routeStub) Folder() string { return "bots" }
 func (r *routeStub) Raw(models.Channel, models.Conversation) map[string]any {
+	if r.raw != nil {
+		return maps.Clone(r.raw)
+	}
 	return map[string]any{"sender_uid": "shop"}
 }
 

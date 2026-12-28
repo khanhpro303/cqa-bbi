@@ -29,7 +29,9 @@ const (
 	retryAfter = 15 * time.Second
 	// giveUp is after how many messages in a row a channel that cannot be
 	// reached is left alone until the next poll.
-	giveUp  = 3
+	giveUp = 3
+	// earlyBy is how far the channel's clock may be behind.
+	earlyBy = 5 * time.Second
 	keepFor = 30 * 24 * time.Hour
 )
 

@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Trả lời khách Messenger ngay trong trang Tin nhắn
+
+- **[Tin nhắn](/usage/messages#messenger-qua-pancake)** gửi được chữ, ảnh và file cho khách Messenger, đi qua Pancake của công ty. Tin gửi từ CQA có trong Pancake và Messenger, và ngược lại.
+- **Cần có**: Page access token Pancake của từng Fanpage, chủ workspace lưu ở **Chất lượng CSKH → Phân loại → Pancake**. Fanpage nào đã lưu token để đọc tag thì dùng được ngay.
+- **Quyền**: ai có quyền Sửa **Hội thoại** thì trả lời được, giống Zalo.
+- Tin mới của Fanpage có token hiện sau khoảng 15 giây, không phải chờ lần đồng bộ kế tiếp.
+- Báo cáo, phân loại tag và chatbot không đổi.
+
 ## 28/12/2026 · Trả lời khách ngay trong trang Tin nhắn
 
 - **[Tin nhắn](/usage/messages)** thành hộp chat chung của các kênh: tin mới tự hiện, có mục **Chưa đọc** và **Chờ trả lời**, và [trả lời khách](/usage/messages#tra-loi-khach) trên Zalo cá nhân và Zalo OA, cả nhóm, bằng chữ, ảnh hoặc file.

@@ -1,5 +1,6 @@
-// Package pancake reads customer tags from Pancake (pancake.vn / pages.fm).
-// It only reads: no tag, message or customer data is written back to Pancake.
+// Package pancake reads customer tags and recent activity from Pancake
+// (pancake.vn / pages.fm), and sends the inbox messages staff write in CQA
+// (send.go). It never changes a tag or customer data in Pancake.
 package pancake
 
 import (
@@ -177,8 +178,9 @@ func (c *Client) FetchTags(ctx context.Context) ([]Tag, error) {
 // ConversationPage is one page of inbox conversations, newest update first.
 type ConversationPage struct {
 	Updates []ConversationUpdate
-	// Oldest is the smallest updated_at seen (zero if none parsed).
-	Oldest time.Time
+	// Oldest and Newest are the smallest and largest updated_at seen (zero if
+	// none parsed).
+	Oldest, Newest time.Time
 	// NextCursor is the last conversation id, for the next older page.
 	NextCursor string
 }
@@ -209,8 +211,13 @@ func (c *Client) ListInboxConversations(ctx context.Context, cursor string) (Con
 		if conv.ID != "" {
 			page.NextCursor = conv.ID
 		}
-		if at, ok := parseTime(conv.UpdatedAt); ok && (page.Oldest.IsZero() || at.Before(page.Oldest)) {
-			page.Oldest = at
+		if at, ok := parseTime(conv.UpdatedAt); ok {
+			if page.Oldest.IsZero() || at.Before(page.Oldest) {
+				page.Oldest = at
+			}
+			if at.After(page.Newest) {
+				page.Newest = at
+			}
 		}
 		if conv.Tags == nil {
 			// A listed conversation is a full object: no tags means none.

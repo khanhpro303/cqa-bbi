@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -296,6 +297,19 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 		if err != nil {
 			return err
 		}
+		if raw[engine.AwaitsCopy] != nil {
+			early, err := earlyCopy(tx, row, content, at)
+			if err != nil {
+				return err
+			}
+			if early != "" {
+				messageID = early
+				delete(raw, engine.AwaitsCopy)
+				if rawJSON, err = json.Marshal(raw); err != nil {
+					return err
+				}
+			}
+		}
 		message := models.Message{ID: uuid.NewString(), TenantID: row.TenantID, ConversationID: row.ConversationID, ExternalMessageID: messageID,
 			SenderType: "agent", SenderName: row.SenderName, Content: content, ContentType: row.Kind, Attachments: string(attachmentsJSON),
 			SentAt: at, RawData: string(rawJSON), CreatedAt: time.Now()}
@@ -322,6 +336,27 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 			"status": Sent, "error": "", "text": "", "file_name": "", "file_path": "", "updated_at": time.Now().UTC(),
 		}).Error
 	})
+}
+
+// earlyCopy is the ID of the channel's own copy of a message just delivered,
+// when a sync brought it before the message was recorded.
+func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, content string, at time.Time) (string, error) {
+	var copies []models.Message
+	if err := tx.Select("external_message_id", "content", "content_type", "attachments", "sent_at").
+		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'agent'", row.TenantID, row.ConversationID).
+		Where("sent_at BETWEEN ? AND ?", row.UpdatedAt.Add(-earlyBy), at.Add(earlyBy)).
+		Where("NOT JSON_CONTAINS_PATH(COALESCE(raw_data, '{}'), 'one', '$.cqa_client_id')").Find(&copies).Error; err != nil {
+		return "", err
+	}
+	mine := engine.NearestSent(copies, func(m models.Message) bool {
+		found := channels.SyncedMessage{Content: m.Content}
+		_ = json.Unmarshal([]byte(m.Attachments), &found.Attachments)
+		return engine.SameSentMessage(row.Kind, content, found)
+	}, at)
+	if mine == nil {
+		return "", nil
+	}
+	return mine.ExternalMessageID, nil
 }
 
 // DeleteConversations removes what the inbox keeps of conversations being

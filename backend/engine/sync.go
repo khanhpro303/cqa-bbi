@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -41,6 +40,9 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	}
 
 	log.Printf("[sync] starting sync for channel %s (%s)", channel.Name, channel.ChannelType)
+	running := channelSyncLock(channel.ID)
+	running.RLock()
+	defer running.RUnlock()
 
 	// Decrypt credentials
 	credBytes, err := pkg.Decrypt(channel.CredentialsEncrypted, s.cfg.EncryptionKey)
@@ -87,15 +89,7 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	log.Printf("[sync] channel %s: found %d conversations", channel.Name, len(conversations))
 
 	// Check if file sync is enabled for this channel
-	syncFiles := false
-	if channel.Metadata != "" {
-		var meta map[string]interface{}
-		if json.Unmarshal([]byte(channel.Metadata), &meta) == nil {
-			if sf, ok := meta["sync_files"]; ok {
-				syncFiles, _ = sf.(bool)
-			}
-		}
-	}
+	syncFiles := syncsFiles(channel)
 	log.Printf("[sync] channel %s: sync_files=%v, metadata=%s", channel.Name, syncFiles, channel.Metadata)
 
 	retries := parseSyncRetryState(channel.SyncRetryState)

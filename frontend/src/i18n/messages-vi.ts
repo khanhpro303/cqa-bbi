@@ -72,6 +72,7 @@ export default {
   msg_shut_account_changed: 'Kênh đã đổi sang tài khoản {app} khác nên không gửi tiếp vào hội thoại này được.',
   msg_shut_unsupported: 'Chưa trả lời từ đây được. Hãy trả lời khách trong {app}.',
   msg_shut_not_configured: 'Kênh này chưa cài đặt xong phần gửi tin. Nhờ quản trị viên kiểm tra ở trang Kênh chat.',
+  msg_shut_no_page_token: 'Fanpage này chưa có Page access token của Pancake để gửi tin. Nhờ chủ workspace lưu token ở Chất lượng CSKH › Phân loại › Pancake.',
 
   // What did not go out
   msg_send_again: 'Gửi lại',
@@ -82,9 +83,10 @@ export default {
   msg_send_err_rejected: 'Kênh không nhận tin này.',
   msg_send_err_offline: 'Mất kết nối.',
   msg_send_err_channel_off: 'Kênh đang tắt.',
-  msg_send_err_gateway_offline: 'Tài khoản Zalo của kênh đang mất kết nối.',
+  msg_send_err_gateway_offline: 'Kênh đang mất kết nối.',
   msg_send_err_expired: 'Chờ gửi quá lâu nên đã dừng.',
   msg_send_err_window_closed: 'Đã quá thời hạn được nhắn cho khách này.',
+  msg_send_err_no_access: 'Kênh từ chối quyền gửi tin. Nhờ chủ workspace kiểm tra lại kết nối của kênh.',
   msg_send_err_quota: 'Đã hết lượt nhắn cho khách này.',
   msg_send_err_file_unsupported: 'Kênh không nhận loại file này.',
   msg_send_err_file_too_large: 'File quá nặng.',

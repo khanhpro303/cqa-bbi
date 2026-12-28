@@ -20,6 +20,8 @@ type PancakeConnection struct {
 
 // PancakeLabelState configures Pancake tag classification for one Facebook
 // Page channel. It mirrors MessengerLabelState so both sources share rules.
+// Its Page token also sends what staff write in CQA (inbox.Pancake), whether
+// or not classification is enabled.
 type PancakeLabelState struct {
 	ChannelID          string `gorm:"type:char(36);primaryKey"`
 	TenantID           string `gorm:"type:char(36);not null;index"`
@@ -38,8 +40,13 @@ type PancakeLabelState struct {
 	ReconciledAt *time.Time
 	FullScanAt   *time.Time
 	LeaseUntil   *time.Time
-	SyncToken    string  `gorm:"type:char(36);not null;default:''"`
-	Channel      Channel `gorm:"foreignKey:ChannelID;references:ID;constraint:OnDelete:CASCADE"`
+	SyncToken    string `gorm:"type:char(36);not null;default:''"`
+	// InboxCheckedAt is when Pancake was last asked whether the Page has new
+	// messages, or until when it is left alone after an error; one server asks
+	// at a time. InboxSeenAt is the newest activity already brought in.
+	InboxCheckedAt *time.Time
+	InboxSeenAt    *time.Time
+	Channel        Channel `gorm:"foreignKey:ChannelID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 // PancakeLabelSnapshot is the latest observed Pancake tag set of one customer

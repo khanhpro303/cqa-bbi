@@ -35,6 +35,7 @@ const (
 	ReasonAccountChanged = "account_changed"
 	ReasonUnsupported    = "unsupported"
 	ReasonNotConfigured  = "not_configured"
+	ReasonNoPageToken    = "no_page_token"
 )
 
 // Why a message was not sent, in codes the page translates.
@@ -47,6 +48,9 @@ const (
 	CodeQuota          = "quota"
 	CodeFile           = "file_unsupported"
 	CodeInterrupted    = "interrupted"
+	// CodeNoAccess: the channel no longer lets CQA send; its owner has to
+	// connect it again.
+	CodeNoAccess = "no_access"
 )
 
 var (

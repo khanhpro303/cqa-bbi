@@ -214,6 +214,9 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return false, result.Error
 	}
+	if adopted, err := adoptSentMessage(tx, tenantID, conversationID, msg); err != nil || adopted {
+		return false, err
+	}
 	if hasLiveTwin(tx, tenantID, conversationID, msg, replyID) {
 		return false, nil
 	}

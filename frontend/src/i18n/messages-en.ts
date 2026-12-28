@@ -72,6 +72,7 @@ export default {
   msg_shut_account_changed: 'The channel moved to another {app} account, so this conversation cannot go on from here.',
   msg_shut_unsupported: 'Answering from here is not possible yet. Answer the customer in {app}.',
   msg_shut_not_configured: 'Sending is not set up for this channel yet. Ask an admin to check the Channels page.',
+  msg_shut_no_page_token: 'This Page has no Pancake Page access token to send with. Ask the workspace owner to save one in Service quality › Classification › Pancake.',
 
   // What did not go out
   msg_send_again: 'Send again',
@@ -82,9 +83,10 @@ export default {
   msg_send_err_rejected: 'The channel did not take this message.',
   msg_send_err_offline: 'No connection.',
   msg_send_err_channel_off: 'The channel is off.',
-  msg_send_err_gateway_offline: 'The Zalo account of the channel is disconnected.',
+  msg_send_err_gateway_offline: 'The channel is disconnected.',
   msg_send_err_expired: 'It waited too long and was stopped.',
   msg_send_err_window_closed: 'The time for writing to this customer has passed.',
+  msg_send_err_no_access: 'The channel refused to let CQA send. Ask the workspace owner to check its connection.',
   msg_send_err_quota: 'No messages left for this customer.',
   msg_send_err_file_unsupported: 'The channel does not take this kind of file.',
   msg_send_err_file_too_large: 'The file is too large.',

@@ -6,7 +6,7 @@ Vào **Tin nhắn** để đọc và trả lời khách từ một nơi, không 
 | --- | --- | --- |
 | **Zalo cá nhân** (chat riêng và nhóm) | Có | Có: chữ, ảnh, file |
 | **Zalo OA** (chat riêng và nhóm) | Có | Có: chữ, ảnh |
-| **Messenger** | Có | Chưa. Trả lời trên Messenger hoặc Pancake như trước |
+| **Messenger** | Có | Có: chữ, ảnh, file, qua Pancake. [Cần lưu token Pancake](#messenger-qua-pancake) |
 
 ## Giao diện hộp thư
 
@@ -45,23 +45,31 @@ Thanh **Hành trình khách hàng** chỉ có ở Messenger, khi hệ thống c�
 
 Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter để xuống dòng). Kéo thả, dán hoặc bấm nút ghim để thêm ảnh và file. Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
 
-- **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo hoặc OA của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
-- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo.
+- **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo, OA hoặc Fanpage của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
+- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Messenger không có bot trong CQA.
 - Chữ và từng file được gửi thành các tin riêng, theo thứ tự bạn bấm gửi.
 
-| | Zalo cá nhân | Zalo OA |
-| --- | --- | --- |
-| Chữ mỗi tin | 2.000 ký tự | 1.800 ký tự |
-| File mỗi lần gửi | 10 file, mỗi file 10 MB, tổng 11 MB | 10 ảnh, mỗi ảnh 5 MB, tổng 11 MB |
-| Loại file | JPG, PNG, PDF, Word, Excel, CSV, PowerPoint, TXT, ZIP, RAR, MP4 | JPG, PNG |
+| | Zalo cá nhân | Zalo OA | Messenger |
+| --- | --- | --- | --- |
+| Chữ mỗi tin | 2.000 ký tự | 1.800 ký tự | 2.000 ký tự |
+| File mỗi lần gửi | 10 file, mỗi file 10 MB, tổng 11 MB | 10 ảnh, mỗi ảnh 5 MB, tổng 11 MB | 10 file, mỗi file 10 MB, tổng 11 MB |
+| Loại file | JPG, PNG, PDF, Word, Excel, CSV, PowerPoint, TXT, ZIP, RAR, MP4 | JPG, PNG | Như Zalo cá nhân. Ảnh lớn được thu nhỏ trước khi gửi |
 
 Tin đang gửi nằm cuối hội thoại cho tới khi đi xong. Có ba trường hợp cần để ý. Chỉ người viết tin mới thấy nút **Gửi lại** và **Bỏ tin**.
 
 - **Chưa gửi được**, kèm lý do: khách chắc chắn chưa nhận. Đọc lý do rồi bấm **Gửi lại** hoặc **Bỏ tin**. Kênh mất kết nối thì hệ thống tự thử lại trong 10 phút, quá 10 phút mới báo lỗi, để câu trả lời không đến quá muộn.
-- **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở Zalo xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
+- **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở Zalo hoặc Messenger xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
 - **Mất kết nối, chưa rõ tin đã đi chưa**: máy của bạn mất mạng. Có mạng lại CQA tự kiểm tra rồi báo tin đã đi hay chưa gửi được.
 
-Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin.
+Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được.
+
+### Messenger đi qua Pancake {#messenger-qua-pancake}
+
+CQA gửi tin Messenger qua tài khoản Pancake của công ty, bằng **Page access token** của từng Fanpage.
+
+- Chủ workspace lưu token ở **Chất lượng CSKH → Phân loại → Pancake**, chọn từng Fanpage. Đây cũng là token dùng để [đọc tag](./pancake.md); gửi tin không cần bật phân loại theo tag. Fanpage chưa có token thì vẫn đọc được, chỉ ô trả lời bị khóa.
+- Fanpage đã có token thì tin mới của khách hiện trong CQA sau khoảng 15 giây, không phải chờ lần đồng bộ kế tiếp.
+- Tin bạn gửi từ CQA cũng hiện trong Pancake và Messenger. Đồng nghiệp trả lời ở Pancake thì tin đó cũng về CQA.
 
 Chưa làm được từ CQA: thu hồi tin, trích dẫn tin, tag thành viên nhóm.
 
@@ -110,5 +118,5 @@ Xuất dữ liệu dùng phạm vi ngày và loại kênh trong hộp xuất. C�
 1. Kiểm tra đúng loại kênh, kênh cụ thể và bộ lọc đánh giá.
 2. Mở **Kênh chat** để xem kênh có đang hoạt động và lần đồng bộ gần nhất có thành công không.
 3. Với Zalo cá nhân, kiểm tra thêm trạng thái gateway và bấm đồng bộ trong trang chi tiết kênh.
-4. Kênh Zalo cá nhân đưa tin mới vào ngay khi có. Riêng ảnh và file do lần đồng bộ định kỳ tải về nên có thể đến sau.
+4. Kênh Zalo cá nhân đưa tin mới vào ngay khi có, Messenger có token Pancake thì sau khoảng 15 giây. Riêng ảnh và file do lần đồng bộ định kỳ tải về nên có thể đến sau.
 5. Nếu kênh vừa bị tạm dừng, xem quy tắc từng loại kênh tại [Kết nối kênh chat](./channels.md).

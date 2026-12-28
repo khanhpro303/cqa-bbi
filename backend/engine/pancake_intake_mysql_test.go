@@ -1,0 +1,128 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pancakelabels"
+)
+
+func TestPancakeIntakeMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if db.DB == nil {
+		if err := db.Connect(dsn, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AutoMigrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const key = "12345678901234567890123456789012"
+	tenant := uuid.NewString()
+	channel := models.Channel{ID: uuid.NewString(), TenantID: tenant, Name: "Fanpage", ChannelType: "facebook", ExternalID: "100", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte{1}}
+	for _, row := range []any{&models.Tenant{ID: tenant, Name: "Intake", Slug: "in-" + tenant, Settings: "{}"}, &channel} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PancakeLabelState{})
+		db.DB.Where("id = ?", channel.ID).Delete(&models.Channel{})
+		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
+	})
+	status, newest, asked := 200, time.Now().UTC().Add(-time.Hour), 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"conversations":[{"id":"100_200","type":"INBOX","updated_at":%q}]}`, newest.Format("2006-01-02T15:04:05.999999"))
+	}))
+	defer server.Close()
+	var since []time.Time
+	var fails error
+	intake := &PancakeIntake{DB: db.DB, Key: key, BaseURL: server.URL, kick: make(chan string, 1), Bring: func(_ context.Context, got models.Channel, from time.Time) error {
+		if got.ID == channel.ID {
+			since = append(since, from)
+		}
+		return fails
+	}}
+	look := func(gap time.Duration) { t.Helper(); intake.look(t.Context(), channel.ID, gap) }
+	state := func() (row models.PancakeLabelState) {
+		t.Helper()
+		if err := db.DB.Take(&row, "channel_id = ?", channel.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+
+	if err := db.DB.Create(&models.PancakeLabelState{ChannelID: channel.ID, TenantID: tenant, PancakePageID: "100", Rules: "[]", Catalog: "[]"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if look(0); asked != 0 {
+		t.Fatal("asked without a token")
+	}
+	if err := pancakelabels.SavePageToken(db.DB, channel, "token", key); err != nil {
+		t.Fatal(err)
+	}
+	// What is old already is the channel sync's.
+	if look(0); asked != 1 || len(since) != 0 || state().InboxSeenAt == nil {
+		t.Fatalf("first look: asked %d, brought %v, %+v", asked, since, state().InboxSeenAt)
+	}
+	if look(time.Minute); asked != 1 {
+		t.Error("asked again too soon")
+	}
+	before := newest
+	newest = time.Now().UTC().Add(-10 * time.Minute)
+	if look(0); len(since) != 1 || since[0].Sub(before.Add(-intakeOverlap)).Abs() > 2*time.Second && time.Since(since[0]) > intakeReach+2*time.Second {
+		t.Fatalf("new messages: brought %v", since)
+	}
+	if look(0); len(since) != 1 {
+		t.Errorf("brought the same again: %v", since)
+	}
+	// What is this new is looked at once more.
+	newest = time.Now().UTC().Add(-time.Second)
+	look(0)
+	if look(0); len(since) != 3 {
+		t.Errorf("brought %d times, want 3", len(since))
+	}
+	// A failure is not taken for seen, and leaves the Page alone for a while.
+	seen := *state().InboxSeenAt
+	newest, fails = time.Now().UTC().Add(time.Second), errors.New("Facebook is away")
+	if look(0); !state().InboxSeenAt.Equal(seen) || time.Until(*state().InboxCheckedAt) < time.Minute {
+		t.Errorf("after a failure: %+v", state())
+	}
+	if n := asked; true {
+		if look(0); asked != n {
+			t.Error("asked while it is left alone")
+		}
+	}
+	// Only a sync that runs already does not.
+	db.DB.Model(&models.PancakeLabelState{}).Where("channel_id = ?", channel.ID).Update("inbox_checked_at", nil)
+	fails = errSyncRunning
+	if look(0); time.Until(*state().InboxCheckedAt) > time.Second {
+		t.Errorf("while a sync runs: %v", state().InboxCheckedAt)
+	}
+	status = 401
+	if look(0); time.Until(*state().InboxCheckedAt) < 5*time.Minute {
+		t.Errorf("a refused token: %v", state().InboxCheckedAt)
+	}
+	db.DB.Model(&models.PancakeLabelState{}).Where("channel_id = ?", channel.ID).Update("inbox_checked_at", nil)
+	db.DB.Model(&channel).Update("is_active", false)
+	if n := asked; true {
+		if look(0); asked != n {
+			t.Error("asked after a channel that is off")
+		}
+	}
+}

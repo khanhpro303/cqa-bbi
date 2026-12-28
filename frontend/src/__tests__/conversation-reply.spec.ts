@@ -188,7 +188,7 @@ describe('a message that did not go out', () => {
 
   it('says why, and offers only what is true', () => {
     const failed = state({ error: 'gateway_offline' })
-    expect(failed.text()).toContain('Chưa gửi được: Tài khoản Zalo của kênh đang mất kết nối.')
+    expect(failed.text()).toContain('Chưa gửi được: Kênh đang mất kết nối.')
     expect(does(failed)).toEqual([true, true])
     // The channel is off: it cannot go again, but it can be dropped.
     expect(does(state({ error: 'channel_off' }, { canSend: false }))).toEqual([false, true])
