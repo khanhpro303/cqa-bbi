@@ -424,6 +424,19 @@ describe('inside the panel', () => {
     expect(document.activeElement).toBe(wrapper.get(find('chat-input')).element)
   })
 
+  it.each([['vi', 'Ghi vào second brain: '], ['en', 'Add to the second brain: ']] as const)('begins what to teach the second brain, and sends nothing without it (%s)', async (locale, begun) => {
+    i18n.global.locale.value = locale
+    abilities = { ...abilities, tools: [{ name: 'second_brain_draft', writes: true }] }
+    const { wrapper } = await panel('')
+    await wrapper.get(find('chat-idea')).trigger('click')
+    await nextTick(); await nextTick()
+    const field = wrapper.get(find('chat-input')).element as HTMLTextAreaElement
+    expect(mocks.api.post).not.toHaveBeenCalled()
+    expect(field.value).toBe(begun)
+    expect(document.activeElement).toBe(field)
+    expect(field.selectionStart).toBe(begun.length)
+  })
+
   it('brings the focus back to the field from the history', async () => {
     const { chat, wrapper } = await panel()
     chat.view = 'history'
