@@ -43,11 +43,8 @@ func validateSupplementOrder(ctx context.Context, action *models.OrderAction, pa
 		return refuse("Em chưa kiểm tra được các đơn của mã %s trên Cloudify. Anh/chị thử lại sau giúp em nhé.", parent)
 	}
 	err := checkFamily(ctx, action, parent)
-	switch {
-	case errors.Is(err, cloudifyorders.ErrOrderFamilyNotFound):
+	if errors.Is(err, cloudifyorders.ErrOrderFamilyNotFound) {
 		return refuse("Em chưa tìm được đơn gốc %s khớp với tài khoản đặt hàng. Anh/chị kiểm tra lại mã giúp em nhé.", parent)
-	case errors.Is(err, cloudifyorders.ErrOrderFamilyPending):
-		return refuse("Đơn %s vẫn còn đơn chờ duyệt. Anh/chị có thể yêu cầu sửa đúng mã đơn đang mở, hoặc chốt đơn thêm sau khi các đơn trước được duyệt.", parent)
 	}
 	return err
 }

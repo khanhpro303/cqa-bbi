@@ -1,9 +1,9 @@
 # Lịch sử cập nhật
 
-## 28/12/2026 · Bot ghi được đơn mới sau khi huỷ đơn cũ trong ngày
+## 28/12/2026 · Khách chốt đơn mới là bot tạo đơn mới
 
-- Khách có đơn bot đã huỷ trên Cloudify rồi chốt đơn mới cùng ngày có thể nhận câu "Dạ chưa ghi được đơn", vì bot không nhận ra trạng thái của đơn cũ. Nay bot đọc lại trạng thái đó từ cùng nguồn với phần theo dõi đơn, rồi cấp mã tiếp theo như [quy tắc mã đơn](/admin/order-drafts).
-- Áp dụng cho mọi kênh có quyền tạo đơn. Đơn cũ còn chờ duyệt vẫn chặn đơn thêm như trước. Quyền không đổi.
+- Bot tạo tiếp đơn mới trong ngày với mã kế tiếp, ví dụ `DH0001-2`, dù đơn trước đang chờ duyệt, đã duyệt, đã huỷ hay đã xoá trên Cloudify. Trước đây đơn trước chưa duyệt thì bot chưa ghi đơn mới, và đơn đã huỷ có lúc cũng làm bot báo "chưa ghi được đơn". Xem [cách cấp mã đơn](/admin/order-drafts).
+- Áp dụng cho mọi kênh, Hỏi CQA, trợ lý riêng và nhiệm vụ bán hàng. Bước xác nhận đơn, giữ đơn khi nợ quá hạn và quyền không đổi.
 
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 

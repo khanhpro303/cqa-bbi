@@ -193,7 +193,7 @@ trợ lý riêng soạn.
   chưa kiểm tra được công nợ, thì cảnh báo nằm ngay đầu bản nháp, không ghi số tiền; không có tin báo riêng cho nhân viên.
 - Lúc duyệt, app đọc lại ERP. Đơn đã bị sửa, giá đã đổi, kho không còn đủ, người giao hoặc bot đã mất quyền thì
   không ghi gì và trợ lý được báo lý do để soạn lại.
-- Khách còn đơn trong ngày chờ duyệt trên ERP thì chưa tạo thêm được, như khi đặt qua bot.
+- Khách còn đơn trong ngày chờ duyệt trên ERP vẫn tạo thêm đơn mới được, như khi đặt qua bot.
 - ERP không trả lời rõ sau khi đã gửi lệnh thì trang ghi "Không xác nhận được thao tác": đơn có thể đã được ghi.
   Kiểm tra trên ERP trước. Việc đó không tạo thêm đơn cho khách này nữa; còn cần thì giao việc mới.
 - Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. App không tự nhắn khách về
