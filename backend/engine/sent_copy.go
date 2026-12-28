@@ -13,9 +13,17 @@ import (
 
 // AwaitsCopy marks, in raw_data, a message sent from CQA of which the channel's
 // own ID is not known for certain: the copy the sync brings later is the same
-// message. One copy settles one message, so the same words written twice, in
-// CQA and on the channel, stay two.
+// message. Its value is when it was handed to the channel, in milliseconds. One
+// copy settles one message, so what a colleague writes on the channel itself at
+// the same moment stays a message of its own.
 const AwaitsCopy = "cqa_awaits_copy"
+
+// CopyMargin is how far the channel's time of a message may be outside the time
+// it took CQA to hand it over, which is less than copyReach.
+const (
+	CopyMargin = 5 * time.Second
+	copyReach  = 3 * time.Minute
+)
 
 // SameSentMessage reports whether what was sent from CQA, a text or one file,
 // is what the channel shows as msg.
@@ -51,8 +59,8 @@ func adoptSentMessage(tx *gorm.DB, tenantID, conversationID string, msg channels
 	var sent []models.Message
 	err := tx.Select("id", "external_message_id", "content", "content_type", "sent_at", "raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'agent'", tenantID, conversationID).
-		Where("sent_at BETWEEN ? AND ?", msg.SentAt.Add(-LiveTwinWindow), msg.SentAt.Add(LiveTwinWindow)).
-		Where("JSON_CONTAINS_PATH(raw_data, 'one', '$." + AwaitsCopy + "')").Find(&sent).Error
+		Where("sent_at BETWEEN ? AND ?", msg.SentAt.Add(-CopyMargin), msg.SentAt.Add(copyReach)).
+		Where("CAST(JSON_EXTRACT(raw_data, ?) AS SIGNED) <= ?", "$."+AwaitsCopy, msg.SentAt.Add(CopyMargin).UnixMilli()).Find(&sent).Error
 	if err != nil {
 		return false, err
 	}
@@ -79,4 +87,14 @@ func adoptSentMessage(tx *gorm.DB, tenantID, conversationID string, msg channels
 	done := tx.Model(&models.Message{}).Where("id = ? AND external_message_id = ?", mine.ID, mine.ExternalMessageID).
 		Updates(map[string]any{"external_message_id": msg.ExternalID, "raw_data": string(rawJSON)})
 	return done.RowsAffected > 0, done.Error
+}
+
+// settleSentMessage: the sync knows the message by its ID, so no other copy is
+// it.
+func settleSentMessage(tx *gorm.DB, message models.Message) error {
+	if !strings.Contains(message.RawData, `"`+AwaitsCopy+`"`) {
+		return nil
+	}
+	return tx.Model(&models.Message{}).Where("id = ?", message.ID).
+		Update("raw_data", gorm.Expr("JSON_REMOVE(raw_data, ?)", "$."+AwaitsCopy)).Error
 }

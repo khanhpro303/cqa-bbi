@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -227,6 +228,8 @@ func (s *SyncEngine) syncConversation(ctx context.Context, channel models.Channe
 	if err != nil {
 		return 0, 0, fmt.Errorf("fetch messages: %w", err)
 	}
+	// Oldest first: a message sent from CQA settles with the first copy that fits.
+	slices.SortStableFunc(messages, func(a, b channels.SyncedMessage) int { return a.SentAt.Compare(b.SentAt) })
 	for _, msg := range messages {
 		if syncFiles {
 			s.downloadAttachments(channel.TenantID, convID, &msg)

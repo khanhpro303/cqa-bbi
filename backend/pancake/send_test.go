@@ -35,6 +35,13 @@ func TestSendInbox(t *testing.T) {
 	if _, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}); err != nil {
 		t.Fatal(err)
 	}
+	for given, want := range map[string]string{`{"success":true,"id":77}`: "77", `{"success":true,"id":null}`: "", `{"success":true}`: "", `{"success":true,"id":{"a":1}}`: ""} {
+		answer = given
+		if id, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}); err != nil || id != want {
+			t.Errorf("%s = %q, %v", given, id, err)
+		}
+	}
+	answer = `{"success":true,"id":"m_1"}`
 	in = nil
 	if json.Unmarshal(body, &in) != nil || in["message"] != nil || len(in["content_ids"].([]any)) != 1 {
 		t.Errorf("file body = %s", body)

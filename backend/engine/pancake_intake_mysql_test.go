@@ -12,12 +12,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 )
 
-func TestPancakeIntakeMySQL(t *testing.T) {
+func intakeChannel(t *testing.T) models.Channel {
+	t.Helper()
 	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("CQA_TEST_MYSQL_DSN not set")
@@ -30,7 +33,6 @@ func TestPancakeIntakeMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const key = "12345678901234567890123456789012"
 	tenant := uuid.NewString()
 	channel := models.Channel{ID: uuid.NewString(), TenantID: tenant, Name: "Fanpage", ChannelType: "facebook", ExternalID: "100", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte{1}}
 	for _, row := range []any{&models.Tenant{ID: tenant, Name: "Intake", Slug: "in-" + tenant, Settings: "{}"}, &channel} {
@@ -39,10 +41,19 @@ func TestPancakeIntakeMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.Message{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.Conversation{})
 		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PancakeLabelState{})
 		db.DB.Where("id = ?", channel.ID).Delete(&models.Channel{})
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
 	})
+	return channel
+}
+
+func TestPancakeIntakeMySQL(t *testing.T) {
+	const key = "12345678901234567890123456789012"
+	channel := intakeChannel(t)
+	tenant := channel.TenantID
 	status, newest, asked := 200, time.Now().UTC().Add(-time.Hour), 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked++
@@ -58,7 +69,7 @@ func TestPancakeIntakeMySQL(t *testing.T) {
 		}
 		return fails
 	}}
-	look := func(gap time.Duration) { t.Helper(); intake.look(t.Context(), channel.ID, gap) }
+	look := func(gap time.Duration) { t.Helper(); intake.look(t.Context(), channel.ID, gap).Wait() }
 	state := func() (row models.PancakeLabelState) {
 		t.Helper()
 		if err := db.DB.Take(&row, "channel_id = ?", channel.ID).Error; err != nil {
@@ -118,11 +129,47 @@ func TestPancakeIntakeMySQL(t *testing.T) {
 	if look(0); time.Until(*state().InboxCheckedAt) < 5*time.Minute {
 		t.Errorf("a refused token: %v", state().InboxCheckedAt)
 	}
+	// A new token is tried at once.
+	if err := pancakelabels.SavePageToken(db.DB, channel, "token-2", key); err != nil {
+		t.Fatal(err)
+	}
+	if n := asked; true {
+		if look(time.Minute); asked != n+1 {
+			t.Error("a new token has to wait")
+		}
+	}
 	db.DB.Model(&models.PancakeLabelState{}).Where("channel_id = ?", channel.ID).Update("inbox_checked_at", nil)
 	db.DB.Model(&channel).Update("is_active", false)
 	if n := asked; true {
 		if look(0); asked != n {
 			t.Error("asked after a channel that is off")
 		}
+	}
+}
+
+// brokenOne is a Page with one conversation that cannot be read.
+type brokenOne struct{ channels.ChannelAdapter }
+
+func (brokenOne) FetchRecentConversations(context.Context, time.Time, int) ([]channels.SyncedConversation, error) {
+	return []channels.SyncedConversation{{ExternalID: "bad", CustomerName: "A", LastMessageAt: time.Now()}, {ExternalID: "good", CustomerName: "B", LastMessageAt: time.Now()}}, nil
+}
+
+func (brokenOne) FetchMessages(_ context.Context, id string, _ time.Time) ([]channels.SyncedMessage, error) {
+	if id == "bad" {
+		return nil, errors.New("no")
+	}
+	now := time.Now().UTC()
+	return []channels.SyncedMessage{{ExternalID: "m_2", SenderType: "customer", Content: "hai", ContentType: "text", SentAt: now}, {ExternalID: "m_1", SenderType: "customer", Content: "một", ContentType: "text", SentAt: now.Add(-time.Second)}}, nil
+}
+
+func TestSyncRecentPassesAFailureMySQL(t *testing.T) {
+	channel := intakeChannel(t)
+	if err := NewSyncEngine(&config.Config{EncryptionKey: "12345678901234567890123456789012"}).syncRecent(t.Context(), channel, brokenOne{}, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	db.DB.Model(&models.Message{}).Where("tenant_id = ?", channel.TenantID).Count(&n)
+	if n != 2 {
+		t.Errorf("%d messages, want 2", n)
 	}
 }

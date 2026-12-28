@@ -32,9 +32,9 @@ type Listener struct {
 	// It must not block.
 	OnActivity func(channelID string)
 
-	owner     string
-	mu        sync.Mutex
-	running   map[string]*tenantSocket
+	owner   string
+	mu      sync.Mutex
+	running map[string]*tenantSocket
 }
 
 type tenantSocket struct {

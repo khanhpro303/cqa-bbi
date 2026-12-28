@@ -266,10 +266,13 @@ func (s *Service) Discard(ctx context.Context, tenantID, userID, conversationID,
 
 // record puts a delivered message into its conversation. The channel's own copy
 // of it may have come first, or comes later: either way there is one message.
-func (s *Service) record(ctx context.Context, raw map[string]any, row models.InboxOutgoing, messageID string, at time.Time) error {
+func (s *Service) record(ctx context.Context, raw map[string]any, row models.InboxOutgoing, messageID string, began, at time.Time) error {
 	raw["cqa_source"] = "staff"
 	raw["cqa_sent_by"] = map[string]string{"id": row.UserID, "name": row.SenderName}
 	raw["cqa_client_id"] = row.ClientID
+	if _, awaits := raw[engine.AwaitsCopy]; awaits {
+		raw[engine.AwaitsCopy] = began.UnixMilli()
+	}
 	content, attachments := row.Text, []channels.Attachment{}
 	if row.Kind != Text {
 		attachments = append(attachments, channels.Attachment{Type: row.Kind, Name: row.FileName, LocalPath: row.FilePath})
@@ -298,7 +301,7 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 			return err
 		}
 		if raw[engine.AwaitsCopy] != nil {
-			early, err := earlyCopy(tx, row, content, at)
+			early, err := earlyCopy(tx, row, content, began, at)
 			if err != nil {
 				return err
 			}
@@ -340,11 +343,11 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 
 // earlyCopy is the ID of the channel's own copy of a message just delivered,
 // when a sync brought it before the message was recorded.
-func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, content string, at time.Time) (string, error) {
+func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, content string, began, at time.Time) (string, error) {
 	var copies []models.Message
 	if err := tx.Select("external_message_id", "content", "content_type", "attachments", "sent_at").
 		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'agent'", row.TenantID, row.ConversationID).
-		Where("sent_at BETWEEN ? AND ?", row.UpdatedAt.Add(-earlyBy), at.Add(earlyBy)).
+		Where("sent_at BETWEEN ? AND ?", began.Add(-engine.CopyMargin), at.Add(engine.CopyMargin)).
 		Where("NOT JSON_CONTAINS_PATH(COALESCE(raw_data, '{}'), 'one', '$.cqa_client_id')").Find(&copies).Error; err != nil {
 		return "", err
 	}

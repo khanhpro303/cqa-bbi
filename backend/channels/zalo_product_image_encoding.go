@@ -39,12 +39,6 @@ func PrepareZaloImage(data []byte) (ZaloImage, error) {
 	if len(data) == 0 || len(data) > maxRemoteProductImageBytes {
 		return ZaloImage{}, errors.New("image size is unsupported")
 	}
-	return FitImage(data, maxZaloProductImageBytes)
-}
-
-// FitImage returns a JPEG or PNG of at most limit bytes: the picture itself, or
-// a smaller JPEG of it.
-func FitImage(data []byte, limit int) (ZaloImage, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 20_000_000 {
 		return ZaloImage{}, errors.New("image cannot be decoded or is too large")
@@ -53,7 +47,7 @@ func FitImage(data []byte, limit int) (ZaloImage, error) {
 	if err != nil {
 		return ZaloImage{}, errors.New("image is invalid")
 	}
-	if len(data) <= limit {
+	if len(data) <= maxZaloProductImageBytes {
 		switch format {
 		case "jpeg":
 			return ZaloImage{data, "image.jpg", "image/jpeg", config.Width, config.Height}, nil
@@ -70,11 +64,11 @@ func FitImage(data []byte, limit int) (ZaloImage, error) {
 		draw.CatmullRom.Scale(canvas, bounds, decoded, decoded.Bounds(), draw.Over, nil)
 		var encoded bytes.Buffer
 		if err := jpeg.Encode(&encoded, canvas, &jpeg.Options{Quality: 84}); err != nil {
-			return ZaloImage{}, errors.New("could not encode image")
+			return ZaloImage{}, errors.New("could not encode Zalo image")
 		}
-		if encoded.Len() <= limit {
+		if encoded.Len() <= maxZaloProductImageBytes {
 			return ZaloImage{encoded.Bytes(), "image.jpg", "image/jpeg", bounds.Dx(), bounds.Dy()}, nil
 		}
 	}
-	return ZaloImage{}, errors.New("could not fit image within the attachment limit")
+	return ZaloImage{}, errors.New("could not fit image within Zalo attachment limit")
 }

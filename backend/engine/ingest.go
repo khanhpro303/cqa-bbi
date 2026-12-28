@@ -196,6 +196,9 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	result := tx.Where("tenant_id = ? AND conversation_id = ? AND external_message_id = ?",
 		tenantID, conversationID, msg.ExternalID).First(&existing)
 	if result.Error == nil {
+		if err := settleSentMessage(tx, existing); err != nil {
+			return false, err
+		}
 		hasLocalPath := false
 		for _, att := range msg.Attachments {
 			if att.LocalPath != "" {
@@ -214,9 +217,26 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return false, result.Error
 	}
-	if adopted, err := adoptSentMessage(tx, tenantID, conversationID, msg); err != nil || adopted {
-		return false, err
+	if msg.SenderType == "agent" {
+		// The inbox holds the conversation while it records a message, so either
+		// this sees the message or the inbox sees this copy.
+		inserted := false
+		err := tx.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", conversationID).Limit(1).Find(&models.Conversation{}).Error; err != nil {
+				return err
+			}
+			adopted, err := adoptSentMessage(tx, tenantID, conversationID, msg)
+			if err == nil && !adopted {
+				inserted, err = s.insertMessage(tx, tenantID, conversationID, msg, rawDataJSON, replyID)
+			}
+			return err
+		})
+		return inserted && err == nil, err
 	}
+	return s.insertMessage(tx, tenantID, conversationID, msg, rawDataJSON, replyID)
+}
+
+func (s *IngestService) insertMessage(tx *gorm.DB, tenantID, conversationID string, msg channels.SyncedMessage, rawDataJSON []byte, replyID string) (bool, error) {
 	if hasLiveTwin(tx, tenantID, conversationID, msg, replyID) {
 		return false, nil
 	}

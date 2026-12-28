@@ -99,7 +99,7 @@ func SavePageToken(database *gorm.DB, channel models.Channel, token, key string)
 		return err
 	}
 	return database.Model(&models.PancakeLabelState{}).Where("channel_id = ? AND tenant_id = ?", channel.ID, channel.TenantID).
-		Updates(map[string]any{"page_token_encrypted": encrypted, "pancake_page_id": channel.ExternalID}).Error
+		Updates(map[string]any{"page_token_encrypted": encrypted, "pancake_page_id": channel.ExternalID, "inbox_checked_at": nil}).Error
 }
 
 // SaveUserToken stores the encrypted Pancake user token used by the socket.

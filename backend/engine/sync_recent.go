@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 // recentConversations bounds one look at what just happened on a channel.
 const recentConversations = 100
+
+const recentPace = 500 * time.Millisecond
 
 // errSyncRunning: a sync of the channel is running, which brings the same.
 var errSyncRunning = errors.New("a sync of the channel is running")
@@ -41,7 +44,8 @@ func syncsFiles(channel models.Channel) bool {
 // SyncRecent brings what happened on a Facebook Page since a moment ago, so
 // that people see it at once. SyncChannel stays the one that keeps the channel
 // complete: this neither moves its window nor records a result, and starts no
-// after-sync job.
+// after-sync job. It fails only when Facebook does not say what happened; what
+// it does not get to, the channel sync brings.
 func (s *SyncEngine) SyncRecent(ctx context.Context, channel models.Channel, since time.Time) error {
 	lock := channelSyncLock(channel.ID)
 	if !lock.TryLock() {
@@ -64,11 +68,26 @@ func (s *SyncEngine) syncRecent(ctx context.Context, channel models.Channel, ada
 	if err != nil {
 		return fmt.Errorf("fetch conversations: %w", err)
 	}
-	var failed []error
-	for _, conversation := range conversations {
-		if _, _, err := s.syncConversation(ctx, channel, adapter, conversation, since, syncsFiles(channel)); err != nil {
-			failed = append(failed, fmt.Errorf("conversation %s: %w", conversation.ExternalID, err))
+	for i, conversation := range conversations {
+		// Facebook allows two calls a second for the conversations of a Page.
+		if i > 0 && !pause(ctx, recentPace) {
+			return nil
+		}
+		// Its files are the channel sync's to keep: this reads a message several
+		// times.
+		if _, _, err := s.syncConversation(ctx, channel, adapter, conversation, since, false); err != nil {
+			// The channel sync tries it again; the others are not held up.
+			log.Printf("[sync] channel %s: recent messages of conversation %s: %v", channel.Name, conversation.ExternalID, err)
 		}
 	}
-	return errors.Join(failed...)
+	return nil
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }

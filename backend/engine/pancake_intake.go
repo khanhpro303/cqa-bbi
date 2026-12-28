@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 const (
 	intakeEvery = 15 * time.Second
 	// intakeGap is the least time between two looks at a Page.
-	intakeGap = 3 * time.Second
+	intakeGap = 10 * time.Second
 	// intakeSettle: Facebook may show a message a moment after Pancake does, so
 	// what is this new is looked at again.
 	intakeSettle  = 45 * time.Second
@@ -66,7 +67,7 @@ func (p *PancakeIntake) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			p.look(ctx, "", intakeEvery-intakeGap)
+			p.look(ctx, "", intakeGap)
 		case channelID := <-p.kick:
 			p.look(ctx, channelID, intakeGap)
 		}
@@ -74,13 +75,14 @@ func (p *PancakeIntake) Run(ctx context.Context) {
 }
 
 // look asks after one channel, or all, that nobody asked after since gap ago.
-func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Duration) {
-	now := time.Now().UTC()
+// It does not wait: a slow Page holds up no other.
+func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Duration) *sync.WaitGroup {
+	all := new(sync.WaitGroup)
 	due := p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).
 		Joins("JOIN channels ON channels.id = pancake_label_states.channel_id AND channels.tenant_id = pancake_label_states.tenant_id").
 		Where("channels.channel_type = 'facebook' AND channels.is_active = ?", true).
 		Where("LENGTH(pancake_label_states.page_token_encrypted) > 0").
-		Where("(pancake_label_states.inbox_checked_at IS NULL OR pancake_label_states.inbox_checked_at <= ?)", now.Add(-gap))
+		Where("(pancake_label_states.inbox_checked_at IS NULL OR pancake_label_states.inbox_checked_at <= ?)", time.Now().UTC().Add(-gap))
 	if channelID != "" {
 		due = due.Where("pancake_label_states.channel_id = ?", channelID)
 	}
@@ -89,34 +91,40 @@ func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Dur
 		if ctx.Err() == nil {
 			log.Printf("[pancake-intake] list Pages: %v", err)
 		}
-		return
+		return all
 	}
-	var all sync.WaitGroup
 	for _, state := range states {
 		all.Go(func() {
-			// One server looks at a time.
+			defer func() {
+				if fault := recover(); fault != nil {
+					log.Printf("[pancake-intake] channel %s panicked: %v\n%s", state.ChannelID, fault, debug.Stack())
+				}
+			}()
+			// Nobody else looks while this does, on no server.
+			now := time.Now().UTC()
 			taken := p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).Where("channel_id = ?", state.ChannelID).
-				Where("(inbox_checked_at IS NULL OR inbox_checked_at <= ?)", now.Add(-gap)).UpdateColumn("inbox_checked_at", now)
+				Where("(inbox_checked_at IS NULL OR inbox_checked_at <= ?)", now.Add(-gap)).UpdateColumn("inbox_checked_at", now.Add(intakeTime))
 			if taken.Error != nil || taken.RowsAffected == 0 {
 				return
 			}
 			work, cancel := context.WithTimeout(ctx, intakeTime)
 			defer cancel()
 			err := p.page(work, state, now)
-			if err == nil || ctx.Err() != nil {
-				return
-			}
-			rest := intakeRest(err)
-			if rest > 0 {
+			next := now
+			if rest := intakeRest(err); rest > 0 && ctx.Err() == nil {
 				log.Printf("[pancake-intake] channel %s, next look in %s: %v", state.ChannelID, rest, err)
+				next = time.Now().UTC().Add(rest)
 			}
-			if err := p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).Where("channel_id = ?", state.ChannelID).
-				UpdateColumn("inbox_checked_at", now.Add(rest)).Error; err != nil {
+			save, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancelSave()
+			// Not over a new token, which clears it.
+			if err := p.DB.WithContext(save).Model(&models.PancakeLabelState{}).Where("channel_id = ? AND inbox_checked_at IS NOT NULL", state.ChannelID).
+				UpdateColumn("inbox_checked_at", next).Error; err != nil {
 				log.Printf("[pancake-intake] channel %s: %v", state.ChannelID, err)
 			}
 		})
 	}
-	all.Wait()
+	return all
 }
 
 // intakeRest is how long a Page is left alone after err. The channel sync goes
@@ -124,7 +132,7 @@ func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Dur
 func intakeRest(err error) time.Duration {
 	var refused *pancake.APIError
 	switch {
-	case errors.Is(err, errSyncRunning):
+	case err == nil, errors.Is(err, errSyncRunning):
 		return 0
 	case errors.As(err, &refused) && (refused.Kind == "auth" || refused.Kind == "permission" || refused.Kind == "not_found"):
 		return 10 * time.Minute
@@ -174,5 +182,7 @@ func (p *PancakeIntake) seen(ctx context.Context, state models.PancakeLabelState
 	if state.InboxSeenAt != nil && !at.After(*state.InboxSeenAt) {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	return p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).Where("channel_id = ?", state.ChannelID).UpdateColumn("inbox_seen_at", at).Error
 }

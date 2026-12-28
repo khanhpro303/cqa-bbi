@@ -29,9 +29,7 @@ const (
 	retryAfter = 15 * time.Second
 	// giveUp is after how many messages in a row a channel that cannot be
 	// reached is left alone until the next poll.
-	giveUp = 3
-	// earlyBy is how far the channel's clock may be behind.
-	earlyBy = 5 * time.Second
+	giveUp  = 3
 	keepFor = 30 * 24 * time.Hour
 )
 
@@ -137,12 +135,13 @@ func (s *Service) deliver(ctx context.Context, row models.InboxOutgoing) error {
 	// What was begun is finished and written down, also while the server stops.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()
+	began := time.Now().UTC()
 	sent, err := s.send(work, row)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	save, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancelSave()
 	if err == nil {
-		if err = s.record(save, sent.raw, row, sent.messageID, at); err != nil {
+		if err = s.record(save, sent.raw, row, sent.messageID, began, at); err != nil {
 			// It arrived. The row stays, and must not be taken for unsent.
 			return errors.Join(fmt.Errorf("record %s: %w", row.ID, err), s.end(save, row, Unknown, CodeInterrupted))
 		}

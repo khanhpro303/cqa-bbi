@@ -122,6 +122,17 @@ func refusal(status int, answer []byte) error {
 	return refused
 }
 
+// givenID is an ID that may come as a text or as a number: an odd one must not
+// turn a sent message into an unknown one.
+type givenID string
+
+func (id *givenID) UnmarshalJSON(raw []byte) error {
+	if text := strings.Trim(string(raw), `"`); text != "null" && !strings.ContainsAny(text, `"{[`) {
+		*id = givenID(text)
+	}
+	return nil
+}
+
 // SendInbox answers the customer of an inbox conversation as the Page, with a
 // text or with uploaded files, and returns Pancake's ID of the message, "" when
 // it gives none.
@@ -137,10 +148,10 @@ func (c *Client) SendInbox(ctx context.Context, conversationID, text string, con
 		return "", ErrUnreachable
 	}
 	var out struct {
-		ID string `json:"id"`
+		ID givenID `json:"id"`
 	}
 	err = c.post(ctx, "/conversations/"+url.PathEscape(conversationID)+"/messages", "application/json", body, &out)
-	return out.ID, err
+	return string(out.ID), err
 }
 
 // Upload hands Pancake a file and returns the content ID to send it with.
@@ -162,7 +173,7 @@ func (c *Client) Upload(ctx context.Context, name string, data []byte) (string, 
 		return "", ErrUnreachable
 	}
 	var out struct {
-		ID string `json:"id"`
+		ID givenID `json:"id"`
 	}
 	if err := c.post(ctx, "/upload_contents", form.FormDataContentType(), body.Bytes(), &out); err != nil {
 		return "", err
@@ -170,5 +181,5 @@ func (c *Client) Upload(ctx context.Context, name string, data []byte) (string, 
 	if out.ID == "" {
 		return "", &APIError{Kind: "invalid_response"}
 	}
-	return out.ID, nil
+	return string(out.ID), nil
 }

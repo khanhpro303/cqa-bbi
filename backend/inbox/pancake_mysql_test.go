@@ -2,10 +2,12 @@ package inbox
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,7 +91,7 @@ func TestPancakeRouteMySQL(t *testing.T) {
 		{200, `{"success":false,"message":"no"}`, "", text, Refused{CodeRejected}},
 		{401, "", "", text, Refused{CodeNoAccess}},
 		{429, "", "", text, ErrUnavailable},
-		{200, "", `{"success":false,"message":"no"}`, picture, Refused{CodeFile}},
+		{200, "", `{"success":false,"message":"no"}`, picture, Refused{CodeRejected}},
 		{502, "", "", picture, ErrUnavailable},
 	} {
 		status, sent, upload = c.status, c.sent, c.upload
@@ -154,5 +156,65 @@ func TestSyncedCopyOfAnUnnamedMessageMySQL(t *testing.T) {
 				t.Errorf("messages = %v", ids)
 			}
 		})
+	}
+}
+
+// A colleague's picture sent on the channel is not taken for the one from CQA.
+func TestAnotherPictureStaysMySQL(t *testing.T) {
+	for _, id := range []string{"", "m_x"} {
+		f := newInbox(t)
+		f.route.raw = Pancake{}.Raw(models.Channel{}, models.Conversation{})
+		f.route.do = func(Outgoing) (string, error) { return id, nil }
+		f.in.Text, f.in.Files = "", []NewFile{{"mẫu.png", pngFile(t)}}
+		f.must(f.in)
+		f.due()
+		at := time.Now().UTC()
+		picture := func(id string, at time.Time) channels.SyncedMessage {
+			return channels.SyncedMessage{ExternalID: id, SenderType: "agent", SenderName: "Fanpage", ContentType: "attachment", SentAt: at,
+				Attachments: []channels.Attachment{{Type: "image/png", URL: "https://x/" + id}}, RawData: map[string]any{"id": id}}
+		}
+		// Newest first, as Facebook lists them.
+		if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, []channels.SyncedMessage{picture("m_y", at.Add(20*time.Second)), picture("m_x", at)}); err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{}
+		for _, m := range f.messages() {
+			names[m.ExternalMessageID] = m.SenderName
+			if strings.Contains(m.RawData, engine.AwaitsCopy) {
+				t.Errorf("%q still waits: %s", id, m.RawData)
+			}
+		}
+		if len(names) != 2 || names["m_x"] != "Lan" || names["m_y"] != "Fanpage" {
+			t.Errorf("%q: %v", id, names)
+		}
+	}
+}
+
+// Sync and record at the same moment leave one message.
+func TestCopyAndRecordAtOnceMySQL(t *testing.T) {
+	f := newInbox(t)
+	f.route.raw = Pancake{}.Raw(models.Channel{}, models.Conversation{})
+	var syncs sync.WaitGroup
+	n := 0
+	f.route.do = func(out Outgoing) (string, error) {
+		n++
+		copied := channels.SyncedMessage{ExternalID: "m_" + out.Text, SenderType: "agent", SenderName: "Fanpage", Content: out.Text, ContentType: "text", SentAt: time.Now().UTC(), RawData: map[string]any{}}
+		syncs.Go(func() {
+			time.Sleep(time.Duration(n%8) * time.Millisecond)
+			if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, []channels.SyncedMessage{copied}); err != nil {
+				t.Error(err)
+			}
+		})
+		return "", nil
+	}
+	const sent = 60
+	for i := range sent {
+		f.in.ClientID, f.in.Text = fmt.Sprint("c", i), fmt.Sprint("tin ", i)
+		f.must(f.in)
+	}
+	f.due()
+	syncs.Wait()
+	if messages := f.messages(); len(messages) != sent {
+		t.Errorf("%d messages of %d sent", len(messages), sent)
 	}
 }

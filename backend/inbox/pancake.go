@@ -11,10 +11,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/fileread"
 	"github.com/vietbui/chat-quality-agent/pancake"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 )
@@ -60,9 +60,10 @@ func (Pancake) Once() bool { return false }
 // Folder: a Page's files are in the conversation's own folder.
 func (Pancake) Folder() string { return "" }
 
-// Raw has the copy that the sync brings from Facebook settle with this one.
+// Raw has the copy that the sync brings from Facebook settle with this one;
+// record puts in when it was sent.
 func (Pancake) Raw(models.Channel, models.Conversation) map[string]any {
-	return map[string]any{engine.AwaitsCopy: true, "cqa_via": "pancake"}
+	return map[string]any{engine.AwaitsCopy: 0, "cqa_via": "pancake"}
 }
 
 func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation models.Conversation, out Outgoing) (string, error) {
@@ -81,15 +82,18 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 	if out.Kind != Text {
 		name, data := out.FileName, out.Data
 		if out.Kind == Image {
-			picture, err := channels.FitImage(data, pancake.MaxImageBytes)
+			picture, err := fileread.Photo(data, pancake.MaxImageBytes)
 			if err != nil {
 				return "", Refused{CodeFile}
 			}
-			name, data = picture.FileName, picture.Data
+			if len(picture) != len(data) {
+				name = "image.jpg"
+			}
+			data = picture
 		}
 		content, err := client.Upload(ctx, name, data)
 		if err != nil {
-			if refused := pancakeRefusal(err, CodeFile); refused != nil {
+			if refused := pancakeRefusal(err); refused != nil {
 				return "", refused
 			}
 			// Nothing reached the customer yet.
@@ -99,7 +103,7 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 	}
 	id, err := client.SendInbox(ctx, r.conversationID(ctx, channel, conversation, pageID), out.Text, contents)
 	if err != nil {
-		if refused := pancakeRefusal(err, CodeRejected); refused != nil {
+		if refused := pancakeRefusal(err); refused != nil {
 			return "", refused
 		}
 		return "", err
@@ -123,9 +127,8 @@ func (Pancake) conversationID(ctx context.Context, channel models.Channel, conve
 }
 
 // pancakeRefusal is what the page tells of an answer that says nothing was
-// sent, or nil when it may have been. code is for a refusal without a known
-// reason.
-func pancakeRefusal(err error, code string) error {
+// sent, or nil when it may have been.
+func pancakeRefusal(err error) error {
 	var answered *pancake.APIError
 	var refused *pancake.RefusedError
 	switch {
@@ -137,7 +140,7 @@ func pancakeRefusal(err error, code string) error {
 		if slices.Contains(refused.Codes, "2018278") {
 			return Refused{CodeWindowClosed}
 		}
-		return Refused{code}
+		return Refused{CodeRejected}
 	case errors.As(err, &answered):
 		switch answered.Kind {
 		case "rate_limit":

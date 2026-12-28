@@ -3,9 +3,11 @@ package channels
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -29,8 +31,8 @@ func NewFacebookAdapter(creds FacebookCredentials) *FacebookAdapter {
 	}
 }
 
-func (f *FacebookAdapter) doRequest(ctx context.Context, url string) (map[string]interface{}, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+func (f *FacebookAdapter) doRequest(ctx context.Context, address string) (map[string]interface{}, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create facebook api request: %w", err)
 	}
@@ -44,6 +46,11 @@ func (f *FacebookAdapter) doRequest(ctx context.Context, url string) (map[string
 
 	resp, err := f.client.Do(req)
 	if err != nil {
+		// Without the address, which has the token in it.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
 		return nil, fmt.Errorf("facebook api request failed: %w", err)
 	}
 	defer resp.Body.Close()
