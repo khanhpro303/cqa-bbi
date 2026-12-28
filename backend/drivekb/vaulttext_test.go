@@ -119,9 +119,9 @@ func TestTouchUpdated(t *testing.T) {
 }
 
 func TestLinesForHidesWhatTheReaderMayNotKnow(t *testing.T) {
-	text := "---\ntype: index\n---\n## A\n- [[Mở]] — mô tả\n- [[Kín]] — lương\n- [[Mở|tên khác]] và [[Kín#mục]]\n- Lương quý 3 đã chốt\n- [[Mở]] xem [tệp](Kin.md)\n- *(Chưa có tài liệu)*\n"
+	text := "---\ntype: index\n---\n## A\n- [[Mở]] — mô tả\n- [[Kín]] — lương\n- [[Mở|tên khác]] và [[Kín#mục]]\n- Lương quý 3 đã chốt\n- [[Mở]] xem [tệp](Kin.md)\n- [[Mở]], mã `[[Kín]]`\n- [[Mở]] kèm ![[Kín.pdf]]\n### [[Kín]]\n### [[Mở]]\n- *(Chưa có tài liệu)*\n"
 	kept, hidden := linesFor(text, func(target string) bool { return noteKey(target) == "mở" })
-	if want := "## A\n- [[Mở]] — mô tả\n- *(Chưa có tài liệu)*"; kept != want || hidden != 4 {
+	if want := "## A\n- [[Mở]] — mô tả\n### [[Mở]]\n- *(Chưa có tài liệu)*"; kept != want || hidden != 7 {
 		t.Fatalf("kept %q, hidden %d", kept, hidden)
 	}
 }

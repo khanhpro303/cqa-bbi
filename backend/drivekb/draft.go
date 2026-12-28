@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -27,7 +28,9 @@ const (
 	// DraftTTL is a little longer than a confirm card lasts.
 	DraftTTL = 35 * time.Minute
 
-	maxDraftChars     = 8000
+	maxDraftChars = 8000
+	// maxZaloDraftChars is for all that the person agrees to on Zalo. With the
+	// words around it, it has to fit in one message, which ends at 2,000.
 	maxZaloDraftChars = 1500
 	maxNoteName       = 120
 	maxWorkChars      = 200
@@ -127,6 +130,24 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	if err := s.draftLines(ctx, client, v, files, &d, req); err != nil {
 		return Draft{}, err
 	}
+	if secretText.MatchString(d.Work + "\n" + d.IndexLine + "\n" + d.MapLine) {
+		return Draft{}, errSecret
+	}
+	out.LogLine = logLine(d, day)
+	if shown := []string{d.Path, d.Preview, d.IndexHeading, d.IndexLine, d.MapHeading, d.MapLine, out.LogLine}; req.InZalo &&
+		utf8.RuneCountInString(strings.Join(shown, "")) > maxZaloDraftChars {
+		return Draft{}, needsApp("Nội dung này dài quá để xem lại trên Zalo.")
+	}
+	if out.Locked && slices.Equal(d.Tags, []string{PendingTag}) {
+		// Whoever has a note written may read it until its rights are decided.
+		mine := d.IsNew
+		if !mine {
+			if mine, err = wroteNote(ctx, v.src, req.UserID, d.FileID); err != nil {
+				return Draft{}, err
+			}
+		}
+		out.Locked = !mine
+	}
 
 	if d.IsNew && d.FileID == "" {
 		if d.FileID, err = s.newNoteID(ctx, client, v.src); err != nil {
@@ -138,9 +159,20 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	d.Code, d.Done, d.Skipped = "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		mine := tx.Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Session(&gorm.Session{})
-		same := tx.Where("file_id = ?", d.FileID).Or("id = ?", req.DraftID).Or("is_new = ? AND parent_id = ? AND name = ?", true, d.ParentID, d.Name)
-		if err := mine.Model(&models.DriveNoteDraft{}).Where(same).
-			Updates(map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now}).Error; err != nil {
+		replaced := map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now}
+		if req.DraftID != "" {
+			// It may have been agreed to since it was read. This draft would
+			// then take its file for its own.
+			old := mine.Model(&models.DriveNoteDraft{}).Where("id = ?", req.DraftID).Updates(replaced)
+			if old.Error != nil {
+				return old.Error
+			}
+			if old.RowsAffected != 1 {
+				return errDraftClosed
+			}
+		}
+		same := tx.Where("file_id = ?", d.FileID).Or("is_new = ? AND parent_id = ? AND name = ?", true, d.ParentID, d.Name)
+		if err := mine.Model(&models.DriveNoteDraft{}).Where(same).Updates(replaced).Error; err != nil {
 			return err
 		}
 		if req.InZalo {
@@ -152,16 +184,22 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 				return err
 			}
 		}
-		return tx.Create(&d).Error
+		// The log of slow and failed statements must not hold the note.
+		return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}).Create(&d).Error
 	})
-	out.DriveNoteDraft, out.LogLine = d, logLine(d, day)
+	out.DriveNoteDraft = d
 	return out, err
 }
+
+var (
+	errDraftClosed = refuseNote("draft_closed", "Bản ghi này không còn chờ xác nhận. Soạn lại từ đầu.")
+	errSecret      = refuseNote("secret", "Nội dung có khoá bí mật (API key, token hoặc private key). Bỏ phần đó đi, kho không lưu loại này.")
+)
 
 func openDraft(ctx context.Context, src models.DriveKnowledgeSource, userID, id string) (models.DriveNoteDraft, error) {
 	d, err := GetDraft(ctx, src.TenantID, userID, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (d.Status != models.NoteDraft || d.FolderID != src.FolderID)) {
-		return d, refuseNote("draft_closed", "Bản ghi này không còn chờ xác nhận. Soạn lại từ đầu.")
+		return d, errDraftClosed
 	}
 	return d, err
 }
@@ -181,14 +219,30 @@ func DropDraft(ctx context.Context, tenantID, userID, id string) error {
 }
 
 // RecentDrafts returns the drafts of userID that wait for them, are being
-// saved or were settled in the last day, newest first.
-func (s *Service) RecentDrafts(ctx context.Context, tenantID, userID string, limit int) ([]models.DriveNoteDraft, error) {
+// saved or were settled in the last day, newest first. inZalo leaves out those
+// made in the app, which may be about notes that Zalo must not show.
+func (s *Service) RecentDrafts(ctx context.Context, tenantID, userID string, inZalo bool, limit int) ([]models.DriveNoteDraft, error) {
 	var out []models.DriveNoteDraft
-	err := db.DB.WithContext(ctx).Omit("Content", "Preview").
+	recent := s.recentDrafts(ctx, tenantID, userID)
+	if inZalo {
+		recent = recent.Where("code <> ''")
+	}
+	err := recent.Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// DraftsByCode returns those of RecentDrafts that have one of codes.
+func (s *Service) DraftsByCode(ctx context.Context, tenantID, userID string, codes []string) ([]models.DriveNoteDraft, error) {
+	var out []models.DriveNoteDraft
+	err := s.recentDrafts(ctx, tenantID, userID).Where("code <> '' AND code IN ?", codes).Find(&out).Error
+	return out, err
+}
+
+func (s *Service) recentDrafts(ctx context.Context, tenantID, userID string) *gorm.DB {
+	return db.DB.WithContext(ctx).Omit("Content", "Preview").
 		Where("tenant_id = ? AND user_id = ? AND status IN ? AND updated_at > ?", tenantID, userID,
 			[]string{models.NoteDraft, models.NoteSaving, models.NoteSaved, models.NoteFailed}, s.now().Add(-24*time.Hour)).
-		Order("updated_at DESC").Limit(limit).Find(&out).Error
-	return out, err
+		Order("updated_at DESC")
 }
 
 var badNoteName = regexp.MustCompile(`[\\/:*?"<>|#^\[\]%\x00-\x1f]`)
@@ -299,7 +353,7 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 	}
 	for _, found := range secretText.FindAllString(d.Content, -1) {
 		if !strings.Contains(base, found) {
-			return Draft{}, refuseNote("secret", "Nội dung có khoá bí mật (API key, token hoặc private key). Bỏ phần đó đi, kho không lưu loại này.")
+			return Draft{}, errSecret
 		}
 	}
 	had := noteLinks(plainText(base))
@@ -319,18 +373,18 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 	if !d.IsNew {
 		d.Preview = lineDiff(base, d.Content)
 	}
-	size := utf8.RuneCountInString(d.Preview)
 	if v.trainer.InZalo {
 		switch {
 		case !d.IsNew && !slices.Equal(d.Tags, d.TagsBefore):
 			return Draft{}, needsApp("Đổi quyền đọc của ghi chú cần xác nhận trong app.")
 		case slices.ContainsFunc(append(slices.Clone(out.Before), out.After...), forCustomers):
 			return Draft{}, needsApp("Ghi chú cho khách hàng đọc cần xác nhận trong app.")
-		case size > maxZaloDraftChars:
-			return Draft{}, needsApp("Nội dung này dài quá để xem lại trên Zalo.")
+		case !forEveryone(out.After):
+			// Colleagues may read what the bot says on Zalo (Phiên agent).
+			return Draft{}, needsApp("Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên.")
 		}
 	}
-	if size > maxDraftChars {
+	if size := utf8.RuneCountInString(d.Preview); size > maxDraftChars {
 		return Draft{}, refuseNote("too_long", "Mỗi lần xác nhận tối đa %d ký tự để người dùng còn đọc lại được, bản này %d. Tách thành nhiều ghi chú hoặc nhiều lần sửa.", maxDraftChars, size)
 	}
 	return out, nil
@@ -379,6 +433,11 @@ func forCustomers(right models.KnowledgeAccessTag) bool {
 	return right.Audience == models.AccessExternal
 }
 
+// forEveryone reports whether rights open a note to everyone who works here.
+func forEveryone(rights []models.KnowledgeAccessTag) bool {
+	return slices.ContainsFunc(rights, func(right models.KnowledgeAccessTag) bool { return right.Audience != models.AccessDepartment })
+}
+
 // wider reports whether after opens a note to someone that before did not.
 func wider(before, after []models.KnowledgeAccessTag) bool {
 	reach := func(rights []models.KnowledgeAccessTag) (customers, staff bool, departments []string) {
@@ -407,7 +466,7 @@ func (s *Service) draftLines(ctx context.Context, client *driveClient, v vaultVi
 		heading, line *string
 	}{
 		{VaultIndex, "index", req.Index, &d.IndexHeading, &d.IndexLine},
-		{VaultMap, "map", req.Map, &d.MapHeading, &d.MapLine},
+		{VaultMap, "moc", req.Map, &d.MapHeading, &d.MapLine},
 	} {
 		if table.asked != nil && (table.asked.Heading != "" || table.asked.Line != "") {
 			*table.heading, *table.line = oneLine(strings.TrimLeft(table.asked.Heading, "# ")), oneLine(table.asked.Line)
@@ -436,13 +495,21 @@ func (s *Service) draftLines(ctx context.Context, client *driveClient, v vaultVi
 		if err != nil {
 			return err
 		}
-		if _, err := addUnder(string(data), *table.heading, *table.line, name); err != nil {
+		text, err := addUnder(string(data), *table.heading, *table.line, name)
+		if err != nil {
 			var r *Refusal
 			if errors.As(err, &r) {
 				r.Message = table.file + ": " + r.Message + " Chọn đúng một mục có sẵn."
 			}
 			return err
 		}
+		if text != string(data) {
+			continue
+		}
+		if table.asked != nil && !d.IsNew {
+			return refuseNote("already_listed", "%s đã có dòng về ghi chú này ở mục đó, bỏ %s đi. Bot chỉ thêm dòng mới, không sửa dòng có sẵn.", table.file, table.arg)
+		}
+		*table.heading, *table.line = "", "" // there is nothing to add
 	}
 	return nil
 }

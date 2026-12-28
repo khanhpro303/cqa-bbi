@@ -40,7 +40,8 @@ type noteVault interface {
 	ReadLive(ctx context.Context, tenantID string, who drivekb.Trainer, fileID string) (drivekb.LiveNote, error)
 	SearchNotes(ctx context.Context, tenantID string, who drivekb.Trainer, text, exact string, limit int) (drivekb.SearchResult, error)
 	DraftNote(ctx context.Context, tenantID string, req drivekb.DraftRequest) (drivekb.Draft, error)
-	RecentDrafts(ctx context.Context, tenantID, userID string, limit int) ([]models.DriveNoteDraft, error)
+	RecentDrafts(ctx context.Context, tenantID, userID string, inZalo bool, limit int) ([]models.DriveNoteDraft, error)
+	DraftsByCode(ctx context.Context, tenantID, userID string, codes []string) ([]models.DriveNoteDraft, error)
 	SaveDraft(ctx context.Context, tenantID, userID, draftID string, wait time.Duration) (models.DriveNoteDraft, error)
 }
 
@@ -61,7 +62,9 @@ const (
 	maxMemoryPart  = 8000
 	minVaultPart   = 500
 	// maxVaultNext is the room for what the first answer says to do next.
-	maxVaultNext = 1200
+	maxVaultNext = 1500
+	// maxVaultFolders is how many folders the first answer lists.
+	maxVaultFolders = 150
 
 	vaultPassages     = 8
 	recentNoteDrafts  = 8
@@ -190,6 +193,7 @@ type vaultOpening struct {
 	Person       string     `json:"person"`
 	RulesVersion string     `json:"rules_version,omitempty"`
 	Folders      []string   `json:"folders"`
+	FoldersLeft  int        `json:"folders_left_out,omitempty"`
 	AccessTags   []vaultTag `json:"access_tags"`
 	CanCreate    bool       `json:"can_create"`
 	Drafts       []gin.H    `json:"recent_drafts,omitempty"`
@@ -228,7 +232,7 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 		return err
 	})
 	reads.Go(func() (err error) {
-		drafts, err = b.recent(readCtx)
+		drafts, err = b.vault.RecentDrafts(readCtx, tenantID, b.person.userID, b.inZalo, recentNoteDrafts)
 		return err
 	})
 	if err := reads.Wait(); err != nil {
@@ -240,6 +244,9 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 		Skill: engine.TaskPromptText(tenantID, engine.PromptSecondBrainSkill),
 		Now:   now, Person: b.name(ctx), Folders: vault.Folders, CanCreate: vault.CanCreate, IndexHidden: index.Hidden,
 	}
+	if out.FoldersLeft = max(0, len(vault.Folders)-maxVaultFolders); out.FoldersLeft > 0 {
+		out.Folders = vault.Folders[:maxVaultFolders]
+	}
 	for _, tag := range vault.Tags {
 		out.AccessTags = append(out.AccessTags, vaultTag{drivekb.AccessTagPrefix + tag.Tag, noteReaders([]models.KnowledgeAccessTag{tag})})
 	}
@@ -250,6 +257,12 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 		out.Drafts = append(out.Drafts, b.draftState(d))
 	}
 	next := []string{"Bạn đã có đủ kỹ năng và nguyên tắc để làm việc với kho. Tìm ghi chú đã có về đúng điều người dùng nhờ, đọc trọn nó bằng note_id, rồi soạn bằng second_brain_draft. Chỉ làm việc vừa được nhờ."}
+	if b.inZalo {
+		next = append(next, "Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên đọc và không đổi được quyền đọc. Người dùng cần quyền khác thì mời họ nhắn ở Hỏi CQA trong app hoặc Telegram.")
+	}
+	if out.FoldersLeft > 0 {
+		next = append(next, fmt.Sprintf("folders còn %d thư mục chưa hiện. Không thấy thư mục hợp thì hỏi người dùng đường dẫn.", out.FoldersLeft))
+	}
 	if !vault.CanCreate {
 		next = append(next, "Kho chưa nối tài khoản Google nên chưa tạo được ghi chú mới, chỉ bổ sung được vào ghi chú có sẵn. Cần ghi chú mới thì báo người dùng nhờ quản trị nối ở Tài liệu chatbot › Google Drive.")
 	}
@@ -388,7 +401,8 @@ func (b secondBrain) search(ctx context.Context, query, exact string) (any, erro
 
 func (b secondBrain) reviewDraft(ctx context.Context, id string, from int) (any, error) {
 	d, err := drivekb.GetDraft(ctx, b.person.tenantID, b.person.userID, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !b.shows(d)) {
+	// A draft made in the app may be about a note that Zalo must not show.
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && b.inZalo && d.Code == "") {
 		return nil, appChatRefusal{"not_found", "Không có bản soạn này."}
 	}
 	if err != nil {
@@ -397,6 +411,12 @@ func (b secondBrain) reviewDraft(ctx context.Context, id string, from int) (any,
 	out := b.draftState(d)
 	if d.Status != models.NoteDraft {
 		return out, nil
+	}
+	if !d.IsNew {
+		// The draft holds the whole note, which may have been closed since.
+		if _, err := b.vault.ReadLive(ctx, b.person.tenantID, b.trainer(ctx), d.FileID); err != nil {
+			return nil, err
+		}
 	}
 	out["index_line"], out["moc_line"] = d.IndexLine, d.MapLine
 	text, next := partOf(d.Content, from, maxVaultAnswer-3000)
@@ -407,16 +427,6 @@ func (b secondBrain) reviewDraft(ctx context.Context, id string, from int) (any,
 	out["next"] = "Muốn đổi thì gọi second_brain_draft với draft_id này và edits. content là nguyên văn."
 	return out, nil
 }
-
-// recent are the person's latest drafts that this chat may show.
-func (b secondBrain) recent(ctx context.Context) ([]models.DriveNoteDraft, error) {
-	drafts, err := b.vault.RecentDrafts(ctx, b.person.tenantID, b.person.userID, 4*recentNoteDrafts)
-	drafts = slices.DeleteFunc(drafts, func(d models.DriveNoteDraft) bool { return !b.shows(d) })
-	return drafts[:min(len(drafts), recentNoteDrafts)], err
-}
-
-// shows: a draft made in the app may be about a note that Zalo must not show.
-func (b secondBrain) shows(d models.DriveNoteDraft) bool { return !b.inZalo || d.Code != "" }
 
 // draftState tells the bot how a draft stands.
 func (b secondBrain) draftState(d models.DriveNoteDraft) gin.H {
@@ -498,7 +508,12 @@ func noteState(d models.DriveNoteDraft, now time.Time) draftOutcome {
 	case d.Status == models.NoteSaving:
 		return draftOutcome{noteSaving, fmt.Sprintf("Chưa biết chắc %s đã lên Google Drive hay chưa. App vẫn đang tự lưu tiếp, vài phút nữa hỏi lại để xem kết quả.", d.Path)}
 	case d.Status == models.NoteFailed:
-		return draftOutcome{noteFailed, "Chưa lưu, kho không thay đổi: " + noteTrouble(d.Error) + "."}
+		text := "Chưa lưu được: " + noteTrouble(d.Error) + "."
+		if d.Attempts > 1 {
+			// An earlier attempt may have got through without an answer.
+			text += " App đã thử nhiều lần, nên mở ghi chú trên Google Drive xem lại cho chắc."
+		}
+		return draftOutcome{noteFailed, text}
 	case d.Status == models.NoteReplaced:
 		return draftOutcome{noteExpired, "Bản này đã được thay bằng bản soạn mới hơn, chưa lưu gì."}
 	}

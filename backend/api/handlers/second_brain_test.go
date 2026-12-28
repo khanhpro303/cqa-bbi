@@ -60,8 +60,12 @@ func (v *vaultStub) DraftNote(_ context.Context, _ string, req drivekb.DraftRequ
 	return v.draft(req)
 }
 
-func (v *vaultStub) RecentDrafts(context.Context, string, string, int) ([]models.DriveNoteDraft, error) {
-	return slices.Clone(v.drafts), nil
+func (v *vaultStub) RecentDrafts(_ context.Context, _, _ string, inZalo bool, _ int) ([]models.DriveNoteDraft, error) {
+	return slices.DeleteFunc(slices.Clone(v.drafts), func(d models.DriveNoteDraft) bool { return inZalo && d.Code == "" }), nil
+}
+
+func (v *vaultStub) DraftsByCode(_ context.Context, _, _ string, codes []string) ([]models.DriveNoteDraft, error) {
+	return slices.DeleteFunc(slices.Clone(v.drafts), func(d models.DriveNoteDraft) bool { return !slices.Contains(codes, d.Code) }), nil
 }
 
 func (v *vaultStub) SaveDraft(_ context.Context, _, _, id string, _ time.Duration) (models.DriveNoteDraft, error) {
@@ -112,8 +116,12 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 		t.Errorf("answer = %s", text)
 	}
 	v.vault.CanCreate = false
-	if out, _ = openVault(t, v); !strings.Contains(out.Next, "chưa tạo được ghi chú mới") {
+	if out, _ = openVault(t, v); !strings.Contains(out.Next, "chưa tạo được ghi chú mới") || strings.Contains(out.Next, "Zalo") {
 		t.Errorf("without an author, next = %q", out.Next)
+	}
+	v.vault.Folders = strings.Split(strings.Repeat("thư mục,", maxVaultFolders+1), ",")
+	if out, _ = openVault(t, v); len(out.Folders) != maxVaultFolders || out.FoldersLeft != 2 || !strings.Contains(out.Next, "còn 2 thư mục") {
+		t.Errorf("%d folders, %d left out, next = %q", len(out.Folders), out.FoldersLeft, out.Next)
 	}
 }
 
@@ -219,7 +227,10 @@ func TestSecondBrainTellsWhatWasSaved(t *testing.T) {
 			d.Status, d.Done = models.NoteSaved, models.KnowledgeTagList{drivekb.StepNote, drivekb.StepLog}
 			d.Skipped = models.KnowledgeTagList{drivekb.StepIndex + ": heading_not_found", drivekb.StepLoad + ": " + drivekb.ErrEmbedding}
 		}, noteSaved, []string{"Đã ghi thêm vào LOG.md.", "Chưa ghi được vào INDEX.md vì không còn mục đã chọn", "- [[Đổi trả]] — cách đổi", "đồng bộ tới"}, nil},
-		"failed": {func(d *models.DriveNoteDraft) { d.Status, d.Error = models.NoteFailed, "note_changed" }, noteFailed, []string{"kho không thay đổi", "được sửa"}, []string{"Đã tạo"}},
+		"failed": {func(d *models.DriveNoteDraft) { d.Status, d.Error = models.NoteFailed, "note_changed" }, noteFailed, []string{"Chưa lưu được", "được sửa"}, []string{"Đã tạo", "xem lại"}},
+		"failed after a while": {func(d *models.DriveNoteDraft) {
+			d.Status, d.Error, d.Attempts = models.NoteFailed, drivekb.ErrUnavailable, 8
+		}, noteFailed, []string{"đang bận", "xem lại cho chắc"}, []string{"Đã tạo"}},
 	} {
 		d := d
 		c.change(&d)
@@ -237,6 +248,22 @@ func TestSecondBrainTellsWhatWasSaved(t *testing.T) {
 				t.Errorf("%s: %q says %q", name, got.text, text)
 			}
 		}
+	}
+}
+
+// On Zalo the person sees all that saving will do, and how to agree last.
+func TestSecondBrainShowsTheWholeDraftOnZalo(t *testing.T) {
+	d := drivekb.Draft{DriveNoteDraft: models.DriveNoteDraft{Code: "4821", IsNew: true, Path: "a/Đổi trả.md", Preview: "Đổi trong 7 ngày\n", IndexHeading: "Quy trình", IndexLine: "- [[Đổi trả]] — cách đổi",
+		MapHeading: "Kho", MapLine: "- [[Đổi trả]]"}, After: []models.KnowledgeAccessTag{{Audience: models.AccessInternal}}, LogLine: "- hôm nay"}
+	at := time.Date(2030, 1, 10, 15, 30, 0, 0, time.UTC)
+	want := "Ghi chú mới: a/Đổi trả.md\nAi đọc được: mọi nhân viên\n\nĐổi trong 7 ngày\n\nThêm vào INDEX.md, mục Quy trình:\n- [[Đổi trả]] — cách đổi\n\n" +
+		"Thêm vào MOC.md, mục Kho:\n- [[Đổi trả]]\n\nGhi vào LOG.md:\n- hôm nay\n\nNhắn LƯU 4821 trước 15:30 để lưu, hoặc nói chỗ cần đổi."
+	if got := zaloNoteText(d, at); got != want {
+		t.Errorf("got %q", got)
+	}
+	d.IsNew, d.IndexLine, d.MapLine, d.Preview = false, "", "", "- cũ\n+ mới"
+	if got := zaloNoteText(d, at); !strings.HasPrefix(got, "Sửa ghi chú: a/Đổi trả.md") || !strings.Contains(got, "Dòng + là thêm") || strings.Contains(got, "INDEX") {
+		t.Errorf("a change: %q", got)
 	}
 }
 

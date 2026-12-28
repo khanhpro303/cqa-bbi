@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -92,20 +93,12 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 	return erpMCPResult([]byte(vaultJSON(body)), false)
 }
 
-// zaloNoteDraft is what the bot shows the person instead of a card.
 type zaloNoteDraft struct {
-	Status   string   `json:"status"`
-	DraftID  string   `json:"draft_id"`
-	Path     string   `json:"path"`
-	New      bool     `json:"new"`
-	Readers  string   `json:"readers"`
-	Warnings []string `json:"warnings,omitempty"`
-	Preview  string   `json:"preview"`
-	Index    string   `json:"index_line,omitempty"`
-	Map      string   `json:"moc_line,omitempty"`
-	Log      string   `json:"log_line"`
-	Reply    string   `json:"reply_to_save"`
-	Next     string   `json:"next"`
+	Status  string `json:"status"`
+	DraftID string `json:"draft_id"`
+	Show    string `json:"show"`
+	Reply   string `json:"reply_to_save"`
+	Next    string `json:"next"`
 }
 
 func (b secondBrain) draftOnZalo(ctx context.Context, args map[string]json.RawMessage) (any, error) {
@@ -113,21 +106,36 @@ func (b secondBrain) draftOnZalo(ctx context.Context, args map[string]json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	out := zaloNoteDraft{Status: noteWaiting, DraftID: d.ID, Path: d.Path, New: d.IsNew, Readers: noteReaders(d.After), Preview: d.Preview,
-		Index: d.IndexLine, Map: d.MapLine, Log: d.LogLine, Reply: saveOrder(d.DriveNoteDraft)}
-	if d.Locked {
-		out.Warnings = append(out.Warnings, "Lưu xong thì chính người dùng cũng không đọc được ghi chú này trong chat, vì thẻ quyền không mở cho họ.")
+	return zaloNoteDraft{Status: noteWaiting, DraftID: d.ID, Show: zaloNoteText(d, d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID))), Reply: saveOrder(d.DriveNoteDraft),
+		Next: "Chưa ghi gì vào kho. Trả lời ngay bằng nguyên văn show, đủ từng dòng, không tóm tắt, không sửa chữ, không soạn thêm bản nào trong lượt này: người dùng chỉ đồng ý với những gì họ thấy. " +
+			"Họ muốn đổi thì gọi lại với draft_id, mã sẽ khác. Không nói là đã lưu."}, nil
+}
+
+// zaloNoteText shows all that saving d will do, as the card in the app does.
+// How to agree comes last: a message that was cut short cannot be agreed to.
+func zaloNoteText(d drivekb.Draft, until time.Time) string {
+	title := "Sửa ghi chú: "
+	if d.IsNew {
+		title = "Ghi chú mới: "
 	}
-	until := d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID)).Format("15:04")
-	out.Next = fmt.Sprintf("Chưa ghi gì vào kho. Gửi người dùng: path, readers, warnings nếu có và nguyên văn preview, không tóm tắt hay sửa chữ. "+
-		"Rồi mời họ nhắn đúng \"%s\" trước %s để lưu, hoặc nói chỗ cần đổi. Dòng trong preview bắt đầu bằng \"+\" là thêm, \"-\" là bỏ. "+
-		"Họ muốn đổi thì gọi lại với draft_id và mã sẽ khác. Không nói là đã lưu.", out.Reply, until)
-	return out, nil
+	parts := []string{title + d.Path + "\nAi đọc được: " + noteReaders(d.After), strings.TrimSpace(d.Preview)}
+	if !d.IsNew {
+		parts[0] += "\nDòng + là thêm, dòng - là bỏ:"
+	}
+	for _, table := range []struct{ file, heading, line string }{
+		{drivekb.VaultIndex, d.IndexHeading, d.IndexLine}, {drivekb.VaultMap, d.MapHeading, d.MapLine},
+	} {
+		if table.line != "" {
+			parts = append(parts, fmt.Sprintf("Thêm vào %s, mục %s:\n%s", table.file, table.heading, table.line))
+		}
+	}
+	return strings.Join(append(parts, "Ghi vào LOG.md:\n"+d.LogLine,
+		fmt.Sprintf("Nhắn %s trước %s để lưu, hoặc nói chỗ cần đổi.", saveOrder(d.DriveNoteDraft), until.Format("15:04"))), "\n\n")
 }
 
 // save saves the drafts whose codes the person typed, and only those.
 func (b secondBrain) save(ctx context.Context) (any, error) {
-	drafts, err := b.recent(ctx)
+	drafts, err := b.vault.DraftsByCode(ctx, b.person.tenantID, b.person.userID, b.codes)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +159,9 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 	if len(results) > 0 {
 		return gin.H{"results": results, "next": "Báo người dùng đúng status và result của từng bản, không nói đã lưu khi status khác saved."}, nil
 	}
+	if drafts, err = b.vault.RecentDrafts(ctx, b.person.tenantID, b.person.userID, true, recentNoteDrafts); err != nil {
+		return nil, err
+	}
 	var waiting []gin.H
 	for _, d := range drafts {
 		if state := b.draftState(d); state["status"] == noteWaiting {
@@ -165,7 +176,7 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 // that is settled, then the newest.
 func draftOfCode(drafts []models.DriveNoteDraft, code string) (found models.DriveNoteDraft, ok bool) {
 	for _, d := range drafts {
-		if d.Code == code && strings.TrimSpace(code) != "" && (!ok || (d.Status == models.NoteDraft && found.Status != models.NoteDraft)) {
+		if d.Code == code && (!ok || (d.Status == models.NoteDraft && found.Status != models.NoteDraft)) {
 			found, ok = d, true
 		}
 	}

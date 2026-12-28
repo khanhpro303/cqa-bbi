@@ -122,6 +122,10 @@ func (s *Service) saveNow(ctx context.Context, id string) {
 		log.Printf("[drivekb] save draft %s: %v", id, err)
 		return
 	}
+	if d.Attempts > maxSaveAttempts {
+		s.giveUp(d, errors.New("the last attempt did not end"))
+		return
+	}
 	step, err := s.save(ctx, &d)
 	if err == nil {
 		s.settle(d, models.NoteSaved, "")
@@ -133,7 +137,12 @@ func (s *Service) saveNow(ctx context.Context, id string) {
 		s.updateDraft(d, map[string]any{"next_try_at": s.now().Add(wait)})
 		return
 	}
-	if step == StepNote {
+	s.giveUp(d, err)
+}
+
+// giveUp settles a save that err keeps from its end.
+func (s *Service) giveUp(d models.DriveNoteDraft, err error) {
+	if !d.HasDone(StepNote) {
 		s.settle(d, models.NoteFailed, reason(err))
 		return
 	}
@@ -378,6 +387,10 @@ func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) error 
 		return err
 	}
 	f, err := client.file(ctx, d.FileID, sharingFields)
+	if errors.Is(err, errNotFound) && d.IsNew {
+		// The rights of the folder may take a moment to reach a new file.
+		return coded(ErrUnavailable, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -462,11 +475,20 @@ func (s *Service) updateDraft(d models.DriveNoteDraft, values map[string]any) er
 }
 
 func (s *Service) logSave(d models.DriveNoteDraft, action, code string) {
+	// Whoever reads the activity log need not be a reader of the note: its name
+	// is told only when everyone who works here may read it.
+	path := ""
+	if rules, _, err := rulesOf(db.DB.WithContext(context.Background()), d.TenantID); err != nil {
+		log.Printf("[drivekb] save draft %s: %v", d.ID, err)
+	} else if rules.openToStaff(models.DriveKnowledgeFile{LoadedMD5: d.NewMD5, LiveTags: d.Tags}) &&
+		(d.IsNew || rules.openToStaff(models.DriveKnowledgeFile{LoadedMD5: d.BaseMD5, LiveTags: d.TagsBefore})) {
+		path = d.Path
+	}
 	var email string
 	if err := db.DB.Model(&models.User{}).Where("id = ?", d.UserID).Limit(1).Pluck("email", &email).Error; err != nil {
 		log.Printf("[drivekb] save draft %s: %v", d.ID, err)
 	}
-	db.LogActivity(d.TenantID, d.UserID, email, action, "knowledge_drive", d.FileID, d.Path, code, "")
+	db.LogActivity(d.TenantID, d.UserID, email, action, "knowledge_drive", d.FileID, path, code, "")
 }
 
 // lockVault lets one save at a time change the vault's own files, across every

@@ -74,9 +74,14 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 		FolderID: folder.ID, FolderName: truncateRunes(folder.Name, 255), SharedDriveID: folder.DriveID, Enabled: true,
 		MaxFileKB: settings.MaxFileKB, LoadFromHour: settings.LoadFromHour, LoadToHour: settings.LoadToHour,
 	}
+	author, err := GetAuthor(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	moved := false
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Read under the lock: the guard may have been switched on, or another
 		// folder connected, meanwhile.
 		var held []models.DriveKnowledgeSource
@@ -101,10 +106,19 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 		if len(held) == 0 || held[0].FolderID == folder.ID {
 			return nil
 		}
+		// The account for new notes was let into the previous folder only.
+		moved = true
+		if err := tx.Delete(&models.DriveNoteAuthor{}, "tenant_id = ? AND folder_id <> ?", tenantID, folder.ID).Error; err != nil {
+			return err
+		}
 		// Notes of the previous folder close now, not when the new one has
 		// been listed. Those found in both come back with that listing.
 		return markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
 	})
+	if err == nil && moved && author != nil && author.FolderID != folder.ID {
+		s.forget(ctx, *author)
+	}
+	return err
 }
 
 // SaveSettings changes the limits only.

@@ -49,6 +49,8 @@ type fakeDrive struct {
 	// signedOut a person who took the app's access back.
 	failWrite, writes, goodWrites  int
 	lateWrite, readOnly, signedOut bool
+	// onRead runs when the text of a file is asked for.
+	onRead func(id string)
 }
 
 func newFakeDrive(t *testing.T) *fakeDrive {
@@ -134,6 +136,9 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			d.calls["download"]++
+		}
+		if d.onRead != nil {
+			d.onRead(id)
 		}
 		_, _ = w.Write([]byte(body))
 	}

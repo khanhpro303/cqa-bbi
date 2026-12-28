@@ -166,14 +166,15 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
 
 - Không xoá, đổi tên, chuyển thư mục hay đưa vào lưu trữ. Không sửa ghi chú đã lưu trữ.
 - Không sửa `AGENTS.md`, `MEMORY.md`. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
-- Không ghi đè: ghi chú vừa được sửa trên Drive sau khi soạn thì bản soạn bị bỏ và bot báo lại.
+- Không ghi chồng: ngay trước khi lưu, app xem ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
+  Hai người lưu cùng một giây vẫn có thể chồng nhau, khi đó lấy lại bản cũ trong **Lịch sử phiên bản** của Google Drive.
 - Không ghi khoá bí mật (API key, token, private key).
-- Trên Zalo: đổi quyền đọc, ghi chú cho khách đọc và nội dung dài hơn 1.500 ký tự phải xác nhận trong Hỏi CQA.
-  Ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
+- Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
+  đọc, và bản ghi dài hơn 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
 
 **Ai được train:** người có quyền **Train second brain** (mức Sửa), mặc định tắt, chỉ Owner cấp ở trang
-[Người dùng](./users.md). Họ đọc được `AGENTS.md`, `MEMORY.md`, và chỉ những dòng `INDEX.md` trỏ tới ghi chú mình
-được đọc. Bản ghi chỉ dùng được các ghi chú người đó đọc được; trên Zalo chỉ dùng ghi chú mở cho mọi nhân viên.
+[Người dùng](./users.md). Họ đọc được `AGENTS.md`, `MEMORY.md`, tên mọi thư mục (để chọn chỗ đặt), tên các mục và chỉ những dòng
+`INDEX.md` trỏ tới ghi chú mình được đọc. Bản ghi chỉ dùng được các ghi chú người đó đọc được; trên Zalo chỉ dùng ghi chú mở cho mọi nhân viên.
 
 ### Chuẩn bị {#train-chuan-bi}
 
@@ -188,11 +189,13 @@ Thẻ **Train bằng chat** trên tab này cho biết phần nào đã sẵn sà
   - Trên Google Cloud, mục **Audience** phải là **In production**. Ở chế độ **Testing**, Google tự ngắt kết nối sau 7 ngày.
   - App xin quyền hẹp nhất (`drive.file`, chỉ chạm tới file do app tạo), rồi thử tạo và xoá một file ẩn nhỏ. Thư mục
     nào Google không nhận quyền hẹp thì có nút **Cho quyền rộng hơn** (`drive`); Google có thể cảnh báo app chưa được xác minh.
-  - Tài khoản này không dùng để đăng nhập app. Bấm **Gỡ** hoặc **Ngắt kết nối** kho thì app xoá mã truy cập và báo Google thu hồi.
+  - Tài khoản này không dùng để đăng nhập app. Bấm **Gỡ**, **Ngắt kết nối** kho hoặc đổi sang thư mục khác thì app xoá mã truy cập và báo Google thu hồi.
 - Muốn bot làm khác đi: sửa `AGENTS.md` trong thư mục trước. Kỹ năng Markdown và cách bot dùng công cụ nằm ở
   **AI Engines → Prompt cho các tác vụ AI**, nhóm **Kho tri thức**, hai mục **Train second brain**.
 
-Mỗi lần ghi, ghi lỗi, nối hay gỡ tài khoản đều có trong **Nhật ký hoạt động**. Nội dung ghi chú không vào nhật ký hay **Phiên agent**.
+Mỗi lần ghi, ghi lỗi, nối hay gỡ tài khoản đều có trong **Nhật ký hoạt động**. Nhật ký không có nội dung ghi chú, và chỉ nêu tên
+ghi chú khi mọi nhân viên đều đọc được. Chat Zalo vẫn được lưu ở **Phiên agent** như mọi cuộc chat với bot, nên trên Zalo bot
+chỉ làm việc với ghi chú mở cho mọi nhân viên.
 
 ## Lịch chạy
 

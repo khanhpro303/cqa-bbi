@@ -249,7 +249,7 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 	note := map[string]any{"rules_version": "abc", "folder": "quy-trinh", "name": "Đổi trả", "content": "Đổi trong 7 ngày", "work": "tạo ghi chú"}
 	draft, failed := call(p, agents.ToolSecondBrainDraft, note)
 	order, _ := draft["reply_to_save"].(string)
-	if failed || !strings.HasPrefix(order, "LƯU ") || draft["preview"] != "Đổi trong 7 ngày" || draft["readers"] != "mọi nhân viên" || !strings.Contains(draft["next"].(string), order) || !v.asked[0].InZalo {
+	if failed || !strings.HasPrefix(order, "LƯU ") || !strings.Contains(fmt.Sprint(draft["show"]), "Ai đọc được: mọi nhân viên\n\nĐổi trong 7 ngày\n") || !strings.Contains(fmt.Sprint(draft["show"]), "Nhắn "+order) || !v.asked[0].InZalo {
 		t.Fatalf("draft = %v", draft)
 	}
 	// The bot saving in the same turn, or making up a code, saves nothing.

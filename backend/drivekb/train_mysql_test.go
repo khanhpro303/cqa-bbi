@@ -281,15 +281,18 @@ func TestDraftKeepsTheVaultRulesMySQL(t *testing.T) {
 		"not in INDEX":       {with(func(r *DraftRequest) { r.Index = nil }), "index_missing"},
 		"no such heading":    {with(func(r *DraftRequest) { r.Index.Heading = "Lạ" }), "heading_not_found"},
 		"another note there": {with(func(r *DraftRequest) { r.Index.Line = "- [[Nhập hàng]]" }), "line_invalid"},
-		"no work":            {with(func(r *DraftRequest) { r.Work = "" }), "work_invalid"},
-		"hidden note":        {DraftRequest{Trainer: who, NoteID: "luong000000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
-		"rule file":          {DraftRequest{Trainer: who, NoteID: "agents00000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
-		"two departments":    {tags("quyen/ke-toan, quyen/kho-van"), ""},
-		"right to decide":    {tags("quyen/cho-duyet"), ""},
+		"a key in the line":  {with(func(r *DraftRequest) { r.Index.Line += " AKIA" + strings.Repeat("A", 16) }), "secret"},
+		"already in INDEX": {DraftRequest{Trainer: who, NoteID: "nhaphang000001", Work: "x", Edits: []Edit{{"Ký biên bản.", "Ký."}},
+			Index: &VaultLine{"Kho", "- [[Nhập hàng]] — cách khác"}}, "already_listed"},
+		"no work":         {with(func(r *DraftRequest) { r.Work = "" }), "work_invalid"},
+		"hidden note":     {DraftRequest{Trainer: who, NoteID: "luong000000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
+		"rule file":       {DraftRequest{Trainer: who, NoteID: "agents00000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
+		"two departments": {tags("quyen/ke-toan, quyen/kho-van"), ""},
+		"right to decide": {tags("quyen/cho-duyet"), ""},
 	} {
 		if d, code := h.draft(c.req); code != c.want {
 			t.Errorf("%s: got %q, want %q", name, code, c.want)
-		} else if name == "right to decide" && (!d.Locked || d.Wider) {
+		} else if name == "right to decide" && (d.Locked || d.Wider) || name == "two departments" && d.Locked {
 			t.Errorf("%s: %+v", name, d)
 		}
 	}
@@ -358,6 +361,9 @@ func TestPendingNoteStaysWithItsAuthorMySQL(t *testing.T) {
 	if _, err := h.svc.ReadLive(ctx, h.tenant, who, d.FileID); err != nil {
 		t.Errorf("the author lost it: %v", err)
 	}
+	if again, code := h.draft(DraftRequest{Trainer: who, NoteID: d.FileID, Work: "sửa", Edits: []Edit{{"Chưa chốt.", "Vẫn chưa."}}}); code != "" || again.Locked {
+		t.Errorf("the author is told they cannot read it: %q %+v", code, again)
+	}
 	other := who
 	other.UserID = pkg.NewUUID()
 	if _, err := h.svc.ReadLive(ctx, h.tenant, other, d.FileID); !errors.Is(err, ErrNoNote) {
@@ -378,8 +384,15 @@ func TestZaloDraftMySQL(t *testing.T) {
 		t.Fatalf("%q %+v", code, d)
 	}
 	for name, change := range map[string]func(*DraftRequest){
-		"customers": func(r *DraftRequest) { r.Content = tagged("quyen/khach-hang", "Chào.") },
-		"long":      func(r *DraftRequest) { r.Content += strings.Repeat("dài ", 500) },
+		"customers":  func(r *DraftRequest) { r.Content = tagged("quyen/khach-hang", "Chào.") },
+		"department": func(r *DraftRequest) { r.Content = tagged("quyen/ke-toan", "Lương.") },
+		"undecided":  func(r *DraftRequest) { r.Content = tagged("quyen/cho-duyet", "Chưa chốt.") },
+		"long":       func(r *DraftRequest) { r.Content += strings.Repeat("dài ", 500) },
+		"long lines": func(r *DraftRequest) {
+			r.Content += strings.Repeat("dài ", 250)
+			r.Index.Line += strings.Repeat(" dài", 80)
+			r.Map.Line += strings.Repeat(" dài", 80)
+		},
 	} {
 		req := newNote(who)
 		change(&req)
@@ -390,6 +403,31 @@ func TestZaloDraftMySQL(t *testing.T) {
 	req := DraftRequest{Trainer: who, NoteID: "nhaphang000001", Work: "đổi quyền", Edits: []Edit{{"quyen/noi-bo", "quyen/kho-van"}}}
 	if _, code := h.draft(req); code != "open_app" {
 		t.Errorf("rights changed on Zalo: %q", code)
+	}
+	waiting := func(inZalo bool, codes ...string) (n int) {
+		t.Helper()
+		found, err := h.svc.RecentDrafts(context.Background(), h.tenant, who.UserID, inZalo, 1)
+		if codes != nil {
+			found, err = h.svc.DraftsByCode(context.Background(), h.tenant, who.UserID, codes)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range found {
+			if f.ID == d.ID {
+				n++
+			}
+		}
+		return n
+	}
+	inApp := who
+	inApp.InZalo = false
+	h.clock = h.clock.Add(time.Second)
+	if _, code := h.draft(DraftRequest{Trainer: inApp, NoteID: "nhaphang000001", Work: "sửa", Edits: []Edit{{"Ký biên bản.", "Ký."}}}); code != "" {
+		t.Fatal(code)
+	}
+	if waiting(true) != 1 || waiting(false) != 0 || waiting(true, d.Code) != 1 || waiting(true, "0000", "") != 0 {
+		t.Error("the draft of Zalo is not found by its code, behind one of the app")
 	}
 	h.clock = h.clock.Add(DraftTTL + time.Second)
 	if late := h.save(d.ID); late.Status != models.NoteDraft || h.drive.files[d.FileID] != nil {
@@ -423,6 +461,80 @@ func TestSaveGoesOnAfterAnOutageMySQL(t *testing.T) {
 		t.Fatalf("after the outage: %+v", saved)
 	}
 	h.wantOnce("Xuất hàng.md", d.LogLine)
+}
+
+// A draft can be agreed to while the bot is making the next one from it. The
+// next one must not take the note that is being written for its own.
+func TestDraftIsNotMadeFromOneThatIsBeingSavedMySQL(t *testing.T) {
+	h := newVault(t)
+	h.withAuthor()
+	who := h.trainer(Reader{Staff: true, GoogleUnlinked: true})
+	first, _ := h.draft(newNote(who))
+	next := newNote(who)
+	next.DraftID, next.Content, next.RulesVersion = first.ID, strings.Replace(next.Content, "Xem", "Đọc", 1), h.rulesNow(who)
+	// The yes comes when the draft has been read but not yet replaced.
+	h.drive.set(func() {
+		h.drive.onRead = func(id string) {
+			if id == "moc00000000001" {
+				h.drive.onRead = nil
+				db.DB.Model(&models.DriveNoteDraft{}).Where("id = ?", first.ID).Update("status", models.NoteSaving)
+			}
+		}
+	})
+	if _, code := h.draft(next); code != "draft_closed" {
+		t.Fatalf("a draft from one that is being saved: %q", code)
+	}
+	var waiting int64
+	db.DB.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND status = ?", h.tenant, models.NoteDraft).Count(&waiting)
+	if waiting != 0 {
+		t.Errorf("%d drafts wait", waiting)
+	}
+}
+
+func TestSaveEndsWhenEveryAttemptBreaksOffMySQL(t *testing.T) {
+	h := newVault(t)
+	d, code := h.draft(DraftRequest{Trainer: h.trainer(Reader{Staff: true, GoogleUnlinked: true}), NoteID: "nhaphang000001", Work: "sửa", Edits: []Edit{{"Ký biên bản.", "Ký."}}})
+	if code != "" {
+		t.Fatal(code)
+	}
+	if err := db.DB.Model(&models.DriveNoteDraft{}).Where("id = ?", d.ID).
+		Updates(map[string]any{"status": models.NoteSaving, "attempts": maxSaveAttempts, "next_try_at": h.clock}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.svc.settleDue(context.Background())
+	if got := h.save(d.ID); got.Status != models.NoteFailed || got.Error != ErrInternal || h.drive.writes != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The activity log has more readers than some notes.
+func TestActivityLogNamesOnlyOpenNotesMySQL(t *testing.T) {
+	h := newVault(t)
+	h.withAuthor()
+	if err := db.DB.AutoMigrate(&models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", h.tenant).Delete(&models.ActivityLog{}) })
+	who := h.trainer(Reader{Staff: true, Department: "kế toán", GoogleUnlinked: true})
+	logged := func(req DraftRequest) string {
+		t.Helper()
+		d, code := h.draft(req)
+		if code != "" {
+			t.Fatal(code)
+		}
+		h.save(d.ID)
+		var row models.ActivityLog
+		if err := db.DB.Take(&row, "tenant_id = ? AND resource_id = ?", h.tenant, d.FileID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.Detail
+	}
+	if got := logged(newNote(who)); got != "001-Kho/Xuất hàng.md" {
+		t.Errorf("an open note: %q", got)
+	}
+	if got := logged(DraftRequest{Trainer: who, NoteID: "luong000000001", Work: "mở ghi chú", Edits: []Edit{{"quyen/ke-toan", "quyen/noi-bo"}}}); got != "" {
+		t.Errorf("a note that was closed until now: %q", got)
+	}
 }
 
 func (h *harness) wantOnce(name, logged string) {
@@ -499,6 +611,18 @@ func TestNoteAuthorMySQL(t *testing.T) {
 	if err := h.svc.ConnectAuthor(ctx, h.tenant, other); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("another folder: %v", err)
 	}
+	h.withAuthor()
+	h.drive.folder("folderkhac0001", "", "Kho khác")
+	if err := h.svc.Connect(ctx, h.tenant, nil, "folderkhac0001", DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := GetAuthor(ctx, h.tenant); a != nil || err != nil {
+		t.Errorf("the account of another folder stayed: %+v %v", a, err)
+	}
+	if err := h.svc.Connect(ctx, h.tenant, nil, testRoot, DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
+	h.syncNow()
 	h.withAuthor()
 	who := h.trainer(Reader{Staff: true, GoogleUnlinked: true})
 	h.drive.set(func() { h.drive.signedOut = true })

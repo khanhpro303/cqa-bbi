@@ -92,9 +92,15 @@ type NewAuthor struct {
 	By                           string // who connected it, for the Drive tab
 }
 
-// ConnectAuthor tries the account in the connected folder and keeps it. The
-// trial makes a small hidden file and deletes it again.
-func (s *Service) ConnectAuthor(ctx context.Context, tenantID string, who NewAuthor) error {
+// ConnectAuthor tries the account in the connected folder and keeps it, or
+// ends the access it gave. The trial makes a small hidden file and deletes it
+// again.
+func (s *Service) ConnectAuthor(ctx context.Context, tenantID string, who NewAuthor) (err error) {
+	defer func() {
+		if err != nil {
+			s.endAccess(ctx, who.Subject, who.RefreshToken)
+		}
+	}()
 	src, err := GetSource(ctx, tenantID)
 	if err != nil {
 		return err
@@ -107,7 +113,6 @@ func (s *Service) ConnectAuthor(ctx context.Context, tenantID string, who NewAut
 		return err
 	}
 	if err := s.tryAuthor(ctx, client, client.with("", s.refreshGrant(who.RefreshToken)), src.FolderID); err != nil {
-		s.endAccess(ctx, who.Subject, who.RefreshToken)
 		return err
 	}
 	before, err := GetAuthor(ctx, tenantID)
@@ -142,19 +147,20 @@ func (s *Service) tryAuthor(ctx context.Context, service, author *driveClient, f
 	if err != nil {
 		return err
 	}
+	defer func() {
+		// It may be there although Google's answer was lost.
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		if err := author.delete(clean, id); err != nil && !errors.Is(err, errNotFound) {
+			log.Printf("[drivekb] delete the trial file: %v", err)
+		}
+	}()
 	if _, err := author.create(ctx, id, folderID, probeName, []byte("File thử quyền của CQA, xoá được.\n")); err != nil {
 		if errors.Is(err, errNotFound) || CodeOf(err) == ErrForbidden {
 			return coded(ErrAuthorScope, err)
 		}
 		return err
 	}
-	defer func() {
-		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		if err := author.delete(clean, id); err != nil {
-			log.Printf("[drivekb] delete the trial file: %v", err)
-		}
-	}()
 	// The rights of the folder may take a moment to reach a new file.
 	for attempt := 0; ; attempt++ {
 		f, err := service.file(ctx, id, fileFields+",capabilities(canEdit)")

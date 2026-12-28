@@ -295,16 +295,19 @@ var (
 func linkedNotes(line string) []string {
 	var out []string
 	for _, m := range wikiLink.FindAllStringSubmatch(inlineCode.ReplaceAllString(line, ""), -1) {
-		target := m[1]
-		if i := strings.IndexAny(target, "|#^"); i >= 0 {
-			target = target[:i]
-		}
-		target = strings.TrimSpace(strings.TrimSuffix(target, `\`))
-		if target != "" && !attachment.MatchString(target) {
+		if target := linkTarget(m[1]); target != "" && !attachment.MatchString(target) {
 			out = append(out, target)
 		}
 	}
 	return out
+}
+
+// linkTarget is the note in what stands between [[ and ]].
+func linkTarget(link string) string {
+	if i := strings.IndexAny(link, "|#^"); i >= 0 {
+		link = link[:i]
+	}
+	return strings.TrimSpace(strings.TrimSuffix(link, `\`))
 }
 
 // noteLinks lists the notes that the text of a note links to, each once.
@@ -323,9 +326,9 @@ func noteLinks(text string) []string {
 	return out
 }
 
-// linesFor keeps of a table of contents what one reader may know: the headings,
+// linesFor keeps of a table of contents what one reader may know: the headings
 // and the lines whose links all lead to notes they may read. A line without a
-// link may speak of any note, so it goes too.
+// link may speak of any note, so it goes too, but not a heading.
 func linesFor(text string, readable func(target string) bool) (kept string, hidden int) {
 	var out []string
 	for _, l := range mdLines(text) {
@@ -333,12 +336,16 @@ func linesFor(text string, readable func(target string) bool) (kept string, hidd
 		switch {
 		case l.front || (blank && (len(out) == 0 || out[len(out)-1] == "")):
 			continue
-		case blank || l.level > 0 || placeholder.MatchString(l.text):
+		case blank || placeholder.MatchString(l.text):
 			out = append(out, l.text)
 			continue
 		}
-		links := linkedNotes(l.text)
-		open := len(links) > 0 && !slices.ContainsFunc(links, func(target string) bool { return !readable(target) })
+		// Here a link in code or to an attachment gives a name away as well.
+		links := wikiLink.FindAllStringSubmatch(l.text, -1)
+		open := l.level > 0 || len(links) > 0
+		for _, m := range links {
+			open = open && readable(linkTarget(m[1]))
+		}
 		for _, m := range otherLink.FindAllStringSubmatch(l.text, -1) {
 			open = open && strings.HasPrefix(m[1], "http")
 		}
