@@ -101,8 +101,10 @@ const creates = computed(() => {
   const ready = { state: 'kd_train_ready', tone: 'is-success' }
   const missing = { state: 'kd_train_missing', tone: 'is-quiet' }
   const problem = { state: 'kd_train_problem', tone: 'is-warning' }
-  if (!needs_author) return { ...(can_edit ? ready : problem), text: t('kd_train_new_shared') }
-  if (author && author_works) return { ...(can_edit ? ready : problem), text: t('kd_train_new_ok', { email: author.email }) }
+  // A new note also adds lines to INDEX and LOG, which are changed like any note.
+  if (!can_edit && (!needs_author || author_works)) return { ...problem, text: editText.value }
+  if (!needs_author) return { ...ready, text: t('kd_train_new_shared') }
+  if (author && author_works) return { ...ready, text: t('kd_train_new_ok', { email: author.email }) }
   if (!google_ready) return { ...missing, text: t('kd_train_new_off') }
   return author ? { ...problem, text: errorText(author.error || 'author_signed_out') } : { ...missing, text: t('kd_train_new_needs') }
 })
