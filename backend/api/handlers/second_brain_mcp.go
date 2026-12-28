@@ -77,7 +77,7 @@ func secondBrainPerson(ctx context.Context, p *engine.GroupPermissionContext) (w
 func confirmZaloToTrain(tenantID, chatID string) error {
 	link := agenttask.ConfirmZaloLink(tenantID, chatID)
 	if link == "" {
-		return appChatRefusal{"confirm_zalo", "Cần xác nhận Zalo này trên ứng dụng trước khi dùng second brain ở đây, nhưng công ty chưa đặt địa chỉ ứng dụng trong Cài đặt nên chưa có liên kết để gửi. Nhờ quản trị viên đặt rồi nhắn lại."}
+		return appChatRefusal{"confirm_zalo", "Cần xác nhận Zalo này trên ứng dụng trước khi dùng second brain ở đây, nhưng công ty chưa đặt URL ứng dụng trong Cài đặt nên chưa có liên kết để gửi. Nhờ quản trị viên đặt rồi nhắn lại."}
 	}
 	return appChatRefusal{"confirm_zalo", "Chưa làm được, kho không thay đổi: người đang chat cần xác nhận một lần rằng Zalo này là của họ thì mới dùng được second brain ở đây. " +
 		"Gửi họ nguyên văn liên kết này để mở, đăng nhập bằng tài khoản của chính họ và bấm xác nhận, xong nhắn lại yêu cầu: " + link}

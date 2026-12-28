@@ -151,7 +151,7 @@ func TestSecondBrainWaitsForThePersonToConfirmTheirZaloMySQL(t *testing.T) {
 	t.Setenv("APP_URL", "")
 	_, p, _ = turn("user-2", "Ghi giúp mình")
 	if body, failed := call(p, agents.ToolSecondBrainRead, nil); !failed || body["error"] != "confirm_zalo" ||
-		!strings.Contains(fmt.Sprint(body["message"]), "second brain") || !strings.Contains(fmt.Sprint(body["message"]), "địa chỉ ứng dụng trong Cài đặt") {
+		!strings.Contains(fmt.Sprint(body["message"]), "second brain") || !strings.Contains(fmt.Sprint(body["message"]), "URL ứng dụng trong Cài đặt") {
 		t.Errorf("without the app's address: %v", body)
 	}
 }
