@@ -20,7 +20,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const driveFilesPerPage = 50
+const driveFilesPerPage = 20
 
 // DriveKnowledge serves the Drive tab of the knowledge page: the connected
 // folder, its notes and which access tag opens them to whom.

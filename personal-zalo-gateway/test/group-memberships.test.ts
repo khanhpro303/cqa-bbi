@@ -169,3 +169,17 @@ test('member names are best effort and keep every ID', async () => {
   zalo.getGroupMembersInfo = async () => { throw new Error('offline'); };
   assert.deepEqual(await readMemberNames(zalo, ['22']), [{ id: '22', name: '' }]);
 });
+
+test('each group carries its own photo, also while the roster is stale', async () => {
+  const zalo = {
+    getAllGroups: async () => ({ gridVerMap: { '100': '1', '200': '1' } }),
+    getGroupInfo: async () => ({ gridInfoMap: {
+      '100': { groupId: '100', totalMember: 1, avt: 'https://s120.zadn.vn/small.jpg', fullAvt: 'https://s120.zadn.vn/full.jpg' },
+      '200': { groupId: '200', totalMember: 1, avt: '  ' },
+    } }),
+    getGroupMembersInfo: async () => ({ profiles: {} }),
+  };
+  const snapshot = await readGroupMemberships(zalo, '11', ['100', '200'], false);
+  assert.deepEqual(snapshot.groups.map((group) => group.avatar), ['https://s120.zadn.vn/small.jpg', undefined]);
+  assert.deepEqual(staleGroupMemberships(snapshot).groups.map((group) => group.avatar), ['https://s120.zadn.vn/small.jpg', undefined]);
+});
