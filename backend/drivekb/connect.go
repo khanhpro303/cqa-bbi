@@ -149,19 +149,51 @@ func updateConnected(ctx context.Context, tenantID string, values map[string]any
 // every note at once. The copies are purged after the same grace period as a
 // deleted note.
 func (s *Service) Disconnect(ctx context.Context, tenantID string) error {
-	now := s.now()
-	if err := s.RemoveAuthor(ctx, tenantID); err != nil {
+	var author *models.DriveNoteAuthor
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		author, err = s.disconnect(tx, tenantID)
 		return err
-	}
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := updateSource(tx, tenantID, map[string]any{
-			"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,
-			"sync_requested_at": nil, "next_check_at": nil, "error": "", "error_count": 0,
-		}); err != nil {
-			return err
-		}
-		return markRemoved(tx, tenantID, now, "removed_at IS NULL")
 	})
+	if err == nil && author != nil {
+		s.forget(ctx, *author)
+	}
+	return err
+}
+
+// disconnect returns the account that was removed, if any: its access ends
+// (forget) once tx is committed.
+func (s *Service) disconnect(tx *gorm.DB, tenantID string) (*models.DriveNoteAuthor, error) {
+	// The source first: ConnectAuthor holds it while it keeps an account.
+	if err := updateSource(tx, tenantID, map[string]any{
+		"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,
+		"sync_requested_at": nil, "next_check_at": nil, "error": "", "error_count": 0,
+	}); err != nil {
+		return nil, err
+	}
+	// As it is now, whatever tx has read before.
+	author, err := authorOf(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(&models.DriveNoteAuthor{}, "tenant_id = ?", tenantID).Error; err != nil {
+		return nil, err
+	}
+	return author, markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
+}
+
+// DeleteTenant forgets the folder of a company that is deleted in tx, with the
+// drafts. The caller runs endAccess once tx is committed: Google cannot be told
+// that an access did not end after all.
+func (s *Service) DeleteTenant(tx *gorm.DB, tenantID string) (endAccess func(context.Context), err error) {
+	author, err := s.disconnect(tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) {
+		if author != nil {
+			s.forget(ctx, *author)
+		}
+	}, tx.Delete(&models.DriveNoteDraft{}, "tenant_id = ?", tenantID).Error
 }
 
 func markRemoved(tx *gorm.DB, tenantID string, at time.Time, where string, args ...any) error {

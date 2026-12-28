@@ -41,8 +41,12 @@ const probeName = ".cqa-kiem-tra-quyen.md"
 // GetAuthor returns the account for new notes, or nil. It may be for another
 // folder than the one connected now, or no longer work: see AuthorWorks.
 func GetAuthor(ctx context.Context, tenantID string) (*models.DriveNoteAuthor, error) {
+	return authorOf(db.DB.WithContext(ctx), tenantID)
+}
+
+func authorOf(tx *gorm.DB, tenantID string) (*models.DriveNoteAuthor, error) {
 	var found []models.DriveNoteAuthor
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID).Limit(1).Find(&found).Error; err != nil || len(found) == 0 {
+	if err := tx.Where("tenant_id = ?", tenantID).Limit(1).Find(&found).Error; err != nil || len(found) == 0 {
 		return nil, err
 	}
 	return &found[0], nil
