@@ -4,8 +4,9 @@
     <v-icon size="16" aria-hidden="true">{{ item.status === 'unknown' ? 'mdi-help-circle-outline' : 'mdi-alert-circle-outline' }}</v-icon>
     <span>{{ words }}</span>
     <span v-if="mine" class="send-state__do">
-      <button type="button" data-testid="send-again" @click="emit('again')">{{ t('msg_send_again') }}</button>
-      <button type="button" data-testid="send-discard" @click="emit('discard')">{{ t('msg_send_discard') }}</button>
+      <button v-if="canSend" type="button" data-testid="send-again" @click="emit('again')">{{ t('msg_send_again') }}</button>
+      <!-- Dropped only here, it could still go out. -->
+      <button v-if="!(item.local && item.status === 'unknown')" type="button" data-testid="send-discard" @click="emit('discard')">{{ t('msg_send_discard') }}</button>
     </span>
   </div>
 </template>
@@ -16,7 +17,7 @@ import { useI18n } from 'vue-i18n'
 import type { OutgoingMessage } from '../../stores/conversations'
 import { sendError } from './sendWords'
 
-const props = defineProps<{ item: OutgoingMessage; app: string; mine: boolean }>()
+const props = defineProps<{ item: OutgoingMessage; app: string; mine: boolean; canSend: boolean }>()
 const emit = defineEmits<{ again: []; discard: [] }>()
 const { t, te } = useI18n()
 const words = computed(() => {

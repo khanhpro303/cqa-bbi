@@ -52,7 +52,7 @@ Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter đ�
 | | Zalo cá nhân | Zalo OA |
 | --- | --- | --- |
 | Chữ mỗi tin | 2.000 ký tự | 1.800 ký tự |
-| File mỗi lần gửi | 10 file, mỗi file 10 MB | 10 ảnh, mỗi ảnh 5 MB |
+| File mỗi lần gửi | 10 file, mỗi file 10 MB, tổng 11 MB | 10 ảnh, mỗi ảnh 5 MB, tổng 11 MB |
 | Loại file | JPG, PNG, PDF, Word, Excel, CSV, PowerPoint, TXT, ZIP, RAR, MP4 | JPG, PNG |
 
 Tin đang gửi nằm cuối hội thoại cho tới khi đi xong. Có ba trường hợp cần để ý. Chỉ người viết tin mới thấy nút **Gửi lại** và **Bỏ tin**.

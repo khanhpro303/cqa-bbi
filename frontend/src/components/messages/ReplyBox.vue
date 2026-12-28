@@ -11,7 +11,7 @@
       <div v-if="draft.internal" key="in" class="reply-line" role="status" data-testid="reply-internal">
         <v-icon size="15" aria-hidden="true">mdi-eye-off-outline</v-icon>
         <strong>{{ t('msg_reply_internal') }}</strong>
-        <button type="button" data-testid="reply-to-customer" @click="toCustomer">{{ t(rules?.allowed ? 'msg_reply_back' : 'cancel') }}</button>
+        <button type="button" data-testid="reply-to-customer" @click="toCustomer">{{ t(shut ? 'cancel' : 'msg_reply_back') }}</button>
       </div>
       <div v-else-if="shut" key="shut" class="reply-line is-why" data-testid="reply-shut">
         <v-icon size="16" aria-hidden="true">mdi-lock-outline</v-icon>
@@ -113,9 +113,13 @@ const touch = window.matchMedia?.('(pointer: coarse)').matches
 const placeholder = computed(() => (draft.value.internal ? t('msg_reply_hint_internal')
   : t(canTag.value && !touch ? 'msg_reply_hint_tag' : 'msg_reply_hint', { name: props.customer })))
 
+/** What was typed on behind an "@"; an address (ke@bbi.vn) has none. */
+const named = () => [...draft.value.text.matchAll(/(?<![\p{L}\p{M}\p{N}._-])@([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)/gu)].map(([, word]) => word!)
+/** The person said that these are for the customer. */
+let forCustomer = new Set<string>()
 /** An "@" that was typed on without choosing an agent, with the beginning of a name of one, or while nobody knows their names: this is hardly for the customer. */
 function looksInternal(): boolean {
-  const words = [...draft.value.text.matchAll(/(?:^|\s)@(\S+)/g)].map(([, word]) => word!)
+  const words = named().filter(word => !forCustomer.has(word))
   if (!words.length) return false
   if (!chat.abilities || (canTag.value && !chat.agents)) { askWho(); return true }
   return canTag.value && words.some(word => agentsLike(chat.agents!, word).length > 0)
@@ -125,13 +129,11 @@ function askWho() {
   if (!chat.abilities) void chat.loadAbilities()
   if (!chat.agents) void chat.loadAgents()
 }
-/** The person said that it is, for what is in the box now. */
-let forCustomer = false
 
 function submit() {
   if (!canSend.value) return
-  if (!draft.value.internal && !forCustomer && looksInternal()) { write({ internal: true, thread: '' }); sift(); return }
-  forCustomer = false
+  if (!draft.value.internal && looksInternal()) { write({ internal: true, thread: '' }); sift(); return }
+  forCustomer = new Set()
   const said = { ...draft.value }
   tagger.value?.hide()
   problem.value = ''
@@ -142,7 +144,7 @@ function submit() {
 }
 function toCustomer() {
   if (shut.value) { write(NO_REPLY); return }
-  forCustomer = true
+  forCustomer = new Set(named())
   write({ internal: false, anchor: '' })
   sift()
   focus()
@@ -153,20 +155,23 @@ const problem = ref('')
 const maxFiles = computed(() => (draft.value.internal ? ATTACH_MAX_FILES : rules.value?.max_files ?? 0))
 /** By extension: ".jpg". */
 const accept = computed<readonly string[]>(() => (draft.value.internal ? ATTACH_EXTENSIONS : rules.value?.accept ?? []))
-const maxBytes = computed(() => (draft.value.internal ? ATTACH_MAX_BYTES : (rules.value?.max_file_mb ?? 0) * 1024 * 1024))
-/** Why a file cannot go along; '' when it can. */
-function refusal(file: File, count: number): string {
-  if (count >= maxFiles.value) return t('msg_file_many', { max: maxFiles.value })
+const MB = 1024 * 1024
+const maxBytes = computed(() => (draft.value.internal ? ATTACH_MAX_BYTES : (rules.value?.max_file_mb ?? 0) * MB))
+/** Why a file cannot go along with the others; '' when it can. */
+function refusal(file: File, others: File[]): string {
+  if (others.length >= maxFiles.value) return t('msg_file_many', { max: maxFiles.value })
   if (!accept.value.some(kind => file.name.toLowerCase().endsWith(kind))) return t('msg_file_kind', { name: file.name })
   if (!file.size) return t('msg_file_empty', { name: file.name })
-  return file.size > maxBytes.value ? t('msg_file_large', { name: file.name, max: Math.round(maxBytes.value / 1024 / 1024) }) : ''
+  if (file.size > maxBytes.value) return t('msg_file_large', { name: file.name, max: Math.round(maxBytes.value / MB) })
+  const most = draft.value.internal ? 0 : rules.value?.max_total_mb ?? 0
+  return most && others.reduce((sum, other) => sum + other.size, file.size) > most * MB ? t('msg_file_total', { max: most }) : ''
 }
 function attach(chosen: File[], there: readonly File[] = draft.value.files) {
   problem.value = ''
   const files = [...there]
   for (const file of chosen) {
     if (files.some(old => sameFile(old, file))) continue
-    const why = refusal(file, files.length)
+    const why = refusal(file, files)
     if (why) problem.value ||= why
     else files.push(file)
   }
@@ -199,7 +204,6 @@ function look() { if (canTag.value && field.value) tagger.value?.look(field.valu
 function onInput(event: Event) {
   const text = (event.target as HTMLTextAreaElement).value
   // An empty box is meant for nobody: it is the customer's again.
-  if (!text) forCustomer = false
   write({ text, ...(text || draft.value.files.length ? {} : { internal: false, mentions: [], anchor: '', thread: '' }) })
   void fit()
   if (!chat.abilities && text.includes('@')) askWho()
@@ -267,11 +271,11 @@ function focus() {
 /** Words from elsewhere (an agent's answer) stand in it now, for the person to read over. */
 function taken() {
   problem.value = ''
-  forCustomer = false
+  forCustomer = new Set()
   void fit()
   void nextTick(() => { if (!touch) focus() })
 }
-watch(() => props.conversationId, () => { problem.value = ''; forCustomer = false; void fit() })
+watch(() => props.conversationId, () => { problem.value = ''; forCustomer = new Set(); void fit() })
 onMounted(() => { void fit() })
 
 /** The round buttons in the corner stand above the box, not on its send button (ChatLauncher.vue, TestLauncher.vue). */

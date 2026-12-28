@@ -74,6 +74,8 @@ export interface SendRules {
   max_text: number
   max_files: number
   max_file_mb: number
+  /** For all files of one press of Send. */
+  max_total_mb: number
   /** The kinds of files it takes, by extension: ".jpg". */
   accept: string[]
   /** The account the customer sees. */
@@ -137,6 +139,8 @@ export function inboxErrorCode(error: unknown): string {
   const { error: code, reason } = (error.response.data ?? {}) as { error?: unknown; reason?: unknown }
   if (code === 'cannot_send' && typeof reason === 'string' && reason) return reason
   if (typeof code === 'string' && code) return code
+  // The web server in front spoke: too much at once.
+  if (error.response.status === 413) return 'file_too_large'
   return error.response.status >= 502 ? 'offline' : 'rejected'
 }
 
@@ -222,6 +226,9 @@ export const useConversationStore = defineStore('conversations', () => {
   const readAt = new Map<string, number>()
   /** What was sent from here, by its id: the files to send again what never arrived, and when it was last heard of. */
   const sent = new Map<string, { files: File[]; thread: string; at: number }>()
+  /** Being sent in this moment: no reading knows more about it. */
+  const going = new Set<string>()
+  const heardAt = (clientId: string) => (going.has(clientId) ? Infinity : sent.get(clientId)?.at ?? 0)
   /** The rules of a channel are the same for all of its conversations, or nearly: they stand until the server has spoken. */
   const rules = new Map<string, SendRules>()
 
@@ -250,16 +257,20 @@ export const useConversationStore = defineStore('conversations', () => {
     forget(before.filter(o => !left.has(o.client_id)))
   }
   /** What is on its way: the server's word (none, when it read another stretch), and what it has not heard of or did not know when it was asked. */
-  function settle(id: string, saved: Message[], told: OutgoingMessage[] | null | undefined, asked: number) {
+  function settle(id: string, { messages, outgoing: told, has_before: more }: { messages?: Message[] | null; outgoing?: OutgoingMessage[] | null; has_before?: boolean }, asked: number) {
+    const saved = messages ?? []
     const before = unsent.value[id] ?? []
     if (!before.length && !told?.length) return
-    const there = new Set([...told ?? [], ...saved].map(m => m.client_id).filter(Boolean))
-    const mine = before.filter(o => !there.has(o.client_id) && (!told || o.local || (sent.get(o.client_id)?.at ?? 0) > asked))
-      // Nobody knew whether it had arrived. Read after that, the server has not heard of it.
-      .map(o => (told && o.local && o.status === 'unknown' && (sent.get(o.client_id)?.at ?? 0) <= asked ? { ...o, status: 'failed' as const } : o))
+    const newer = new Set(before.map(o => o.client_id).filter(clientId => heardAt(clientId) > asked && !saved.some(m => m.client_id === clientId)))
+    const theirs = (told ?? []).filter(o => !newer.has(o.client_id))
+    const there = new Set([...theirs, ...saved].map(m => m.client_id).filter(Boolean))
+    // Nobody knew whether it had arrived. Read after that, the server has not heard of it; unless so much was written since that it may lie further up.
+    const missed = (o: OutgoingMessage) => told && o.local && o.status === 'unknown' && !newer.has(o.client_id) && !(more && Date.parse(saved[0]?.sent_at ?? '') > Date.parse(o.created_at))
+    const mine = before.filter(o => !there.has(o.client_id) && (!told || o.local || newer.has(o.client_id)))
+      .map(o => (missed(o) ? { ...o, status: 'failed' as const } : o))
     // The picture that was chosen here is shown until the message is a real one.
     const pictures = new Map(before.map(o => [`${o.client_id}/${o.attachments[0]?.name}`, o.attachments]))
-    putUnsent(id, [...(told ?? []).map(o => ({ ...o, attachments: pictures.get(`${o.client_id}/${o.attachments?.[0]?.name}`) ?? o.attachments ?? [] })), ...mine])
+    putUnsent(id, [...theirs.map(o => ({ ...o, attachments: pictures.get(`${o.client_id}/${o.attachments?.[0]?.name}`) ?? o.attachments ?? [] })), ...mine])
   }
   /** False for a reading that is older than what is on screen. */
   function newest(id: string, asked: number) {
@@ -280,14 +291,16 @@ export const useConversationStore = defineStore('conversations', () => {
       signal,
     })
     if (signal?.aborted || open.value?.id !== id) return []
-    readAt.set(id, asked)
-    const saved: Message[] = data.messages ?? []
+    // Something was read while this was on its way: the newest part is read once more.
+    const late = !newest(id, asked)
     learn(data.conversation?.channel_id, data.send)
-    settle(id, saved, data.outgoing, asked)
-    put({ id, conversation: data.conversation ?? null, messages: saved, send: data.send ?? open.value.send, hasBefore: !!data.has_before, hasAfter: !!data.has_after })
+    settle(id, late ? { messages: data.messages } : data, asked)
+    put({ id, conversation: data.conversation ?? null, messages: data.messages ?? [], send: data.send ?? open.value.send, hasBefore: !!data.has_before, hasAfter: !!data.has_after })
+    if (late) again(tenantId, id)
     return data.work_message_ids ?? []
   }
 
+  const again = (tenantId: string, id: string) => { refreshMessages(tenantId, id).catch(() => { /* Read with the next event. */ }) }
   /** Reads the newest messages of a conversation again and lays them over what is there. */
   async function refreshMessages(tenantId: string, id = open.value?.id) {
     if (!id) return
@@ -295,7 +308,7 @@ export const useConversationStore = defineStore('conversations', () => {
     const { data } = await api.get(`${path(tenantId, id)}/messages`, { params: { limit: PAGE } })
     if (!newest(id, asked)) return
     const read: Message[] = data.messages ?? []
-    settle(id, read, data.outgoing, asked)
+    settle(id, data, asked)
     learn(data.conversation?.channel_id, data.send)
     const now = known(id)
     if (!now) return
@@ -321,11 +334,14 @@ export const useConversationStore = defineStore('conversations', () => {
   async function fetchAfter(tenantId: string) {
     const now = open.value, last = now?.messages.at(-1)
     if (!now?.hasAfter || !last) return
+    const asked = ++tick
     const { data } = await api.get(`${path(tenantId, now.id)}/messages`, { params: { limit: PAGE, after: last.id } })
     const then = open.value
     if (then?.id !== now.id || then.messages.at(-1)?.id !== last.id) return
     const there = new Set(then.messages.map(m => m.id))
     put({ ...then, messages: [...then.messages, ...(data.messages as Message[] ?? []).filter(m => !there.has(m.id))], hasAfter: !!data.has_after })
+    // What came in meanwhile stood behind a gap.
+    if (!data.has_after && asked < (readAt.get(now.id) ?? 0)) again(tenantId, now.id)
   }
   function closeConversation() { open.value = null }
 
@@ -363,9 +379,10 @@ export const useConversationStore = defineStore('conversations', () => {
   }
 
   async function post(tenantId: string, id: string, clientId: string, text: string, files: File[], thread: string) {
-    const heard = () => { const mine = sent.get(clientId); if (mine) mine.at = ++tick }
+    const heard = () => { going.delete(clientId); const mine = sent.get(clientId); if (mine) mine.at = ++tick }
     // A reading that came first knows more: part of it may be with the customer already.
     const arrived = () => known(id)?.messages.some(m => m.client_id === clientId)
+    going.add(clientId)
     const body = { client_id: clientId, text, ...(thread ? { thread_id: thread } : {}) }
     try {
       const { data } = await api.post<{ outgoing: OutgoingMessage[] }>(`${path(tenantId, id)}/messages`, ...(files.length
@@ -383,6 +400,8 @@ export const useConversationStore = defineStore('conversations', () => {
     }
   }
 
+  /** A message goes out in parts, its words first and then each file. */
+  const partId = (clientId: string, at: number) => `${clientId}/${at}`
   /** Sends words and files to the customer of one conversation. They stand in it at once; what goes wrong is told there. */
   function reply(tenantId: string, id: string, { text, files, thread }: Pick<ReplyDraft, 'text' | 'files' | 'thread'>, by: { id: string; name: string }) {
     text = text.trim()
@@ -390,10 +409,10 @@ export const useConversationStore = defineStore('conversations', () => {
     const clientId = crypto.randomUUID()
     const base = { client_id: clientId, status: 'sending' as const, created_at: new Date().toISOString(), sent_by: by, local: true }
     const parts: OutgoingMessage[] = [
-      ...(text ? [{ ...base, id: `${clientId}/0`, text, content_type: 'text', attachments: [] }] : []),
+      ...(text ? [{ ...base, id: partId(clientId, 0), text, content_type: 'text', attachments: [] }] : []),
       ...files.map((file, i) => {
         const image = file.type.startsWith('image/')
-        return { ...base, id: `${clientId}/${i + 1}`, text: '', content_type: image ? 'image' : 'file', attachments: [{ type: image ? 'image' : 'file', name: file.name, size: file.size, ...(image ? { url: URL.createObjectURL(file) } : {}) }] }
+        return { ...base, id: partId(clientId, i + 1), text: '', content_type: image ? 'image' : 'file', attachments: [{ type: image ? 'image' : 'file', name: file.name, size: file.size, ...(image ? { url: URL.createObjectURL(file) } : {}) }] }
       }),
     ]
     sent.set(clientId, { files, thread, at: tick })
@@ -415,9 +434,11 @@ export const useConversationStore = defineStore('conversations', () => {
     const mine = (unsent.value[id] ?? []).filter(o => o.client_id === clientId)
     if (!mine.length) return
     changeUnsent(id, clientId, all => all.map(o => (o.status === 'failed' || o.status === 'unknown' ? { ...o, status: 'sending', error: '' } : o)))
-    const { files = [], thread = '' } = sent.get(clientId) ?? {}
-    // The files are on the server already, unless they never got there.
-    return post(tenantId, id, clientId, mine.find(o => o.content_type === 'text')?.text ?? '', mine.some(o => o.local) ? files : [], thread)
+    const { files, thread } = sent.get(clientId) ?? { files: [], thread: '' }
+    sent.set(clientId, { files, thread, at: tick })
+    // The files are on the server already, unless they never got there. One that was dropped stays here.
+    const local = files.filter((_, i) => mine.some(o => o.local && o.id === partId(clientId, i + 1)))
+    return post(tenantId, id, clientId, mine.find(o => o.content_type === 'text')?.text ?? '', local, thread)
   }
   async function discard(tenantId: string, id: string, item: OutgoingMessage) {
     changeUnsent(id, item.client_id, mine => mine.filter(o => o.id !== item.id))

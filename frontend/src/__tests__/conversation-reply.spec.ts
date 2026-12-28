@@ -3,17 +3,18 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ReplyBox from '../components/messages/ReplyBox.vue'
+import SendState from '../components/messages/SendState.vue'
 import { lastWords, plainAnswer } from '../components/messages/sendWords'
 import i18n from '../i18n'
 import { CHAT_HERE, useThreadChatStore } from '../stores/appChat'
-import { useConversationStore, type SendRules } from '../stores/conversations'
+import { useConversationStore, type OutgoingMessage, type SendRules } from '../stores/conversations'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
 enableAutoUnmount(afterEach)
 
 const agent = { id: 'g1', name: 'Kế toán nội bộ', personal: true, description: '' }
-const allowed: SendRules = { allowed: true, reason: '', max_text: 30, max_files: 2, max_file_mb: 1, accept: ['.jpg', '.pdf'], sender_name: 'BBI Chăm sóc' }
+const allowed: SendRules = { allowed: true, reason: '', max_text: 30, max_files: 2, max_file_mb: 1, max_total_mb: 1, accept: ['.jpg', '.pdf'], sender_name: 'BBI Chăm sóc' }
 const find = (id: string) => `[data-testid=${id}]`
 const file = (name: string, size = 10) => { const f = new File(['x'], name, { lastModified: 1 }); Object.defineProperty(f, 'size', { value: size }); return f }
 
@@ -75,6 +76,15 @@ describe('where the customer is answered', () => {
     expect(wrapper.get('[role=alert]').text()).toContain('2')
   })
 
+  it('counts the files together, as the server does', async () => {
+    const { wrapper, store } = await box()
+    const { attach } = wrapper.vm as unknown as { attach: (files: File[]) => void }
+    attach([file('a.pdf', 700 * 1024), file('b.pdf', 700 * 1024)])
+    await flushPromises()
+    expect(store.drafts.c1?.files.map(f => f.name)).toEqual(['a.pdf'])
+    expect(wrapper.get('[role=alert]').text()).toContain('Tổng các file')
+  })
+
   it('gives the reason of the server when nothing can be sent, and still offers an agent', async () => {
     for (const reason of ['no_permission', 'channel_off', 'account_changed', 'unsupported', 'not_configured', 'something_new']) {
       const { wrapper } = await box({ allowed: false, reason })
@@ -116,6 +126,19 @@ describe('words for an agent never reach the customer', () => {
     expect(wrapper.emitted('work')).toBeUndefined()
   })
 
+  it('sees the name before a comma, and asks again for a name that came later', async () => {
+    const { wrapper, type } = await box()
+    const send = () => wrapper.get('form').trigger('submit')
+    await type('@Kế, khách này còn nợ không?')
+    await send()
+    expect(wrapper.emitted('send')).toBeUndefined()
+    await wrapper.get(find('reply-to-customer')).trigger('click')
+    await type('nhờ (@toán) xem giúp')
+    await send()
+    expect(wrapper.emitted('send')).toBeUndefined()
+    expect(wrapper.find(find('reply-internal')).exists()).toBe(true)
+  })
+
   it('leaves an address alone, and "@" to those who may give work', async () => {
     const { wrapper, type } = await box()
     await type('gui ke@bbi.vn')
@@ -153,6 +176,28 @@ describe('words for an agent never reach the customer', () => {
     await type('Dạ chào chị')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.emitted('send')).toMatchObject([[{ text: 'Dạ chào chị' }]])
+  })
+})
+
+describe('a message that did not go out', () => {
+  const state = (item: Partial<OutgoingMessage>, over: object = {}) => mount(SendState, {
+    props: { item: { id: 'o1', client_id: 'x', text: 'Chào', content_type: 'text', attachments: [], status: 'failed', created_at: '', ...item }, app: 'Zalo', mine: true, canSend: true, ...over },
+    global: { plugins: [i18n], stubs: { VIcon: true } },
+  })
+  const does = (wrapper: ReturnType<typeof state>) => [wrapper.find(find('send-again')).exists(), wrapper.find(find('send-discard')).exists()]
+
+  it('says why, and offers only what is true', () => {
+    const failed = state({ error: 'gateway_offline' })
+    expect(failed.text()).toContain('Chưa gửi được: Tài khoản Zalo của kênh đang mất kết nối.')
+    expect(does(failed)).toEqual([true, true])
+    // The channel is off: it cannot go again, but it can be dropped.
+    expect(does(state({ error: 'channel_off' }, { canSend: false }))).toEqual([false, true])
+    // It may be with the server already: dropped only here, it would still go out.
+    const unsure = state({ status: 'unknown', local: true, error: 'offline' })
+    expect(unsure.text()).toContain('chưa rõ tin đã đi chưa')
+    expect(does(unsure)).toEqual([true, false])
+    expect(does(state({ status: 'unknown' }))).toEqual([true, true])
+    expect(does(state({}, { mine: false }))).toEqual([false, false])
   })
 })
 

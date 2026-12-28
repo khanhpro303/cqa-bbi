@@ -64,6 +64,7 @@ export default {
   msg_file_kind: 'Files like {name} cannot be sent.',
   msg_file_empty: 'The file {name} is empty.',
   msg_file_large: 'The file {name} is larger than {max} MB.',
+  msg_file_total: 'All files of one message together can be {max} MB. Send them in several messages.',
 
   // Why nothing can be sent
   msg_shut_no_permission: 'You can read here. To answer customers, ask an admin for edit access to Conversations.',

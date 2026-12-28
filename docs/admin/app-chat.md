@@ -18,7 +18,7 @@
 - **Tìm trong kho Google Drive**: xem mục [Kho Google Drive](#kho-google-drive).
 - **Tra web**: xem mục [Tra web](#tra-web).
 - **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
-- **Mở luồng cạnh một hội thoại khách** ở trang **Tin nhắn**: xem [Nhờ trợ lý ngay cạnh hội thoại](/usage/messages#luong-tro-ly).
+- **Mở luồng cạnh một hội thoại khách** ở trang **Tin nhắn**: xem [Nhờ agent ngay cạnh hội thoại](/usage/messages#luong-tro-ly).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#bieu-đo) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).

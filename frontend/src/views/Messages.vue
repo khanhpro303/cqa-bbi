@@ -413,14 +413,17 @@ function give(draft: ReplyDraft) {
   carry(draft.text, from, card && new DOMRect(card.right - 300, card.top + 170, 280, 40))
 }
 /** An agent's answer goes into the reply box, for the person to read over and send. */
+let using = 0
 function use(words: string, from: DOMRect | undefined) {
+  if (using) return
   const id = openId.value, thread = work.threadId.value === NEW_THREAD ? '' : work.threadId.value
   // The reply box may hold words for an agent: they go where such words belong.
   const draft = store.drafts[id]
   if (draft?.internal && (draft.text.trim() || draft.files.length)) work.keep(draft)
   if (room.value.over) showLane('')
   carry(words, from, pane.value?.replyBox()?.getBoundingClientRect())
-  setTimeout(() => {
+  using = window.setTimeout(() => {
+    using = 0
     store.takeWords(id, words, thread)
     if (openId.value === id) pane.value?.taken()
   }, still() ? 0 : 380)

@@ -64,6 +64,7 @@ export default {
   msg_file_kind: 'Không gửi được loại file của {name}.',
   msg_file_empty: 'File {name} đang trống.',
   msg_file_large: 'File {name} nặng hơn {max} MB.',
+  msg_file_total: 'Tổng các file mỗi lần gửi tối đa {max} MB. Hãy gửi làm nhiều lần.',
 
   // Why nothing can be sent
   msg_shut_no_permission: 'Bạn đang có quyền xem. Cần trả lời khách, nhờ quản trị viên bật quyền Sửa ở mục Hội thoại.',

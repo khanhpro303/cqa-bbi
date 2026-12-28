@@ -84,7 +84,7 @@
         <div v-if="message.id === firstUnread" class="message-unread" :style="late > 0 ? { '--late': late } : undefined" role="separator"><span>{{ t('msg_unread_line') }}</span></div>
       </template>
       <template #after="{ message, outgoing, late }">
-        <SendState v-if="unsent.get(message.id)" :item="unsent.get(message.id)!" :app="app" :mine="message.sent_by?.id === auth.user?.id && !!store.send?.allowed" @again="store.sendAgain(tenantId, conversationId, message.client_id!)" @discard="discard(unsent.get(message.id)!)" />
+        <SendState v-if="unsent.get(message.id)" :item="unsent.get(message.id)!" :app="app" :mine="message.sent_by?.id === auth.user?.id" :can-send="!!store.send?.allowed" @again="store.sendAgain(tenantId, conversationId, message.client_id!)" @discard="discard(unsent.get(message.id)!)" />
         <WorkChip v-if="anchored.has(message.id) || message.id === newAnchor" :message-id="message.id" :threads="anchored.get(message.id) ?? []" :open-id="threadId" :outgoing="outgoing" :style="late > 0 ? { '--late': late } : undefined" @open="emit('thread', $event)" @list="emit('lane', 'work')" />
       </template>
       <template #tools="{ list }">
