@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,14 @@ const (
 	// account could not change afterwards.
 	ErrAuthorScope  = "author_needs_access"
 	ErrAuthorHidden = "author_files_hidden"
+	// ErrOAuthApp is the app's own registration with Google (OAuthApp) that
+	// Google does not accept: no account can be used until it is set right.
+	ErrOAuthApp = "google_app_rejected"
+	// ErrStorageFull is an account without room for the file it owns,
+	// ErrFolderFull a folder, drive or account with as many files as Google
+	// allows. More access helps neither.
+	ErrStorageFull = "storage_full"
+	ErrFolderFull  = "folder_full"
 )
 
 // CodeError carries one of the codes above and the cause for the log.
@@ -223,21 +232,30 @@ func (c *driveClient) accessToken(ctx context.Context) (string, error) {
 		return "", coded(ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-		return "", coded(ErrUnavailable, fmt.Errorf("token status %d", resp.StatusCode))
-	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var out struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 		Error       string `json:"error"`
 	}
-	unread := json.Unmarshal(body, &out)
-	if c.refresh != nil && out.Error == "invalid_grant" {
-		return "", coded(ErrAuthor, errors.New("the Google sign-in ended"))
+	if err == nil {
+		err = json.Unmarshal(body, &out)
 	}
-	if resp.StatusCode != http.StatusOK || unread != nil || out.AccessToken == "" {
-		return "", coded(ErrCredentials, fmt.Errorf("token status %d", resp.StatusCode))
+	cause := fmt.Errorf("token status %d %s", resp.StatusCode, out.Error)
+	switch {
+	case resp.StatusCode == http.StatusOK && err == nil && out.AccessToken != "":
+	case resp.StatusCode == http.StatusOK, busyStatus(resp.StatusCode), out.Error == "":
+		// Only Google's own word ends a key or a sign-in, not an answer that
+		// broke off or came from something in between.
+		return "", coded(ErrUnavailable, cause)
+	case c.refresh == nil:
+		return "", coded(ErrCredentials, cause)
+	case slices.Contains([]string{"invalid_client", "deleted_client", "disabled_client"}, out.Error):
+		return "", coded(ErrOAuthApp, cause)
+	default:
+		// invalid_grant is a sign-in that ended, unauthorized_client one that
+		// was given to another registration of the app: a new one mends both.
+		return "", coded(ErrAuthor, cause)
 	}
 	c.token = out.AccessToken
 	c.expires = now.Add(time.Duration(out.ExpiresIn)*time.Second - time.Minute)
@@ -297,8 +315,13 @@ func (c *driveClient) getOnce(ctx context.Context, path string, query url.Values
 	return nil, retry, err
 }
 
-// refusal reads an answer that is not a success, and whether asking again may
-// help.
+// busyStatus reports whether a status says that Google cannot answer just now.
+func busyStatus(status int) bool {
+	return status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+}
+
+// refusal reads an answer that is not a success, and whether asking again at
+// once may help.
 func (c *driveClient) refusal(resp *http.Response) (retry bool, err error) {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var failure struct {
@@ -321,18 +344,28 @@ func (c *driveClient) refusal(resp *http.Response) (retry bool, err error) {
 	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusGone:
 		return false, coded(ErrUnavailable, errBadRequest)
 	case resp.StatusCode == http.StatusUnauthorized:
+		// The access token may end early. Whether the key or the sign-in still
+		// counts is told when the next try asks for a new one (accessToken).
 		c.mu.Lock()
 		c.token = ""
 		c.mu.Unlock()
-		return false, coded(ErrCredentials, cause)
-	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500,
-		reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
 		return true, coded(ErrUnavailable, cause)
-	case reason == "accessNotConfigured":
-		return false, coded(ErrAPIDisabled, cause)
-	default:
-		return false, coded(ErrForbidden, cause)
+	case busyStatus(resp.StatusCode), resp.StatusCode == http.StatusForbidden && reason == "",
+		reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
+		// Google gives the reason of every refusal that is about rights.
+		return true, coded(ErrUnavailable, cause)
 	}
+	switch reason {
+	case "dailyLimitExceeded", "sharingRateLimitExceeded", "UrlLeaseLimitExceeded":
+		return false, coded(ErrUnavailable, cause) // later, not in a few seconds
+	case "storageQuotaExceeded":
+		return false, coded(ErrStorageFull, cause)
+	case "teamDriveFileLimitExceeded", "numChildrenInNonRootLimitExceeded", "activeItemCreationLimitExceeded":
+		return false, coded(ErrFolderFull, cause)
+	case "accessNotConfigured":
+		return false, coded(ErrAPIDisabled, cause)
+	}
+	return false, coded(ErrForbidden, cause)
 }
 
 func (c *driveClient) getJSON(ctx context.Context, path string, query url.Values, out any) error {

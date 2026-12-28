@@ -557,7 +557,7 @@ func (s *Service) newNoteID(ctx context.Context, client *driveClient, src models
 		if CodeOf(err) != ErrAuthor {
 			return "", err
 		}
-		authorFailed(ctx, src.TenantID)
+		authorFailed(ctx, *author)
 	}
 	return "", refuseNote("cannot_create", "Chưa tạo được ghi chú mới vì kho chưa nối tài khoản Google, hoặc tài khoản đã hết phiên. Nhờ quản trị nối ở Tài liệu chatbot › Google Drive. Trong lúc đó vẫn bổ sung được vào ghi chú có sẵn.")
 }

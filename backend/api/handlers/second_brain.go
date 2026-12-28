@@ -585,6 +585,9 @@ var noteTroubles = map[string]string{
 	drivekb.ErrChanged:       "file đang có người khác sửa",
 	drivekb.ErrAuthor:        "tài khoản Google để tạo ghi chú đã hết phiên, nhờ quản trị nối lại",
 	drivekb.ErrAuthorScope:   "tài khoản Google để tạo ghi chú chưa đủ quyền, nhờ quản trị nối lại",
+	drivekb.ErrOAuthApp:      "Google không nhận app vì Google client ID hoặc secret sai, nhờ quản trị hệ thống kiểm tra cấu hình",
+	drivekb.ErrStorageFull:   "tài khoản Google đứng tên file đã hết dung lượng, nhờ quản trị dọn bớt hoặc mua thêm",
+	drivekb.ErrFolderFull:    "thư mục hoặc tài khoản đã chạm giới hạn số file của Google, nhờ quản trị dọn bớt",
 	drivekb.ErrSharingHidden: "Google Drive không cho xem quyền của file",
 }
 

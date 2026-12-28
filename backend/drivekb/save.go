@@ -255,7 +255,7 @@ func final(err error) bool {
 		return true
 	}
 	switch CodeOf(err) {
-	case ErrCredentials, ErrFolder, ErrAPIDisabled, ErrForbidden, ErrTooLarge, ErrAuthor, ErrAuthorScope:
+	case ErrCredentials, ErrFolder, ErrAPIDisabled, ErrForbidden, ErrTooLarge, ErrStorageFull, ErrFolderFull, ErrAuthor, ErrAuthorScope, ErrOAuthApp:
 		return true
 	}
 	return false
@@ -322,7 +322,7 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 	case errors.Is(err, errExists):
 		return nil
 	case CodeOf(err) == ErrAuthor:
-		authorFailed(ctx, d.TenantID)
+		authorFailed(ctx, *author)
 	}
 	return err
 }

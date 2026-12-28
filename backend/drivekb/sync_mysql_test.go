@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -44,17 +46,29 @@ type fakeDrive struct {
 	fail     int
 	badToken bool
 	server   *httptest.Server
-	// failWrite answers a change with this status, once it is made when
-	// lateWrite is set, but lets the first goodWrites through. readOnly is a folder the service account only reads,
-	// signedOut a person who took the app's access back.
-	failWrite, writes, goodWrites  int
-	lateWrite, readOnly, signedOut bool
-	// onRead runs when the text of a file is asked for.
-	onRead func(id string)
+	// failWrite answers a change with this status and failReason, once it is
+	// made when lateWrite is set, but lets the first goodWrites through.
+	// readOnly is a folder the service account only reads.
+	failWrite, writes, goodWrites int
+	failReason                    string
+	lateWrite, readOnly           bool
+	// noSignIn answers whoever signs in as a person with this OAuth error,
+	// noKey the service account. The next refused calls find their access token
+	// not accepted, and hidden is how often a new file is not there yet.
+	noSignIn, noKey string
+	refused, hidden int
+	// downAt is a path that is out of order.
+	downAt string
+	// onRead runs when the text of a file is asked for, onAsk before any other
+	// read, with its path, and before a sign-in, with "/token" and its scope.
+	onRead, onAsk func(id string)
+	// held are the checksums each file has had, revoked the tokens taken back.
+	held    map[string][]string
+	revoked []string
 }
 
 func newFakeDrive(t *testing.T) *fakeDrive {
-	d := &fakeDrive{files: map[string]*driveFile{}, text: map[string]string{}, calls: map[string]int{}}
+	d := &fakeDrive{files: map[string]*driveFile{}, text: map[string]string{}, calls: map[string]int{}, held: map[string][]string{}}
 	d.files[testRoot] = &driveFile{ID: testRoot, Name: "Vault", MimeType: folderMime}
 	d.server = httptest.NewServer(d)
 	t.Cleanup(d.server.Close)
@@ -67,26 +81,52 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
-	if r.URL.Path == "/token" && d.signedOut && r.PostFormValue("grant_type") == "refresh_token" {
-		w.WriteHeader(http.StatusBadRequest)
-		reply(map[string]string{"error": "invalid_grant"})
+	if r.URL.Path == "/revoke" {
+		d.revoked = append(d.revoked, r.PostFormValue("token"))
 		return
 	}
 	if r.URL.Path == "/token" {
-		reply(map[string]any{"access_token": "t", "expires_in": 3600})
+		// The access token names what it is good for.
+		scope, problem := "person", d.noSignIn
+		if r.PostFormValue("grant_type") != "refresh_token" {
+			claims := jwt.MapClaims{}
+			_, _, _ = jwt.NewParser().ParseUnverified(r.PostFormValue("assertion"), claims)
+			scope, problem = fmt.Sprint(claims["scope"]), d.noKey
+		}
+		if d.onAsk != nil {
+			d.onAsk("/token " + scope)
+		}
+		if problem != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			reply(map[string]string{"error": problem})
+			return
+		}
+		reply(map[string]any{"access_token": scope, "expires_in": 3600})
+		return
+	}
+	if d.refused > 0 {
+		d.refused--
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	if d.fail != 0 {
 		w.WriteHeader(d.fail)
 		return
 	}
+	if d.downAt == r.URL.Path {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	q := r.URL.Query()
+	if d.onAsk != nil && r.Method == http.MethodGet && q.Get("alt") != "media" {
+		d.onAsk(r.URL.Path)
+	}
 	// Like Google, answer with the sharing only when it was asked for.
 	public := func(f driveFile) driveFile {
 		if !strings.Contains(q.Get("fields"), "permissions(") {
 			f.Permissions = nil
 		}
-		f.Capabilities.CanEdit = !d.readOnly
+		f.Capabilities.CanEdit = !d.readOnly && r.Header.Get("Authorization") != "Bearer "+driveScope
 		return f
 	}
 	if r.Method != http.MethodGet {
@@ -117,9 +157,18 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(map[string]any{"files": out})
+	case strings.HasSuffix(r.URL.Path, "/revisions"):
+		out := []map[string]string{}
+		for _, sum := range d.held[strings.Split(r.URL.Path, "/")[2]] {
+			out = append(out, map[string]string{"md5Checksum": sum})
+		}
+		reply(map[string]any{"revisions": out})
 	default:
 		id := strings.TrimPrefix(r.URL.Path, "/files/")
 		f := d.files[id]
+		if f != nil && strings.HasPrefix(id, "generated") && d.hidden > 0 {
+			d.hidden, f = d.hidden-1, nil
+		}
 		if f == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -163,12 +212,17 @@ func (d *fakeDrive) folder(id, parent, name string) {
 func (d *fakeDrive) note(id, parent, name, text string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.put(id, parent, name, text)
+}
+
+// put is note for the hooks, which run while a call is answered.
+func (d *fakeDrive) put(id, parent, name, text string) {
 	sum := md5.Sum([]byte(text))
 	d.files[id] = &driveFile{
 		ID: id, Name: name, MimeType: "text/markdown", Parents: []string{parent}, Size: strconv.Itoa(len(text)),
 		MD5: hex.EncodeToString(sum[:]), ModifiedTime: time.Now().UTC().Truncate(time.Millisecond),
 	}
-	d.text[id] = text
+	d.text[id], d.held[id] = text, append(d.held[id], d.files[id].MD5)
 	d.touch(id)
 }
 

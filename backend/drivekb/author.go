@@ -161,7 +161,10 @@ func (s *Service) tryAuthor(ctx context.Context, service, author *driveClient, f
 		}
 		return err
 	}
-	// The rights of the folder may take a moment to reach a new file.
+	// Asked with the access that saving uses. The rights of the folder may take
+	// a moment to reach a new file: up to 15 seconds here, of the minute that
+	// the way back from Google has.
+	service = service.with(writeScope, nil)
 	for attempt := 0; ; attempt++ {
 		f, err := service.file(ctx, id, fileFields+",capabilities(canEdit)")
 		if err == nil && f.Capabilities.CanEdit {
@@ -170,13 +173,13 @@ func (s *Service) tryAuthor(ctx context.Context, service, author *driveClient, f
 		if err != nil && !errors.Is(err, errNotFound) && CodeOf(err) != ErrForbidden {
 			return err
 		}
-		if attempt == 3 {
+		if attempt == 4 {
 			return coded(ErrAuthorHidden, errors.New("the service account cannot edit what this account makes"))
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(service.retryDelay):
+		case <-time.After(service.retryDelay << attempt):
 		}
 	}
 }
@@ -228,11 +231,13 @@ func (s *Service) endAccess(ctx context.Context, subject, token string) {
 	resp.Body.Close()
 }
 
-// authorFailed keeps that Google ended the sign-in, so that the Drive tab and
-// the bot say so before the next note is lost.
-func authorFailed(ctx context.Context, tenantID string) {
-	if err := db.DB.WithContext(ctx).Model(&models.DriveNoteAuthor{}).Where("tenant_id = ?", tenantID).Update("error", ErrAuthor).Error; err != nil {
-		log.Printf("[drivekb] tenant=%s note author: %v", tenantID, err)
+// authorFailed keeps that Google ended the sign-in of a, so that the Drive tab
+// and the bot say so before the next note is lost. One that was connected in
+// its place meanwhile is left alone.
+func authorFailed(ctx context.Context, a models.DriveNoteAuthor) {
+	if err := db.DB.WithContext(ctx).Model(&models.DriveNoteAuthor{}).
+		Where("tenant_id = ? AND subject = ? AND token_encrypted = ?", a.TenantID, a.Subject, a.TokenEncrypted).Update("error", ErrAuthor).Error; err != nil {
+		log.Printf("[drivekb] tenant=%s note author: %v", a.TenantID, err)
 	}
 }
 

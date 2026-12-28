@@ -30,6 +30,9 @@ func (d *fakeDrive) change(w http.ResponseWriter, r *http.Request, reply func(an
 	}
 	if fail != 0 && !d.lateWrite {
 		w.WriteHeader(fail)
+		if d.failReason != "" {
+			reply(map[string]any{"error": map[string]any{"errors": []map[string]string{{"reason": d.failReason}}}})
+		}
 		return
 	}
 	id := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
@@ -61,7 +64,7 @@ func (d *fakeDrive) change(w http.ResponseWriter, r *http.Request, reply func(an
 	}
 	f := d.files[id]
 	f.Size, f.MD5, f.ModifiedTime = strconv.Itoa(len(text)), checksum(text), time.Now().UTC().Truncate(time.Millisecond)
-	d.text[id] = string(text)
+	d.text[id], d.held[id] = string(text), append(d.held[id], f.MD5)
 	d.touch(id)
 	if fail != 0 {
 		w.WriteHeader(fail)
@@ -162,6 +165,41 @@ func newNote(who Trainer) DraftRequest {
 		Content: "---\ntags: [quyen/noi-bo]\nupdated: 2000-01-01\n---\nXem [[Nhập hàng]].",
 		Index:   &VaultLine{"Mới", "- [[Xuất hàng]] — cách xuất"}, Map: &VaultLine{"1. Kho", "- [[Xuất hàng]]"},
 	}
+}
+
+// anyone is a trainer without a department.
+func (h *harness) anyone() Trainer { return h.trainer(Reader{Staff: true, GoogleUnlinked: true}) }
+
+// changing is a draft that changes a place in "Nhập hàng", adding one of a new
+// note.
+func (h *harness) changing(find, replace string) Draft {
+	h.Helper()
+	d, code := h.draft(DraftRequest{Trainer: h.anyone(), NoteID: "nhaphang000001", Work: "sửa quy trình nhập", Edits: []Edit{{find, replace}}})
+	if code != "" {
+		h.Fatal(code)
+	}
+	return d
+}
+
+func (h *harness) adding() Draft {
+	h.Helper()
+	d, code := h.draft(newNote(h.anyone()))
+	if code != "" {
+		h.Fatal(code)
+	}
+	return d
+}
+
+// once runs then the next time the app asks Google for path.
+func (h *harness) once(path string, then func()) {
+	h.drive.set(func() {
+		h.drive.onAsk = func(asked string) {
+			if asked == path {
+				h.drive.onAsk = nil
+				then()
+			}
+		}
+	})
 }
 
 func TestTrainerMakesANoteMySQL(t *testing.T) {
@@ -692,7 +730,7 @@ func TestNoteAuthorMySQL(t *testing.T) {
 	h.syncNow()
 	h.withAuthor()
 	who := h.trainer(Reader{Staff: true, GoogleUnlinked: true})
-	h.drive.set(func() { h.drive.signedOut = true })
+	h.drive.set(func() { h.drive.noSignIn = "invalid_grant" })
 	if _, code := h.draft(newNote(who)); code != "cannot_create" {
 		t.Errorf("a sign-in that ended: %q", code)
 	}
