@@ -173,4 +173,29 @@ func TestNoteTrainersMySQL(t *testing.T) {
 	if rec := f.do(http.MethodGet, "/training", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("without a folder = %d %s", rec.Code, rec.Body)
 	}
+
+	// An account is of no use to an app that is not registered with Google.
+	for _, row := range []any{
+		&models.DriveKnowledgeSource{TenantID: tenant, Enabled: true, FolderID: "folder-1"},
+		&models.DriveNoteAuthor{TenantID: tenant, FolderID: "folder-1", Subject: tenant, Email: "kho@example.com", TokenEncrypted: []byte("token")},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.DriveKnowledgeSource{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.DriveNoteAuthor{})
+	})
+	for _, ready := range []bool{true, false} {
+		h.googleReady = ready
+		rec := f.do(http.MethodGet, "/training", "")
+		var out struct {
+			Works     bool   `json:"author_works"`
+			EditError string `json:"edit_error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || out.Works != ready || out.EditError != drivekb.ErrCredentials {
+			t.Errorf("registered with Google %v: %d %s", ready, rec.Code, rec.Body)
+		}
+	}
 }

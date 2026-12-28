@@ -57,7 +57,7 @@ func (h *DriveKnowledge) Training(c *gin.Context) {
 		problem = drivekb.CodeOf(err)
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"can_edit": canEdit, "edit_error": problem, "needs_author": drivekb.NeedsAuthor(*src), "author": author, "author_works": drivekb.AuthorWorks(*src, author),
+		"can_edit": canEdit, "edit_error": problem, "needs_author": drivekb.NeedsAuthor(*src), "author": author, "author_works": h.googleReady && drivekb.AuthorWorks(*src, author),
 		"google_ready": h.googleReady, "trainers": trainers,
 	})
 }
