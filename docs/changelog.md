@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Bot ghi được đơn mới sau khi huỷ đơn cũ trong ngày
+
+- Khách có đơn bot đã huỷ trên Cloudify rồi chốt đơn mới cùng ngày có thể nhận câu "Dạ chưa ghi được đơn", vì bot không nhận ra trạng thái của đơn cũ. Nay bot đọc lại trạng thái đó từ cùng nguồn với phần theo dõi đơn, rồi cấp mã tiếp theo như [quy tắc mã đơn](/admin/order-drafts).
+- Áp dụng cho mọi kênh có quyền tạo đơn. Đơn cũ còn chờ duyệt vẫn chặn đơn thêm như trước. Quyền không đổi.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.

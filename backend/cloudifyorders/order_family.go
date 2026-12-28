@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"strconv"
@@ -35,9 +36,11 @@ var (
 	ErrOrderFamilyPending  = errors.New("order family is still pending approval")
 )
 
-// OrderFamilyReader reads orders through the authenticated Cloudify model.
+// OrderFamilyReader reads orders through the authenticated Cloudify model, and
+// through the order API that the order watcher reads.
 type OrderFamilyReader interface {
 	CallKW(context.Context, string, string, []any, map[string]any) (json.RawMessage, error)
+	SearchCustomEndpointWithBodyContext(ctx context.Context, endpoint string, body any) ([]map[string]any, error)
 }
 
 // OrderFamilyCustomerID resolves the exact ERP account, including branch codes.
@@ -102,7 +105,44 @@ func NextSupplementOrderCode(ctx context.Context, client OrderFamilyReader, cust
 	if rows == nil || len(rows) > maxRows {
 		return "", errors.New("Cloudify did not return a complete order family")
 	}
+	if err := readMissingFamilyStatuses(ctx, client, rows, parent); err != nil {
+		return "", err
+	}
 	return nextSupplementOrderCode(rows, customerID, parent, managed)
+}
+
+// readMissingFamilyStatuses reads the status again through the order API for
+// each order whose model row has no known status. On 2026-12-28 the model gave
+// none for an order cancelled by hand, while the order API gave "3", and the
+// customer could not order for the rest of the day.
+func readMissingFamilyStatuses(ctx context.Context, client OrderFamilyReader, rows []map[string]any, parent string) error {
+	for _, row := range rows {
+		code := firstString(row, "SO_DON_HANG")
+		if base, _, _ := SplitOrderCode(code); base != parent || knownStatus(firstString(row, "TRANG_THAI")) {
+			continue
+		}
+		id, ok := asInt64(row["id"])
+		if !ok || id <= 0 {
+			continue
+		}
+		found, err := client.SearchCustomEndpointWithBodyContext(ctx, DefaultOrdersEndpoint, map[string]any{"SO_DON_HANG": code})
+		if err != nil {
+			return fmt.Errorf("read the status of order %s again: %w", code, err)
+		}
+		for _, raw := range found {
+			if order, ok := ParseOrder(raw); ok && order.ID == id && knownStatus(order.Status) {
+				log.Printf("[order_family] order %s: model status %#v, order API status %q", code, row["TRANG_THAI"], order.Status)
+				row["TRANG_THAI"] = order.Status
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func knownStatus(value string) bool {
+	_, ok := statusNames[NormalizeStatus(value)]
+	return ok
 }
 
 func nextSupplementOrderCode(rows []map[string]any, customerID int64, parent string, managed bool) (string, error) {
@@ -125,8 +165,8 @@ func nextSupplementOrderCode(rows []map[string]any, customerID int64, parent str
 			return "", ErrOrderFamilyNotFound
 		}
 		status := NormalizeStatus(firstString(row, "TRANG_THAI"))
-		if _, ok := statusNames[status]; !ok {
-			return "", errors.New("Cloudify did not return the order status")
+		if !knownStatus(status) {
+			return "", fmt.Errorf("Cloudify did not return the order status (order %s: %#v)", code, row["TRANG_THAI"])
 		}
 		if status == "3" {
 			continue

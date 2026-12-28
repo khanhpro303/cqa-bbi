@@ -48,7 +48,7 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
 
 Mỗi tài khoản ERP có một mã cha cho các đơn chatbot tạo tự động trong ngày, tính theo giờ Việt Nam. Đơn đầu dùng mã cha, ví dụ `DH0001`. Lần thứ hai dùng `DH0001-2`, sau đó là `DH0001-3`. Khách khác và ngày mới nhận mã cha tiếp theo từ cùng dãy số. Quy tắc áp dụng cho giỏ hàng, nháp tạo trực tiếp và nhiệm vụ bán hàng.
 
-Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm tra đúng nhóm đơn đó trên Cloudify. Mã con mới chỉ được cấp khi các đơn còn hiệu lực trước đó đã được duyệt. Hậu tố của đơn đã hủy vẫn được tính khi chọn số tiếp theo.
+Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm tra đúng nhóm đơn đó trên Cloudify. Mã con mới chỉ được cấp khi các đơn còn hiệu lực trước đó đã được duyệt. Hậu tố của đơn đã hủy vẫn được tính khi chọn số tiếp theo. Nếu lần đọc này không cho biết trạng thái của một đơn, chatbot đọc lại đơn đó qua API đơn hàng (`saorders/search`), cùng nguồn với phần theo dõi đơn. Cả hai nguồn đều không rõ thì chatbot chưa ghi đơn, và lý do lưu trong `order_actions.error` có kèm mã đơn cùng giá trị Cloudify trả về.
 
 ### Sửa cách bot lên đơn
 

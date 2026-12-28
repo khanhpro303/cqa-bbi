@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -20,6 +21,21 @@ type numberedOrderERP struct {
 	written     []string
 	customerID  int64
 	unknownNext bool
+	// apiStatus is what the order API returns for a code whose model row has
+	// another TRANG_THAI.
+	apiStatus map[string]string
+}
+
+func (erp *numberedOrderERP) SearchCustomEndpointWithBodyContext(_ context.Context, endpoint string, body any) ([]map[string]any, error) {
+	code, _ := body.(map[string]any)["SO_DON_HANG"].(string)
+	row, ok := erp.orders[code]
+	if endpoint != cloudifyorders.DefaultOrdersEndpoint {
+		return nil, errors.New("unexpected ERP search")
+	}
+	if !ok {
+		return []map[string]any{}, nil
+	}
+	return []map[string]any{{"id": row["id"], "SO_DON_HANG": code, "TRANG_THAI": erp.apiStatus[code]}}, nil
 }
 
 func (erp *numberedOrderERP) CallKW(_ context.Context, model, method string, args []any, _ map[string]any) (json.RawMessage, error) {
@@ -50,7 +66,7 @@ func (erp *numberedOrderERP) WriteJSON(_ context.Context, method, endpoint strin
 	if _, exists := erp.orders[code]; exists {
 		return nil, errors.New("duplicate ERP order")
 	}
-	erp.orders[code] = map[string]any{"SO_DON_HANG": code, "KHACH_HANG_ID": []any{erp.customerID, "S062"}, "TRANG_THAI": "1", "TRANG_THAI_DUYET": "1"}
+	erp.orders[code] = map[string]any{"id": len(erp.written), "SO_DON_HANG": code, "KHACH_HANG_ID": []any{erp.customerID, "S062"}, "TRANG_THAI": "1", "TRANG_THAI_DUYET": "1"}
 	return json.Marshal(map[string]any{"data": map[string]any{"MA_HOA_DON": code}})
 }
 
@@ -122,4 +138,66 @@ func TestCommitNumberedOrderFamily(t *testing.T) {
 	erp.unknownNext = true
 	confirm("", StatusUnknown, "DH0001-4", 4)
 	confirm("", StatusFamilyChanged, "", 4)
+}
+
+// An order cancelled by hand on Cloudify whose model row has no known status
+// must not stop the customer's next order of the day.
+func TestCommitAfterCancelledOrderWithoutModelStatus(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	previous := db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() { db.RedisClient = previous; client.Close() })
+	for _, tc := range []struct {
+		name      string
+		model     any
+		api, want string
+	}{
+		{"empty in the model", false, "3", StatusDone},
+		{"other spelling in the model", "Huỷ bỏ", "3", StatusDone},
+		{"still pending in the order API", false, "1", StatusFamilyPending},
+		{"unknown in both", false, "", StatusFamilyChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testDatabase(t)
+			if err := db.DB.AutoMigrate(&models.CachedCustomer{}, &models.ChatOrderFamily{}, &models.ChatOrderNumber{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.DB.Create(&models.CachedCustomer{ID: "customer", TenantID: "tenant", ERP_ID: 62, MA: "S062"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			erp := &numberedOrderERP{orders: map[string]map[string]any{}, customerID: 62, apiStatus: map[string]string{"DH0001": tc.api}}
+			order := func() (Outcome, models.OrderAction) {
+				t.Helper()
+				payload, _ := json.Marshal(map[string]any{SupplementOrderParentField: ""})
+				action := &models.OrderAction{TenantID: "tenant", Kind: KindCreate, WorkKey: "test-chat", ZaloUserID: "customer", CustomerCode: "S062", CustomerERPMA: "S062", Payload: string(payload)}
+				if err := Save(t.Context(), action); err != nil {
+					t.Fatal(err)
+				}
+				got, err := Commit(t.Context(), action.ID, action.ZaloUserID, erp, allowCommit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var row models.OrderAction
+				if err := db.DB.Take(&row, "id = ?", action.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				return got, row
+			}
+			if got, _ := order(); got.OrderCode != "DH0001" {
+				t.Fatalf("first order = %+v", got)
+			}
+			erp.orders["DH0001"]["TRANG_THAI"] = tc.model
+			got, row := order()
+			if got.Status != tc.want || (tc.want == StatusDone && got.OrderCode != "DH0001-2") {
+				t.Fatalf("next order = %+v, stored error %q; want %s", got, row.Error, tc.want)
+			}
+			if tc.want == StatusFamilyChanged && !strings.Contains(row.Error, "order DH0001: false") {
+				t.Errorf("stored error %q does not name the status Cloudify returned", row.Error)
+			}
+		})
+	}
 }
