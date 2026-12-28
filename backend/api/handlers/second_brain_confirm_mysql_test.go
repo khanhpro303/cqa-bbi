@@ -55,6 +55,7 @@ func TestSecondBrainWaitsForThePersonToConfirmTheirZaloMySQL(t *testing.T) {
 		req := message(zalo)
 		req.Text, req.SentAt = text, time.Now().Add(time.Second)
 		staff := personalZaloERPIdentity{ID: row.ID, AgentType: agents.TierPrivate, StaffUserID: user}
+		staff.SecondBrain = personalZaloSecondBrain(t.Context(), req, staff)
 		grant, err := preparePersonalZaloDirectGrant(t.Context(), f.cfg, req, staff, flow, "s", nil, agentstest.Plan("Hỗ trợ nhân viên."), false)
 		if err != nil {
 			t.Fatal(err)
@@ -63,8 +64,8 @@ func TestSecondBrainWaitsForThePersonToConfirmTheirZaloMySQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.SecondBrain == nil || p.SecondBrain.UserID != user {
-			t.Fatalf("grant = %+v", p.SecondBrain)
+		if p.SecondBrain == nil || p.SecondBrain.UserID != user || p.SecondBrain.Turn != grant.secondBrain.Turn {
+			t.Fatalf("grant = %+v, the reply's %+v", p.SecondBrain, grant.secondBrain)
 		}
 		return grant, p, personalZaloSenderRule(t.Context(), req, staff)
 	}

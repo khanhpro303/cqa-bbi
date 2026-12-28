@@ -49,6 +49,10 @@ type personalZaloERPIdentity struct {
 	// StaffUserID is the app account linked to a staff identity, for the
 	// staff member's own long-term memory (agentmemory).
 	StaffUserID string
+	// SecondBrain is what this turn trains the company's vault with
+	// (personalZaloSecondBrain), read once: the classifier, the agent and the
+	// draft under the reply share it.
+	SecondBrain *engine.SecondBrainGrant
 }
 
 // resolvePersonalZaloIdentityPermissions resolves the ERP permissions a

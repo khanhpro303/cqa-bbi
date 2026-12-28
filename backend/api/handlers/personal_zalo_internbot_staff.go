@@ -65,6 +65,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
+	identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 	if smallTalk := personalZaloDirectSmallTalk(ctx, channel, session, req, identity, personalZaloSenderRule(ctx, req, identity)); smallTalk.Quiet {
 		return http.StatusNoContent
 	} else if smallTalk.Reply != "" {

@@ -38,7 +38,8 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 }
 
 // personalZaloSecondBrain lets a staff member with the right to train the
-// company's vault do so from the same chat; nil for everyone else.
+// company's vault do so from the same chat; nil for everyone else. Each call
+// makes another grant, so a turn keeps the one in its identity.
 func personalZaloSecondBrain(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) *engine.SecondBrainGrant {
 	if identity.AgentType != agents.TierPrivate || req.ThreadType != personalZaloThreadUser || req.SenderID != req.ThreadID {
 		return nil
@@ -84,5 +85,5 @@ func personalZaloAssistantsStill(ctx context.Context, req personalZaloChatbotReq
 // runs personal assistants or trains the vault; "" for everyone else.
 func personalZaloSenderRule(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) string {
 	return agents.SecondBrainIntentRule(req.TenantID, agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity)),
-		personalZaloSecondBrain(ctx, req, identity))
+		identity.SecondBrain)
 }
