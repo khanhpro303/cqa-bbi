@@ -24,10 +24,15 @@ const driveFilesPerPage = 50
 
 // DriveKnowledge serves the Drive tab of the knowledge page: the connected
 // folder, its notes and which access tag opens them to whom.
-type DriveKnowledge struct{ service *drivekb.Service }
+type DriveKnowledge struct {
+	service *drivekb.Service
+	// googleReady: the app is registered with Google, so that an account can be
+	// connected for new notes.
+	googleReady bool
+}
 
 func NewDriveKnowledge(cfg *config.Config) *DriveKnowledge {
-	return &DriveKnowledge{service: drivekb.New(cfg)}
+	return &DriveKnowledge{service: drivekb.New(cfg), googleReady: NewGoogleAuthHandler(cfg).enabled()}
 }
 
 type driveDepartment struct {

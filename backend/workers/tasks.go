@@ -2137,8 +2137,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var intent, classified string
 		continuation := false
 		var assistants *engine.AssistantsGrant
+		var secondBrain *engine.SecondBrainGrant
 		if turnTier == agents.TierPrivate {
 			assistants = zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+			secondBrain = zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 		}
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
 		turnContext := outboundBatchContext + replyContext
@@ -2201,7 +2203,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		} else {
 			var err error
 			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
-				agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), meta.UnansweredHandoverEnabled)
+				agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain), meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -2714,7 +2716,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if agentType == agents.TierPrivate && isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			permCtx.StaffID, permCtx.StaffUserID = whitelistRec.ID, strings.TrimSpace(whitelistRec.UserID)
 		}
-		permCtx.Assistants = assistants
+		permCtx.Assistants, permCtx.SecondBrain = assistants, secondBrain
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)

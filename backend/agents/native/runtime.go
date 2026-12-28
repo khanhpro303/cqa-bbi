@@ -449,12 +449,18 @@ func recordLocalCall(rec *agentsession.Run, call ai.ToolCall, result ToolResult,
 			}
 		}
 	}
+	input := call.Arguments
+	if agents.IsSecondBrainTool(call.Name) {
+		var args map[string]json.RawMessage
+		_ = json.Unmarshal(input, &args)
+		input, _ = json.Marshal(agents.LoggedToolArgs(call.Name, args))
+	}
 	output := result.Text
 	if status == agentsession.StatusOK && !agents.ToolResultShareable(call.Name) {
 		output = "" // staff-only data (SePay, reports) stays in the chat that asked
 	}
 	rec.Event(agentsession.Event{Kind: agentsession.KindTool, Tool: call.Name, Name: name, Status: status,
-		Duration: took, Input: call.Arguments, Output: output})
+		Duration: took, Input: input, Output: output})
 	if status == agentsession.StatusOK {
 		rec.RecordArtifact(call.Name, result.Text)
 	}

@@ -85,6 +85,8 @@ Xem [Tên miền và SSL](/guide/domain-ssl).
 | `GOOGLE_OAUTH_CLIENT_ID` | Trống | OAuth Web client |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Trống | Chỉ dùng ở backend |
 
+Client này cũng dùng để nối tài khoản Google đứng tên ghi chú mới của [second brain](/admin/drive-knowledge#train-chuan-bi). Khi dùng việc đó, bật thêm Google Drive API trong dự án Google Cloud của client.
+
 Callback Google:
 
 ```text

@@ -70,10 +70,13 @@ func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
 	return r.GoogleUnlinked || (r.Google != nil && r.Google.sharedWith(f.GoogleReaders))
 }
 
-// openToStaff reports whether everyone who works here may read f now, whatever
-// their department and Google account.
+// anyStaff reads only what everyone who works here may, whatever their
+// department and Google account.
+var anyStaff = Reader{Staff: true, Google: &GoogleAccount{}}
+
+// openToStaff reports whether everyone who works here may read f now.
 func (rules Rules) openToStaff(f models.DriveKnowledgeFile) bool {
-	return rules.CanRead(f, Reader{Staff: true, Google: &GoogleAccount{}})
+	return rules.CanRead(f, anyStaff)
 }
 
 // Guards reports whether the Google guard decides on f after the tags.

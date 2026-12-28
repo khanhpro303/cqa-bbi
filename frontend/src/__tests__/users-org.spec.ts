@@ -175,7 +175,7 @@ describe('permission editor', () => {
   it('shows each editor only what they may grant', () => {
     expect(open('member', false, {}).wrapper.find('[data-testid="permission-ai_engines"]').exists()).toBe(false)
     const admin = open('admin', true, {}).wrapper
-    expect(admin.findAll('.perm-row')).toHaveLength(6)
+    expect(admin.findAll('.perm-row')).toHaveLength(7)
     expect(admin.find('.perm-presets').exists()).toBe(false)
   })
 })

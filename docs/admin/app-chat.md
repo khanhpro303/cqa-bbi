@@ -16,6 +16,7 @@
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
 - **Gửi file** để trợ lý đọc: xem mục [Gửi file](#gui-file).
 - **Tìm trong kho Google Drive**: xem mục [Kho Google Drive](#kho-google-drive).
+- **Train second brain**: xem mục [Train second brain](#train-second-brain).
 - **Tra web**: xem mục [Tra web](#tra-web).
 - **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#bieu-đo) bên dưới.
@@ -43,6 +44,14 @@ Hỏi về quy định, quy trình, quy chuẩn hay tài liệu của công ty t
 - Ghi chú vừa sửa trên Drive mà app chưa nạp lại thì trợ lý trả lời theo bản cũ và nói rõ.
 - Ghi chú chỉ một số người được đọc thì trợ lý được dặn không tự đưa sang nơi người khác đọc được, như việc giao cho agent của công ty, việc nội bộ hay Tài liệu chatbot. Bạn vẫn nên xem kỹ thẻ trước khi xác nhận.
 - Mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng câu trả lời cũ vẫn còn trong cuộc chat của bạn.
+
+## Train second brain {#train-second-brain}
+
+Nhắn điều cần nhớ, trợ lý soạn ghi chú cho [kho Google Drive](./drive-knowledge.md#train-bang-chat) theo `AGENTS.md` của kho rồi đưa thẻ cho bạn xem trước. Thẻ ghi rõ ghi chú nào, ai đọc được, phần thêm hoặc bớt, và dòng sẽ ghi vào INDEX, MOC, LOG. Bấm **Lưu vào second brain** thì app mới ghi lên Drive. Dùng được cả trên Telegram.
+
+- Cần Owner cấp quyền **Train second brain** ở trang **Người dùng**, và quản trị viên đã nối thư mục.
+- Muốn sửa bản soạn thì nhắn tiếp, trợ lý soạn thẻ mới và thẻ cũ tự bỏ.
+- Trợ lý không xoá, đổi tên hay chuyển ghi chú.
 
 ## Tra web {#tra-web}
 
@@ -131,6 +140,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu chatbot | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Kho Google Drive | Mọi thành viên, khi đã nối thư mục; chỉ những ghi chú người đó được đọc, xem [Ai được đọc](./drive-knowledge.md#ai-đuoc-đoc) |
+| Train second brain | Sửa Train second brain, do Owner cấp cho từng người; xem [Train second brain](#train-second-brain) |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Gửi file cho trợ lý đọc | Mọi thành viên; chỉ đọc file do chính mình gửi trong cuộc chat đó |
 | Tra web | Mọi thành viên, khi Owner đã bật; xem [Tra web](#tra-web) |
@@ -188,6 +198,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
 - **Kho Google Drive**: `search_drive` của chat (`backend/api/handlers/app_chat_drive.go`) dùng chung `agenttask.DriveSearch` với trợ lý riêng, quyền đọc do `drivekb.Rules` quyết định.
+- **Train second brain**: `second_brain_read` và `second_brain_draft` (`backend/api/handlers/second_brain_app.go`) dùng chung phần đọc và soạn với chatbot Zalo (`second_brain.go`, `second_brain_mcp.go`). Bấm thẻ thì gọi `drivekb.Service.SaveDraft`. Nguyên tắc của kho, kỹ năng Markdown và bối cảnh đi kèm trong kết quả của `second_brain_read`, nên sửa ở **AI Engines → Prompt** hoặc trong `AGENTS.md` của kho, không sửa trong code.
 - **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng. Dữ liệu vào cuộc chat bằng đường khác (trong prompt, hoặc trí nhớ đi kèm kết quả) thì gọi `markPrivate` (`backend/api/handlers/app_chat_web.go`).
 - **Giao việc và báo cáo**: `backend/api/handlers/app_chat_agents.go` giao qua `giveAgentTask` như hai trang kia. `app_chat_reports.go` đọc trạng thái việc 5 giây một lần rồi ghi báo cáo vào cuộc chat; engine giao việc không biết tới chat này. Hướng dẫn cho AI sửa ở **AI Engines → Prompt**, mục **Chat trong app: file, web và giao việc cho agent**.
 - **Telegram**: cùng một chat, thêm một cửa vào. Webhook `POST /api/v1/webhooks/telegram/:hook` (`backend/api/handlers/app_chat_telegram.go`) ghi tin vào `app_chat_telegram_items` rồi trả lời Telegram ngay; `app_chat_telegram_work.go` lấy ra và gọi đúng các hàm `start`, `confirmAction`, `dismissAction` mà trang web gọi; `app_chat_telegram_say.go` dựng câu trả lời, thẻ và báo cáo. Bot API và đổi Markdown sang HTML của Telegram nằm ở `backend/telegrambot`. Thêm kiểu nội dung mới vào câu trả lời thì sửa cả `telegramLine.parts`. Nhãn của thẻ, báo cáo và lỗi lấy từ `app-chat-vi.ts`: sửa nhãn xong chạy `npx vitest run src/__tests__/app-chat-telegram.spec.ts -u` để ghi lại `app_chat_words.json`, nếu không test sẽ không đạt.

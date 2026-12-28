@@ -87,7 +87,7 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 		if name == agents.ToolSearchWeb {
 			return !web
 		}
-		if name == agents.ToolSearchDrive {
+		if name == agents.ToolSearchDrive || agents.IsSecondBrainTool(name) {
 			return drive == nil || !drive.Enabled
 		}
 		if tool, ok := findOrderTool(name); ok {
@@ -148,7 +148,7 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 		}
 	}
-	for _, spec := range []ai.ToolSpec{appChatFileMCPTool(), appChatDriveMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()} {
+	for _, spec := range append(appChatSecondBrainTools(), appChatFileMCPTool(), appChatDriveMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()) {
 		if s.signed(spec.Name) {
 			out = append(out, spec)
 		}
@@ -189,7 +189,7 @@ func (s *appChatTools) signed(name string) bool {
 // appChatLocalTool: the ERP MCP server serves these only to a Zalo chat or to
 // a task run.
 func appChatLocalTool(name string) bool {
-	return agents.IsAssistantTool(name) || isDongNghiepMCPTool(name) || agenttask.IsTool(name)
+	return agents.IsAssistantTool(name) || agents.IsSecondBrainTool(name) || isDongNghiepMCPTool(name) || agenttask.IsTool(name)
 }
 
 func withoutProperty(schema map[string]any, name string) map[string]any {
@@ -274,6 +274,8 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		return result, false, err
 	case name == agents.ToolSearchDrive:
 		return s.searchDrive(ctx, person, args), false, nil
+	case name == agents.ToolSecondBrainRead:
+		return readAppChatSecondBrain(ctx, person, args), false, nil
 	case name == agents.ToolSearchWeb:
 		result, err = s.searchWeb(ctx, person, args)
 		return result, false, err
@@ -471,6 +473,8 @@ func appChatRefusalBody(tool string, err error) gin.H {
 		return gin.H{"error": refused.code, "message": refused.message}
 	case errors.As(err, &order):
 		return gin.H{"status": "error", "message": order.message}
+	case agents.IsSecondBrainTool(tool):
+		return secondBrainError("", err)
 	case agents.IsAssistantTool(tool), tool == agents.ToolGiveAgentWork:
 		return assistantToolError("", err)
 	case isDongNghiepMCPTool(tool):

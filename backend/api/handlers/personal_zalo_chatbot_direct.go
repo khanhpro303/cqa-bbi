@@ -144,6 +144,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
 		permissions.Assistants = personalZaloAssistants(ctx, req, identity)
+		permissions.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)

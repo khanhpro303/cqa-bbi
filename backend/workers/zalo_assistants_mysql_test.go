@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 )
@@ -162,5 +163,49 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 	}
 	if grant := zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant != nil {
 		t.Errorf("without the ERP credential: grant = %+v", grant)
+	}
+}
+
+// A staff member trains the company's vault from the same chat, and saves with
+// a code among the messages they sent together.
+func TestZaloOASecondBrainMySQL(t *testing.T) {
+	f := newAssistantChat(t, models.Channel{ChannelType: "zalo_oa"})
+	if err := f.db.AutoMigrate(&models.DriveKnowledgeSource{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("tenant_id = ?", f.tenant).Delete(&models.DriveKnowledgeSource{}) })
+	if err := f.db.Create(&models.DriveKnowledgeSource{TenantID: f.tenant, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	credentials := channels.ZaloOACredentials{AppID: "app", OAId: "16500"}
+	message := func(id, sender, text string) ZaloWebhookPayload {
+		p := ZaloWebhookPayload{AppID: "app", EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+		p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = sender, "16500", id, text
+		return p
+	}
+	grant := func(p ZaloWebhookPayload, user string) *engine.SecondBrainGrant {
+		return zaloOASecondBrain(t.Context(), p, f.channel, credentials, "active", user)
+	}
+	if got := grant(message("m1", "10001", "LƯU 4821"), f.staff); got != nil {
+		t.Fatalf("without the right: %+v", got)
+	}
+	if err := f.db.Model(&models.UserTenant{}).Where("user_id = ?", f.staff).Update("permissions", `{"second_brain":"rw"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	turn, ok := mergeZaloTurn(zaloTurnState{SessionID: "active", Messages: []ZaloWebhookPayload{message("m1", "10001", "đúng rồi"), message("m2", "10001", "LƯU 4821")}})
+	if !ok {
+		t.Fatal("could not collect the turn")
+	}
+	for name, got := range map[string]*engine.SecondBrainGrant{"alone": grant(message("m3", "10001", "LƯU 4821"), f.staff), "collected": grant(turn, "")} {
+		if got == nil || got.UserID != f.staff || len(got.Codes) != 1 || got.Codes[0] != "4821" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	unsigned := turn
+	unsigned.SignatureVerified = false
+	for name, got := range map[string]*engine.SecondBrainGrant{"unsigned": grant(unsigned, ""), "a colleague": grant(message("m4", "10002", "LƯU 4821"), f.clerk), "a stranger": grant(message("m5", "10003", "LƯU 4821"), "")} {
+		if got != nil {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

@@ -44,6 +44,11 @@ type fakeDrive struct {
 	fail     int
 	badToken bool
 	server   *httptest.Server
+	// failWrite answers a change with this status, once it is made when
+	// lateWrite is set, but lets the first goodWrites through. readOnly is a folder the service account only reads,
+	// signedOut a person who took the app's access back.
+	failWrite, writes, goodWrites  int
+	lateWrite, readOnly, signedOut bool
 }
 
 func newFakeDrive(t *testing.T) *fakeDrive {
@@ -60,6 +65,11 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	if r.URL.Path == "/token" && d.signedOut && r.PostFormValue("grant_type") == "refresh_token" {
+		w.WriteHeader(http.StatusBadRequest)
+		reply(map[string]string{"error": "invalid_grant"})
+		return
+	}
 	if r.URL.Path == "/token" {
 		reply(map[string]any{"access_token": "t", "expires_in": 3600})
 		return
@@ -74,9 +84,16 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(q.Get("fields"), "permissions(") {
 			f.Permissions = nil
 		}
+		f.Capabilities.CanEdit = !d.readOnly
 		return f
 	}
+	if r.Method != http.MethodGet {
+		d.change(w, r, reply)
+		return
+	}
 	switch {
+	case r.URL.Path == "/files/generateIds":
+		reply(map[string]any{"ids": []string{fmt.Sprintf("generated%05d", len(d.files))}})
 	case r.URL.Path == "/changes/startPageToken":
 		reply(map[string]string{"startPageToken": strconv.Itoa(len(d.changes))})
 	case r.URL.Path == "/changes":
@@ -292,6 +309,7 @@ func newHarness(t *testing.T) *harness {
 		c, err := newDriveClient(raw)
 		if err == nil {
 			c.baseURL, c.tokenURL, c.retryDelay = h.drive.server.URL, h.drive.server.URL+"/token", time.Millisecond
+			c.uploadURL = h.drive.server.URL + "/upload"
 		}
 		return c, err
 	}

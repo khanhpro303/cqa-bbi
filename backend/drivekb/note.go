@@ -33,6 +33,8 @@ type noteTags struct {
 	Access []string
 	Topics []string
 	Err    string
+	// Status is how far the note is in the vault's own workflow ("archived").
+	Status string
 	// Departments matter in departmentsNote only.
 	Departments []string
 }
@@ -75,6 +77,9 @@ func parseTags(front []byte) (out noteTags) {
 	}
 	if title, ok := meta["title"].(string); ok {
 		out.Title = strings.TrimSpace(title)
+	}
+	if status, ok := meta["status"].(string); ok {
+		out.Status = strings.TrimSpace(status)
 	}
 	out.Departments = departmentNames(meta[departmentsKey])
 	var access, topics []string

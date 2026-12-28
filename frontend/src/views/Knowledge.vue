@@ -344,7 +344,8 @@ const base = computed(() => `/tenants/${tenantId.value}/knowledge`)
 const canEdit = computed(() => authStore.canEdit('knowledge'))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 
-const section = ref<'documents' | 'products' | 'drive'>('documents')
+// Back from Google, where an account for new notes was connected.
+const section = ref<'documents' | 'products' | 'drive'>(route.query.drive_author ? 'drive' : 'documents')
 const view = ref<'active' | 'archived'>('active')
 const documents = ref<KnowledgeDoc[]>([])
 // Tags in use (from the list response) and the optional list filter.

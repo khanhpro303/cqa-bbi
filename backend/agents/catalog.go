@@ -91,6 +91,11 @@ var toolCatalog = []ToolInfo{
 	// The company's Google Drive notes (package drivekb), as the person the
 	// assistant works for may read them.
 	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
+	// Training that vault by chat (second_brain.go): comes with a turn signed
+	// for it (Selection.ApplyTo) and with the in-app chat, never ticked.
+	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolSecondBrainDraft, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolSecondBrainSave, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	// The web, through the company's Firecrawl account, when its owner lets
 	// personal assistants use it.
 	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
@@ -213,6 +218,10 @@ const (
 	ToolSearchDrive   = "search_drive"
 	ToolSearchWeb     = "search_web"
 	ToolPastWork      = "past_work"
+	// The company's vault of notes, trained by chat.
+	ToolSecondBrainRead  = "second_brain_read"
+	ToolSecondBrainDraft = "second_brain_draft"
+	ToolSecondBrainSave  = "second_brain_save"
 	// Changes a personal assistant proposes (agenttask.Proposer).
 	ToolProposeOrder           = "propose_order"
 	ToolProposeComplaint       = "propose_complaint"
@@ -326,6 +335,10 @@ var ToolPermission = map[string][]string{
 	// Every note has its own readers (drivekb.Rules), whatever pages of the
 	// app they may open.
 	ToolSearchDrive: nil,
+	// Not the documents of the app: the vault has its own right.
+	ToolSecondBrainRead:  {"second_brain"},
+	ToolSecondBrainDraft: {"second_brain"},
+	ToolSecondBrainSave:  {"second_brain"},
 	// Anybody can read the web.
 	ToolSearchWeb: nil,
 	// They answer with customers' codes and names (a code of several accounts
@@ -341,11 +354,14 @@ var ToolPermission = map[string][]string{
 
 // ToolEditPermission is the one of a tool's permissions that the person must
 // hold to change things ("w"), not only to read: they approve what the tool
-// proposes.
+// proposes. Training the vault is one right, reading its rules included.
 var ToolEditPermission = map[string]string{
 	ToolProposeOrder:           "orders",
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
+	ToolSecondBrainRead:        "second_brain",
+	ToolSecondBrainDraft:       "second_brain",
+	ToolSecondBrainSave:        "second_brain",
 }
 
 // toolPermissions lists what a person needs to have t used for them; false

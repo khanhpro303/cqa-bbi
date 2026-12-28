@@ -139,6 +139,9 @@ type GroupPermissionContext struct {
 	// Assistants is set when the sender may run their personal assistants
 	// from this chat (agents.OwnAssistants). Turns without it are unchanged.
 	Assistants *AssistantsGrant `json:"assistants,omitempty"`
+	// SecondBrain is set when the sender may train the company's vault of
+	// notes from this chat (agents.TurnSecondBrain).
+	SecondBrain *SecondBrainGrant `json:"second_brain,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
@@ -202,6 +205,15 @@ type AssistantsGrant struct {
 	// SentAt is when the last message of the turn was sent: the turn is not
 	// told of files sent after it.
 	SentAt time.Time `json:"-"`
+}
+
+// SecondBrainGrant names who trains the vault in this turn. Like
+// AssistantsGrant it is signed only for a message proven to be theirs.
+type SecondBrainGrant struct {
+	UserID string `json:"user_id"`
+	// Codes are of the drafts that they typed the order to save, in the very
+	// messages this turn answers. The model cannot add to them.
+	Codes []string `json:"codes,omitempty"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

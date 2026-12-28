@@ -141,7 +141,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/crm/order-tracking`, `/dropship/shipments` | `orders:r` |
 | `/sales-missions` | `sales_missions:r` |
 | `/ops-reports` | `reports:r` |
-| `/knowledge` | `knowledge:r`. Riêng `/knowledge/drive` cần thêm Owner hoặc Admin |
+| `/knowledge` | `knowledge:r`. Riêng `/knowledge/drive` cần thêm Owner hoặc Admin; nối, gỡ tài khoản Google cho ghi chú mới (`/knowledge/drive/author`) cần `knowledge:w` |
 | `/settings/ai/tasks` | `ai_configuration:r` |
 | `/agent-sessions` | Owner hoặc Admin có `ai_agent_management:r`. Một số phiên có thêm giới hạn. |
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |

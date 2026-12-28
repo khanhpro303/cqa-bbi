@@ -37,6 +37,30 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 	return grant
 }
 
+// personalZaloSecondBrain lets a staff member with the right to train the
+// company's vault do so from the same chat; nil for everyone else.
+func personalZaloSecondBrain(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) *engine.SecondBrainGrant {
+	if identity.AgentType != agents.TierPrivate || req.ThreadType != personalZaloThreadUser || req.SenderID != req.ThreadID {
+		return nil
+	}
+	userID, err := personalZaloAssistantsUser(ctx, req)
+	if err != nil {
+		log.Printf("[second-brain] channel %s: verify the sender: %v", req.ChannelID, err)
+		return nil
+	}
+	messages := personalZaloTurnMessages(req)
+	texts := make([]string, len(messages))
+	for i, message := range messages {
+		texts[i] = message.Text
+	}
+	grant, err := agents.TurnSecondBrain(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID},
+		texts, messages[0].SentAt)
+	if err != nil {
+		log.Printf("[second-brain] channel %s: read the sender's rights: %v", req.ChannelID, err)
+	}
+	return grant
+}
+
 // personalZaloAssistantsUser is the member the sender of a 1:1 message is now.
 func personalZaloAssistantsUser(ctx context.Context, req personalZaloChatbotRequest) (string, error) {
 	channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ChannelType: "personal_zalo_import", ExternalID: req.AccountExternalID}
@@ -57,7 +81,8 @@ func personalZaloAssistantsStill(ctx context.Context, req personalZaloChatbotReq
 }
 
 // personalZaloSenderRule is what the 1:1 classifier reads about a sender who
-// runs personal assistants; "" for everyone else.
+// runs personal assistants or trains the vault; "" for everyone else.
 func personalZaloSenderRule(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) string {
-	return agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity))
+	return agents.SecondBrainIntentRule(req.TenantID, agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity)),
+		personalZaloSecondBrain(ctx, req, identity))
 }

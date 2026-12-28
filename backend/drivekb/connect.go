@@ -131,10 +131,14 @@ func updateConnected(ctx context.Context, tenantID string, values map[string]any
 		Where("tenant_id = ? AND enabled = ?", tenantID, true).Updates(values).Error
 }
 
-// Disconnect forgets the key file and hides every note at once. The copies
-// are purged after the same grace period as a deleted note.
+// Disconnect forgets the key file and the account for new notes, and hides
+// every note at once. The copies are purged after the same grace period as a
+// deleted note.
 func (s *Service) Disconnect(ctx context.Context, tenantID string) error {
 	now := s.now()
+	if err := s.RemoveAuthor(ctx, tenantID); err != nil {
+		return err
+	}
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := updateSource(tx, tenantID, map[string]any{
 			"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,

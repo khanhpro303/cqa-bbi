@@ -117,7 +117,11 @@ var appChatRules = map[string]AppChatRule{
 	"search_knowledge": appRead("knowledge:r"),
 	// Every note has its own readers (drivekb.Rules), asked at each call. Only
 	// while the folder is connected (handlers.appChatToolNames).
-	ToolSearchDrive:       appRead(),
+	ToolSearchDrive: appRead(),
+	// Only while the folder is connected, too.
+	ToolSecondBrainRead:   appRead(models.PermSecondBrain + ":w"),
+	ToolSecondBrainDraft:  appConfirm(models.PermSecondBrain + ":w"),
+	ToolSecondBrainSave:   appNo("Người dùng bấm xác nhận trên thẻ của second_brain_draft."),
 	ToolReadAgentPlaybook: appRead(),
 
 	ToolComplaintRecord: appNo("Cần tin nhắn Zalo của khách làm bằng chứng; xem khiếu nại bằng cqa_list_complaints."),
@@ -189,6 +193,7 @@ var appChatRules = map[string]AppChatRule{
 var appChatWebTools = []string{
 	"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
 	"search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook, ToolReadFile, ToolSearchWeb, ToolDrawChart,
+	ToolSecondBrainRead, ToolSecondBrainDraft,
 	// They write what the member asked for, and read nothing back.
 	ToolSaveMyAssistant, ToolMyAssistantWork, ToolGiveAgentWork,
 	// Tools of the MCP module that list or count the app's own things.

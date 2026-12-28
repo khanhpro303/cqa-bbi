@@ -121,6 +121,8 @@
               </template>
             </div>
           </v-card>
+
+          <KnowledgeDriveTraining v-if="source?.enabled" :key="source.folder_id" :tenant-id="tenantId" :can-edit="canEdit" :service-email="source.client_email" />
         </div>
 
         <div v-if="source?.enabled" class="drive-side" data-testid="kd-try">
@@ -307,6 +309,7 @@ import api from '../api'
 import { useUserStore } from '../stores/users'
 import KnowledgeDriveDate from './KnowledgeDriveDate.vue'
 import KnowledgeDrivePeople, { type DrivePerson } from './KnowledgeDrivePeople.vue'
+import KnowledgeDriveTraining from './KnowledgeDriveTraining.vue'
 import { fileKind } from './knowledgeFiles'
 import StatusTiles, { type StatusTile } from './StatusTiles.vue'
 import type { UserOption } from './users/UserListItem.vue'
