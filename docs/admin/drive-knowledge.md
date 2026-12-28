@@ -15,6 +15,7 @@ dung**. Màn hình hẹp và điện thoại xếp các phần thành một cộ
 >   **Tìm trong kho Google Drive**.
 >
 > Chatbot trả lời khách, Internbot trên Zalo và agent của công ty **chưa** trả lời từ kho này.
+> Riêng người có quyền **Train second brain** hỏi được ngay trên Zalo, chỉ trong ghi chú mở cho mọi nhân viên.
 >
 > Người có quyền **Train second brain** còn thêm và sửa được ghi chú bằng chat, xem [Train bằng chat](#train-bang-chat).
 
@@ -175,9 +176,18 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
 - Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
   đọc, và bản ghi dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
 
-**Ai được train:** người có quyền **Train second brain** (mức Sửa), mặc định tắt, chỉ Owner cấp ở trang
+**Ai được train:** người có quyền **Train second brain** (mức Sửa), mặc định tắt, trừ Owner. Chỉ Owner cấp được, ở trang
 [Người dùng](./users.md). Họ đọc được `AGENTS.md`, `MEMORY.md`, tên mọi thư mục (để chọn chỗ đặt), tên các mục và chỉ những dòng
 `INDEX.md` trỏ tới ghi chú mình được đọc. Bản ghi chỉ dùng được các ghi chú người đó đọc được; trên Zalo chỉ dùng ghi chú mở cho mọi nhân viên.
+
+**Trên Zalo còn cần:** **Agents AI** đang bật, và Zalo của người nhắn đã gắn với tài khoản app trên đúng kênh đó (xem
+[điều kiện](./my-assistants.md#dung-qua-zalo)). Với Zalo OA còn phải đặt mã ERP nội bộ. Thiếu một điều thì bot không có công cụ này.
+
+**Xác nhận Zalo một lần:** Whitelist do quản trị viên gắn, nên gắn Zalo của mình vào tài khoản người khác vẫn chưa dùng được second brain bằng
+quyền của người đó. Lần đầu dùng từ một Zalo, bot gửi một liên kết. Người nhắn mở, đăng nhập bằng tài khoản của chính mình, bấm
+**Đúng, Zalo của tôi** rồi nhắn lại. Chưa xác nhận thì bot không đọc, không soạn và không lưu gì. Ai đã xác nhận Zalo đó cho
+[trợ lý riêng](./my-assistants.md#dung-qua-zalo) thì không phải làm lại. Gắn Zalo sang tài khoản khác thì tài khoản đó tự xác nhận.
+Cần đặt **URL ứng dụng** trong Cài đặt để bot có liên kết mà gửi; chưa đặt thì bot nói rõ điều này.
 
 ### Chuẩn bị {#train-chuan-bi}
 

@@ -18,7 +18,7 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
 - [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây. Ai dùng được chat cũng gửi được file cho trợ lý đọc; tra web theo công tắc của Owner; tag agent để giao việc cần quyền sửa **Trợ lý cá nhân** (trợ lý riêng) hoặc **AI Agents** (agent của công ty).
 - Quyền **Hỏi CQA qua Telegram** mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin; người đó tự nối bot của mình, xem [Dùng qua Telegram](./app-chat.md#telegram).
-- Quyền **Train second brain** cũng mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin, xem [Train bằng chat](./drive-knowledge.md#train-bang-chat).
+- Quyền **Train second brain** cũng mặc định tắt, trừ Owner, và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin, xem [Train bằng chat](./drive-knowledge.md#train-bang-chat).
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu
