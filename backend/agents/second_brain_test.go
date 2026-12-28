@@ -67,6 +67,14 @@ func TestSaveCodes(t *testing.T) {
 
 // Whoever takes it back in the same turn has nothing saved, whether they send
 // one message or several. What they agree to after that counts.
+func TestOnlyOrders(t *testing.T) {
+	for text, want := range map[string]bool{"Ok lưu 4821": true, "lưu 4821\n\nLƯU 5932 nhé": true, "lưu 4821\nvà gửi mail luôn": false, "ok": false, "": false, "lưu 4821\nkhoan đã": false} {
+		if got := onlyOrders(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
 func TestSaveCodesTakenBack(t *testing.T) {
 	for text, want := range map[string][]string{
 		"LƯU 4821\nkhoan, đừng lưu":                         nil,

@@ -36,7 +36,7 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 	at := time.Now().UTC()
 	tenant, channel, person := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	t.Cleanup(func() {
-		for _, m := range []any{&models.SalesMissionQuestion{}, &models.SalesMissionEvent{}, &models.SalesMission{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.DriveNoteDraft{}} {
+		for _, m := range []any{&models.SalesMissionQuestion{}, &models.SalesMissionEvent{}, &models.SalesMission{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.DriveNoteDraft{}, &models.CustomerEmail{}} {
 			db.DB.Unscoped().Where("tenant_id = ?", tenant).Delete(m)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -100,6 +100,50 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 	if reply, allowed := say(models.NoteDraft, q.Code+" đồng ý\nLƯU 4821"); !allowed || !strings.Contains(reply.Ack, noteNotSaved) {
 		t.Errorf("both answers: allowed %v, %+v", allowed, reply)
 	}
+	// An email to a customer that waits for a yes: an "ok" may be for that.
+	email := models.CustomerEmail{ID: pkg.NewUUID(), TenantID: tenant, ActorUserID: person, SourceChannelID: channel, SenderZaloID: "10001", DraftTurnID: "t", CustomerMA: "S084",
+		CustomerName: "Huy", Recipients: "huy@shop.vn", Subject: "s", Body: "b", ShownAt: &at, Status: models.WorkNoticeDraft, ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}
+	for name, c := range map[string]struct {
+		change  func(*models.CustomerEmail)
+		text    string
+		allowed bool
+	}{
+		"waits":             {func(*models.CustomerEmail) {}, "ok", false},
+		"waits, with code":  {func(*models.CustomerEmail) {}, q.Code + " ok", true},
+		"not shown yet":     {func(e *models.CustomerEmail) { e.ShownAt = nil }, "ok", true},
+		"sent":              {func(e *models.CustomerEmail) { e.Status = models.WorkNoticeSent }, "ok", true},
+		"expired":           {func(e *models.CustomerEmail) { e.ExpiresAt = at.Add(-time.Minute) }, "ok", true},
+		"of someone else's": {func(e *models.CustomerEmail) { e.ActorUserID = "someone" }, "ok", true},
+	} {
+		row := email
+		c.change(&row)
+		must(db.DB.Create(&row).Error)
+		if reply, allowed := say(models.NoteSaved, c.text); allowed != c.allowed || reply.Handled != c.allowed {
+			t.Errorf("an email that %s, %q: allowed %v, %+v", name, c.text, allowed, reply)
+		}
+		must(db.DB.Delete(&row).Error)
+	}
+	if codes, err := AskedSince(t.Context(), tenant, person, at.Add(-time.Hour)); err != nil || len(codes) != 1 || codes[0] != q.Code {
+		t.Errorf("asked since then: %v, %v", codes, err)
+	}
+	if codes, _ := AskedSince(t.Context(), tenant, person, at.Add(time.Hour)); len(codes) != 0 {
+		t.Errorf("asked before: %v", codes)
+	}
+	// Asked while an email waits, a question says that it needs its code.
+	must(db.DB.Create(&email).Error)
+	second := mission
+	second.ID, second.SKU = pkg.NewUUID(), "FF900"
+	must(db.DB.Create(&second).Error)
+	if asked, err := Ask(t.Context(), tenant, second.ID, AskInput{Question: "Bán không?", Price: 1_450_000}); err != nil || asked.Code != "asked" {
+		t.Fatalf("ask = %+v, %v", asked, err)
+	}
+	var other models.SalesMissionQuestion
+	must(db.DB.Take(&other, "mission_id = ?", second.ID).Error)
+	if !other.NeedsCode {
+		t.Error("a question beside a waiting email does without the code")
+	}
+	must(db.DB.Delete(&other).Error)
+	must(db.DB.Delete(&email).Error)
 	// Somebody else's draft, or none, changes nothing.
 	must(db.DB.Model(&draft).Update("user_id", "someone").Error)
 	if _, allowed := say(models.NoteDraft, "Ok lưu 4821"); !allowed {

@@ -275,6 +275,9 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 	// Read while this question waits, which holds the assistants' next message.
 	needsCode, err := agenttask.MayAnswerByChat(ctx, m.TenantID, q.OwnerUserID, assistantNews)
 	if err == nil && !needsCode {
+		needsCode, err = emailWaits(ctx, m.TenantID, q.OwnerUserID, false)
+	}
+	if err == nil && !needsCode {
 		err = conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", false).Error
 	}
 	if err != nil {
@@ -447,6 +450,31 @@ const assistantNews = 12 * time.Hour
 // notRecorded asks for an answer again that could not be kept.
 const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
 
+// emailWaits reports whether an email to a customer waits for the yes of the
+// employee userID in a chat of theirs, and with shown whether they have read it:
+// their "ok" may be for that.
+func emailWaits(ctx context.Context, tenantID, userID string, shown bool) (bool, error) {
+	var n int64
+	q := conn(ctx).Model(&models.CustomerEmail{}).Where("tenant_id = ? AND actor_user_id = ? AND status = ? AND expires_at > ?", tenantID, userID, models.WorkNoticeDraft, now())
+	if shown {
+		q = q.Where("shown_at IS NOT NULL")
+	}
+	err := q.Count(&n).Error
+	return n > 0, err
+}
+
+// AskedSince lists the codes of the questions that the employee userID was
+// asked after that time and has not answered.
+func AskedSince(ctx context.Context, tenantID, userID string, since time.Time) (codes []string, err error) {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	for _, q := range waiting {
+		if q.AskedAt.After(since) {
+			codes = append(codes, q.Code)
+		}
+	}
+	return codes, err
+}
+
 // noteNotSaved ends the acknowledgement of a message that also answered a note
 // draft: only the bot saves those, and this message did not reach it.
 const noteNotSaved = "Ghi chú trong tin này chưa được lưu: anh/chị nhắn riêng dòng LƯU kèm mã số nhé."
@@ -457,7 +485,8 @@ var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 // to their waiting question, when they have one: with one question waiting
 // any message answers it; with several, or with one that says so (NeedsCode),
 // the message must carry the code. "Ok lưu 4821" answers a note draft instead,
-// and must not approve a price: only what else it says next to a code does.
+// and must not approve a price: only what else it says next to a code does. An
+// "ok" while an email to a customer waits for one is not taken either.
 func HandleManagerReply(ctx context.Context, tenantID, userID, text string) ManagerReply {
 	text = strings.TrimSpace(text)
 	if userID == "" || text == "" || conn(ctx) == nil {
@@ -508,6 +537,11 @@ func takeReply(ctx context.Context, tenantID, userID, text string, waiting []mod
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
 	}
 	if picked == nil {
+		if email, err := emailWaits(ctx, tenantID, userID, true); err != nil {
+			return ManagerReply{Handled: true, Ack: notRecorded}
+		} else if email {
+			return ManagerReply{} // the bot tells which of the two they mean
+		}
 		needsCode := slices.ContainsFunc(waiting, func(q models.SalesMissionQuestion) bool { return q.NeedsCode })
 		if needsCode {
 			// Maybe what their own assistant asked them.

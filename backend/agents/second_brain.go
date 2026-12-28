@@ -74,8 +74,8 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 	if err != nil || first.Before(since) {
 		return nil, err
 	}
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: slices.ContainsFunc(texts, func(text string) bool { return len(ordersIn(text)) > 0 }),
-		Turn: uuid.NewString()}, nil
+	all := strings.Join(texts, "\n")
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyOrders(all), Turn: uuid.NewString()}, nil
 }
 
 // AnswersNoteDraft reports whether text has the code of a draft that waits for
@@ -235,6 +235,21 @@ func ordersIn(text string) (codes []string) {
 		codes = append(codes, codesOf(line)...)
 	}
 	return codes
+}
+
+// onlyOrders reports whether text asks to save drafts and says nothing else.
+func onlyOrders(text string) bool {
+	found := false
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if len(codesOf(line)) == 0 {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // saveWord is the word for saving, noteThat ("lưu ý") is another one.
