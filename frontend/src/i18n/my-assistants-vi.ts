@@ -110,9 +110,9 @@ export default {
   ma_day_0: 'CN',
 
   ma_zalo_title: 'Xác nhận Zalo của bạn',
-  ma_zalo_ask: 'Một Zalo vừa nhắn bot trên kênh {channel} để dùng trợ lý AI của tài khoản {account}. Đó có phải Zalo của bạn không?',
+  ma_zalo_ask: 'Một Zalo vừa nhắn bot trên kênh {channel} để dùng trợ lý AI riêng hoặc train second brain bằng tài khoản {account}. Đó có phải Zalo của bạn không?',
   ma_zalo_warn: 'Chỉ xác nhận khi chính bạn vừa nhắn bot và bot gửi liên kết này cho bạn trong cuộc chat đó. Nếu người khác gửi liên kết cho bạn, đừng xác nhận và hãy báo quản trị viên.',
-  ma_zalo_effect: 'Sau khi xác nhận, Zalo này giao việc cho trợ lý của bạn và xem kết quả bằng quyền của bạn. Chỉ cần làm một lần cho mỗi Zalo.',
+  ma_zalo_effect: 'Sau khi xác nhận, Zalo này dùng được các quyền bạn đang có ở hai phần đó: giao việc cho trợ lý riêng của bạn và xem kết quả, đọc và ghi second brain (LOG ghi tên bạn). Chỉ cần làm một lần cho mỗi Zalo trên mỗi kênh.',
   ma_zalo_mine: 'Đúng, Zalo của tôi',
   ma_zalo_not_mine: 'Không phải tôi',
   ma_zalo_confirmed: 'Đã xác nhận. Bạn quay lại Zalo và nhắn lại yêu cầu cho bot nhé.',

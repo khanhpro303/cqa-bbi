@@ -514,13 +514,14 @@ export default {
   apc_ask_knowledge: 'Search the company documents',
   apc_ask_train: 'Add knowledge to the second brain',
   apc_ask_assistants: 'What are my own assistants doing?',
-  // Suggestions that lack a code or a name: the beginning, for the person to finish
+  // Suggestions that lack a code, a name or what to write: the beginning, for the person to finish
   apc_begin_stock: 'Check the stock of item ',
   apc_begin_order: 'Look up the state of order ',
   apc_begin_new_order: 'Prepare a draft order for customer ',
   apc_begin_shipment: 'Track shipment ',
   apc_begin_give_work: 'Hand a task to ',
   apc_begin_knowledge: 'Search the company documents about ',
+  apc_begin_train: 'Add to the second brain: ',
 
   // Charts in an answer
   apc_chart_table: 'Show the numbers',

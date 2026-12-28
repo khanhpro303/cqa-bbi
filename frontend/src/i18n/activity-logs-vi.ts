@@ -281,7 +281,7 @@ export default {
   al_ev_pancake_labels_page_token_saved: 'Lưu khoá Pancake của Fanpage',
   al_ev_pancake_labels_user_token_saved: 'Lưu khoá Pancake',
   al_ev_pancake_labels_user_token_cleared: 'Xoá khoá Pancake',
-  al_ev_my_assistants_confirm_zalo: 'Xác nhận Zalo cho trợ lý riêng',
+  al_ev_my_assistants_confirm_zalo: 'Xác nhận Zalo là của mình',
   al_ev_personal_assistant_created: 'Tạo trợ lý riêng',
   al_ev_personal_assistant_updated: 'Sửa trợ lý riêng',
   al_ev_personal_assistant_deleted: 'Xoá trợ lý riêng',

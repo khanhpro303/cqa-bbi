@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
@@ -188,6 +189,7 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 	staff := personalZaloERPIdentity{ID: "staff-2", AgentType: agents.TierPrivate, StaffUserID: "user-2"}
 	sign := func(req personalZaloChatbotRequest, identity personalZaloERPIdentity) (personalZaloDirectGrant, *engine.GroupPermissionContext) {
 		t.Helper()
+		identity.SecondBrain = personalZaloSecondBrain(t.Context(), req, identity)
 		grant, err := preparePersonalZaloDirectGrant(t.Context(), f.cfg, req, identity, flow, "s", nil, agentstest.Plan("Hỗ trợ nhân viên."), false)
 		if err != nil {
 			t.Fatal(err)
@@ -226,7 +228,9 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 		!slices.Equal(p.AgentTools, append(slices.Clone(plain.AgentTools), agents.SecondBrainTools...)) || granted.prompt != plainGrant.prompt || granted.replyGuide != plainGrant.replyGuide {
 		t.Fatalf("grant = %+v, tools %v", p.SecondBrain, p.AgentTools)
 	}
-	if told := personalZaloSenderRule(t.Context(), req, staff); !strings.HasPrefix(told, rule) || !strings.Contains(told, "second brain") || strings.Contains(rule, "second brain") {
+	training := staff
+	training.SecondBrain = granted.secondBrain
+	if told := personalZaloSenderRule(t.Context(), req, training); !strings.HasPrefix(told, rule) || !strings.Contains(told, "second brain") || strings.Contains(rule, "second brain") {
 		t.Errorf("the classifier reads %q, before %q", told, rule)
 	}
 	var listed []string
@@ -320,6 +324,15 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 	channel, message := personalZaloStaffChat(t, f)
 	trainedVault(t, f.tenant)
 	f.member(t, "user-2", `{"second_brain":"rw"}`)
+	rightsRead := 0 // only agents.TurnSecondBrain counts the folders in a turn
+	if err := db.DB.Callback().Query().After("gorm:query").Register("test:rights_read", func(tx *gorm.DB) {
+		if tx.Statement.Table == (models.DriveKnowledgeSource{}).TableName() {
+			rightsRead++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove("test:rights_read") })
 	transport := http.DefaultTransport
 	http.DefaultTransport = roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("no network in this test") })
 	t.Cleanup(func() {
@@ -390,7 +403,10 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			turn := httptest.NewRequest(http.MethodPost, "/turn", bytes.NewReader(body))
 			turn.Header.Set("X-Request-ID", req.RequestID)
 			out := httptest.NewRecorder()
-			router.ServeHTTP(out, turn)
+			rightsRead = 0
+			if router.ServeHTTP(out, turn); rightsRead != 1 {
+				t.Errorf("%s: the right to train was read %d times in one turn", mode, rightsRead)
+			}
 			var got struct{ Reply string }
 			_ = json.Unmarshal(out.Body.Bytes(), &got)
 			if out.Code != http.StatusOK || !strings.HasSuffix(got.Reply, "\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821") || strings.Contains(got.Reply, engine.HumanReviewMarker) {

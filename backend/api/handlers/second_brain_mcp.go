@@ -42,8 +42,8 @@ func mayTrainSecondBrain(agentType string, p *engine.GroupPermissionContext) boo
 }
 
 // secondBrainPerson is the member behind a turn signed to train the vault, as
-// things are now: the Zalo account is still theirs, they have the right, and
-// the company's agents work.
+// things are now: the Zalo account is still theirs, they confirmed it, they
+// have the right, and the company's agents work.
 func secondBrainPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspacePerson, error) {
 	person := workspacePerson{tenantID: p.TenantID, userID: p.SecondBrain.UserID, from: "zalo"}
 	userID, err := assistantChatUser(ctx, p.TenantID, p.ChannelID, p.ZaloUserID)
@@ -62,7 +62,25 @@ func secondBrainPerson(ctx context.Context, p *engine.GroupPermissionContext) (w
 	if !person.may(models.PermSecondBrain, "w") {
 		return person, errPermissionDenied
 	}
-	return person, nil
+	// An admin says whose an account is, and could name the Owner for their own.
+	chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
+	chatID, err := chat.Confirmed(ctx)
+	if err == nil && chatID == "" {
+		if chatID, err = chat.AskToConfirm(ctx); err == nil {
+			err = confirmZaloToTrain(p.TenantID, chatID)
+		}
+	}
+	return person, err
+}
+
+// confirmZaloToTrain sends the person to confirm their chat on the app.
+func confirmZaloToTrain(tenantID, chatID string) error {
+	link := agenttask.ConfirmZaloLink(tenantID, chatID)
+	if link == "" {
+		return appChatRefusal{"confirm_zalo", "Cần xác nhận Zalo này trên ứng dụng trước khi dùng second brain ở đây, nhưng công ty chưa đặt URL ứng dụng trong Cài đặt nên chưa có liên kết để gửi. Nhờ quản trị viên đặt rồi nhắn lại."}
+	}
+	return appChatRefusal{"confirm_zalo", "Chưa làm được, kho không thay đổi: người đang chat cần xác nhận một lần rằng Zalo này là của họ thì mới dùng được second brain ở đây. " +
+		"Gửi họ nguyên văn liên kết này để mở, đăng nhập bằng tài khoản của chính họ và bấm xác nhận, xong nhắn lại yêu cầu: " + link}
 }
 
 func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext, name string, args map[string]json.RawMessage) gin.H {

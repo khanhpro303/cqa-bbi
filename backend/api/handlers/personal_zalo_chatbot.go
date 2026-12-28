@@ -686,6 +686,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// A session keyword takes precedence if it also matches a handover phrase.
 			handover = false
 		}
+		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 		// Read before the agent works: the question this message answers is
 		// gone once it has.
 		senderRule := personalZaloSenderRule(ctx, req, identity)

@@ -110,9 +110,9 @@ export default {
   ma_day_0: 'Sun',
 
   ma_zalo_title: 'Confirm your Zalo',
-  ma_zalo_ask: 'A Zalo account has messaged the bot on {channel} to use the AI assistants of {account}. Is it yours?',
+  ma_zalo_ask: 'A Zalo account has messaged the bot on {channel} to use the personal AI assistants of {account} or to train the second brain as {account}. Is it yours?',
   ma_zalo_warn: 'Confirm only if you messaged the bot yourself and the bot sent you this link in that chat. If someone else sent you the link, do not confirm, and tell an administrator.',
-  ma_zalo_effect: 'Once confirmed, this Zalo account gives your assistants work and reads the results with your rights. You do this once for each Zalo account.',
+  ma_zalo_effect: 'Once confirmed, this Zalo account can use the rights you have in both: give your personal assistants work and read the results, read and write the second brain (LOG names you). You do this once for each Zalo account on each channel.',
   ma_zalo_mine: 'Yes, it is my Zalo',
   ma_zalo_not_mine: 'It is not me',
   ma_zalo_confirmed: 'Confirmed. Go back to Zalo and send the bot your request again.',

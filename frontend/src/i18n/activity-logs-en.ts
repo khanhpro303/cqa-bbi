@@ -281,7 +281,7 @@ export default {
   al_ev_pancake_labels_page_token_saved: 'Saved the Pancake key of a Page',
   al_ev_pancake_labels_user_token_saved: 'Saved the Pancake key',
   al_ev_pancake_labels_user_token_cleared: 'Removed the Pancake key',
-  al_ev_my_assistants_confirm_zalo: 'Confirmed Zalo for a personal assistant',
+  al_ev_my_assistants_confirm_zalo: 'Confirmed a Zalo account as their own',
   al_ev_personal_assistant_created: 'Created a personal assistant',
   al_ev_personal_assistant_updated: 'Edited a personal assistant',
   al_ev_personal_assistant_deleted: 'Deleted a personal assistant',

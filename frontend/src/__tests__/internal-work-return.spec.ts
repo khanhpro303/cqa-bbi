@@ -32,6 +32,18 @@ describe('internal work login return', () => {
     }
   })
 
+  it('keeps the link that asks whose a Zalo account is, on the home page', () => {
+    for (const link of [`/bbi?confirm_zalo=${caseId}`, `/${tenantId}?confirm_zalo=${caseId}`]) {
+      rememberReturnTarget(link)
+      expect(takeReturnTarget()).toBe(link)
+    }
+    for (const link of ['/bbi', '/bbi?confirm_zalo=1', `/?confirm_zalo=${caseId}`, `//evil.example?confirm_zalo=${caseId}`,
+      `/bbi?confirm_zalo=${caseId}&next=//evil.example`, `/bbi/settings?confirm_zalo=${caseId}`, `/bbi?zalo=${caseId}`]) {
+      rememberReturnTarget(link)
+      expect(takeReturnTarget()).toBe('')
+    }
+  })
+
   it('rejects unrelated and malformed return routes', () => {
     expect(internalWorkReturnTarget('/tenant-1/messages')).toBe('')
     expect(internalWorkReturnTarget(`/tenant-1/chat-memory?tab=cases&case=${caseId}`)).toBe('')

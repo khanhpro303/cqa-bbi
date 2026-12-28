@@ -514,13 +514,14 @@ export default {
   apc_ask_knowledge: 'Tìm trong tài liệu công ty',
   apc_ask_train: 'Thêm kiến thức vào second brain',
   apc_ask_assistants: 'Trợ lý riêng của mình đang làm gì?',
-  // Gợi ý còn thiếu mã, tên: đặt sẵn đoạn đầu để người dùng gõ nốt
+  // Gợi ý còn thiếu mã, tên, nội dung: đặt sẵn đoạn đầu để người dùng gõ nốt
   apc_begin_stock: 'Kiểm tra tồn kho mã ',
   apc_begin_order: 'Tra tình trạng đơn hàng ',
   apc_begin_new_order: 'Soạn đơn nháp cho khách ',
   apc_begin_shipment: 'Tra hành trình vận đơn ',
   apc_begin_give_work: 'Giao việc cho ',
   apc_begin_knowledge: 'Tìm trong tài liệu công ty về ',
+  apc_begin_train: 'Ghi vào second brain: ',
 
   // Biểu đồ trong câu trả lời
   apc_chart_table: 'Xem bảng số',

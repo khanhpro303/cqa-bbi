@@ -258,6 +258,9 @@
     @later="showSnack($t('guide_later_hint'), 'info')"
   />
 
+  <!-- The link the bot sends on Zalo to anyone who may train the second brain, on a page they all have -->
+  <ConfirmZaloDialog v-if="tenantId" :tenant-id="tenantId" :chat-id="zaloChat" @close="router.replace({ query: { ...route.query, confirm_zalo: undefined } })" />
+
   <ProfileDialog v-model="profileDialog" :has-company="!!tenantId" @guide="openGuide" @notify="showSnack" />
 
   <!-- Global Approval Modal -->
@@ -392,6 +395,7 @@ import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import CampaignWarningBell from '../components/CampaignWarningBell.vue'
+import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
@@ -575,6 +579,8 @@ watch(() => [route.query.google_link, route.name !== 'settings' && route.query.f
   if (results.some((result) => typeof result === 'string')) profileDialog.value = true
 }, { immediate: true })
 
+const zaloChat = computed(() => String(route.query.confirm_zalo || ''))
+
 function openGuide() {
   profileDialog.value = false
   // On a phone the profile box was reached through the open menu.
@@ -584,8 +590,9 @@ function openGuide() {
 // The steps belong to one company and one set of permissions.
 watch(tenantId, (_id, previous) => { if (previous) guide.close() })
 // A new user gets the guide once, on the home page of their company. Links into
-// other pages (a task from Zalo, say) are left alone.
-watch(() => route.name === 'dashboard' && !!authStore.tenantPerms.role && authStore.user?.guide_seen === false && !profileDialog.value, (isNew) => {
+// other pages (a task from Zalo, say) are left alone, and what a link asks here
+// comes first.
+watch(() => route.name === 'dashboard' && !!authStore.tenantPerms.role && authStore.user?.guide_seen === false && !profileDialog.value && !zaloChat.value, (isNew) => {
   if (isNew && guide.view === 'closed') guide.open()
 }, { immediate: true })
 
