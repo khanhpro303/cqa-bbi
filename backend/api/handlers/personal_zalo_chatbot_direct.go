@@ -55,6 +55,9 @@ type personalZaloDirectGrant struct {
 	// the turn runs them with.
 	assistants      string
 	assistantsGrant *engine.AssistantsGrant
+	// secondBrain finds the note draft that the reply has to show
+	// (agents.ShowNoteDraft).
+	secondBrain *engine.SecondBrainGrant
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -145,6 +148,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		permissions.Assistants = personalZaloAssistants(ctx, req, identity)
 		permissions.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
+		grant.secondBrain = permissions.SecondBrain
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)

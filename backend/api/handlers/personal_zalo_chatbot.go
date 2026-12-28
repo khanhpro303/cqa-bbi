@@ -1082,6 +1082,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 
+		reply = agents.ShowNoteDraft(ctx, req.TenantID, directGrant.secondBrain, reply)
 		if personalZaloTextBoundary(reply, personalZaloTextLimit) < len(reply) {
 			reply = strings.TrimSpace(reply[:personalZaloTextBoundary(reply, personalZaloTextLimit-1)]) + "…"
 		}

@@ -142,7 +142,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if reply == "" || engine.IsZaloQuietReply(reply) {
 		return http.StatusNoContent
 	}
-	reply = clipPersonalZaloInternbotText(reply, personalZaloTextLimit)
+	reply = agents.ShowNoteDraft(ctx, req.TenantID, result.grant.secondBrain, clipPersonalZaloInternbotText(reply, personalZaloTextLimit))
 
 	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
 		return status

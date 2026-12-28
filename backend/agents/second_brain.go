@@ -3,11 +3,14 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
+	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -70,7 +73,36 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 	if err != nil || first.Before(since) {
 		return nil, err
 	}
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts)}, nil
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Turn: uuid.NewString()}, nil
+}
+
+// maxZaloReply is how long one message on Zalo may be, in UTF-16 units.
+const maxZaloReply = 2000
+
+// ShowNoteDraft puts the draft that waits for the person's yes under the reply
+// of the turn that made it. The app does so and not the bot, so that what they
+// agree to is word for word what will be saved. The code is only there: a draft
+// that was never shown cannot be agreed to. Every other reply stays as it is.
+func ShowNoteDraft(ctx context.Context, tenantID string, grant *engine.SecondBrainGrant, reply string) string {
+	if grant == nil {
+		return reply
+	}
+	var shown []string
+	d, err := database(ctx)
+	if err == nil {
+		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND turn = ?", tenantID, grant.UserID, models.NoteDraft, grant.Turn).
+			Order("updated_at DESC").Limit(1).Pluck("preview", &shown).Error
+	}
+	if err != nil {
+		log.Printf("[second-brain] tenant %s: read the draft to show: %v", tenantID, err)
+	}
+	if len(shown) == 0 {
+		return reply
+	}
+	if whole := strings.TrimSpace(reply + "\n\n" + shown[0]); len(utf16.Encode([]rune(whole))) <= maxZaloReply {
+		return whole
+	}
+	return shown[0]
 }
 
 // saveOrder is a line that asks to save drafts and says nothing else, so that

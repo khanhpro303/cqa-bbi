@@ -29,6 +29,8 @@ type DriveNoteDraft struct {
 	Status   string `gorm:"type:varchar(20);not null;index:idx_drive_draft_open,priority:3;index:idx_drive_draft_due,priority:1"`
 	// Code is what the person types on Zalo to agree; empty for a card.
 	Code string `gorm:"type:varchar(8);not null;default:''"`
+	// Turn is the turn on Zalo whose reply shows the draft (engine.SecondBrainGrant).
+	Turn string `gorm:"type:varchar(36);not null;default:''"`
 
 	FolderID string `gorm:"type:varchar(128) CHARACTER SET ascii COLLATE ascii_bin;not null"`
 	// IsNew: the note does not exist yet. Google gave FileID before it is written,
@@ -42,7 +44,8 @@ type DriveNoteDraft struct {
 	BaseMD5 string `gorm:"column:base_md5;type:char(32);not null;default:''"`
 	NewMD5  string `gorm:"column:new_md5;type:char(32);not null;default:''"`
 	Content string `gorm:"type:mediumtext"`
-	// Preview is what changes, as the person was shown it.
+	// Preview is what changes, as the person is shown it: on Zalo the whole
+	// text with the code at its end.
 	Preview string `gorm:"type:mediumtext"`
 
 	// The access tags of the note before and after, without the prefix.

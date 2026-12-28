@@ -136,6 +136,9 @@ func (h *harness) draft(req DraftRequest) (Draft, string) {
 	if req.By == "" {
 		req.By = "An"
 	}
+	if req.InZalo && req.Show == nil {
+		req.Turn, req.Show = "turn", func(d Draft) string { return d.Path + d.Preview + d.IndexLine + d.MapLine + d.LogLine + d.Code }
+	}
 	d, err := h.svc.DraftNote(context.Background(), h.tenant, req)
 	code := refusalCode(err)
 	if strings.HasPrefix(code, "error") {
@@ -380,8 +383,16 @@ func TestZaloDraftMySQL(t *testing.T) {
 	who := h.trainer(Reader{Staff: true, GoogleUnlinked: true})
 	who.InZalo = true
 	d, code := h.draft(newNote(who))
-	if code != "" || len(d.Code) != 4 {
+	if code != "" || len(d.Code) != 4 || d.Turn != "turn" || !strings.HasPrefix(d.Preview, d.Path+"---\n") || !strings.HasSuffix(d.Preview, d.LogLine+d.Code) {
 		t.Fatalf("%q %+v", code, d)
+	}
+	for _, by := range []string{pkg.NewUUID(), who.UserID} {
+		if err := h.svc.ShowAgain(context.Background(), h.tenant, by, d.ID, "turn of "+by[:8]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if now, err := GetDraft(context.Background(), h.tenant, who.UserID, d.ID); err != nil || now.Turn != "turn of "+who.UserID[:8] || now.Preview != d.Preview {
+		t.Errorf("shown again: %+v %v", now, err)
 	}
 	for name, change := range map[string]func(*DraftRequest){
 		"customers":  func(r *DraftRequest) { r.Content = tagged("quyen/khach-hang", "Chào.") },

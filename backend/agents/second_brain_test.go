@@ -95,6 +95,31 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 		t.Errorf("a stranger: %+v, %v", grant, err)
 	}
 
+	// The reply of a turn carries the draft it made, whatever the bot wrote.
+	must(t, db.DB.AutoMigrate(&models.DriveNoteDraft{}))
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.DriveNoteDraft{}) })
+	add := func(status, turn, preview string, at time.Time) {
+		must(t, db.DB.Create(&models.DriveNoteDraft{ID: uuid.NewString(), TenantID: tenant, UserID: lan, Status: status, Turn: turn, Preview: preview,
+			TagsBefore: models.KnowledgeTagList{}, Tags: models.KnowledgeTagList{}, Done: models.KnowledgeTagList{}, Skipped: models.KnowledgeTagList{},
+			ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}).Error)
+	}
+	now := time.Now()
+	add(models.NoteDraft, "another turn", "của lượt khác", now)
+	add(models.NoteReplaced, grant.Turn, "đã thay", now)
+	if got := ShowNoteDraft(t.Context(), tenant, grant, " Dạ. "); got != " Dạ. " {
+		t.Errorf("a turn without a draft replies %q", got)
+	}
+	add(models.NoteDraft, grant.Turn, "bản đầu", now)
+	add(models.NoteDraft, grant.Turn, "bản sau", now.Add(time.Second))
+	for reply, want := range map[string]string{"Bạn xem nhé.": "Bạn xem nhé.\n\nbản sau", "": "bản sau", strings.Repeat("dài ", 499): "bản sau"} {
+		if got := ShowNoteDraft(t.Context(), tenant, grant, reply); got != want {
+			t.Errorf("%.20q: %q", reply, got)
+		}
+	}
+	if got := ShowNoteDraft(t.Context(), tenant, nil, "Dạ."); got != "Dạ." {
+		t.Errorf("without a grant the reply is %q", got)
+	}
+
 	if rule := SecondBrainIntentRule(tenant, "cũ", nil); rule != "cũ" {
 		t.Errorf("without a grant the classifier reads %q", rule)
 	}

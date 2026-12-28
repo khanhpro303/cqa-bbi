@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
@@ -29,12 +30,12 @@ const (
 	DraftTTL = 35 * time.Minute
 
 	maxDraftChars = 8000
-	// maxZaloDraftChars is for all that the person agrees to on Zalo. With the
-	// words around it, it has to fit in one message, which ends at 2,000.
-	maxZaloDraftChars = 1500
-	maxNoteName       = 120
-	maxWorkChars      = 200
-	maxVaultLine      = 400
+	// maxZaloText is for all that the person is shown on Zalo, where a message
+	// ends at 2,000. The bot has the rest.
+	maxZaloText  = 1800
+	maxNoteName  = 120
+	maxWorkChars = 200
+	maxVaultLine = 400
 )
 
 // VaultLine is a line for a table of contents, and the heading it goes under.
@@ -60,6 +61,10 @@ type DraftRequest struct {
 
 	Work       string
 	Index, Map *VaultLine
+
+	// Turn is the turn on Zalo that asks, Show writes what its reply shows.
+	Turn string
+	Show func(Draft) string
 }
 
 // Draft is a draft with what the person must know before they agree.
@@ -134,10 +139,6 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 		return Draft{}, errSecret
 	}
 	out.LogLine = logLine(d, day)
-	if shown := []string{d.Path, d.Preview, d.IndexHeading, d.IndexLine, d.MapHeading, d.MapLine, out.LogLine}; req.InZalo &&
-		utf8.RuneCountInString(strings.Join(shown, "")) > maxZaloDraftChars {
-		return Draft{}, needsApp("Nội dung này dài quá để xem lại trên Zalo.")
-	}
 	if out.Locked && slices.Equal(d.Tags, []string{PendingTag}) {
 		// Whoever has a note written may read it until its rights are decided.
 		mine := d.IsNew
@@ -156,7 +157,7 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	}
 	now := s.now()
 	d.ID, d.Status, d.ExpiresAt, d.CreatedAt, d.UpdatedAt = pkg.NewUUID(), models.NoteDraft, now.Add(DraftTTL), now, now
-	d.Code, d.Done, d.Skipped = "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
+	d.Code, d.Turn, d.Done, d.Skipped = "", "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		mine := tx.Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Session(&gorm.Session{})
 		replaced := map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now}
@@ -182,6 +183,11 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 			}
 			if d.Code, err = newCode(taken); err != nil {
 				return err
+			}
+			out.DriveNoteDraft = d
+			d.Turn, d.Preview = req.Turn, req.Show(out)
+			if len(utf16.Encode([]rune(d.Preview))) > maxZaloText {
+				return needsApp("Nội dung này dài quá để xem lại trên Zalo.")
 			}
 		}
 		// The log of slow and failed statements must not hold the note.
@@ -209,6 +215,13 @@ func GetDraft(ctx context.Context, tenantID, userID, id string) (models.DriveNot
 	var d models.DriveNoteDraft
 	err := db.DB.WithContext(ctx).Take(&d, "id = ? AND tenant_id = ? AND user_id = ?", id, tenantID, userID).Error
 	return d, err
+}
+
+// ShowAgain has the reply of another turn on Zalo show a draft that waits.
+func (s *Service) ShowAgain(ctx context.Context, tenantID, userID, id, turn string) error {
+	return db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
+		Where("id = ? AND tenant_id = ? AND user_id = ? AND status = ? AND code <> ''", id, tenantID, userID, models.NoteDraft).
+		Updates(map[string]any{"turn": turn, "updated_at": s.now()}).Error
 }
 
 // DropDraft forgets a draft that userID turned down.

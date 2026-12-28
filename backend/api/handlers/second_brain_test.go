@@ -28,6 +28,7 @@ type vaultStub struct {
 	draft func(drivekb.DraftRequest) (drivekb.Draft, error)
 	save  func(id string) (models.DriveNoteDraft, error)
 	saved []string
+	shown []string
 	who   []drivekb.Trainer
 }
 
@@ -66,6 +67,11 @@ func (v *vaultStub) RecentDrafts(_ context.Context, _, _ string, inZalo bool, _ 
 
 func (v *vaultStub) DraftsByCode(_ context.Context, _, _ string, codes []string) ([]models.DriveNoteDraft, error) {
 	return slices.DeleteFunc(slices.Clone(v.drafts), func(d models.DriveNoteDraft) bool { return !slices.Contains(codes, d.Code) }), nil
+}
+
+func (v *vaultStub) ShowAgain(_ context.Context, _, _, id, turn string) error {
+	v.shown = append(v.shown, id+" "+turn)
+	return nil
 }
 
 func (v *vaultStub) SaveDraft(_ context.Context, _, _, id string, _ time.Duration) (models.DriveNoteDraft, error) {
@@ -252,17 +258,17 @@ func TestSecondBrainTellsWhatWasSaved(t *testing.T) {
 }
 
 // On Zalo the person sees all that saving will do, and how to agree last.
-func TestSecondBrainShowsTheWholeDraftOnZalo(t *testing.T) {
-	d := drivekb.Draft{DriveNoteDraft: models.DriveNoteDraft{Code: "4821", IsNew: true, Path: "a/Đổi trả.md", Preview: "Đổi trong 7 ngày\n", IndexHeading: "Quy trình", IndexLine: "- [[Đổi trả]] — cách đổi",
+func TestSecondBrainShowsTheWholeDraftOnZaloMySQL(t *testing.T) {
+	at, b := time.Date(2030, 1, 10, 8, 30, 0, 0, time.UTC), secondBrain{person: workspacePerson{tenantID: newTaskERPFixture(t, nil).tenant}}
+	d := drivekb.Draft{DriveNoteDraft: models.DriveNoteDraft{Code: "4821", ExpiresAt: at, IsNew: true, Path: "a/Đổi trả.md", Preview: "Đổi trong 7 ngày\n", IndexHeading: "Quy trình", IndexLine: "- [[Đổi trả]] — cách đổi",
 		MapHeading: "Kho", MapLine: "- [[Đổi trả]]"}, After: []models.KnowledgeAccessTag{{Audience: models.AccessInternal}}, LogLine: "- hôm nay"}
-	at := time.Date(2030, 1, 10, 15, 30, 0, 0, time.UTC)
 	want := "Ghi chú mới: a/Đổi trả.md\nAi đọc được: mọi nhân viên\n\nĐổi trong 7 ngày\n\nThêm vào INDEX.md, mục Quy trình:\n- [[Đổi trả]] — cách đổi\n\n" +
 		"Thêm vào MOC.md, mục Kho:\n- [[Đổi trả]]\n\nGhi vào LOG.md:\n- hôm nay\n\nNhắn LƯU 4821 trước 15:30 để lưu, hoặc nói chỗ cần đổi."
-	if got := zaloNoteText(d, at); got != want {
+	if got := b.zaloNoteText(d); got != want {
 		t.Errorf("got %q", got)
 	}
 	d.IsNew, d.IndexLine, d.MapLine, d.Preview = false, "", "", "- cũ\n+ mới"
-	if got := zaloNoteText(d, at); !strings.HasPrefix(got, "Sửa ghi chú: a/Đổi trả.md") || !strings.Contains(got, "Dòng + là thêm") || strings.Contains(got, "INDEX") {
+	if got := b.zaloNoteText(d); !strings.HasPrefix(got, "Sửa ghi chú: a/Đổi trả.md") || !strings.Contains(got, "Dòng + là thêm") || strings.Contains(got, "INDEX") {
 		t.Errorf("a change: %q", got)
 	}
 }
@@ -285,7 +291,7 @@ func TestSecondBrainSavesByCode(t *testing.T) {
 		}
 		return vaultJSON(body)
 	}
-	if text := run(); len(v.saved) != 0 || !strings.Contains(text, "nothing_saved") || !strings.Contains(text, "LƯU 1111") || !strings.Contains(text, "LƯU 2222") {
+	if text := run(); len(v.saved) != 0 || !strings.Contains(text, "nothing_saved") || !strings.Contains(text, "A.md") || !strings.Contains(text, "B.md") || strings.Contains(text, "1111") {
 		t.Errorf("without a code: saved %v, %s", v.saved, text)
 	}
 	if text := run("1111", "9999"); !slices.Equal(v.saved, []string{"a"}) || !strings.Contains(text, `"status":"saved"`) || !strings.Contains(text, `"status":"not_found"`) {

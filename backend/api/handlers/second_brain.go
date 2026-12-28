@@ -42,6 +42,7 @@ type noteVault interface {
 	DraftNote(ctx context.Context, tenantID string, req drivekb.DraftRequest) (drivekb.Draft, error)
 	RecentDrafts(ctx context.Context, tenantID, userID string, inZalo bool, limit int) ([]models.DriveNoteDraft, error)
 	DraftsByCode(ctx context.Context, tenantID, userID string, codes []string) ([]models.DriveNoteDraft, error)
+	ShowAgain(ctx context.Context, tenantID, userID, id, turn string) error
 	SaveDraft(ctx context.Context, tenantID, userID, draftID string, wait time.Duration) (models.DriveNoteDraft, error)
 }
 
@@ -77,9 +78,11 @@ type secondBrain struct {
 	vault  noteVault
 	person workspacePerson
 	// inZalo: what the chat shows may be read by colleagues, and there are no
-	// cards. codes are those the person typed to agree, in this turn.
+	// cards. codes are those the person typed to agree, in this turn, and turn
+	// finds the draft that its reply shows (agents.ShowNoteDraft).
 	inZalo bool
 	codes  []string
+	turn   string
 }
 
 func (b secondBrain) trainer(ctx context.Context) drivekb.Trainer {
@@ -109,7 +112,7 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 		read["query"] = text("Tìm ghi chú theo ý, chỉ trong các ghi chú mở cho mọi nhân viên.")
 		read["exact"] = text("Mã hoặc tên phải có nguyên văn trong ghi chú, đi kèm hoặc thay cho query.")
 		ask = "Người dùng chỉ hỏi để biết, không nhờ ghi, thì gọi thẳng với query."
-		agree = "Người dùng xem bản soạn rồi nhắn mã để lưu."
+		agree = "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu."
 	}
 	tools := []erpMCPTool{
 		{
@@ -425,6 +428,12 @@ func (b secondBrain) reviewDraft(ctx context.Context, id string, from int) (any,
 		out["next_from"] = next
 	}
 	out["next"] = "Muốn đổi thì gọi second_brain_draft với draft_id này và edits. content là nguyên văn."
+	if b.inZalo {
+		if err := b.vault.ShowAgain(ctx, b.person.tenantID, b.person.userID, d.ID, b.turn); err != nil {
+			return nil, err
+		}
+		out["next"] = out["next"].(string) + " " + zaloShowsDraft
+	}
 	return out, nil
 }
 
@@ -433,13 +442,8 @@ func (b secondBrain) draftState(d models.DriveNoteDraft) gin.H {
 	out := gin.H{"draft_id": d.ID, "path": d.Path, "new": d.IsNew, "work": d.Work}
 	state := noteState(d, time.Now())
 	out["status"], out["result"] = state.name, state.text
-	if state.name == noteWaiting && d.Code != "" {
-		out["reply_to_save"] = saveOrder(d)
-	}
 	return out
 }
-
-func saveOrder(d models.DriveNoteDraft) string { return "LƯU " + d.Code }
 
 func (b secondBrain) draft(ctx context.Context, args map[string]json.RawMessage) (drivekb.Draft, error) {
 	var in struct {
@@ -459,7 +463,7 @@ func (b secondBrain) draft(ctx context.Context, args map[string]json.RawMessage)
 	}
 	ctx, cancel := context.WithTimeout(ctx, secondBrainDrafts)
 	defer cancel()
-	return b.vault.DraftNote(ctx, b.person.tenantID, drivekb.DraftRequest{Trainer: b.trainer(ctx), By: b.name(ctx), RulesVersion: strings.TrimSpace(in.RulesVersion),
+	return b.vault.DraftNote(ctx, b.person.tenantID, drivekb.DraftRequest{Trainer: b.trainer(ctx), By: b.name(ctx), RulesVersion: strings.TrimSpace(in.RulesVersion), Turn: b.turn, Show: b.zaloNoteText,
 		NoteID: in.NoteID, DraftID: in.DraftID, Folder: in.Folder, Name: in.Name, Content: in.Content, Edits: in.Edits, Work: in.Work, Index: in.Index, Map: in.Map})
 }
 

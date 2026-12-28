@@ -150,7 +150,7 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
 | Nhắn ở đâu | Xác nhận bằng cách |
 | --- | --- |
 | [Hỏi CQA](./app-chat.md#train-second-brain) trong app hoặc Telegram | Bấm **Lưu vào second brain** trên thẻ |
-| Chat riêng với agent Nhân viên trên Zalo OA hoặc Zalo cá nhân | Nhắn `LƯU` kèm mã 4 số bot đưa |
+| Chat riêng với agent Nhân viên trên Zalo OA hoặc Zalo cá nhân | Nhắn `LƯU` kèm mã 4 số ở cuối bản soạn |
 
 **Bot làm gì**
 
@@ -158,7 +158,8 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
    Obsidian. Không có `AGENTS.md` thì bot không ghi.
 2. Tìm ghi chú liên quan để bổ sung vào chỗ có sẵn, thay vì tạo trùng.
 3. Hỏi ai được đọc nếu người nhắn chưa nói.
-4. Soạn bản ghi cho xem trước. Bản chờ xác nhận khoảng 30 phút.
+4. Soạn bản ghi, app cho xem nguyên văn đúng phần sẽ lưu. Bản chờ xác nhận khoảng 30 phút. Trên Zalo mỗi tin trả lời kèm một
+   bản; không còn thấy mã thì nhờ bot gửi lại bản đó.
 5. Được xác nhận thì ghi lên Drive, thêm dòng vào `LOG.md`; ghi chú mới còn được thêm vào `INDEX.md`, và
    `MOC.md` khi cần. Ghi chú được nạp để tra cứu ngay, không chờ tới đêm.
 
@@ -170,7 +171,7 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
   Hai người lưu cùng một giây vẫn có thể chồng nhau, khi đó lấy lại bản cũ trong **Lịch sử phiên bản** của Google Drive.
 - Không ghi khoá bí mật (API key, token, private key).
 - Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
-  đọc, và bản ghi dài hơn 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
+  đọc, và bản ghi dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
 
 **Ai được train:** người có quyền **Train second brain** (mức Sửa), mặc định tắt, chỉ Owner cấp ở trang
 [Người dùng](./users.md). Họ đọc được `AGENTS.md`, `MEMORY.md`, tên mọi thư mục (để chọn chỗ đặt), tên các mục và chỉ những dòng

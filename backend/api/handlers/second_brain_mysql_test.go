@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -48,7 +52,8 @@ func trainedVault(t *testing.T, tenant string) *vaultStub {
 			Content: req.Content, Preview: req.Content, Work: req.Work, By: req.By, Tags: models.KnowledgeTagList{"noi-bo"}, TagsBefore: models.KnowledgeTagList{},
 			Done: models.KnowledgeTagList{}, Skipped: models.KnowledgeTagList{}, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
 		if req.InZalo {
-			d.Code = fmt.Sprint(1000 + len(v.asked))
+			d.Code, d.Turn = fmt.Sprint(1000+len(v.asked)), req.Turn
+			d.Preview = req.Show(drivekb.Draft{DriveNoteDraft: d, After: staff, LogLine: "- hôm nay: " + req.Work})
 		}
 		v.drafts = append([]models.DriveNoteDraft{d}, v.drafts...)
 		return drivekb.Draft{DriveNoteDraft: d, After: staff, Wider: true, LogLine: "- hôm nay: " + req.Work}, db.DB.Create(&d).Error
@@ -248,12 +253,25 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 	}
 	note := map[string]any{"rules_version": "abc", "folder": "quy-trinh", "name": "Đổi trả", "content": "Đổi trong 7 ngày", "work": "tạo ghi chú"}
 	draft, failed := call(p, agents.ToolSecondBrainDraft, note)
-	order, _ := draft["reply_to_save"].(string)
-	if failed || !strings.HasPrefix(order, "LƯU ") || !strings.Contains(fmt.Sprint(draft["show"]), "Ai đọc được: mọi nhân viên\n\nĐổi trong 7 ngày\n") || !strings.Contains(fmt.Sprint(draft["show"]), "Nhắn "+order) || !v.asked[0].InZalo {
+	code := v.drafts[0].Code
+	if failed || len(code) != 4 || strings.Contains(fmt.Sprint(draft), code) || draft["readers"] != "mọi nhân viên" || !v.asked[0].InZalo {
 		t.Fatalf("draft = %v", draft)
 	}
+	// The app puts the draft under whatever the bot says, only in this turn.
+	reply := agents.ShowNoteDraft(t.Context(), f.tenant, granted.secondBrain, "Bạn xem giúp nhé.")
+	order := "LƯU " + code
+	if !strings.HasPrefix(reply, "Bạn xem giúp nhé.\n\nGhi chú mới: quy-trinh/Đổi trả.md\nAi đọc được: mọi nhân viên\n\nĐổi trong 7 ngày\n") || !strings.Contains(reply, "\n\nNhắn "+order+" trước ") {
+		t.Errorf("reply = %q", reply)
+	}
+	later, _ := sign(message("99112"), staff)
+	if got := agents.ShowNoteDraft(t.Context(), f.tenant, later.secondBrain, "Dạ."); got != "Dạ." {
+		t.Errorf("another turn shows %q", got)
+	}
+	if again, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"draft_id": v.drafts[0].ID}); failed || strings.Contains(fmt.Sprint(again), code) || !slices.Equal(v.shown, []string{v.drafts[0].ID + " " + p.SecondBrain.Turn}) {
+		t.Errorf("looking at it again: %v, shown %v", again, v.shown)
+	}
 	// The bot saving in the same turn, or making up a code, saves nothing.
-	for _, args := range []map[string]any{nil, {"code": strings.TrimPrefix(order, "LƯU ")}, {"codes": []string{strings.TrimPrefix(order, "LƯU ")}}} {
+	for _, args := range []map[string]any{nil, {"code": code}, {"codes": []string{code}}} {
 		if out, _ := call(p, agents.ToolSecondBrainSave, args); out["status"] != "nothing_saved" || len(v.saved) != 0 {
 			t.Errorf("%v saved %v: %v", args, v.saved, out)
 		}
@@ -290,6 +308,94 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 		change(&other)
 		if out, failed := call(&other, agents.ToolSecondBrainRead, nil); !failed || out["error"] != "forbidden_token" {
 			t.Errorf("%s: %v", name, out)
+		}
+	}
+}
+
+// Chatbot and Internbot both answer staff in their own chat. Whatever the bot
+// says there, also that it hands over, the draft it made ends the reply.
+func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	testRedis(t)
+	channel, message := personalZaloStaffChat(t, f)
+	trainedVault(t, f.tenant)
+	f.member(t, "user-2", `{"second_brain":"rw"}`)
+	transport := http.DefaultTransport
+	http.DefaultTransport = roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("no network in this test") })
+	t.Cleanup(func() {
+		http.DefaultTransport = transport
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.DriveNoteDraft{})
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PersonalZaloInternbotRoster{})
+	})
+	team, agent := pkg.NewUUID(), pkg.NewUUID()
+	for _, row := range []any{
+		&models.AIAgent{ID: agent, TenantID: f.tenant, Key: "noi-bo", Name: "Nội bộ", Audience: agents.AudienceStaff, Runtime: agents.RuntimeNative, Provider: "openai", Model: "fixture",
+			SystemPrompt: "Nội bộ.", IsActive: true, Tools: "[]", KnowledgeTags: "[]", Options: "{}"},
+		&models.AITeam{ID: team, TenantID: f.tenant, Name: "Nội bộ", IsActive: true, Options: "{}"},
+		&models.AITeamMember{TeamID: team, AgentID: agent, TenantID: f.tenant, Enabled: true},
+		&models.PersonalZaloInternbotRoster{ChannelID: channel.ID, AccountExternalID: channel.ExternalID, CapturedAt: time.Now(), Groups: `[{"id":"5009","name":"Giám sát"}]`},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := ""
+	old, _ := agents.RuntimeFor(agents.RuntimeNative)
+	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(_ context.Context, in agents.RunInput) (agents.RunResult, error) {
+		p, err := engine.VerifyPermissionToken(in.PermissionToken, stockFixtureSigningKey)
+		if err != nil || p.SecondBrain == nil || p.SecondBrain.Turn == "" {
+			t.Errorf("the agent runs with %+v, %v", p, err)
+			return agents.RunResult{Text: says}, nil
+		}
+		now, none := time.Now(), models.KnowledgeTagList{}
+		if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: "user-2", Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
+			Preview: "Ghi chú mới: a.md\n\nNhắn LƯU 4821", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Error(err)
+		}
+		return agents.RunResult{Text: says}, nil
+	}))
+	handler := newPersonalZaloChatbotHandler(f.cfg, time.Now)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/turn", func(c *gin.Context) {
+		c.Set("internal_request_id", c.GetHeader("X-Request-ID"))
+		handler(c)
+	})
+	internbot, err := json.Marshal(personalZaloInternbotConfig{Mode: personalZaloInternbotMode, Enabled: true, SupervisorGroupID: "5009", Version: "v1",
+		ActivatedAt: time.Now().Add(-time.Hour), SupervisorAccountID: channel.ExternalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	botAnswers(t, channel, `{"casual_full_agent_turns":5,"handover_alert_group_id":"5009"}`)
+	last := 700
+	for _, mode := range []string{"chatbot", "internbot"} {
+		on := map[string]any{"ai_team_id": team}
+		if mode == "internbot" {
+			on["personal_zalo_auto_reply_enabled"], on["metadata"] = false, string(internbot)
+		}
+		if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(on).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, says = range []string{"Bạn xem giúp nhé.", engine.HumanReviewMarker} {
+			last++
+			req := message("99112")
+			req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
+			req.MessageID, req.Text = fmt.Sprint(last), "ghi vào second brain: đổi trong 7 ngày"
+			req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
+			body, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := httptest.NewRequest(http.MethodPost, "/turn", bytes.NewReader(body))
+			turn.Header.Set("X-Request-ID", req.RequestID)
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, turn)
+			var got struct{ Reply string }
+			_ = json.Unmarshal(out.Body.Bytes(), &got)
+			if out.Code != http.StatusOK || !strings.HasSuffix(got.Reply, "\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821") || strings.Contains(got.Reply, engine.HumanReviewMarker) {
+				t.Errorf("%s, the bot says %q: %d %s", mode, says, out.Code, out.Body)
+			}
 		}
 	}
 }

@@ -3907,6 +3907,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// A send held up by a token refresh asks the same question again.
 		ctx = channels.WithSendRecheck(ctx, sendRecheck)
+		replyText = agents.ShowNoteDraft(ctx, matchedChannel.TenantID, secondBrain, replyText)
 
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.

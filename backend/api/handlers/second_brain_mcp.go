@@ -20,9 +20,10 @@ import (
 )
 
 // Training the second brain from a staff member's own Zalo chat with the bot.
-// Zalo has no cards: the bot shows the draft and the person types "LƯU 4821".
-// That code reaches second_brain_save signed with the turn (agents.TurnSecondBrain),
-// never as an argument, so the bot cannot agree in their place.
+// Zalo has no cards: the app puts the draft under the bot's reply and the
+// person types the code at its end, "LƯU 4821". That code reaches
+// second_brain_save signed with the turn (agents.TurnSecondBrain), never as an
+// argument, so the bot cannot agree in their place.
 
 // zaloSaveWait is how long one call waits for Google Drive, whatever the
 // number of drafts. Saving goes on without it.
@@ -75,7 +76,7 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 	}
 	var body any
 	if err == nil {
-		b := secondBrain{vault: vault, person: person, inZalo: true, codes: p.SecondBrain.Codes}
+		b := secondBrain{vault: vault, person: person, inZalo: true, codes: p.SecondBrain.Codes, turn: p.SecondBrain.Turn}
 		switch name {
 		case agents.ToolSecondBrainRead:
 			body, err = b.read(ctx, args)
@@ -96,32 +97,33 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 type zaloNoteDraft struct {
 	Status  string `json:"status"`
 	DraftID string `json:"draft_id"`
-	Show    string `json:"show"`
-	Reply   string `json:"reply_to_save"`
+	Path    string `json:"path"`
+	Readers string `json:"readers"`
 	Next    string `json:"next"`
 }
+
+// zaloShowsDraft tells the bot what agents.ShowNoteDraft does. It never learns
+// the code, which is of no use to it.
+const zaloShowsDraft = "App tự gửi nguyên văn bản soạn này kèm mã để lưu ngay dưới câu trả lời của bạn. " +
+	"Bạn chỉ viết một câu ngắn mời người dùng xem: không chép lại nội dung, không nhắc tới mã, không nói là đã lưu. Mỗi câu trả lời chỉ kèm được một bản, là bản sau cùng."
 
 func (b secondBrain) draftOnZalo(ctx context.Context, args map[string]json.RawMessage) (any, error) {
 	d, err := b.draft(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	return zaloNoteDraft{Status: noteWaiting, DraftID: d.ID, Show: zaloNoteText(d, d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID))), Reply: saveOrder(d.DriveNoteDraft),
-		Next: "Chưa ghi gì vào kho. Trả lời ngay bằng nguyên văn show, đủ từng dòng, không tóm tắt, không sửa chữ, không soạn thêm bản nào trong lượt này: người dùng chỉ đồng ý với những gì họ thấy. " +
-			"Họ muốn đổi thì gọi lại với draft_id, mã sẽ khác. Không nói là đã lưu."}, nil
+	return zaloNoteDraft{Status: noteWaiting, DraftID: d.ID, Path: d.Path, Readers: noteReaders(d.After),
+		Next: "Chưa ghi gì vào kho. " + zaloShowsDraft + " Người dùng muốn đổi thì gọi lại với draft_id."}, nil
 }
 
 // zaloNoteText shows all that saving d will do, as the card in the app does.
 // How to agree comes last: a message that was cut short cannot be agreed to.
-func zaloNoteText(d drivekb.Draft, until time.Time) string {
-	title := "Sửa ghi chú: "
+func (b secondBrain) zaloNoteText(d drivekb.Draft) string {
+	head := "Sửa ghi chú: " + d.Path + "\nAi đọc được: " + noteReaders(d.After) + "\nDòng + là thêm, dòng - là bỏ:"
 	if d.IsNew {
-		title = "Ghi chú mới: "
+		head = "Ghi chú mới: " + d.Path + "\nAi đọc được: " + noteReaders(d.After)
 	}
-	parts := []string{title + d.Path + "\nAi đọc được: " + noteReaders(d.After), strings.TrimSpace(d.Preview)}
-	if !d.IsNew {
-		parts[0] += "\nDòng + là thêm, dòng - là bỏ:"
-	}
+	parts := []string{head, strings.TrimSpace(d.Preview)}
 	for _, table := range []struct{ file, heading, line string }{
 		{drivekb.VaultIndex, d.IndexHeading, d.IndexLine}, {drivekb.VaultMap, d.MapHeading, d.MapLine},
 	} {
@@ -129,8 +131,9 @@ func zaloNoteText(d drivekb.Draft, until time.Time) string {
 			parts = append(parts, fmt.Sprintf("Thêm vào %s, mục %s:\n%s", table.file, table.heading, table.line))
 		}
 	}
+	until := d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID)).Format("15:04")
 	return strings.Join(append(parts, "Ghi vào LOG.md:\n"+d.LogLine,
-		fmt.Sprintf("Nhắn %s trước %s để lưu, hoặc nói chỗ cần đổi.", saveOrder(d.DriveNoteDraft), until.Format("15:04"))), "\n\n")
+		fmt.Sprintf("Nhắn LƯU %s trước %s để lưu, hoặc nói chỗ cần đổi.", d.Code, until)), "\n\n")
 }
 
 // save saves the drafts whose codes the person typed, and only those.
@@ -169,7 +172,7 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 		}
 	}
 	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Tin này không có LƯU kèm mã số nên chưa lưu gì. " +
-		"Muốn lưu bản nào thì người dùng phải tự nhắn reply_to_save của bản đó. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
+		"Muốn lưu bản nào thì người dùng phải tự nhắn mã ghi ở cuối bản đó. Họ không còn thấy mã thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
 }
 
 // draftOfCode finds the draft a code stands for: one that waits before one

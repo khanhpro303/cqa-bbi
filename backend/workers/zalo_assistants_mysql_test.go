@@ -1,8 +1,15 @@
 package workers
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +17,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -207,5 +215,89 @@ func TestZaloOASecondBrainMySQL(t *testing.T) {
 		if got != nil {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// Whatever the agent says, its reply on the OA ends with the draft it made.
+func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, previous := redis.NewClient(&redis.Options{Addr: addr}), db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() { db.RedisClient = previous; _ = client.Close() })
+	f := newAssistantChat(t, models.Channel{ChannelType: "zalo_oa", AutoReplyEnabled: true})
+	tables := []any{&models.DriveNoteDraft{}, &models.DriveKnowledgeSource{}, &models.AITeamMember{}, &models.AITeam{}, &models.AIAgent{}, &models.Message{}, &models.Conversation{}}
+	if err := f.db.AutoMigrate(append(tables, &models.CRMGroup{}, &models.ZaloCustomer{}, &models.ERPEndpoint{})...); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, m := range tables {
+			f.db.Where("tenant_id = ?", f.tenant).Delete(m)
+		}
+	})
+	const key = "12345678901234567890123456789012"
+	oa := strconv.FormatInt(time.Now().UnixNano(), 10)
+	credentials, err := pkg.Encrypt([]byte(`{"app_id":"app","oa_id":"`+oa+`","access_token":"x"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: oa, CredentialsEncrypted: credentials}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.UserTenant{}).Where("user_id = ?", f.staff).Update("permissions", `{"second_brain":"rw"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Switching the agents on made one for the staff.
+	if err := f.db.Model(&models.AIAgent{}).Where("tenant_id = ?", f.tenant).Updates(map[string]any{"runtime": agents.RuntimeNative, "provider": "openai", "model": "fixture"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&models.DriveKnowledgeSource{TenantID: f.tenant, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{text: "Bạn xem giúp nhé."}
+	runtime.onRun = func(context.Context) {
+		p, err := engine.VerifyPermissionToken(runtime.inputs[len(runtime.inputs)-1].PermissionToken, key)
+		if err != nil || p.SecondBrain == nil || p.SecondBrain.UserID != f.staff || p.SecondBrain.Turn == "" {
+			t.Fatalf("the agent runs with %+v, %v", p, err)
+		}
+		now, none := time.Now(), models.KnowledgeTagList{}
+		if err := f.db.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: f.staff, Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
+			Preview: "Ghi chú mới: a.md\n\nNhắn LƯU 4821", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	agents.RegisterRuntime(agents.RuntimeNative, runtime)
+	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
+	var replies []string
+	transport := http.DefaultTransport
+	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "openapi.zalo.me" || !strings.Contains(r.URL.Path, "/message/") {
+			return nil, fmt.Errorf("no network in this test: %s", r.URL)
+		}
+		var body struct{ Message struct{ Text string } }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		replies = append(replies, body.Message.Text)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"error":0}`))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	session := engine.BuildSessionKey(f.channel.ID, "10001", "")
+	if err := client.Set(t.Context(), session, pkg.NewUUID(), time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.ClearSessionState(context.Background(), session) })
+	cfg := &config.Config{EncryptionKey: key}
+	p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+	p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = "10001", oa, pkg.NewUUID(), "ghi vào second brain: đổi trong 7 ngày"
+	task, err := NewZaloWebhookTask(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Bạn xem giúp nhé.\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821"}; !slices.Equal(replies, want) {
+		t.Errorf("sent %q", replies)
 	}
 }
