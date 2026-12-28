@@ -16,6 +16,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -37,7 +38,7 @@ func personalThread(conversation models.Conversation) (threadType, threadID stri
 }
 
 func (r PersonalZalo) Ability(_ context.Context, _ *gorm.DB, channel models.Channel, conversation models.Conversation) (Ability, error) {
-	able := Ability{MaxText: 2000, MaxFiles: 10, MaxFileMB: 10, Accept: append(pictures(), documentTypes...)}
+	able := Ability{MaxText: 2000, MaxFiles: 10, MaxFileMB: 10, MaxTotalMB: 11, Accept: append(pictures(), documentTypes...)}
 	var metadata struct {
 		Account string `json:"account_external_id"`
 	}
@@ -57,6 +58,9 @@ func (r PersonalZalo) Ability(_ context.Context, _ *gorm.DB, channel models.Chan
 
 // Once: the gateway keeps a receipt of every delivery.
 func (PersonalZalo) Once() bool { return true }
+
+// Folder is where the bots of a linked account look for the chat's files.
+func (PersonalZalo) Folder() string { return channels.PersonalZaloAttachmentDirectory }
 
 // Raw says who sent it and where, as an imported message does.
 func (PersonalZalo) Raw(channel models.Channel, conversation models.Conversation) map[string]any {

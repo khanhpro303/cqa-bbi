@@ -107,7 +107,6 @@ func ListConversations(c *gin.Context) {
 	var total int64
 	if cursor == "" {
 		query = query.Offset((page - 1) * perPage)
-		list(c.Query("view")).Count(&total)
 		for _, name := range []string{"unread", "waiting"} {
 			var n int64
 			if err := list(name).Count(&n).Error; err != nil {
@@ -115,6 +114,13 @@ func ListConversations(c *gin.Context) {
 				return
 			}
 			counts[name] = n
+		}
+		var counted bool
+		if total, counted = counts[c.Query("view")]; !counted {
+			if err := list("").Count(&total).Error; err != nil {
+				inboxFail(c, err)
+				return
+			}
 		}
 	} else {
 		var ok bool
@@ -350,11 +356,12 @@ func GetConversationMessages(c *gin.Context) {
 		}
 	}
 	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" && !byID && !paged {
-		ids, err := loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages)
-		if err != nil {
-			log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+		if window.workIDs == nil {
+			if window.workIDs, err = loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages); err != nil {
+				log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+			}
 		}
-		response["work_message_ids"] = ids
+		response["work_message_ids"] = window.workIDs
 	}
 	c.JSON(http.StatusOK, response)
 }

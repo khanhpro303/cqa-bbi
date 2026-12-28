@@ -146,8 +146,9 @@ func (s *IngestService) upsertConversation(tx *gorm.DB, tenantID, channelID stri
 
 	if result.Error == nil {
 		updates := map[string]interface{}{
-			"customer_name":   conv.CustomerName,
-			"last_message_at": conv.LastMessageAt,
+			"customer_name": conv.CustomerName,
+			// A message brought late must not put the conversation back.
+			"last_message_at": gorm.Expr("GREATEST(COALESCE(last_message_at, ?), ?)", conv.LastMessageAt, conv.LastMessageAt),
 			"metadata":        string(metadataJSON),
 			"updated_at":      time.Now(),
 		}

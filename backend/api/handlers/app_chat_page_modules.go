@@ -127,7 +127,7 @@ var appPageModules = []appPageModule{
 		Ask: func(look appPageLook) url.Values {
 			return url.Values{"conversation_id": {look.ID}, "search": {look.Query}, "view": {look.Status}}
 		},
-		Shows: []string{"customer_name", "channel_name", "channel_type", "thread_type", "last_message_at", "last_message.sender_type", "last_message.sender_name", "last_message.text", "unread_count"},
+		Shows: []string{"customer_name", "channel_name", "channel_type", "thread_type", "last_message_at", "last_message.sender_type", "last_message.sender_name", "last_message.content_type", "last_message.text", "unread_count"},
 	},
 	{
 		Name: "service_quality", What: "hội thoại Messenger đang chờ trả lời (Chất lượng CSKH)", Path: "/service-quality", Rows: "rows", Next: "next_cursor", Title: "customer_name",

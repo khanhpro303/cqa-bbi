@@ -27,7 +27,10 @@ const (
 	// long after it was written can be wrong by then.
 	waitFor    = 10 * time.Minute
 	retryAfter = 15 * time.Second
-	keepFor    = 30 * 24 * time.Hour
+	// giveUp is after how many messages in a row a channel that cannot be
+	// reached is left alone until the next poll.
+	giveUp  = 3
+	keepFor = 30 * 24 * time.Hour
 )
 
 // Kick makes Run look at the queue now.
@@ -39,7 +42,8 @@ func (s *Service) Kick() {
 }
 
 // Run sends what is queued until ctx ends: one message at a time on a channel,
-// in the order they were written, and channels beside each other.
+// a conversation's in the order they were written, and channels beside each
+// other.
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -86,17 +90,31 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// drain sends the channel's messages until none is due.
+// inTurn keeps back what comes after a message of the same conversation that is
+// being sent, by this server or another, or that is still queued. The other
+// conversations of the channel go on.
+const inTurn = `NOT EXISTS (SELECT 1 FROM inbox_outgoings e WHERE e.conversation_id = inbox_outgoings.conversation_id AND e.id <> inbox_outgoings.id
+	AND (e.status = 'sending' OR (e.status = 'queued'
+		AND (e.queued_at, e.created_at, e.seq, e.id) < (inbox_outgoings.queued_at, inbox_outgoings.created_at, inbox_outgoings.seq, inbox_outgoings.id))))`
+
+// drain sends the channel's messages until none is due. One that is tried again
+// goes behind those that became due before it.
 func (s *Service) drain(ctx context.Context, channelID string) {
-	for ctx.Err() == nil {
+	for unreachable := 0; unreachable < giveUp && ctx.Err() == nil; {
 		var row models.InboxOutgoing
-		err := s.DB.WithContext(ctx).Where("channel_id = ? AND status = ?", channelID, Queued).Order("queued_at, created_at, seq").Limit(1).Find(&row).Error
-		if err == nil && (row.ID == "" || row.NextAt.After(time.Now().UTC())) {
+		err := s.DB.WithContext(ctx).Where("channel_id = ? AND status = ? AND next_at <= ?", channelID, Queued, time.Now().UTC()).Where(inTurn).
+			Order("next_at, queued_at, created_at, seq, id").Limit(1).Find(&row).Error
+		if err == nil && row.ID == "" {
 			return
 		}
 		if err == nil {
 			err = s.deliver(ctx, row)
 		}
+		if errors.Is(err, ErrUnavailable) {
+			unreachable++
+			continue
+		}
+		unreachable = 0
 		if err != nil {
 			log.Printf("[inbox] channel %s: %v", channelID, err)
 			return // the next poll goes on
@@ -104,7 +122,8 @@ func (s *Service) drain(ctx context.Context, channelID string) {
 	}
 }
 
-// deliver sends one message and writes down what came of it.
+// deliver sends one message and writes down what came of it. It returns
+// ErrUnavailable when the channel cannot be reached and the message waits.
 func (s *Service) deliver(ctx context.Context, row models.InboxOutgoing) error {
 	taken := s.DB.WithContext(ctx).Model(&models.InboxOutgoing{}).Where("id = ? AND status = ? AND attempt = ?", row.ID, Queued, row.Attempt).
 		Updates(map[string]any{"status": Sending, "updated_at": time.Now().UTC()})
@@ -135,8 +154,11 @@ func (s *Service) deliver(ctx context.Context, row models.InboxOutgoing) error {
 	case errors.As(err, &closed):
 		return s.end(save, row, notSent(row), CodeChannelOff)
 	case errors.Is(err, ErrUnavailable):
-		return s.DB.WithContext(save).Model(&models.InboxOutgoing{}).Where("id = ? AND status = ?", row.ID, Sending).
-			Updates(map[string]any{"status": Queued, "error": CodeGatewayOffline, "next_at": time.Now().UTC().Add(retryAfter), "updated_at": time.Now().UTC()}).Error
+		if err := s.DB.WithContext(save).Model(&models.InboxOutgoing{}).Where("id = ? AND status = ?", row.ID, Sending).
+			Updates(map[string]any{"status": Queued, "error": CodeGatewayOffline, "next_at": time.Now().UTC().Add(retryAfter), "updated_at": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		return ErrUnavailable
 	default:
 		log.Printf("[inbox] message %s: %v", row.ID, err)
 		if sent.once && !errors.Is(err, ErrUnknown) {

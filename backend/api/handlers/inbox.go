@@ -27,7 +27,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/pkg"
-	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
 // The Messages page as an inbox: what is unread or waits for an answer, and
@@ -52,23 +51,24 @@ const (
 	inboxRecent    = 30 * 24 * time.Hour // the unread and waiting views look back this far
 	inboxMaxUnread = 99
 	inboxPreview   = 160
-	inboxMaxUpload = 110 << 20
+	inboxMaxUpload = 12 << 20 // what the web server in front lets through
 	inboxTime      = "2006-01-02T15:04:05+07:00"
 )
 
-// inboxUnread counts what a member has not read of a conversation: customers'
-// messages later than they read it to, and than they first opened the inbox.
-const inboxUnread = `(SELECT COUNT(*) FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type = 'customer'
-	AND m.sent_at > GREATEST(COALESCE((SELECT r.read_at FROM inbox_reads r WHERE r.tenant_id = conversations.tenant_id AND r.user_id = ? AND r.conversation_id = conversations.id), ?), ?))`
+// inboxNewest sorts the messages m of one conversation. Naming the conversation
+// too has MySQL walk idx_msg_conv_time back from its end and stop at the first
+// match; without it every message of the conversation is read and sorted.
+const inboxNewest = ` ORDER BY m.conversation_id DESC, m.sent_at DESC, m.id DESC LIMIT 1`
 
-// inboxLastMessage is the ID of a conversation's last message; a notice of the
-// channel is none.
-const inboxLastMessage = `(SELECT m.id FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type <> 'system' ORDER BY m.sent_at DESC, m.id DESC LIMIT 1)`
+// inboxLastMessage picks a conversation's last message; a notice of the channel
+// is none.
+const inboxLastMessage = ` FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type <> 'system'` + inboxNewest
 
 // inboxView narrows a list of conversations to a view of the page.
 type inboxView struct {
 	userID string
-	// since is when they first opened the inbox: what is older is read.
+	// since is when they first opened the inbox, or inboxRecent ago: what is
+	// older is read.
 	since time.Time
 }
 
@@ -81,18 +81,21 @@ func openInbox(ctx context.Context, tenantID, userID string) (inboxView, error) 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		known, err = first, conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&first).Error
 	}
-	view.since = known.ReadAt
+	view.since = later(known.ReadAt, time.Now().UTC().Add(-inboxRecent))
 	return view, err
 }
 
 func (v inboxView) narrow(query *gorm.DB, name string) *gorm.DB {
-	recent := time.Now().UTC().Add(-inboxRecent)
 	switch name {
 	case "unread":
-		return query.Where("conversations.last_message_at > ?", later(v.since, recent)).Where(inboxUnread+" > 0", v.userID, v.since, v.since)
+		// Most conversations are told read by the time of their last message.
+		const readTo = `GREATEST(COALESCE((SELECT r.read_at FROM inbox_reads r WHERE r.tenant_id = conversations.tenant_id AND r.user_id = ? AND r.conversation_id = conversations.id), ?), ?)`
+		return query.Where("conversations.last_message_at > ?", v.since).
+			Where("conversations.last_message_at > "+readTo, v.userID, v.since, v.since).
+			Where("(SELECT m.sent_at FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type = 'customer'"+inboxNewest+") > "+readTo, v.userID, v.since, v.since)
 	case "waiting":
-		return query.Where("conversations.last_message_at > ?", recent).
-			Where("(SELECT m.sender_type FROM messages m WHERE m.id = " + inboxLastMessage + ") = 'customer'")
+		return query.Where("conversations.last_message_at > ?", time.Now().UTC().Add(-inboxRecent)).
+			Where("(SELECT m.sender_type" + inboxLastMessage + ") = 'customer'")
 	}
 	return query
 }
@@ -160,33 +163,27 @@ func (v inboxView) rows(ctx context.Context, tenantID string, conversations []mo
 		ids[i] = conversation.ID
 	}
 	conn := db.DB.WithContext(ctx)
-	var found []struct {
-		ID     string
-		LastID string
-		Unread int
-	}
-	if err := conn.Model(&models.Conversation{}).Select("conversations.id, "+inboxLastMessage+" AS last_id, "+inboxUnread+" AS unread", v.userID, v.since, v.since).
-		Where("conversations.tenant_id = ? AND conversations.id IN ?", tenantID, ids).Scan(&found).Error; err != nil {
+	var lastIDs []string
+	if err := conn.Model(&models.Conversation{}).Where("conversations.tenant_id = ? AND conversations.id IN ?", tenantID, ids).
+		Pluck("COALESCE((SELECT m.id"+inboxLastMessage+"), '')", &lastIDs).Error; err != nil {
 		return nil, err
 	}
-	var lastIDs []string
-	for _, row := range found {
-		if row.LastID != "" {
-			lastIDs = append(lastIDs, row.LastID)
-		}
-	}
 	var last []models.Message
-	if err := conn.Select("conversation_id", "sender_type", "sender_name", "LEFT(content, 400) AS content", "content_type").
+	if err := conn.Select("conversation_id", "sender_type", "sender_name", inboxContent, "content_type").
 		Where("id IN ?", lastIDs).Find(&last).Error; err != nil {
 		return nil, err
 	}
-	for _, row := range found {
-		rows[row.ID] = inboxRow{Unread: min(row.Unread, inboxMaxUnread)}
-	}
 	for _, m := range last {
-		row := rows[m.ConversationID]
-		row.Last = &inboxLast{SenderType: m.SenderType, SenderName: m.SenderName, Text: inboxClip(m.Content), ContentType: m.ContentType}
-		rows[m.ConversationID] = row
+		rows[m.ConversationID] = inboxRow{Last: &inboxLast{SenderType: m.SenderType, SenderName: m.SenderName, Text: inboxText(m), ContentType: m.ContentType}}
+	}
+	unread, err := v.unread(conn, tenantID, conversations)
+	if err != nil {
+		return nil, err
+	}
+	for id, n := range unread {
+		row := rows[id]
+		row.Unread = min(n, inboxMaxUnread)
+		rows[id] = row
 	}
 	threads, err := appchat.Store{DB: db.DB}.Beside(ctx, tenantID, v.userID, ids)
 	for _, thread := range threads {
@@ -203,6 +200,60 @@ func (v inboxView) rows(ctx context.Context, tenantID string, conversations []mo
 	return rows, err
 }
 
+// unread counts what the member has not read of each conversation: customers'
+// messages later than they read it to.
+func (v inboxView) unread(conn *gorm.DB, tenantID string, conversations []models.Conversation) (map[string]int, error) {
+	ids, readTo := make([]string, len(conversations)), map[string]time.Time{}
+	for i, conversation := range conversations {
+		ids[i] = conversation.ID
+	}
+	var marks []models.InboxRead
+	if err := conn.Where("tenant_id = ? AND user_id = ? AND conversation_id IN ?", tenantID, v.userID, ids).Find(&marks).Error; err != nil {
+		return nil, err
+	}
+	for _, mark := range marks {
+		readTo[mark.ConversationID] = mark.ReadAt
+	}
+	// One range of idx_msg_conv_time per conversation: only what is unread is read.
+	var ranges []string
+	var from []any
+	for _, conversation := range conversations {
+		since := later(v.since, readTo[conversation.ID])
+		if conversation.LastMessageAt != nil && conversation.LastMessageAt.After(since) {
+			ranges, from = append(ranges, "(conversation_id = ? AND sent_at > ?)"), append(from, conversation.ID, since)
+		}
+	}
+	counts := map[string]int{}
+	if len(ranges) == 0 {
+		return counts, nil
+	}
+	var found []struct {
+		ConversationID string
+		N              int
+	}
+	err := conn.Model(&models.Message{}).Select("conversation_id, COUNT(*) AS n").Where("sender_type = 'customer'").
+		Where("("+strings.Join(ranges, " OR ")+")", from...).Group("conversation_id").Scan(&found).Error
+	for _, row := range found {
+		counts[row.ConversationID] = row.N
+	}
+	return counts, err
+}
+
+// inboxContent is as much of a message as inboxText needs.
+const inboxContent = "LEFT(content, IF(content_type = 'text', 400, 8000)) AS content"
+
+// inboxText is a message in one line. Personal Zalo keeps a picture or file as
+// Zalo's own object, of which only the caption is for people.
+func inboxText(m models.Message) string {
+	text := m.Content
+	if m.ContentType != "text" && strings.HasPrefix(strings.TrimSpace(text), "{") {
+		if text = chatSessionMediaCaption(text); strings.HasPrefix(text, "{") {
+			text = ""
+		}
+	}
+	return inboxClip(text)
+}
+
 func inboxClip(text string) string {
 	text = strings.Join(strings.Fields(text), " ")
 	if utf8.RuneCountInString(text) > inboxPreview {
@@ -216,6 +267,9 @@ type inboxWindow struct {
 	messages            []models.Message
 	hasBefore, hasAfter bool
 	latest              bool // no message was named: the end of the conversation
+	// workIDs are the messages the work asked for is about, in the whole
+	// conversation.
+	workIDs []string
 }
 
 // readInboxWindow reads the part the page asks for; ok is false when it names
@@ -247,18 +301,17 @@ func readInboxWindow(c *gin.Context, conversation models.Conversation, limit int
 		}
 		return rows, more, err
 	}
-	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" && mark == "" {
+	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" {
 		// Which messages a work is about can only be told from all of them.
 		var all []models.Message
 		if err := conn.Select("id", "external_message_id", "sender_type", "sender_external_id", "raw_data").Order("sent_at, created_at, id").Find(&all).Error; err != nil {
 			return w, true, err
 		}
-		ids, err := loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conversation, workID, all)
-		if err != nil {
-			return w, true, err
+		if w.workIDs, err = loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conversation, workID, all); err != nil {
+			log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", conversation.TenantID, conversation.ID, err)
 		}
-		if len(ids) > 0 {
-			mark, byWork = ids[0], true
+		if n := len(w.workIDs); n > 0 && mark == "" {
+			mark, byWork = w.workIDs[n-1], true
 		}
 	}
 	if mark == "" {
@@ -334,12 +387,12 @@ func inboxMessages(ctx context.Context, conversation models.Conversation, messag
 	}
 	for part := range slices.Chunk(ids, 500) {
 		var originals []models.Message
-		if err := db.DB.WithContext(ctx).Select("id", "external_message_id", "sender_name", "LEFT(content, 400) AS content", "content_type").
+		if err := db.DB.WithContext(ctx).Select("id", "external_message_id", "sender_name", inboxContent, "content_type").
 			Where("tenant_id = ? AND conversation_id = ? AND external_message_id IN ?", conversation.TenantID, conversation.ID, part).Find(&originals).Error; err != nil {
 			return out, err
 		}
 		for _, original := range originals {
-			text := inboxClip(original.Content)
+			text := inboxText(original)
 			if text == "" && original.ContentType != "text" {
 				text = "[" + original.ContentType + "]"
 			}
@@ -507,7 +560,7 @@ func ReadConversation(c *gin.Context) {
 		inboxFail(c, inbox.ErrInvalid)
 		return
 	}
-	ctx, person, moved := c.Request.Context(), requestPerson(c), false
+	ctx, person := c.Request.Context(), requestPerson(c)
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Holds the conversation: one deleted now takes this row with it.
 		var conversation models.Conversation
@@ -519,9 +572,7 @@ func ReadConversation(c *gin.Context) {
 			return err
 		}
 		row := models.InboxRead{TenantID: person.tenantID, UserID: person.userID, ConversationID: conversation.ID, ReadAt: until.SentAt}
-		done := tx.Clauses(clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"read_at": gorm.Expr("GREATEST(read_at, VALUES(read_at))")})}).Create(&row)
-		moved = done.RowsAffected > 0
-		return done.Error
+		return tx.Clauses(clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"read_at": gorm.Expr("GREATEST(read_at, VALUES(read_at))")})}).Create(&row).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = inbox.ErrNotFound
@@ -530,9 +581,7 @@ func ReadConversation(c *gin.Context) {
 		inboxFail(c, err)
 		return
 	}
-	if moved {
-		realtime.Publish(ctx, person.tenantID, realtime.EventInboxUpdated)
-	}
+	// Nobody else is told: it changes only this member's own count.
 	c.Status(http.StatusNoContent)
 }
 

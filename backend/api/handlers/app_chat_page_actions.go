@@ -704,6 +704,9 @@ var appPageActions = []appPageAction{
 		Does:   "Gửi tin nhắn cho khách vào hội thoại, đứng tên người đang chat. Khách đọc được ngay và không thu hồi được.",
 		Fields: []appPageField{{Name: "text", Kind: "long", Need: true, Help: "đúng nguyên văn khách sẽ đọc"}},
 		Watch:  []string{"customer_name"},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			card.add("channel", call.Row.text("channel_name"))
+		},
 	},
 	{
 		Name: "conversation_resolve", Module: "service_quality", Method: http.MethodPost, Path: "/service-quality/:conversationId/resolve", Does: "Đánh dấu hội thoại đang chờ là đã xử lý.",

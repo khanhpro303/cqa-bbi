@@ -50,7 +50,7 @@ func oaGroup(ctx context.Context, conn *gorm.DB, conversation models.Conversatio
 func (r ZaloOA) Ability(ctx context.Context, conn *gorm.DB, channel models.Channel, conversation models.Conversation) (Ability, error) {
 	// Zalo takes pictures up to 1 MB, larger ones are made smaller. Of files
 	// it takes few kinds, and none in a way that says whether it arrived.
-	able := Ability{MaxText: channels.MaxZaloInternalWorkTextRunes, MaxFiles: 10, MaxFileMB: 5, Accept: pictures()}
+	able := Ability{MaxText: channels.MaxZaloInternalWorkTextRunes, MaxFiles: 10, MaxFileMB: 5, MaxTotalMB: 11, Accept: pictures()}
 	if len(channel.CredentialsEncrypted) == 0 {
 		able.Reason = ReasonNotConfigured
 		return able, nil
@@ -64,6 +64,9 @@ func (r ZaloOA) Ability(ctx context.Context, conn *gorm.DB, channel models.Chann
 
 // Once: Zalo sends again what it is given again.
 func (ZaloOA) Once() bool { return false }
+
+// Folder: the OA's files are in the conversation's own folder.
+func (ZaloOA) Folder() string { return "" }
 
 // Raw marks it as recorded when it happened, outside any session of the bot:
 // the copy Zalo's sync brings later is the same message.
@@ -108,8 +111,9 @@ func (r ZaloOA) Send(ctx context.Context, channel models.Channel, conversation m
 		attachment, failed := adapter.UploadGroupImage(ctx, picture.Data, picture.FileName)
 		if failed != nil {
 			// Nothing reached the customer yet.
-			if refused := oaRefusal(failed); refused != nil {
-				return "", refused
+			var refused *channels.ZaloUploadError
+			if errors.As(failed, &refused) && refused.Rejection.Code != -216 { // -216: the access token
+				return "", oaRefusal(&refused.Rejection)
 			}
 			return "", fmt.Errorf("%w: %v", ErrUnavailable, failed)
 		}

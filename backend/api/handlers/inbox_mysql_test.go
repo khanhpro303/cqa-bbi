@@ -30,12 +30,13 @@ import (
 type openRoute struct{}
 
 func (openRoute) Ability(context.Context, *gorm.DB, models.Channel, models.Conversation) (inbox.Ability, error) {
-	return inbox.Ability{MaxText: 2000, MaxFiles: 2, MaxFileMB: 1, Accept: []string{".png"}}, nil
+	return inbox.Ability{MaxText: 2000, MaxFiles: 2, MaxFileMB: 1, MaxTotalMB: 2, Accept: []string{".png"}}, nil
 }
 func (openRoute) Send(context.Context, models.Channel, models.Conversation, inbox.Outgoing) (string, error) {
 	return "", inbox.ErrUnavailable
 }
 func (openRoute) Once() bool                                             { return true }
+func (openRoute) Folder() string                                         { return "" }
 func (openRoute) Raw(models.Channel, models.Conversation) map[string]any { return map[string]any{} }
 
 type inboxPageFixture struct {
@@ -141,9 +142,17 @@ func TestInboxListMySQL(t *testing.T) {
 		t.Errorf("Minh's unread = %v", got)
 	}
 
+	// Of a picture only what was written with it is for people.
+	picture := f.says(t, f.huy, "customer", 96, `{"title":"Mũ này","href":"https://photo.zdn.vn/a.jpg","thumb":"`+strings.Repeat("x", 900)+`"}`)
+	db.DB.Model(&models.Message{}).Where("id = ?", picture).Update("content_type", "image")
+	if row := lan.page(http.MethodGet, "/conversations?conversation_id="+f.huy, nil, 200)["data"].([]any)[0].(map[string]any); fmt.Sprint(row["last_message"]) != "map[content_type:image sender_name:customer sender_type:customer text:Mũ này]" || row["unread_count"] != float64(1) {
+		t.Errorf("a picture = %v", row)
+	}
+	db.DB.Model(&models.Conversation{}).Where("id = ?", f.nhom).Update("last_message_at", f.at.Add(97*time.Minute))
+
 	// Part by part, also when a conversation moves up in between.
 	first := lan.page(http.MethodGet, "/conversations?per_page=1", nil, 200)
-	f.says(t, f.nhom, "customer", 95, "Cảm ơn")
+	f.says(t, f.nhom, "customer", 98, "Cảm ơn")
 	second := lan.page(http.MethodGet, "/conversations?per_page=1&cursor="+first["next_cursor"].(string), nil, 200)
 	if got := append(inboxNames(first), inboxNames(second)...); !slices.Equal(got, []string{"Nhóm sỉ Hà Nội", "Anh Huy Nón"}) || second["next_cursor"] != "" {
 		t.Errorf("parts = %v", got)
@@ -326,7 +335,7 @@ func TestAppChatSendsToACustomerMySQL(t *testing.T) {
 		t.Errorf("offered with no right to answer: %v %s", card, got)
 	}
 	card, got := lan.prepare("message_send", f.huy, gin.H{"text": "Dạ còn ạ"})
-	if card == nil || cardField(card, "text") != "Dạ còn ạ" || !strings.Contains(fmt.Sprint(card), "Anh Huy Nón") {
+	if card == nil || cardField(card, "text") != "Dạ còn ạ" || !strings.Contains(fmt.Sprint(card), "Anh Huy Nón") || cardField(card, "channel") == "" {
 		t.Fatalf("card = %v, %s", card, got)
 	}
 	queued := func() (n int64) {
@@ -358,9 +367,9 @@ func TestLiveImportMySQL(t *testing.T) {
 	}
 	router := gin.New()
 	router.POST("/import", NewPersonalZaloImportHandler(engine.NewIngestService()))
+	now := time.Now().UTC().Truncate(time.Second)
 	bring := func(live bool, ids ...string) {
 		t.Helper()
-		now := time.Now().UTC()
 		in := contracts.PersonalZaloImportRequest{SchemaVersion: "1", RequestID: "r", TenantID: f.tenant, ChannelID: channel.ID, AccountExternalID: account, ImportedAt: now, Live: live,
 			Conversations: []contracts.ImportConversationBundle{{Conversation: contracts.ImportConversation{ExternalID: "group:9", ThreadType: "group", LastMessageAt: now}}}}
 		for _, id := range ids {
@@ -381,6 +390,14 @@ func TestLiveImportMySQL(t *testing.T) {
 	bring(true, "a", "b")
 	if messages, logs := count(&models.Message{}, "content IN ('a','b')"), count(&models.ActivityLog{}, "action LIKE 'import.%'"); messages != 2 || logs != 0 {
 		t.Errorf("live: %d messages, %d log lines", messages, logs)
+	}
+	latest := now
+	now = now.Add(-time.Hour) // brought late
+	bring(true, "a")
+	now = latest
+	var conversation models.Conversation
+	if err := db.DB.Where("tenant_id = ? AND channel_id = ?", f.tenant, channel.ID).Take(&conversation).Error; err != nil || !conversation.LastMessageAt.Equal(latest) {
+		t.Errorf("an older message moved the conversation from %v to %v, %v", latest, conversation.LastMessageAt, err)
 	}
 	bring(false, "a", "b", "c")
 	if messages, logs := count(&models.Message{}, "content IN ('a','b','c')"), count(&models.ActivityLog{}, "action LIKE 'import.%'"); messages != 3 || logs != 1 {

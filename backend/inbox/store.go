@@ -72,7 +72,7 @@ func (s *Service) ability(ctx context.Context, conn *gorm.DB, channel models.Cha
 	}
 	able, err := route.Ability(ctx, conn, channel, conversation)
 	able.Allowed = err == nil && able.Reason == ""
-	able.SenderName = channel.Name
+	able.SenderName, able.folder = channel.Name, route.Folder()
 	if able.Accept == nil {
 		able.Accept = []string{}
 	}
@@ -102,15 +102,24 @@ func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing,
 		return nil, err
 	}
 	var saved []models.InboxOutgoing
-	written := []string{}
+	written, created := []string{}, false
 	err = db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		// Keeps a delete of the conversation from passing this by.
 		if err := found(tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").Where("id = ?", conversation.ID).Take(&models.Conversation{}).Error); err != nil {
 			return err
 		}
+		// Looked for without a lock: one on a request that is not there would
+		// hold up the requests of everybody else.
+		created = false
 		var before []models.InboxOutgoing
-		if err := s.request(tx, in).Order("seq").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&before).Error; err != nil {
+		var ids []string
+		if err := s.request(tx, in).Model(&models.InboxOutgoing{}).Pluck("id", &ids).Error; err != nil {
 			return err
+		}
+		if len(ids) > 0 {
+			if err := tx.Where("id IN ?", ids).Order("seq").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&before).Error; err != nil {
+				return err
+			}
 		}
 		if len(before) > 0 {
 			if before[0].ConversationID != conversation.ID {
@@ -131,13 +140,15 @@ func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing,
 			}
 			written = append(written, row.FilePath)
 		}
-		saved = rows
+		saved, created = rows, true
 		return tx.Create(&rows).Error
 	})
-	if err != nil {
+	if err != nil || !created {
 		for _, path := range written {
 			s.remove(path)
 		}
+	}
+	if err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(err.Error(), "Error 1062") {
 			// The same press came twice at once: the other one has it.
 			err = s.request(s.DB.WithContext(ctx), in).Order("seq").Find(&saved).Error
@@ -192,14 +203,18 @@ func (s *Service) rows(in Request, conversation models.Conversation, able Abilit
 	if in.Text != "" {
 		add(models.InboxOutgoing{Kind: Text, Text: in.Text})
 	}
+	total := 0
 	for _, file := range in.Files {
+		if total += len(file.Data); total > able.MaxTotalMB<<20 {
+			return nil, ErrTooLarge
+		}
 		name, kind, err := checkFile(file, able)
 		if err != nil {
 			return nil, err
 		}
 		id := uuid.NewString()
 		add(models.InboxOutgoing{ID: id, Kind: kind, FileName: name, FileSize: int64(len(file.Data)),
-			FilePath: filepath.ToSlash(filepath.Join(in.TenantID, conversation.ID, id+strings.ToLower(filepath.Ext(name))))})
+			FilePath: filepath.ToSlash(filepath.Join(in.TenantID, conversation.ID, able.folder, id+strings.ToLower(filepath.Ext(name))))})
 	}
 	return rows, nil
 }
