@@ -34,7 +34,11 @@ const (
 const (
 	saveRun = 90 * time.Second
 	// saveLease is how long a run has a draft to itself.
-	saveLease       = 2 * time.Minute
+	saveLease = 2 * time.Minute
+	// lateYes is how long after its time a draft can still be agreed to: a yes
+	// sent before may reach the app later, once the turn on Zalo is collected and
+	// the bot has read it.
+	lateYes         = 2 * time.Minute
 	maxSaveAttempts = 8
 	vaultLockWait   = 30 * time.Second
 	maxVaultDepth   = 30
@@ -49,7 +53,7 @@ var errBusy = errors.New("another change to this vault is running")
 func (s *Service) SaveDraft(ctx context.Context, tenantID, userID, draftID string, wait time.Duration) (models.DriveNoteDraft, error) {
 	now := s.now()
 	claim := db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
-		Where("id = ? AND tenant_id = ? AND user_id = ? AND status = ? AND expires_at > ?", draftID, tenantID, userID, models.NoteDraft, now).
+		Where("id = ? AND tenant_id = ? AND user_id = ? AND status = ? AND expires_at > ?", draftID, tenantID, userID, models.NoteDraft, now.Add(-lateYes)).
 		Updates(map[string]any{"status": models.NoteSaving, "confirmed_at": now, "attempts": 1, "next_try_at": now.Add(saveLease), "updated_at": now})
 	if claim.Error != nil {
 		return models.DriveNoteDraft{}, claim.Error
@@ -93,7 +97,7 @@ func (s *Service) settleDue(ctx context.Context) {
 			log.Printf("[drivekb] note drafts: %v", err)
 		}
 	}
-	report(drafts.Where("status = ? AND expires_at < ?", models.NoteDraft, now).
+	report(drafts.Where("status = ? AND expires_at < ?", models.NoteDraft, now.Add(-lateYes)).
 		Updates(map[string]any{"status": models.NoteExpired, "content": "", "preview": "", "updated_at": now}).Error)
 	// Saved ones stay: they tell who had a note written (wroteNote).
 	report(db.DB.WithContext(ctx).Where("status IN ? AND updated_at < ?",

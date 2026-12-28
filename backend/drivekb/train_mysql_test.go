@@ -478,7 +478,13 @@ func TestZaloDraftMySQL(t *testing.T) {
 	if waiting(true) != 1 || waiting(false) != 0 || waiting(true, d.Code) != 1 || waiting(true, "0000", "") != 0 {
 		t.Error("the draft of Zalo is not found by its code, behind one of the app")
 	}
-	h.clock = h.clock.Add(DraftTTL + time.Second)
+	// A yes sent in time may be read a little later: until then it is kept.
+	h.clock = h.clock.Add(DraftTTL + lateYes - time.Second)
+	h.svc.settleDue(context.Background())
+	if kept, err := GetDraft(context.Background(), h.tenant, who.UserID, d.ID); err != nil || kept.Status != models.NoteDraft || kept.Content == "" {
+		t.Errorf("a draft is dropped the moment its time is over: %+v, %v", kept, err)
+	}
+	h.clock = h.clock.Add(2 * time.Second)
 	if late := h.save(d.ID); late.Status != models.NoteDraft || h.drive.files[d.FileID] != nil {
 		t.Errorf("a draft was saved too late: %+v", late)
 	}
@@ -774,6 +780,11 @@ func TestVaultThatCanOnlyBeReadMySQL(t *testing.T) {
 		v, err := h.svc.Vault(context.Background(), h.tenant, h.anyone())
 		if err != nil || v.CanEdit != c.want || v.CanCreate != c.want || !strings.Contains(v.Rules, "Luôn hỏi quyền") {
 			t.Errorf("only read %v, no answer %v: %+v %v", c.readOnly, c.down, v, err)
+		}
+		// Nobody is asked to agree to what cannot be saved.
+		_, code := h.draft(DraftRequest{Trainer: h.anyone(), NoteID: "nhaphang000001", Work: "sửa", Edits: []Edit{{"Ký biên bản.", "Ký."}}})
+		if refused := code == "read_only"; refused == c.want {
+			t.Errorf("only read %v, no answer %v: a draft gives %q", c.readOnly, c.down, code)
 		}
 	}
 }

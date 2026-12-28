@@ -244,7 +244,9 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 		return err
 	})
 	reads.Go(func() (err error) {
-		drafts, err = b.vault.RecentDrafts(readCtx, tenantID, b.person.userID, b.inZalo, recentNoteDrafts)
+		if drafts, err = b.vault.RecentDrafts(readCtx, tenantID, b.person.userID, b.inZalo, recentNoteDrafts); err == nil && !b.inZalo {
+			drafts, err = b.withCards(readCtx, drafts)
+		}
 		return err
 	})
 	if err := reads.Wait(); err != nil {

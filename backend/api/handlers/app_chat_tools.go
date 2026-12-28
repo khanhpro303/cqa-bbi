@@ -380,7 +380,11 @@ func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name
 	}
 	action := models.AppChatAction{TenantID: person.tenantID, UserID: person.userID, ChatID: s.chatID, MessageID: s.answerID,
 		Tool: name, Arguments: draft.Arguments, Card: card, RefID: draft.RefID, ExpiresAt: draft.ExpiresAt}
-	if err := (appchat.Store{DB: db.DB}).Propose(ctx, &action); err != nil {
+	store := appchat.Store{DB: db.DB}
+	if agents.IsSecondBrainTool(name) {
+		store.DB = drivekb.Unlogged(db.DB) // the card holds the note
+	}
+	if err := store.Propose(ctx, &action); err != nil {
 		return native.ToolResult{}, false, err
 	}
 	s.mu.Lock()

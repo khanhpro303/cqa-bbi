@@ -1797,6 +1797,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL) {
 				start = zaloSessionNotice
 			}
+			// And their yes to the note draft that the bot showed them here.
+			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye && agents.AgreesToNoteDraft(userText) &&
+				agents.AgreedNoteDraft(ctx, matchedChannel.TenantID, zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser)) {
+				start = zaloSessionNotice
+			}
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
 			// again. Handle only an evidence-backed update to existing handoff work
@@ -3894,12 +3899,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Handover and work classification may have waited on another model.
 		// Recheck that this chat still gets the answer before storing or sending
 		// it: AI Agents on and, in a group, the sender and the ERP data used;
-		// in a 1:1 chat that runs personal assistants, whose they are.
+		// in a 1:1 chat that runs personal assistants or trains the second
+		// brain, whose they are.
 		sendRecheck := func(ctx context.Context) (bool, error) {
 			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
 			}
 			if ok, err := zaloOAAssistantsStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.Assistants); err != nil || !ok {
+				return false, err
+			}
+			if ok, err := zaloOATrainerStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.SecondBrain); err != nil || !ok {
 				return false, err
 			}
 			return agents.Enabled(ctx, matchedChannel.TenantID)

@@ -115,3 +115,13 @@ func zaloOAAssistantsStill(ctx context.Context, channel models.Channel, senderID
 	}
 	return agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: senderID, UserID: userID}.StillGranted(ctx, grant)
 }
+
+// zaloOATrainerStill reports whether a reply made under grant, which may show a
+// note draft and its code, may still go to senderID: they are who it is for.
+func zaloOATrainerStill(ctx context.Context, channel models.Channel, senderID string, grant *engine.SecondBrainGrant) (bool, error) {
+	if grant == nil {
+		return true, nil
+	}
+	userID, err := exactZaloOAStaffUser(ctx, channel, senderID)
+	return userID == grant.UserID, err
+}

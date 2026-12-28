@@ -183,6 +183,20 @@ func TestSecondBrainInTheAppMySQL(t *testing.T) {
 	if status := draftStatus(t, v.drafts[0].ID); status != models.NoteExpired || len(v.saved) != 1 {
 		t.Errorf("turned down: %s, saved %v", status, v.saved)
 	}
+
+	// Nobody can agree to a draft whose card went with its chat.
+	waiting := func() bool {
+		lan.ask(gin.H{"text": "Ghi vào second brain giúp"}, toolOnce(&got, agents.ToolSecondBrainRead, gin.H{}))
+		return strings.Contains(got, "waiting_confirmation")
+	}
+	lan.ask(gin.H{"chat_id": chat, "text": "Ghi thêm"}, toolOnce(&got, agents.ToolSecondBrainDraft, note))
+	if !waiting() {
+		t.Errorf("the draft on a card is not told of: %s", got)
+	}
+	lan.must(http.MethodDelete, "/chats/"+chat, nil, http.StatusNoContent)
+	if waiting() {
+		t.Errorf("a draft without a card still waits: %s", got)
+	}
 }
 
 // actionPath is the route of the card that is left at the end of a turn.
@@ -387,7 +401,7 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.OrderAction{}) })
-	says, order := "", false
+	says, order, text := "", false, "ghi vào second brain: đổi trong 7 ngày"
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
 	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
@@ -424,39 +438,40 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 	}
 	botAnswers(t, channel, `{"casual_full_agent_turns":5,"handover_alert_group_id":"5009"}`)
 	last := 700
-	for _, mode := range []string{"chatbot", "internbot"} {
+	mode, want := "", http.StatusOK
+	ask := func() (got struct {
+		Reply           string
+		DeliveryReceipt string `json:"delivery_receipt"`
+	}) {
+		t.Helper()
+		last++
+		req := message("99112")
+		req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
+		req.MessageID, req.Text = fmt.Sprint(last), text
+		req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn := httptest.NewRequest(http.MethodPost, "/turn", bytes.NewReader(body))
+		turn.Header.Set("X-Request-ID", req.RequestID)
+		out := httptest.NewRecorder()
+		rightsRead = 0
+		if router.ServeHTTP(out, turn); rightsRead != 1 {
+			t.Errorf("%s: the right to train was read %d times in one turn", mode, rightsRead)
+		}
+		if _ = json.Unmarshal(out.Body.Bytes(), &got); out.Code != want {
+			t.Errorf("%s, asked %q the bot says %q: %d %s", mode, text, says, out.Code, out.Body)
+		}
+		return got
+	}
+	for _, mode = range []string{"chatbot", "internbot"} {
 		on := map[string]any{"ai_team_id": team}
 		if mode == "internbot" {
 			on["personal_zalo_auto_reply_enabled"], on["metadata"] = false, string(internbot)
 		}
 		if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(on).Error; err != nil {
 			t.Fatal(err)
-		}
-		ask := func() (got struct {
-			Reply           string
-			DeliveryReceipt string `json:"delivery_receipt"`
-		}) {
-			t.Helper()
-			last++
-			req := message("99112")
-			req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
-			req.MessageID, req.Text = fmt.Sprint(last), "ghi vào second brain: đổi trong 7 ngày"
-			req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
-			body, err := json.Marshal(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			turn := httptest.NewRequest(http.MethodPost, "/turn", bytes.NewReader(body))
-			turn.Header.Set("X-Request-ID", req.RequestID)
-			out := httptest.NewRecorder()
-			rightsRead = 0
-			if router.ServeHTTP(out, turn); rightsRead != 1 {
-				t.Errorf("%s: the right to train was read %d times in one turn", mode, rightsRead)
-			}
-			if _ = json.Unmarshal(out.Body.Bytes(), &got); out.Code != http.StatusOK {
-				t.Errorf("%s, the bot says %q: %d %s", mode, says, out.Code, out.Body)
-			}
-			return got
 		}
 		draft := "Ghi chú mới: a.md\n\nNhắn LƯU 4821"
 		order = false
@@ -485,5 +500,28 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 				t.Errorf("with a simulated order: %q", got.Reply)
 			}
 		}
+		// How customers are handed to staff is something to write down too.
+		order, says, text = false, "Bạn xem giúp nhé.", "ghi vào second brain: khách báo lỗi khoá mũ thì chụp ảnh rồi chuyển cho nhân viên bảo hành"
+		if got := ask(); !strings.HasSuffix(got.Reply, "\n\n"+draft) {
+			t.Errorf("%s, a lesson about handing over: %q", mode, got.Reply)
+		}
+		text = "ghi vào second brain: đổi trong 7 ngày"
+	}
+	// The code of a draft that waits opens a closed chat, as the draft says.
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(map[string]any{"personal_zalo_auto_reply_enabled": true,
+		"metadata": `{"session_keyword":"chào bot","casual_full_agent_turns":5,"handover_alert_group_id":"5009"}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		text, status string
+		want         int
+	}{{"LƯU 4821", models.NoteDraft, http.StatusOK}, {"LƯU 9999", models.NoteDraft, http.StatusNoContent}, {"LƯU 4821", models.NoteSaved, http.StatusNoContent},
+		{"đổi trong 7 ngày", models.NoteDraft, http.StatusNoContent}} {
+		db.RedisClient.Del(t.Context(), personalZaloSessionKey(message("99112")))
+		if err := db.DB.Model(&models.DriveNoteDraft{}).Where("tenant_id = ?", f.tenant).Update("status", c.status).Error; err != nil {
+			t.Fatal(err)
+		}
+		mode, text, want = "a closed chat, draft "+c.status, c.text, c.want
+		ask()
 	}
 }

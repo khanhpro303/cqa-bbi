@@ -159,7 +159,7 @@ func TestSecondBrainOffersTheRightsOfTheChatMySQL(t *testing.T) {
 	kho := models.KnowledgeAccessTag{Tag: "kho", Audience: models.AccessDepartment, Departments: models.KnowledgeTagList{"kho"}}
 	guests := models.KnowledgeAccessTag{Tag: "khach", Audience: models.AccessExternal}
 	pending := models.KnowledgeAccessTag{Tag: drivekb.PendingTag, Audience: models.AccessInternal}
-	v := &vaultStub{vault: drivekb.Vault{Rules: "x", RulesVersion: "abc", CanCreate: true, Tags: []models.KnowledgeAccessTag{kho, staff, guests, pending}}}
+	v := &vaultStub{vault: drivekb.Vault{Rules: "x", RulesVersion: "abc", CanEdit: true, CanCreate: true, Tags: []models.KnowledgeAccessTag{kho, staff, guests, pending}}}
 	person := workspacePerson{tenantID: newTaskERPFixture(t, nil).tenant}
 	open := func(inZalo bool) vaultOpening {
 		t.Helper()
@@ -185,7 +185,7 @@ func TestSecondBrainOffersTheRightsOfTheChatMySQL(t *testing.T) {
 func TestSecondBrainSaysWhatItLeftOut(t *testing.T) {
 	const ready = "Bạn đã có đủ kỹ năng và nguyên tắc"
 	index := "# Mục lục\n" + strings.Repeat("- [[Ghi chú]] — mô tả\n", 1500)
-	v := &vaultStub{vault: drivekb.Vault{Rules: "ngắn", Memory: "ngắn", RulesVersion: "abc", CanCreate: true}, index: drivekb.Contents{Text: index, Hidden: 3}}
+	v := &vaultStub{vault: drivekb.Vault{Rules: "ngắn", Memory: "ngắn", RulesVersion: "abc", CanEdit: true, CanCreate: true}, index: drivekb.Contents{Text: index, Hidden: 3}}
 	out, size := openVault(t, v)
 	if n := len([]rune(out.Index)); n < 7000 || n > 8000 || size > 20000 || out.IndexNext == 0 || !strings.Contains(out.Next, fmt.Sprintf("file=INDEX, from=%d", out.IndexNext)) || !strings.Contains(out.Next, "search_drive") {
 		t.Errorf("%d characters of the index, %d in all, next = %q", n, size, out.Next)
@@ -201,7 +201,7 @@ func TestSecondBrainSaysWhatItLeftOut(t *testing.T) {
 		}
 	}
 	// All of it at once still fits.
-	v.vault = drivekb.Vault{Rules: long, Memory: long, Folders: strings.Split(strings.Repeat("thư mục,", maxVaultFolders+1), ",")}
+	v.vault = drivekb.Vault{CanEdit: true, Rules: long, Memory: long, Folders: strings.Split(strings.Repeat("thư mục,", maxVaultFolders+1), ",")}
 	for _, inZalo := range []bool{false, true} {
 		body, err := secondBrain{vault: v, inZalo: inZalo}.read(t.Context(), nil)
 		if err != nil {
@@ -221,7 +221,7 @@ func TestSecondBrainSaysWhatItLeftOut(t *testing.T) {
 // drafted by rules that were read in part.
 func TestSecondBrainReadsLongRulesToTheEnd(t *testing.T) {
 	line := strings.Repeat("nguyên tắc \"dài\" ", 8) + "\n"
-	v := &vaultStub{vault: drivekb.Vault{Rules: strings.Repeat(line, 260), Memory: strings.Repeat(line, 120), RulesVersion: "abc"},
+	v := &vaultStub{vault: drivekb.Vault{Rules: strings.Repeat(line, 260), Memory: strings.Repeat(line, 120), RulesVersion: "abc", CanEdit: true},
 		index: drivekb.Contents{Text: strings.Repeat("- [[Ghi chú]] — mô tả\n", 1500)}}
 	out, size := openVault(t, v)
 	if size > maxVaultAnswer || out.RulesNext == 0 || out.MemoryNext == 0 || out.IndexNext == 0 || out.RulesVersion != "" {

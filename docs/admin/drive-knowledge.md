@@ -146,7 +146,8 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
 
 Nhắn cho bot điều cần nhớ, bot ghi thẳng vào thư mục này theo đúng nguyên tắc của thư mục, không
 cần nạp file hay mở Obsidian. Ví dụ: “ghi nhớ quy trình đổi trả mới: …”, “bổ sung vào ghi chú Đổi trả:
-hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hành, gom lại giúp tôi”.
+hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hành, gom lại giúp tôi”. Nhờ “ghi nhớ”, “lưu lại” một quy định hay
+quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của bạn hoặc điều về một khách thì bot giữ ở trí nhớ riêng.
 
 | Nhắn ở đâu | Xác nhận bằng cách |
 | --- | --- |
@@ -156,23 +157,39 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
 **Bot làm gì**
 
 1. Đọc `AGENTS.md`, `MEMORY.md` và `INDEX.md` ở thư mục gốc ngay lúc đó, kèm cách viết Markdown của
-   Obsidian. Không có `AGENTS.md` thì bot không ghi.
+   Obsidian. Không có `AGENTS.md` thì bot không ghi. Quy ước cho bot phải viết trong `AGENTS.md`: dòng không có liên kết trong
+   `INDEX.md`, `MOC.md` thì bot không thấy.
 2. Tìm ghi chú liên quan để bổ sung vào chỗ có sẵn, thay vì tạo trùng.
 3. Hỏi ai được đọc nếu người nhắn chưa nói.
-4. Soạn bản ghi, app cho xem nguyên văn đúng phần sẽ lưu. Bản chờ xác nhận khoảng 30 phút. Trên Zalo mỗi tin trả lời kèm một
-   bản; không còn thấy mã thì nhờ bot gửi lại bản đó.
+4. Soạn bản ghi, app cho xem nguyên văn đúng phần sẽ lưu. Khi sửa ghi chú, bản xem trước ghi rõ chỗ sửa nằm dưới tiêu đề nào,
+   dòng + là thêm, dòng - là bỏ. Bản chờ xác nhận khoảng 30 phút, mỗi ghi chú một bản: soạn lại thì bản sau thay bản trước.
 5. Được xác nhận thì ghi lên Drive, thêm dòng vào `LOG.md`; ghi chú mới còn được thêm vào `INDEX.md`, và
-   `MOC.md` khi cần. Ghi chú được nạp để tra cứu ngay, không chờ tới đêm.
+   `MOC.md` khi cần. Ghi chú được nạp để tra cứu ngay, không chờ tới đêm. `INDEX.md` chỉ có bảng hoặc không có mục nào thì app
+   không tự thêm được: bản xem trước và kết quả lưu đều đưa dòng cần thêm tay. Ba file này phải là văn bản UTF-8, không thì app
+   để nguyên và báo lại.
+
+**Trên Zalo**
+
+- Mỗi tin trả lời kèm một bản soạn; không còn thấy mã thì nhờ bot gửi lại bản đó. Nhắn mã khi phiên chat đã đóng vẫn được, miễn
+  là còn trong giờ ghi ở cuối bản soạn.
+- Nhắn `LƯU` và mã số, có thể thêm “ok”, “nhé”, “giúp mình”, hoặc nhiều mã: “Lưu 4821 và 5932”. Nhắn tiếp “khoan”, “đừng”, “chờ”,
+  “thôi”, “huỷ” hay “sửa” ngay sau đó, khi bot chưa xử lý, thì app không lưu.
+- Tin vừa lên đơn vừa ghi chú: Zalo cá nhân gửi bản xác nhận đơn trước và báo bản ghi chú đang chờ, nhắn “xem bản ghi chú” để xem.
+  Zalo OA gửi bản ghi chú thành tin riêng.
+- Ghi chú chỉ dành cho một số người không hiện trên Zalo, kể cả khi tìm. Cần thì hỏi ở Hỏi CQA. Bản đang soạn trong app cũng không
+  sửa tiếp trên Zalo được.
 
 **Bot không làm**
 
 - Không xoá, đổi tên, chuyển thư mục hay đưa vào lưu trữ. Không sửa ghi chú đã lưu trữ.
 - Không sửa `AGENTS.md`, `MEMORY.md`. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
-- Không ghi chồng: ngay trước khi lưu, app xem ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
-  Hai người lưu cùng một giây vẫn có thể chồng nhau, khi đó lấy lại bản cũ trong **Lịch sử phiên bản** của Google Drive.
-- Không lưu khác với bản đã cho xem: nếu sau khi soạn, thư mục bị chuyển ra ngoài kho hoặc thẻ quyền của ghi chú được đổi người đọc
+- Không ghi chồng: sát lúc ghi, app xem lại ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
+  Google Drive không có lệnh ghi kèm điều kiện, nên chỗ người khác lưu đúng trong khoảnh khắc app đang ghi vẫn có thể
+  bị đè. Khi đó lấy lại trong **Lịch sử phiên bản** của Google Drive.
+- Không lưu khác với bản đã cho xem: nếu sau khi soạn, thư mục bị chuyển ra ngoài kho hay vào lưu trữ (`999-...`), hoặc thẻ quyền của ghi chú được đổi người đọc
   thì app bỏ bản soạn và báo lại. Soạn lại để xem đúng ai đọc được.
 - Không ghi khoá bí mật (API key, token, private key).
+- Không ghi ký tự ẩn mà người xem không thấy được (ký tự rỗng, ký tự đảo chiều chữ). Ký tự ẩn đã có sẵn trong ghi chú thì giữ nguyên.
 - Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
   đọc, và bản ghi dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
 
@@ -194,15 +211,17 @@ Cần đặt **URL ứng dụng** trong Cài đặt để bot có liên kết m�
 Thẻ **Train bằng chat** trên tab này cho biết phần nào đã sẵn sàng:
 
 - **Sửa ghi chú có sẵn**: tài khoản dịch vụ đang nối phải là **Người chỉnh sửa** của thư mục. Không cần tạo tài khoản mới.
+  Chỉ là **Người xem** thì bot vẫn đọc được kho nhưng báo ngay là chưa lưu được.
 - **Tạo ghi chú mới**: Google không cho tài khoản dịch vụ sở hữu file trong Drive cá nhân, nên cần nối thêm một lần một
   tài khoản Google có quyền sửa thư mục. File mới đứng tên tài khoản đó. Chưa nối thì bot vẫn sửa được ghi chú
-  có sẵn. Thư mục trong Shared Drive không cần bước này.
+  có sẵn. Thư mục trong Shared Drive không cần bước này. Tài khoản hết dung lượng thì không tạo được ghi chú mới, cho quyền rộng
+  hơn không giúp được.
   - App dùng chung [đăng nhập Google](../reference/env-vars.md#đang-nhap-facebook-va-google), nên phải có `GOOGLE_OAUTH_CLIENT_ID` và
     `GOOGLE_OAUTH_CLIENT_SECRET`. Dự án Google Cloud của client đó phải bật **Google Drive API**.
   - Trên Google Cloud, mục **Audience** phải là **In production**. Ở chế độ **Testing**, Google tự ngắt kết nối sau 7 ngày.
   - App xin quyền hẹp nhất (`drive.file`, chỉ chạm tới file do app tạo), rồi thử tạo và xoá một file ẩn nhỏ. Thư mục
     nào Google không nhận quyền hẹp thì có nút **Cho quyền rộng hơn** (`drive`); Google có thể cảnh báo app chưa được xác minh.
-  - Tài khoản này không dùng để đăng nhập app. Bấm **Gỡ**, **Ngắt kết nối** kho hoặc đổi sang thư mục khác thì app xoá mã truy cập và báo Google thu hồi.
+  - Tài khoản này không dùng để đăng nhập app. Bấm **Gỡ**, **Ngắt kết nối** kho, đổi sang thư mục khác hoặc xoá công ty thì app xoá mã truy cập và báo Google thu hồi.
 - Muốn bot làm khác đi: sửa `AGENTS.md` trong thư mục trước. Kỹ năng Markdown và cách bot dùng công cụ nằm ở
   **AI Engines → Prompt cho các tác vụ AI**, nhóm **Kho tri thức**, hai mục **Train second brain**.
 

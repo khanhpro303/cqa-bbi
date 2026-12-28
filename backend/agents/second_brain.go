@@ -77,6 +77,29 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Turn: uuid.NewString()}, nil
 }
 
+// AgreesToNoteDraft reports whether the messages of a turn, as TurnSecondBrain
+// has them, may agree to a draft: it is worth asking AgreedNoteDraft.
+func AgreesToNoteDraft(texts ...string) bool { return len(saveCodes(texts)) > 0 }
+
+// AgreedNoteDraft reports whether the turn has the code of a draft that waits.
+// The app showed it here and said until when, so the answer needs no opening
+// keyword, as an order's does not.
+func AgreedNoteDraft(ctx context.Context, tenantID string, grant *engine.SecondBrainGrant) bool {
+	if grant == nil || len(grant.Codes) == 0 {
+		return false
+	}
+	var waiting int64
+	d, err := database(ctx)
+	if err == nil {
+		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code IN ?", tenantID, grant.UserID, models.NoteDraft, grant.Codes).
+			Count(&waiting).Error
+	}
+	if err != nil {
+		log.Printf("[second-brain] tenant %s: find the draft agreed to: %v", tenantID, err)
+	}
+	return waiting > 0
+}
+
 // maxZaloReply is how long one message on Zalo may be, in UTF-16 units.
 const maxZaloReply = 2000
 

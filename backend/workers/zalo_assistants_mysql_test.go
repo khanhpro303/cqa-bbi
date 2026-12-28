@@ -374,4 +374,47 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 			t.Errorf("%s: %d pictures, sent %q", c.name, pictures, replies)
 		}
 	}
+
+	// send has the staff member write text in a chat that is closed or not.
+	send := func(text string, open bool) {
+		t.Helper()
+		replies = nil
+		if client.Del(t.Context(), session); open {
+			client.Set(t.Context(), session, pkg.NewUUID(), time.Minute)
+		}
+		p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+		p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = "10001", oa, pkg.NewUUID(), text
+		task, err := NewZaloWebhookTask(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.text, runtime.report, preview, menu, refuse = "Bạn xem giúp nhé.", nil, short, false, ""
+	// The code of a draft that waits opens a closed chat, as the draft says.
+	for _, c := range []struct {
+		text, status string
+		answered     bool
+	}{{"LƯU 4821", models.NoteDraft, true}, {"LƯU 9999", models.NoteDraft, false}, {"LƯU 4821", models.NoteSaved, false}, {"đổi trong 7 ngày", models.NoteDraft, false}} {
+		if err := f.db.Model(&models.DriveNoteDraft{}).Where("tenant_id = ?", f.tenant).Update("status", c.status).Error; err != nil {
+			t.Fatal(err)
+		}
+		if send(c.text, false); (len(replies) == 1) != c.answered {
+			t.Errorf("closed chat, %q while the draft is %s: sent %q", c.text, c.status, replies)
+		}
+	}
+	// A draft does not go to a Zalo account that became someone else's while the
+	// agent worked.
+	run := runtime.onRun
+	runtime.onRun = func(ctx context.Context) {
+		run(ctx)
+		if err := f.db.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", f.tenant, "10001").Update("user_id", f.clerk).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if send("ghi vào second brain: đổi trong 7 ngày", true); len(replies) != 0 {
+		t.Errorf("sent to someone else: %q", replies)
+	}
 }

@@ -95,9 +95,13 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	if err != nil {
 		return Draft{}, err
 	}
+	editable := askCanEdit(ctx, client, v.src)
 	files, err := ruleTexts(ctx, client, v.src.FolderID)
 	if err != nil {
 		return Draft{}, err
+	}
+	if !<-editable {
+		return Draft{}, refuseNote("read_only", "Tài khoản đang nối chỉ xem được thư mục nên không lưu được. Nhờ quản trị đổi quyền của tài khoản đó trên thư mục thành Người chỉnh sửa, xem ở Tài liệu chatbot › Google Drive.")
 	}
 	if _, ok := files[vaultRules]; !ok || req.RulesVersion != rulesVersion(files) {
 		return Draft{}, refuseNote("read_rules_first", "Nguyên tắc của kho chưa được đọc hoặc vừa thay đổi. Gọi second_brain_read không tham số, làm theo bản mới rồi soạn lại với rules_version mới. rules còn phần sau thì đọc tiếp file=AGENTS tới trang cuối để có rules_version.")
@@ -207,11 +211,16 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 				return needsApp("Nội dung này dài quá để xem lại trên Zalo.")
 			}
 		}
-		// The log of slow and failed statements must not hold the note.
-		return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}).Create(&d).Error
+		return Unlogged(tx).Create(&d).Error
 	})
 	out.DriveNoteDraft = d
 	return out, err
+}
+
+// Unlogged keeps the text of a note out of the log of slow and failed
+// statements.
+func Unlogged(tx *gorm.DB) *gorm.DB {
+	return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)})
 }
 
 var (

@@ -648,8 +648,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
+		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
+		// Who trains the second brain may be telling how customers are handed to
+		// staff: there the classifier and the agent tell, not the words.
 		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||
-			(personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
+			(identity.SecondBrain == nil && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
 		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
@@ -667,8 +670,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
-				// So does a staff member's answer to what their assistant wrote here.
-				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
+				// So does a staff member's answer to what their assistant wrote
+				// here, or their yes to the note draft shown here.
+				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL()) ||
+					agents.AgreedNoteDraft(ctx, req.TenantID, identity.SecondBrain)
 			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
@@ -686,7 +691,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// A session keyword takes precedence if it also matches a handover phrase.
 			handover = false
 		}
-		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 		// Read before the agent works: the question this message answers is
 		// gone once it has.
 		senderRule := personalZaloSenderRule(ctx, req, identity)

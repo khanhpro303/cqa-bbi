@@ -202,6 +202,22 @@ type Vault struct {
 // editCheckWait is how long reading the vault waits for CanEdit.
 const editCheckWait = 5 * time.Second
 
+// askCanEdit asks beside other reads whether the notes in the folder of src may
+// be changed. Without an answer it says yes: saving tells better.
+func askCanEdit(ctx context.Context, client *driveClient, src models.DriveKnowledgeSource) <-chan bool {
+	editable := make(chan bool, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, editCheckWait)
+		defer cancel()
+		ok, err := canEdit(ctx, client, src.FolderID)
+		if err != nil {
+			log.Printf("[drivekb] tenant=%s can edit: %v", src.TenantID, err)
+		}
+		editable <- ok || err != nil
+	}()
+	return editable
+}
+
 // Vault reads the rules of the vault.
 func (s *Service) Vault(ctx context.Context, tenantID string, who Trainer) (Vault, error) {
 	v, err := s.viewFor(ctx, tenantID, who)
@@ -212,18 +228,7 @@ func (s *Service) Vault(ctx context.Context, tenantID string, who Trainer) (Vaul
 	if err != nil {
 		return Vault{}, err
 	}
-	// Asked beside the other reads. Without an answer the vault is read as if it
-	// may be changed: saving tells better.
-	editable := make(chan bool, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(ctx, editCheckWait)
-		defer cancel()
-		ok, err := canEdit(ctx, client, v.src.FolderID)
-		if err != nil {
-			log.Printf("[drivekb] tenant=%s can edit: %v", tenantID, err)
-		}
-		editable <- ok || err != nil
-	}()
+	editable := askCanEdit(ctx, client, v.src)
 	files, err := ruleTexts(ctx, client, v.src.FolderID)
 	if err != nil {
 		return Vault{}, err

@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/appchat"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 )
@@ -146,4 +147,23 @@ func appChatNoteDismissed(ctx context.Context, action models.AppChatAction) {
 	if err := drivekb.DropDraft(ctx, action.TenantID, action.UserID, action.RefID); err != nil {
 		log.Printf("[second-brain] action %s: drop its draft: %v", action.ID, err)
 	}
+}
+
+// withCards leaves out the drafts that wait on a card which is gone, with the
+// question that was asked again or the chat that was deleted: nobody can agree
+// to them any more. Those made on Zalo wait there, without a card.
+func (b secondBrain) withCards(ctx context.Context, drafts []models.DriveNoteDraft) ([]models.DriveNoteDraft, error) {
+	onCard := func(d models.DriveNoteDraft) bool { return d.Status == models.NoteDraft && d.Code == "" }
+	var ids, asked []string
+	for _, d := range drafts {
+		if onCard(d) {
+			ids = append(ids, d.ID)
+		}
+	}
+	if len(ids) == 0 || db.DB == nil {
+		return drafts, nil
+	}
+	err := db.DB.WithContext(ctx).Model(&models.AppChatAction{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND ref_id IN ?",
+		b.person.tenantID, b.person.userID, appchat.Pending, ids).Pluck("ref_id", &asked).Error
+	return slices.DeleteFunc(drafts, func(d models.DriveNoteDraft) bool { return onCard(d) && !slices.Contains(asked, d.ID) }), err
 }
