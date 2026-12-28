@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -101,7 +102,11 @@ func editText(original string, edits []Edit) (string, error) {
 		if from < 0 || to < 0 {
 			return "", refuseNote("edit_not_found", "edits[%d].find bắt đầu hoặc kết thúc giữa một chữ. Chép trọn chữ.", i)
 		}
-		changes = append(changes, change{from, to, strings.ReplaceAll(plainText(e.Replace), "\n", end)})
+		replace := plainText(e.Replace)
+		if err := refuseUnseen(fmt.Sprintf("edits[%d].replace", i), find, replace); err != nil {
+			return "", err
+		}
+		changes = append(changes, change{from, to, strings.ReplaceAll(replace, "\n", end)})
 	}
 	slices.SortFunc(changes, func(a, b change) int { return a.from - b.from })
 	var out strings.Builder
@@ -118,6 +123,61 @@ func editText(original string, edits []Edit) (string, error) {
 	return out.String(), nil
 }
 
+// unseen reports whether r shows as nothing, or turns around what stands next
+// to it. Emoji need two of these, the joiner and the choice of their look.
+func unseen(r rune) bool {
+	switch r {
+	case '\n', '\t', '\u200d', '\ufe0e', '\ufe0f':
+		return false
+	}
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// seen is s without what nobody sees in it.
+func seen(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unseen(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// refuseUnseen refuses new text that has more unseen characters than was, the
+// text it takes the place of: the person agrees to what they can see. field is
+// where the bot wrote it.
+func refuseUnseen(field, was, text string) error {
+	had := map[rune]int{}
+	for _, r := range was {
+		if unseen(r) {
+			had[r]++
+		}
+	}
+	var codes []string
+	first := -1
+	for i, r := range text {
+		if !unseen(r) {
+			continue
+		}
+		if had[r]--; had[r] >= 0 {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if code := fmt.Sprintf("U+%04X", r); !slices.Contains(codes, code) && len(codes) < 5 {
+			codes = append(codes, code)
+		}
+	}
+	if first < 0 {
+		return nil
+	}
+	before, after := []rune(seen(text[:first])), []rune(seen(text[first:]))
+	near := string(before[max(0, len(before)-20):]) + string(after[:min(len(after), 20)])
+	return refuseNote("hidden_character", "%s có ký tự ẩn người dùng không nhìn thấy (%s), chỗ đầu tiên ở “%s”. Viết lại phần này, bỏ hết ký tự ẩn.",
+		field, strings.Join(codes, ", "), strings.Join(strings.Fields(near), " "))
+}
+
 // mdLine is a line of a note, without what ends it.
 type mdLine struct {
 	start, end int
@@ -125,15 +185,21 @@ type mdLine struct {
 	// level is 1 to 6 for a heading, whose words are title.
 	level int
 	title string
-	// front is a line of the front matter, fenced one of a code block: neither
-	// is text of the note.
-	front, fenced bool
+	// front is a line of the front matter, fenced one of a code block, comment
+	// one that Obsidian does not show: none is text of the note.
+	front, fenced, comment bool
+	// open says that the code block or comment goes on after this line.
+	open bool
 }
 
 func mdLines(text string) []mdLine {
 	var out []mdLine
-	fence, front := "", false
-	for start := 0; start <= len(text); {
+	fence, ending, front := "", "", false
+	start := 0
+	if strings.HasPrefix(text, "\ufeff") {
+		start = len("\ufeff") // not part of the first line
+	}
+	for start <= len(text) {
 		end := len(text)
 		if i := strings.IndexByte(text[start:], '\n'); i >= 0 {
 			end = start + i
@@ -144,20 +210,30 @@ func mdLines(text string) []mdLine {
 			line.end--
 			line.text = line.text[:len(line.text)-1]
 		}
-		mark := strings.TrimRight(strings.TrimPrefix(line.text, "\ufeff"), " \t")
+		mark, rest := strings.TrimRight(line.text, " \t"), line.text
+		if m := commentLine.FindStringSubmatch(line.text); m != nil && !front && fence == "" && ending == "" {
+			ending, rest = commentEnds[m[1]], m[2]
+		}
 		switch {
-		case start == 0 && mark == "---":
+		case len(out) == 0 && mark == "---":
 			front, line.front = true, true
 		case front:
 			line.front = true
 			front = mark != "---" && mark != "..."
+		case ending != "":
+			_, after, closed := strings.Cut(rest, ending)
+			if line.comment = strings.TrimSpace(after) == ""; closed {
+				ending = ""
+			}
 		default:
 			line.fenced = fence != ""
 			if m := fenceLine.FindStringSubmatch(line.text); m != nil {
-				line.fenced = true
-				if fence == "" {
-					fence = m[1]
-				} else if strings.HasPrefix(m[1], fence) {
+				info := line.text[len(m[0]):]
+				switch {
+				case fence == "" && m[1][0] == '`' && strings.Contains(info, "`"): // code within the line
+				case fence == "":
+					fence, line.fenced = m[1], true
+				case strings.HasPrefix(m[1], fence) && strings.TrimSpace(info) == "":
 					fence = ""
 				}
 			}
@@ -165,6 +241,7 @@ func mdLines(text string) []mdLine {
 				line.level, line.title = len(m[1]), m[2]
 			}
 		}
+		line.open = fence != "" || ending != ""
 		out = append(out, line)
 		start = next
 	}
@@ -177,6 +254,13 @@ var (
 	placeholder = regexp.MustCompile(`^\s*(?:[-*+]\s+)?[*_]\((?i:chưa có)[^)]*\)[*_]\s*$`)
 	dayTitle    = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})\b`)
 	updatedLine = regexp.MustCompile(`^updated\s*:`)
+	// valueBelow is a line that goes on with the property above it.
+	valueBelow = regexp.MustCompile(`^(?:[ \t]+\S|-[ \t])`)
+	property   = regexp.MustCompile(`^([^\s#:-][^:]*):(?:\s|$)`)
+	// commentLine starts a comment: of HTML, or of Obsidian.
+	commentLine = regexp.MustCompile(`^\s*(<!--|%%)(.*)$`)
+	commentEnds = map[string]string{"<!--": "-->", "%%": "%%"}
+	ruler       = regexp.MustCompile(`^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$`)
 )
 
 // headingKey compares headings by their words.
@@ -185,14 +269,74 @@ func headingKey(title string) string {
 	return strings.ToLower(strings.Join(strings.Fields(title), " "))
 }
 
+// listSpot is where a section takes one more line of its list.
+type listSpot struct {
+	// last is where the list ends, the heading itself without one. empty is the
+	// placeholder that a first line takes the place of, end the last line of
+	// the section's text.
+	last, empty, end int
+	// table: a table is there. listed: the list has the note already.
+	table, listed bool
+}
+
+// isRuler reports whether line i is a line drawn between two sections, and not
+// the mark of a title right above it.
+func isRuler(lines []mdLine, i int) bool {
+	return !lines[i].fenced && !lines[i].comment && ruler.MatchString(lines[i].text) &&
+		(i == 0 || lines[i-1].level > 0 || strings.TrimSpace(lines[i-1].text) == "")
+}
+
+func spotUnder(lines []mdLine, at int, name string) listSpot {
+	spot := listSpot{last: at, empty: -1, end: at}
+	blank := func(i int) bool { return strings.TrimSpace(lines[i].text) == "" }
+	// apart: other text stands between the list and this line. inside: this line
+	// is in a code block or comment that belongs to an item.
+	apart, inside := false, false
+	for i := at + 1; i < len(lines) && lines[i].level == 0; i++ {
+		l := lines[i]
+		if !blank(i) && !l.open && !isRuler(lines, i) {
+			spot.end = i
+		}
+		mine := false // part of the list
+		if !l.fenced && !l.comment {
+			switch {
+			case strings.HasPrefix(strings.TrimSpace(l.text), "|"):
+				spot.table = true
+			case placeholder.MatchString(l.text):
+				mine, spot.empty = true, i
+			case listItem.MatchString(l.text):
+				mine = true
+				if links := linkedNotes(l.text); len(links) > 0 && noteKey(links[0]) == noteKey(name) {
+					spot.listed = true
+				}
+			case spot.last > at && spot.last == i-1 && spot.last != spot.empty:
+				// The words of an item may go on without an indent.
+				mine = !blank(i) && !ruler.MatchString(l.text) && !strings.HasPrefix(l.text, ">")
+			}
+		}
+		// What is indented belongs to the item above it, also after a blank line.
+		under := spot.last > at && !apart && !blank(i) && strings.TrimLeft(l.text, " \t") != l.text
+		switch {
+		case (inside || under) && l.open:
+			inside = true // the list ends before it should it never end
+		case mine || inside || under:
+			spot.last, apart, inside = i, false, false
+		case !blank(i):
+			apart = true
+		}
+	}
+	return spot
+}
+
 // addUnder adds line, which is about the note called name, at the end of the
-// list under heading. Nothing changes when the list has the note already.
+// list under heading, or after the section's text when it has no list. Nothing
+// changes when the list has the note already.
 func addUnder(text, heading, line, name string) (string, error) {
+	if headingKey(heading) == "" {
+		return "", refuseNote("no_list", "File không có mục nào để tự thêm dòng.")
+	}
 	lines, at := mdLines(text), -1
 	for i, l := range lines {
-		if l.front || l.fenced {
-			continue
-		}
 		if l.level == 0 || headingKey(l.title) != headingKey(heading) {
 			continue
 		}
@@ -204,27 +348,43 @@ func addUnder(text, heading, line, name string) (string, error) {
 	if at < 0 {
 		return "", refuseNote("heading_not_found", "Không có mục tên %q.", heading)
 	}
-	last, empty := at, -1
-	for i := at + 1; i < len(lines) && lines[i].level == 0; i++ {
-		l := lines[i]
-		if links := linkedNotes(l.text); !l.fenced && listItem.MatchString(l.text) && len(links) > 0 && noteKey(links[0]) == noteKey(name) {
-			return text, nil
-		}
-		switch {
-		case l.fenced:
-		case strings.HasPrefix(strings.TrimSpace(l.text), "|"):
-			return "", refuseNote("section_is_a_table", "Mục %q là một bảng, chưa tự thêm dòng vào bảng được.", heading)
-		case placeholder.MatchString(l.text):
-			last, empty = i, i
-		case listItem.MatchString(l.text), last > at && l.text != "" && strings.TrimLeft(l.text, " \t") != l.text && last == i-1:
-			last = i // an item, or what is indented under it
+	spot, nl := spotUnder(lines, at, name), lineBreak(text)
+	switch {
+	case spot.listed:
+		return text, nil
+	case spot.table:
+		return "", refuseNote("section_is_a_table", "Mục %q là một bảng, chưa tự thêm dòng vào bảng được.", heading)
+	case spot.last == spot.empty:
+		return text[:lines[spot.last].start] + line + text[lines[spot.last].end:], nil
+	case spot.last == at && spot.end > at:
+		// Right under the heading it would take the text for its own.
+		end := lines[spot.end].end
+		return text[:end] + nl + nl + line + text[end:], nil
+	}
+	end := lines[spot.last].end
+	return text[:end] + nl + line + text[end:], nil
+}
+
+// takesLines reports whether addUnder finds a section meant for a list: one
+// that has a list, or that is empty and not only the title of those below it.
+func takesLines(text string) bool {
+	lines := mdLines(text)
+	var headings []int
+	named := map[string]int{}
+	for i, l := range lines {
+		if l.level > 0 {
+			headings = append(headings, i)
+			named[headingKey(l.title)]++
 		}
 	}
-	end := lines[last].end
-	if last == empty {
-		return text[:lines[last].start] + line + text[end:], nil
+	for n, at := range headings {
+		spot := spotUnder(lines, at, "")
+		above := n+1 < len(headings) && lines[headings[n+1]].level > lines[at].level
+		if named[headingKey(lines[at].title)] == 1 && headingKey(lines[at].title) != "" && !spot.table && (spot.last > at || !above) {
+			return true
+		}
 	}
-	return text[:end] + lineBreak(text) + line + text[end:], nil
+	return false
 }
 
 // addLog adds line under the heading of day, which it makes when missing: after
@@ -233,7 +393,10 @@ func addLog(text, day, line string) string {
 	lines, nl := mdLines(text), lineBreak(text)
 	var days []int
 	for i, l := range lines {
-		if !l.front && !l.fenced && norm.NFC.String(strings.TrimSpace(l.text)) == line {
+		// The name of a file may spell its letters another way than its link
+		// here. Code is looked at too: a block that never ends takes in all
+		// that comes after it, and this line with it.
+		if norm.NFC.String(strings.TrimSpace(l.text)) == norm.NFC.String(line) {
 			return text
 		}
 		if l.level > 0 && dayTitle.MatchString(l.title) {
@@ -241,11 +404,12 @@ func addLog(text, day, line string) string {
 		}
 	}
 	dayOf := func(i int) string { return dayTitle.FindString(lines[i].title) }
-	// lastOf is the last line with text under a heading.
-	lastOf := func(i int) mdLine {
+	// lastOf is the last line with text under a heading, or up to the ruler
+	// that ends its section.
+	lastOf := func(i int, ruled bool) mdLine {
 		last := i
 		for j := i + 1; j < len(lines) && (lines[j].level == 0 || lines[j].level > lines[i].level); j++ {
-			if strings.TrimSpace(lines[j].text) != "" {
+			if strings.TrimSpace(lines[j].text) != "" && !lines[j].open && (ruled || !isRuler(lines, j)) {
 				last = j
 			}
 		}
@@ -253,7 +417,7 @@ func addLog(text, day, line string) string {
 	}
 	for _, i := range slices.Backward(days) {
 		if dayOf(i) == day {
-			end := lastOf(i).end
+			end := lastOf(i, false).end
 			return text[:end] + nl + line + text[end:]
 		}
 	}
@@ -266,20 +430,27 @@ func addLog(text, day, line string) string {
 		start := lines[first].start
 		return text[:start] + heading + nl + line + nl + nl + text[start:]
 	}
-	end := lastOf(last).end
+	end := lastOf(last, true).end
 	return text[:end] + nl + nl + heading + nl + line + text[end:]
 }
 
 // touchUpdated sets the date the front matter gives as the last change; a note
-// without one stays as it is.
+// without one, or with its value on the lines below, stays as it is.
 func touchUpdated(text, day string) string {
-	for _, l := range mdLines(text) {
+	lines := mdLines(text)
+	for i, l := range lines {
 		if !l.front {
 			break
 		}
-		if updatedLine.MatchString(l.text) {
-			return text[:l.start] + "updated: " + day + text[l.end:]
+		if !updatedLine.MatchString(l.text) {
+			continue
 		}
+		for i++; i < len(lines) && strings.TrimSpace(lines[i].text) == ""; i++ {
+		}
+		if i < len(lines) && lines[i].front && valueBelow.MatchString(lines[i].text) {
+			break
+		}
+		return text[:l.start] + "updated: " + day + text[l.end:]
 	}
 	return text
 }
@@ -373,10 +544,87 @@ var secretText = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0
 // maxDiffCells bounds the work of comparing two versions of a note.
 const maxDiffCells = 4 << 20
 
+// headingNames names every heading of a note, by its line: by its words, with
+// the headings above it when others have the same words, and by its turn when
+// that does not tell them apart either.
+func headingNames(lines []mdLine) map[int]string {
+	same := map[string]int{}
+	for _, l := range lines {
+		if l.level > 0 {
+			same[headingKey(l.title)]++
+		}
+	}
+	names, taken := map[int]string{}, map[string]int{}
+	var above []mdLine
+	for i, l := range lines {
+		if l.level == 0 {
+			continue
+		}
+		for len(above) > 0 && above[len(above)-1].level >= l.level {
+			above = above[:len(above)-1]
+		}
+		above = append(above, l)
+		from := len(above) - 1
+		if same[headingKey(l.title)] > 1 {
+			from = 0
+		}
+		var titles []string
+		for _, h := range above[from:] {
+			titles = append(titles, brief(h.title))
+		}
+		name := strings.Join(titles, " › ")
+		if taken[name]++; taken[name] > 1 {
+			name = fmt.Sprintf("%s (mục thứ %d cùng tên)", name, taken[name])
+		}
+		names[i] = name
+	}
+	return names
+}
+
+// brief is the start of a line, enough to know it by.
+func brief(line string) string {
+	const most = 80
+	line = strings.TrimSpace(seen(line))
+	if short := truncateRunes(line, most); short != line {
+		return short + "…"
+	}
+	return line
+}
+
+// placeOf says in words where a change at line at of a note is, and by which
+// line: the heading above it, without one the line above it. changed is the
+// first line of the change.
+func placeOf(lines []mdLine, names map[int]string, at int, changed string) (int, string) {
+	if at < len(lines) && lines[at].front {
+		// A property says itself what it is, an item of one does not.
+		for i := at - 1; i > 0 && !property.MatchString(changed); i-- {
+			if m := property.FindStringSubmatch(lines[i].text); m != nil {
+				return i, "Trong thuộc tính “" + brief(m[1]) + "”:"
+			}
+		}
+		return 0, "Thuộc tính ở đầu ghi chú:"
+	}
+	after := -1
+	for i := at - 1; i >= 0 && !lines[i].front; i-- {
+		if lines[i].level > 0 {
+			return i, "Dưới tiêu đề “" + names[i] + "”:"
+		}
+		if after < 0 && strings.TrimSpace(seen(lines[i].text)) != "" {
+			after = i
+		}
+	}
+	if after < 0 {
+		return after, "Ở đầu ghi chú:"
+	}
+	return after, "Sau dòng “" + brief(lines[after].text) + "”:"
+}
+
 // lineDiff shows what differs between two versions, line by line: "- " was
-// taken out, "+ " put in, "…" stands for lines that stay.
+// taken out, "+ " put in, "…" stands for lines that stay. Every other line says
+// where the changes below it are, once for all that are in one place.
 func lineDiff(before, after string) string {
-	a, b := strings.Split(plainText(before), "\n"), strings.Split(plainText(after), "\n")
+	after = plainText(after)
+	a, b := strings.Split(plainText(before), "\n"), strings.Split(after, "\n")
 	top := 0
 	for top < len(a) && top < len(b) && a[top] == b[top] {
 		top++
@@ -387,12 +635,24 @@ func lineDiff(before, after string) string {
 	}
 	old, now := a[top:len(a)-tail], b[top:len(b)-tail]
 	var out []string
+	lines := mdLines(after)
+	names, changing, place := headingNames(lines), false, -2
+	// change shows a line that is taken out or put in before now[j].
+	change := func(sign, line string, j int) {
+		if !changing {
+			if at, words := placeOf(lines, names, top+j, line); at != place {
+				out, place = append(out, words), at
+			}
+			changing = true
+		}
+		out = append(out, sign+line)
+	}
 	if len(old)*len(now) > maxDiffCells {
 		for _, l := range old {
-			out = append(out, "- "+l)
+			change("- ", l, 0)
 		}
-		for _, l := range now {
-			out = append(out, "+ "+l)
+		for j, l := range now {
+			change("+ ", l, j)
 		}
 		return strings.Join(out, "\n")
 	}
@@ -413,15 +673,16 @@ func lineDiff(before, after string) string {
 	for i, j := 0, 0; i < len(old) || j < len(now); {
 		switch {
 		case i < len(old) && j < len(now) && old[i] == now[j]:
-			if len(out) > 0 && out[len(out)-1] != "…" {
+			if changing {
 				out = append(out, "…")
 			}
+			changing = false
 			i, j = i+1, j+1
 		case j == len(now) || (i < len(old) && same[i+1][j] >= same[i][j+1]):
-			out = append(out, "- "+old[i])
+			change("- ", old[i], j)
 			i++
 		default:
-			out = append(out, "+ "+now[j])
+			change("+ ", now[j], j)
 			j++
 		}
 	}
