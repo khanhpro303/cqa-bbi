@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import Knowledge from '../views/Knowledge.vue'
 import KnowledgeDrive from '../components/KnowledgeDrive.vue'
+import KnowledgeDriveDate from '../components/KnowledgeDriveDate.vue'
+import KnowledgeDrivePeople from '../components/KnowledgeDrivePeople.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import vi_ from '../i18n/knowledge-drive-vi'
 import en from '../i18n/knowledge-drive-en'
 
@@ -29,8 +33,10 @@ const overview = {
   sharing: null,
 }
 
+const users = [{ user_id: 'u1', email: 'lan@bbi.vn', name: 'Lan', role: 'member', permissions: '', avatar: 'mascot:robot' }]
+
 async function mountDrive(data: object = overview) {
-  mocks.get.mockImplementation((path: string) => Promise.resolve({ data: path === base ? data : { items: [], total: 0 } }))
+  mocks.get.mockImplementation((path: string) => Promise.resolve({ data: path === base ? data : path.endsWith('/users') ? users : { items: [], total: 0 } }))
   const wrapper = shallowMount(KnowledgeDrive, {
     props: { tenantId: 'tenant-1', canEdit: true },
     global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
@@ -41,6 +47,7 @@ async function mountDrive(data: object = overview) {
 
 describe('Drive knowledge tab', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     mocks.role = 'owner'
     for (const call of [mocks.get, mocks.post, mocks.put, mocks.delete]) call.mockReset()
     mocks.put.mockResolvedValue({ data: overview })
@@ -214,5 +221,65 @@ describe('Drive knowledge tab', () => {
     await vm.trySearch()
     await flushPromises()
     expect(wrapper.text()).toContain('kd_try_failed')
+  })
+  it('gives people their avatar, and their initials when the users cannot be loaded', async () => {
+    const { wrapper, vm } = await mountDrive({ ...overview, source: { ...source, google_guard: true } })
+    expect(wrapper.findComponent(KnowledgeDrivePeople).props('people')).toMatchObject([{ user_id: 'u1', avatar: 'mascot:robot' }, { user_id: 'u2', avatar: undefined }])
+    expect(vm.askerOptions.find((option: any) => option.value === 'member:u1')).toMatchObject({ title: 'Lan (lan@bbi.vn)', avatar: 'mascot:robot' })
+    expect(vm.askerOptions.find((option: any) => option.value === 'customer').icon).toBeTruthy()
+    wrapper.unmount()
+
+    setActivePinia(createPinia())
+    mocks.get.mockImplementation((path: string) => path.endsWith('/users') ? Promise.reject(new Error('down')) : Promise.resolve({ data: path === base ? overview : { items: [], total: 0 } }))
+    const again = shallowMount(KnowledgeDrive, { props: { tenantId: 'tenant-1', canEdit: true }, global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(again.findComponent(KnowledgeDrivePeople).props('people')).toHaveLength(2)
+  })
+
+  it('filters the files by the tile of a state, and keeps the chosen tile at zero', async () => {
+    const { vm } = await mountDrive()
+    expect(vm.stateTiles.map((tile: any) => [tile.value, tile.count])).toEqual([['all', 2], ['waiting', 2]])
+    vm.state = 'waiting'
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: 'waiting', q: '', reader: '', department: '' } })
+    vm.data = { ...overview, states: { ready: 2 } }
+    expect(vm.stateTiles.map((tile: any) => [tile.value, tile.count])).toEqual([['all', 2], ['ready', 2], ['waiting', 0]])
+  })
+
+  it('offers no change to someone who may only view', async () => {
+    mocks.get.mockImplementation((path: string) => Promise.resolve({ data: path === base ? overview : path.endsWith('/users') ? users : { items: [], total: 0 } }))
+    const wrapper = shallowMount(KnowledgeDrive, { props: { tenantId: 'tenant-1', canEdit: false }, global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    for (const id of ['kd-sync', 'kd-settings', 'kd-add-right']) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="kd-try"]').exists()).toBe(true)
+  })
+})
+
+describe('people behind the Google guard', () => {
+  const people = Array.from({ length: 8 }, (_, i) => ({ user_id: `u${i}`, name: `Người ${i}`, email: `u${i}@bbi.vn`, department: '', google_linked: i !== 7, avatar: 'mascot:robot' }))
+  it('puts who has not linked first, filters, and never stays on a page that is gone', async () => {
+    const wrapper = shallowMount(KnowledgeDrivePeople, { props: { people }, global: { mocks: { $t: (key: string) => key } } })
+    const names = () => wrapper.findAll('[data-testid="kd-person"] b').map((name) => name.text())
+    expect(names()).toHaveLength(6)
+    expect(names()[0]).toBe('Người 7')
+    expect(wrapper.findAllComponents(IdentityAvatar)[0].props()).toMatchObject({ name: 'Người 7', src: 'mascot:robot' })
+    ;(wrapper.vm as any).page = 2
+    ;(wrapper.vm as any).shown = 'off'
+    await flushPromises()
+    expect(names()).toEqual(['Người 7'])
+    expect(wrapper.text()).toContain('kd_people_off')
+  })
+})
+
+describe('the calendar leaf of a note', () => {
+  const stamp = (value?: string) => shallowMount(KnowledgeDriveDate, { props: { value, label: 'Sửa' }, global: { mocks: { $t: (_: string, values: { month: number }) => `Th ${values.month}` } } })
+  it('shows day, month and time, the year for another year, and nothing without a date', () => {
+    const now = new Date(new Date().getFullYear(), 11, 25, 22, 10)
+    expect(stamp(now.toISOString()).text()).toContain('Th 12')
+    expect(stamp(now.toISOString()).find('.beside').text()).toBe('22:10')
+    expect(stamp(now.toISOString()).attributes('title')).toContain('22:10')
+    expect(stamp('2019-03-04T05:00:00Z').find('.beside').text()).toBe('2019')
+    expect(stamp('').find('time').exists()).toBe(false)
+    expect(stamp('soon').find('time').exists()).toBe(false)
   })
 })
