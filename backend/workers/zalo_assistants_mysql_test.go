@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -235,6 +237,15 @@ func (r *noteDraftRuntime) Run(ctx context.Context, in agents.RunInput) (agents.
 
 func (r *noteDraftRuntime) AuthorizeSePayReport(context.Context, agents.RunInput) bool { return true }
 
+// Without a draft a reply is not touched.
+func TestZaloOAReplyWithoutNoteDraft(t *testing.T) {
+	for _, reply := range []string{"", " Dạ. \n", strings.Repeat("dài ", 2000)} {
+		if first, second := withZaloOANoteDraft(reply, ""); first != reply || second != "" {
+			t.Errorf("%.20q becomes %.20q and %q", reply, first, second)
+		}
+	}
+}
+
 // Whatever the agent says or sends on the OA, the draft it made follows whole,
 // and nothing else of the turn is lost to it.
 func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
@@ -293,7 +304,7 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
 	var replies []string
-	pictures := 0
+	pictures, refuse := 0, "" // Zalo refuses the message that ends so
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
 		answer := `{"error":0,"data":{"attachment_id":"uploaded","message_id":"sent"}}`
@@ -312,6 +323,9 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body.Message.Attachment == nil {
 				replies = append(replies, body.Message.Text)
+				if refuse != "" && strings.HasSuffix(body.Message.Text, refuse) {
+					answer = `{"error":-201,"message":"refused"}`
+				}
 			}
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(answer))}, nil
@@ -330,17 +344,20 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 		name, says, preview string
 		report              []byte
 		menu                bool
+		refuse              string
 		want                []string
 	}{
 		{name: "together", says: "Bạn xem giúp nhé.", preview: short, want: []string{"Bạn xem giúp nhé.\n\n" + short}},
 		{name: "too long for one message", says: answer, preview: long, want: []string{answer, long}},
+		// A retry would say the first part again.
+		{name: "the draft is refused", says: answer, preview: long, refuse: "LƯU 4821", want: []string{answer, long}},
 		{name: "with a picture", says: "Báo cáo đây.", preview: short, report: report.Bytes(), want: []string{"Báo cáo đây.\n\n" + short}},
 		{name: "the agent says nothing", preview: short, want: []string{short}},
 		{name: "the agent keeps quiet", says: engine.ZaloQuietReply, preview: short, want: []string{short}},
 		{name: "after a menu", says: "[RICH_MESSAGE_SENT]", preview: short, menu: true, want: []string{short}},
 	} {
 		replies, pictures = nil, 0
-		runtime.text, runtime.report, preview, menu = c.says, c.report, c.preview, c.menu
+		runtime.text, runtime.report, preview, menu, refuse = c.says, c.report, c.preview, c.menu, c.refuse
 		if err := client.Set(t.Context(), session, pkg.NewUUID(), time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +367,7 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil {
+		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); (err != nil) != (c.refuse != "") || (err != nil && !errors.Is(err, asynq.SkipRetry)) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if !slices.Equal(replies, c.want) || (pictures > 0) != (c.report != nil) {
