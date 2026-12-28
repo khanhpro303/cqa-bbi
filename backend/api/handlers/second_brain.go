@@ -573,6 +573,7 @@ var noteTroubles = map[string]string{
 	"heading_not_found":      "không còn mục đã chọn",
 	"heading_not_unique":     "có hai mục trùng tên",
 	"section_is_a_table":     "mục đã chọn là một bảng",
+	"no_list":                "file này không có mục dạng danh sách",
 	"not_found":              "file này không còn ở thư mục gốc của kho",
 	"rule_file_not_unique":   "thư mục gốc của kho có hai file trùng tên",
 	"drive_off":              "kho Google Drive đã ngắt kết nối hoặc đổi thư mục",

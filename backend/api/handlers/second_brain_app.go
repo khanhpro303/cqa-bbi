@@ -80,6 +80,9 @@ func tableLine(heading, line string) string {
 	if line == "" {
 		return ""
 	}
+	if heading == "" {
+		heading = "File này không có mục dạng danh sách nên app không tự thêm được. Sau khi lưu, cần thêm tay dòng:"
+	}
 	return heading + "\n" + line
 }
 
