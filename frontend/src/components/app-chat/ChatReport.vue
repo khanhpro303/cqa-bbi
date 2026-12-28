@@ -23,7 +23,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppChatStore } from '../../stores/appChat'
+import { useChatHere } from '../../stores/appChat'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import ChatFiles from './ChatFiles.vue'
 import type { ChatFile, ChatReport, ReportKind } from './types'
@@ -32,7 +32,7 @@ import { vAsciiReveal } from '../../utils/asciiReveal'
 const props = defineProps<{ report: ChatReport }>()
 const emit = defineEmits<{ go: [path: string] }>()
 const { t } = useI18n()
-const chat = useAppChatStore()
+const chat = useChatHere()
 const panel = useArtifactPanelStore()
 
 const asks = computed(() => ['question', 'approval', 'budget'].includes(props.report.kind))

@@ -17,13 +17,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppChatStore } from '../../stores/appChat'
+import { useChatHere } from '../../stores/appChat'
 import { agentsLike, tagAt, type Tag } from './tagging'
 import type { ChatAgent } from './types'
 
 const emit = defineEmits<{ pick: [agent: ChatAgent, tag: Tag] }>()
 const { t } = useI18n()
-const chat = useAppChatStore()
+const chat = useChatHere()
 const listId = useId()
 const list = useTemplateRef('list')
 const box = useTemplateRef('box')

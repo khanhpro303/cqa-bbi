@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, inject, ref, type InjectionKey } from 'vue'
 import axios from 'axios'
 import api from '../api'
 import { readEventStream } from '../utils/eventStream'
@@ -46,11 +46,11 @@ export function chatErrorCode(error: unknown): string {
   return typeof code === 'string' && code ? code : 'app_chat_failed'
 }
 
-/**
- * The in-app chat of the signed-in person in the open company. The panel, the
- * mascot and the side menu read it; the answer goes on when the panel is closed.
- */
-export const useAppChatStore = defineStore('appChat', () => {
+/** The customer's conversation a chat stands beside, and the message it was opened from. */
+export interface ChatPlace { conversation_id: string; anchor_message_id?: string }
+
+/** `keeps`: this browser remembers which chat was open and whether the panel was. */
+const chatSetup = (keeps: boolean) => () => {
   const tenantId = ref('')
   const userId = ref('')
   const isOpen = ref(false)
@@ -96,6 +96,8 @@ export const useAppChatStore = defineStore('appChat', () => {
   let calling = ''
   /** Whom the person can tag; null until asked for. */
   const agents = ref<ChatAgent[] | null>(null)
+  /** Where a new chat begins, when it is a thread of a customer's conversation. */
+  const place = ref<ChatPlace | null>(null)
   /** A moment the mascot reacts to. */
   const pulse = ref<{ mood: Mood; at: number } | null>(null)
 
@@ -134,9 +136,9 @@ export const useAppChatStore = defineStore('appChat', () => {
   let readAgain = 0
 
   const memoryKey = () => `cqa_app_chat:${userId.value}:${tenantId.value}`
-  const remembered = () => readJsonStorage<Remembered>(memoryKey()) ?? {}
+  const remembered = () => (keeps && readJsonStorage<Remembered>(memoryKey())) || {}
   function remember(change: Remembered) {
-    if (tenantId.value && userId.value) writeJsonStorage(memoryKey(), { ...remembered(), ...change })
+    if (keeps && tenantId.value && userId.value) writeJsonStorage(memoryKey(), { ...remembered(), ...change })
   }
   const feel = (mood: Mood) => { pulse.value = { mood, at: Date.now() } }
 
@@ -369,6 +371,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     try {
       const ask = {
         chat_id: chatId, replace: replaces, text, page: from,
+        ...(!chatId && place.value ? place.value : {}),
         ...(mentions.length ? { mentions: mentions.map(m => m.id) } : {}),
         ...(keep && asked?.files?.length ? { keep_files: keep.map(f => f.id) } : {}),
       }
@@ -656,8 +659,22 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
-    unread, news, tidings, awaited, alert, atEnd, called, agents, pulse, busy, running,
+    unread, news, tidings, awaited, alert, atEnd, called, agents, place, pulse, busy, running,
     enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
     telegramStatus, connectTelegram, renewTelegram, disconnectTelegram,
   }
-})
+}
+
+/**
+ * The in-app chat of the signed-in person in the open company. The panel, the
+ * mascot and the side menu read it; the answer goes on when the panel is closed.
+ */
+export const useAppChatStore = defineStore('appChat', chatSetup(true))
+/** The thread open beside a customer's conversation (components/messages): the same chat, in a place of its own. */
+export const useThreadChatStore = defineStore('threadChat', chatSetup(false))
+export type AppChatStore = ReturnType<typeof useAppChatStore>
+
+/** What shows a thread provides its chat; everything else belongs to the in-app chat. */
+export const CHAT_HERE: InjectionKey<AppChatStore> = Symbol('chat')
+/** The chat the calling component is a part of. */
+export const useChatHere = (): AppChatStore => inject(CHAT_HERE, null) ?? useAppChatStore()
