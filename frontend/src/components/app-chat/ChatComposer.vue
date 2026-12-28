@@ -29,7 +29,7 @@
         v-model="text"
         rows="1"
         :placeholder="dropping || chat.running || !placeholder ? t(dropping ? 'apc_attach_drop' : chat.running ? 'apc_placeholder_queue' : canTag ? 'apc_placeholder_tag' : 'apc_placeholder') : placeholder"
-        :aria-label="t('apc_placeholder')"
+        :aria-label="placeholder || t('apc_placeholder')"
         :aria-autocomplete="canTag ? 'list' : undefined"
         :aria-controls="tagger?.isOpen ? tagger.listId : undefined"
         :aria-activedescendant="tagger?.option"
@@ -56,12 +56,12 @@
         <button v-if="!chat.running || written" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
       </div>
     </form>
-    <p class="chat-foot__note">{{ t('apc_note') }}</p>
+    <p class="chat-foot__note">{{ note || t('apc_note') }}</p>
   </footer>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatFiles from './ChatFiles.vue'
 import ChatTagger from './ChatTagger.vue'
@@ -74,11 +74,15 @@ import { chatError } from './words'
 const props = withDefaults(defineProps<{
   /** The open page: its name, and the line that is sent along. */
   page?: { title: string; text: string }
-  /** Said in the empty field instead of the usual words. */
+  /** Said in the empty field instead of the usual words, and what the field is called. */
   placeholder?: string
+  /** The line under the box, instead of the usual one. */
+  note?: string
   /** Where nothing is dropped or picked now (another view of the panel is open). */
   closed?: boolean
-}>(), { page: () => ({ title: '', text: '' }), placeholder: '' })
+}>(), { page: () => ({ title: '', text: '' }), placeholder: '', note: '' })
+/** The open page goes along. The panel keeps it while another of its views is open. */
+const withPage = defineModel<boolean>('withPage', { default: true })
 
 const { t, te, locale } = useI18n()
 const chat = useChatHere()
@@ -101,8 +105,6 @@ const canAsk = computed(() => !blocked.value)
 const tooMany = computed(() => shownFiles.value.length > ATTACH_MAX_FILES)
 const problem = computed(() => chat.problem || blocked.value || (tooMany.value ? 'too_many_files' : ''))
 const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && !tooMany.value)
-const withPage = ref(true)
-watch(() => props.page.text, () => { withPage.value = true })
 
 async function submit() {
   if (!canSend.value) return
@@ -243,7 +245,7 @@ function cancelEdit() {
   focusNext()
 }
 onMounted(() => { void fit() })
-defineExpose({ focus, edit, cancelEdit, withPage, onDrag, onDragLeave, onDrop })
+defineExpose({ focus, edit, cancelEdit, onDrag, onDragLeave, onDrop })
 </script>
 
 <style scoped>

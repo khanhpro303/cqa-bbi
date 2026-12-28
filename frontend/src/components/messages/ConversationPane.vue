@@ -20,7 +20,7 @@
         </div>
       </div>
       <div class="messages-detail-actions">
-        <div class="lane-doors" data-guide="messages-work" role="group" :aria-label="t('msg_lane')">
+        <div ref="doorBar" class="lane-doors" :class="{ 'is-short': lane }" data-guide="messages-work" role="group" :aria-label="t('msg_lane')">
           <button v-for="door in doors" :key="door.name" type="button" :class="{ 'is-on': lane === door.name, 'is-aside': door.name !== 'work' }" :aria-pressed="lane === door.name" :title="door.title" :data-testid="`lane-${door.name}`" @click="emit('lane', lane === door.name ? '' : door.name)">
             <v-icon size="19" aria-hidden="true">{{ door.icon }}</v-icon>
             <span class="lane-doors__name">{{ door.title }}</span>
@@ -41,7 +41,7 @@
     <!-- Only Messenger tells where a customer came from. -->
     <div v-if="platform === 'messenger'" class="messages-detail-journey"><MessengerJourneyPanel :tenant-id="tenantId" :conversation-id="conversationId" /></div>
 
-    <div v-if="workAsked && !loading" class="messages-work-navigation">
+    <div v-if="workAsked && (workIds.length || !loading)" class="messages-work-navigation">
       <v-icon icon="mdi-message-text-clock-outline" size="20" aria-hidden="true" />
       <div class="messages-work-navigation-label" role="status">
         <template v-if="workIds.length">
@@ -84,7 +84,7 @@
         <div v-if="message.id === firstUnread" class="message-unread" :style="late > 0 ? { '--late': late } : undefined" role="separator"><span>{{ t('msg_unread_line') }}</span></div>
       </template>
       <template #after="{ message, outgoing, late }">
-        <SendState v-if="unsent.get(message.id)" :item="unsent.get(message.id)!" :app="app" @again="store.sendAgain(tenantId, conversationId, message.client_id!)" @discard="store.discard(tenantId, conversationId, unsent.get(message.id)!)" />
+        <SendState v-if="unsent.get(message.id)" :item="unsent.get(message.id)!" :app="app" :mine="message.sent_by?.id === auth.user?.id && !!store.send?.allowed" @again="store.sendAgain(tenantId, conversationId, message.client_id!)" @discard="discard(unsent.get(message.id)!)" />
         <WorkChip v-if="anchored.has(message.id) || message.id === newAnchor" :message-id="message.id" :threads="anchored.get(message.id) ?? []" :open-id="threadId" :outgoing="outgoing" :style="late > 0 ? { '--late': late } : undefined" @open="emit('thread', $event)" @list="emit('lane', 'work')" />
       </template>
       <template #tools="{ list }">
@@ -96,7 +96,7 @@
     </ChatThread>
 
     <Transition name="drop">
-      <div v-if="dropping" class="messages-drop" aria-hidden="true"><v-icon size="30">mdi-tray-arrow-down</v-icon><strong>{{ t('msg_drop', { name: customer }) }}</strong></div>
+      <div v-if="dropping" class="messages-drop" aria-hidden="true"><v-icon size="30">mdi-tray-arrow-down</v-icon><strong>{{ store.drafts[conversationId]?.internal ? t('msg_drop_agent') : t('msg_drop', { name: customer }) }}</strong></div>
     </Transition>
   </section>
 </template>
@@ -104,6 +104,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '../../stores/auth'
 import { useConversationStore, type Message, type OutgoingMessage, type ReplyDraft, type WorkThread } from '../../stores/conversations'
 import { channelTypeLabel } from '../../utils/channel'
 import MessengerJourneyPanel from '../MessengerJourneyPanel.vue'
@@ -158,8 +159,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const store = useConversationStore()
+const auth = useAuthStore()
 const thread = useTemplateRef('thread')
 const reply = useTemplateRef('reply')
+const doorBar = useTemplateRef('doorBar')
 
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: channelTypeLabel(props.channel.type, t) })[props.platform])
 
@@ -171,6 +174,12 @@ const asMessage = (item: OutgoingMessage): Message => ({
   content: item.text, content_type: item.content_type, attachments: JSON.stringify(item.attachments), sent_at: item.created_at,
 })
 const unsent = computed(() => new Map(store.outgoing.filter(o => o.status === 'failed' || o.status === 'unknown').map(o => [o.id, o])))
+function discard(item: OutgoingMessage) {
+  void store.discard(props.tenantId, props.conversationId, item)
+  // The button is gone with it.
+  void nextTick(() => { if (!touch) reply.value?.focus() })
+}
+const touch = window.matchMedia?.('(pointer: coarse)').matches
 const byId = computed(() => new Map(store.messages.map(m => [m.id, m])))
 const wordsOf = (id: string) => { const message = byId.value.get(id); return message ? messageWords(message, t) : '' }
 
@@ -266,7 +275,9 @@ defineExpose({
   show: (id: string, smooth = true) => thread.value?.showMessage(id, smooth) ?? false,
   toLatest: () => thread.value?.toLatest(),
   focus: () => reply.value?.focus(),
-  take: (words: string, from: string) => reply.value?.take(words, from),
+  taken: () => reply.value?.taken(),
+  /** Back to the door of the lane that was closed. */
+  focusDoor: (tab: string) => doorBar.value?.querySelector<HTMLElement>(`[data-testid="lane-${tab}"]`)?.focus({ preventScroll: true }),
   /** Where words that come from the lane land. */
   replyBox: () => reply.value?.box ?? null,
   scroller: () => thread.value?.scroller ?? null,
@@ -292,14 +303,18 @@ defineExpose({
 .messages-detail-name { font-size: 1.0313rem; font-weight: 700; line-height: 1.35; }
 .messages-detail-meta { display: flex; align-items: center; gap: 6px; margin-block-start: 2px; color: var(--head-muted); font-size: 0.75rem; line-height: 1.4; }
 .messages-detail-platform { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
+.messages-detail-header :deep(.v-btn:focus-visible) { outline: 2px solid currentcolor; outline-offset: -1px; }
 .messages-detail-actions { display: flex; flex: none; align-items: center; color: var(--head-tools, var(--cqa-muted)); }
 
 .lane-doors { display: flex; gap: 2px; margin-inline-end: 4px; padding: 3px; border-radius: 14px; background: var(--cqa-tint); }
 .lane-doors button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-inline-size: 36px; block-size: 34px; padding: 0 9px; border: 0; border-radius: 11px; background: none; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease; }
 .lane-doors button:hover { color: var(--head-text); }
-.lane-doors button.is-on { background: rgb(var(--v-theme-surface)); color: rgb(var(--v-theme-primary)); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14); }
+/* The tabs of the open lane say the names. */
+.lane-doors.is-short .lane-doors__name { display: none; }
+.lane-doors button.is-on { background: rgb(var(--v-theme-surface)); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14); }
 .lane-doors button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
-.lane-doors__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: color-mix(in srgb, currentcolor 14%, transparent); font-size: 0.6875rem; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.lane-doors__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: color-mix(in srgb, currentcolor 14%, transparent); color: var(--head-text); font-size: 0.6875rem; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.is-on .lane-doors__count { color: rgb(var(--v-theme-on-surface)); }
 .lane-doors__count.is-warning { background: color-mix(in srgb, rgb(var(--v-theme-warning)) 24%, rgb(var(--v-theme-surface))); color: color-mix(in srgb, rgb(var(--v-theme-warning)) 40%, rgb(var(--v-theme-on-surface))); }
 .lane-doors__count.is-info { background: color-mix(in srgb, rgb(var(--v-theme-info)) 18%, rgb(var(--v-theme-surface))); color: color-mix(in srgb, rgb(var(--v-theme-info)) 62%, rgb(var(--v-theme-on-surface))); }
 @container conversation (max-width: 760px) { .lane-doors__name { display: none; } }

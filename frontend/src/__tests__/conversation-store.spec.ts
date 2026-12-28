@@ -69,6 +69,22 @@ describe('the list of conversations', () => {
     expect(store.conversations.map(c => c.id)).toEqual(['z'])
   })
 
+  it('does not put it back with a list that was asked for before', async () => {
+    const slow = later<unknown>()
+    api.get.mockReturnValueOnce(slow.promise)
+    const list = store.fetchConversations('t1')
+    api.post.mockResolvedValueOnce({ data: {} })
+    await store.markRead('t1', 'c1', 'm9')
+    const rows = { data: { data: [row('c1', '5', { unread_count: 3 }), row('b', '4', { unread_count: 1 })], total: 2, next_cursor: '', counts: { unread: 2, waiting: 0 } } }
+    slow.give(rows)
+    await list
+    expect([store.conversations.map(c => c.unread_count), store.counts.unread]).toEqual([[0, 1], 1])
+    // What came after it counts.
+    api.get.mockResolvedValueOnce(rows)
+    await store.refreshConversations('t1')
+    expect(store.conversations[0]!.unread_count).toBe(3)
+  })
+
   it('takes the unread sign off at once', async () => {
     api.get.mockResolvedValueOnce({ data: { data: [row('c1', '5', { unread_count: 3 })], total: 1, next_cursor: '', counts: { unread: 2, waiting: 0 } } })
     await store.fetchConversations('t1')
@@ -104,6 +120,29 @@ describe('the open conversation', () => {
     expect([ids(), store.hasBefore]).toEqual([['m80'], true])
   })
 
+  it('shows no reading that is older than what is there', async () => {
+    await openWith(message('m1'))
+    const slow = later<unknown>()
+    api.get.mockReturnValueOnce(slow.promise)
+    const first = store.refreshMessages('t1')
+    api.get.mockResolvedValueOnce(page([message('m1'), message('m2')]))
+    await store.refreshMessages('t1')
+    slow.give(page([message('m1')]))
+    await first
+    expect(ids()).toEqual(['m1', 'm2'])
+  })
+
+  it('knows the rules of a channel before the server has spoken of this customer', async () => {
+    api.get.mockResolvedValueOnce(page([message('m1')], { conversation: { id: 'c1', channel_id: 'ch', customer_name: 'Hạnh', message_count: 1 }, send: { ...send, allowed: false, reason: 'channel_off' } }))
+    await store.openConversation('t1', 'c1')
+    api.get.mockReturnValueOnce(later<unknown>().promise)
+    void store.openConversation('t1', 'c2', { channelId: 'ch' })
+    expect(store.send?.reason).toBe('channel_off')
+    api.get.mockReturnValueOnce(later<unknown>().promise)
+    void store.openConversation('t1', 'c3', { channelId: 'other' })
+    expect(store.send).toBeNull()
+  })
+
   it('is there at once when the person comes back, and does not take the answer meant for another', async () => {
     await openWith(message('m1'))
     const slow = later<unknown>()
@@ -126,7 +165,7 @@ describe('a message to the customer', () => {
     await openWith(message('m1'))
     const slow = later<unknown>()
     api.post.mockReturnValueOnce(slow.promise)
-    const sent = store.reply('t1', { text: ' Dạ còn hàng ạ ', files: [], thread: 'k1' }, me)
+    const sent = store.reply('t1', 'c1', { text: ' Dạ còn hàng ạ ', files: [], thread: 'k1' }, me)
     expect(out()).toEqual([['Dạ còn hàng ạ', 'sending']])
     expect(store.conversations.map(c => [c.id, c.last_message?.text])).toEqual([['c1', 'Dạ còn hàng ạ'], ['b', undefined]])
     const [path, body] = api.post.mock.calls[0]!
@@ -146,7 +185,7 @@ describe('a message to the customer', () => {
     api.get.mockReturnValueOnce(slow.promise)
     const refresh = store.refreshMessages('t1')
     api.post.mockImplementationOnce((_: string, { client_id, text }: { client_id: string; text: string }) => Promise.resolve({ data: { outgoing: [{ id: 'o1', client_id, text, content_type: 'text', attachments: [], status: 'queued', created_at: '' }] } }))
-    await store.reply('t1', { text: 'Chào anh', files: [], thread: '' }, me)
+    await store.reply('t1', 'c1', { text: 'Chào anh', files: [], thread: '' }, me)
     slow.give(page([message('m1')]))
     await refresh
     expect(out()).toEqual([['Chào anh', 'queued']])
@@ -156,7 +195,7 @@ describe('a message to the customer', () => {
     await openWith(message('m1'))
     api.post.mockRejectedValueOnce(refused(409, { error: 'cannot_send', reason: 'channel_off' }))
     const picture = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
-    await store.reply('t1', { text: 'Mẫu này ạ', files: [picture], thread: '' }, me)
+    await store.reply('t1', 'c1', { text: 'Mẫu này ạ', files: [picture], thread: '' }, me)
     expect(store.outgoing.map(o => [o.content_type, o.status, o.error])).toEqual([['text', 'failed', 'channel_off'], ['image', 'failed', 'channel_off']])
     const first = JSON.parse(api.post.mock.calls[0]![1].get('message')).client_id
     api.post.mockImplementationOnce((_: string, form: FormData) => {
@@ -180,6 +219,43 @@ describe('a message to the customer', () => {
     expect(api.post.mock.calls[0]![1]).toEqual({ client_id: 'x', text: 'Chào' })
   })
 
+  it('goes to the conversation it was written in, whatever is open by then', async () => {
+    store.reset('t1')
+    await openWith(message('m1'))
+    api.get.mockResolvedValueOnce({ data: { conversation: { id: 'c2' }, messages: [message('x1')], outgoing: [], send } })
+    await store.openConversation('t1', 'c2')
+    api.post.mockRejectedValueOnce(refused(409, { error: 'cannot_send', reason: 'channel_off' }))
+    await store.reply('t1', 'c1', { text: 'Dạ còn ạ', files: [], thread: '' }, me)
+    expect([api.post.mock.calls[0]![0], out()]).toEqual(['/tenants/t1/conversations/c1/messages', []])
+    // What did not go out waits there until the person comes back, also from another page.
+    store.reset('t1')
+    api.get.mockResolvedValueOnce(page([message('m1')]))
+    await store.openConversation('t1', 'c1')
+    expect(out()).toEqual([['Dạ còn ạ', 'failed']])
+    store.reset('t2')
+    api.get.mockResolvedValueOnce(page([message('m1')]))
+    await store.openConversation('t2', 'c1')
+    expect(out()).toEqual([])
+  })
+
+  it('does not claim that it stayed here when nobody answered, and finds out', async () => {
+    await openWith(message('m1'))
+    const lost = () => { api.post.mockRejectedValueOnce(new AxiosError('down')); api.get.mockRejectedValueOnce(new AxiosError('down')) }
+    lost()
+    await store.reply('t1', 'c1', { text: 'Tới rồi', files: [], thread: '' }, me)
+    lost()
+    await store.reply('t1', 'c1', { text: 'Chưa tới', files: [], thread: 'k1' }, me)
+    expect(out()).toEqual([['Tới rồi', 'unknown'], ['Chưa tới', 'unknown']])
+    const [first, second] = store.outgoing.map(o => o.client_id)
+    api.get.mockResolvedValueOnce(page([message('m1'), message('m2', { client_id: first })]))
+    await store.refreshMessages('t1')
+    expect([ids(), out()]).toEqual([['m1', 'm2'], [['Chưa tới', 'failed']]])
+    // It goes again as it was, with the thread it came from.
+    api.post.mockResolvedValueOnce({ data: { outgoing: [] } })
+    await store.sendAgain('t1', 'c1', second!)
+    expect(api.post.mock.calls.at(-1)![1]).toEqual({ client_id: second, text: 'Chưa tới', thread_id: 'k1' })
+  })
+
   it('goes away when the person drops it, on the server too once it is there', async () => {
     api.get.mockResolvedValueOnce(page([], { outgoing: [{ id: 'o1', client_id: 'x', text: 'Chào', content_type: 'text', attachments: [], status: 'failed', created_at: '' }] }))
     await store.openConversation('t1', 'c1')
@@ -187,13 +263,13 @@ describe('a message to the customer', () => {
     await store.discard('t1', 'c1', store.outgoing[0]!)
     expect(api.delete).toHaveBeenCalledWith('/tenants/t1/conversations/c1/outgoing/o1')
     api.post.mockRejectedValueOnce(refused(500, {}))
-    await store.reply('t1', { text: 'Chào', files: [], thread: '' }, me)
+    await store.reply('t1', 'c1', { text: 'Chào', files: [], thread: '' }, me)
     await store.discard('t1', 'c1', store.outgoing[0]!)
     expect([out(), api.delete.mock.calls.length]).toEqual([[], 1])
   })
 
   it('reads the reason out of an error', () => {
-    expect([refused(409, { error: 'cannot_send', reason: 'window_closed' }), refused(429, { error: 'quota' }), refused(502, {}), new AxiosError('down')].map(inboxErrorCode)).toEqual(['window_closed', 'quota', 'rejected', 'offline'])
+    expect([refused(409, { error: 'cannot_send', reason: 'window_closed' }), refused(429, { error: 'quota' }), refused(502, {}), refused(500, {}), new AxiosError('down')].map(inboxErrorCode)).toEqual(['window_closed', 'quota', 'offline', 'rejected', 'offline'])
   })
 })
 
@@ -206,6 +282,24 @@ it('shows no threads of the conversation read before', async () => {
   slow.give({ data: { threads: [{ id: 'k1' }] } })
   await Promise.all([first, flushPromises()])
   expect(store.threads.map(thread => thread.id)).toEqual(['k2'])
+})
+
+it('finds the row of a conversation that a link led to', async () => {
+  api.get.mockResolvedValueOnce({ data: { data: [row('c9', '1', { unread_count: 2 })], total: 1 } })
+  await store.fetchLinked('t1', 'c9')
+  expect(api.get).toHaveBeenLastCalledWith('/tenants/t1/conversations', { params: { conversation_id: 'c9', per_page: 1 } })
+  store.changeRow('c9', { unread_count: 0 })
+  expect([store.linked?.id, store.linked?.unread_count, store.conversations]).toEqual(['c9', 0, []])
+})
+
+it('puts an answer behind what is written to the customer, and nothing that was meant for an agent before it', () => {
+  const picture = new File(['x'], 'a.jpg'), sheet = new File(['x'], 'nợ.xlsx')
+  store.writeDraft('c1', { text: 'Chào chị ', files: [picture] })
+  store.takeWords('c1', 'Đơn đang giao ạ', 'k1')
+  expect(store.drafts.c1).toMatchObject({ text: 'Chào chị\nĐơn đang giao ạ', files: [picture], thread: 'k1', internal: false })
+  store.writeDraft('c2', { text: 'xem nợ', files: [sheet], internal: true, mentions: [{ id: 'g1', name: 'Kế toán', personal: true }], anchor: 'm1' })
+  store.takeWords('c2', 'Dạ hết nợ ạ', 'k1')
+  expect(store.drafts.c2).toEqual({ text: 'Dạ hết nợ ạ', files: [], internal: false, mentions: [], anchor: '', thread: 'k1' })
 })
 
 it('forgets a draft that says nothing, and keeps the others', () => {

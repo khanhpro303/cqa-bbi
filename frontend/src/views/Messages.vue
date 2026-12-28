@@ -45,6 +45,7 @@
         v-if="openId"
         ref="pane"
         class="messages-pane"
+        :inert="!!lane && room.over"
         :tenant-id="tenantId"
         :conversation-id="openId"
         :customer="customer"
@@ -66,7 +67,7 @@
         @close="close"
         @share="share"
         @download="download"
-        @retry="openConversation(openId)"
+        @retry="openConversation(openId, { workId })"
         @latest="toLatest"
         @lane="showLane"
         @thread="openThread"
@@ -90,9 +91,11 @@
         </template>
       </div>
 
+      <Transition name="scrim"><div v-if="openId && lane && room.over && !phone" class="messages-scrim" @click="showLane('')" /></Transition>
       <Transition :name="room.over ? 'lane-over' : 'lane'" @after-enter="threadLine?.settle()">
         <WorkLane
           v-if="openId && lane"
+          ref="lanePane"
           :key="openId"
           :tab="lane"
           :phone="phone"
@@ -170,6 +173,7 @@ const phone = computed(() => !mdAndUp.value)
 const desk = useTemplateRef('desk')
 const pane = useTemplateRef('pane')
 const threadLine = useTemplateRef('threadLine')
+const lanePane = useTemplateRef('lanePane')
 
 // ---------- The room for each pane ----------
 const lane = ref<LaneTab | ''>('')
@@ -183,8 +187,10 @@ const room = computed(() => {
   const beside = !!lane.value && !!openId.value
   const list = width >= 1000 ? 336 : 300
   const laneWidth = Math.min(width >= 1480 ? 440 : 400, width - RAIL)
-  const folded = !phone.value && !!openId.value && (beside ? width < 1240 : width < 760)
-  const over = phone.value || width - (folded ? RAIL : list) - laneWidth < TALK
+  const folds = width < 1240
+  const folded = !phone.value && !!openId.value && (beside ? folds : width < 760)
+  // Told of the open lane, also while there is none: it leaves the way it came.
+  const over = phone.value || width - (folds ? RAIL : list) - laneWidth < TALK
   return {
     folded, over, lane: beside && !phone.value ? laneWidth : 0,
     vars: phone.value
@@ -207,7 +213,7 @@ function avatarOf(id?: string, type?: string): string {
 }
 const channelTypes = computed(() => ['facebook', 'zalo_oa', 'personal_zalo_import'].map(type => ({ title: channelTypeLabel(type, t), value: type, channel_type: type })))
 /** The same types as a filter: a fanpage goes by the name of its chat app. */
-const kinds = computed(() => [{ title: t('all'), value: '' }, ...channelTypes.value.map(({ title, value }) => ({ title: value === 'facebook' ? 'Messenger' : title, value }))])
+const kinds = computed(() => channelTypes.value.map(({ title, value }) => ({ title: value === 'facebook' ? 'Messenger' : title, value })))
 const channelOptions = computed(() => channels.channels
   .filter(item => !filters.value.kind || item.channel_type === filters.value.kind)
   .map(item => ({ title: item.name, value: item.id, channel_type: item.channel_type, avatar_url: avatarOf(item.id, item.channel_type) })))
@@ -251,7 +257,8 @@ async function loadVerdicts() {
 }
 
 // ---------- The open conversation ----------
-const row = computed(() => store.conversations.find(item => item.id === openId.value))
+const listed = computed(() => store.conversations.find(item => item.id === openId.value))
+const row = computed(() => listed.value ?? (store.linked?.id === openId.value ? store.linked : undefined))
 /** What the header says: the list knows it while the messages are on their way. */
 const shownConversation = computed(() => (store.currentConversation?.id === openId.value ? store.currentConversation : row.value ?? null))
 const customer = computed(() => shownConversation.value?.customer_name || row.value?.customer_name || t('msg_unknown_customer'))
@@ -262,16 +269,8 @@ const channel = computed(() => {
 })
 const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger' : isZaloOaChannel(channel.value.type) || channel.value.type === 'personal_zalo_import' ? 'zalo' : 'default'))
 /** A conversation that a link led to stands on top of the list when that does not hold it. */
-const extra = computed<Conversation | undefined>(() => {
-  const there = store.currentConversation
-  if (!openId.value || loading.value || row.value || there?.id !== openId.value || filters.value.search) return undefined
-  const last = store.messages.at(-1)
-  return {
-    id: there.id, channel_id: channel.value.id, channel_name: channel.value.name, channel_type: channel.value.type, customer_name: there.customer_name, thread_type: there.thread_type,
-    message_count: there.message_count, last_message_at: last?.sent_at ?? null, created_at: '',
-    last_message: last ? { sender_type: last.sender_type, sender_name: last.sender_name, text: messageWords(last, t).slice(0, 160), content_type: last.content_type } : null,
-  }
-})
+const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search ? undefined : row.value))
+const findRow = () => (openId.value && !listed.value ? store.fetchLinked(tenantId.value, openId.value).catch(() => { /* Its header does without the channel. */ }) : undefined)
 const images = useAuthImages(() => store.messages)
 
 const loadingMessages = ref(false)
@@ -283,44 +282,55 @@ const workId = ref('')
 const workIds = ref<string[]>([])
 let request: AbortController | null = null
 
-async function openConversation(id: string, { workId: from = '', around = '' }: { workId?: string; around?: string } = {}) {
+/** Opens a conversation, or another stretch of the open one: the piece of work it was opened from stays, unless `workId` says otherwise. */
+async function openConversation(id: string, { workId: from, around = '' }: { workId?: string; around?: string } = {}) {
   request?.abort()
   const mine = request = new AbortController()
-  if (openId.value !== id) {
+  const other = openId.value !== id
+  if (other) {
     openId.value = id
     unread.value = row.value?.unread_count ?? 0
-    groups.value = []
-    void loadEvaluations(id, mine.signal)
+    void loadEvaluations(id)
     void work.refresh()
+    void findRow()
   }
-  workId.value = from
-  workIds.value = []
+  if (other || from !== undefined) {
+    workId.value = from ?? ''
+    workIds.value = []
+  }
   messagesFailed.value = false
   loadingMessages.value = true
   try {
-    const opening = store.openConversation(tenantId.value, id, { workId: from, around, signal: mine.signal })
+    const opening = store.openConversation(tenantId.value, id, { workId: from, around, channelId: row.value?.channel_id, signal: mine.signal })
     // Read before: it is there at once, and only what is new comes in.
     if (store.messages.length && !from && !around) loadingMessages.value = false
     const ids = await opening
     if (mine.signal.aborted) return
     loadingMessages.value = false
-    workIds.value = [...ids].reverse()
+    if (from) workIds.value = [...ids].reverse()
   } catch {
     if (mine.signal.aborted) return
     loadingMessages.value = false
     messagesFailed.value = !store.messages.length
   }
 }
-function openFromList(id: string) {
+/** `keys`: it was chosen with the keyboard, which goes on in the conversation. */
+async function openFromList(id: string, keys: boolean) {
   if (id === openId.value) { pane.value?.focus(); return }
   work.leave()
   // The lane stays open while the person goes from one conversation to the next; an evaluation is about one.
   if (lane.value !== 'work') lane.value = ''
-  void openConversation(id)
+  const opening = openConversation(id)
   tell()
+  const chosen = document.activeElement
+  await opening
+  await nextTick()
+  if (keys && openId.value === id && document.activeElement === chosen) pane.value?.focus()
 }
 function close() {
+  const id = openId.value, inside = desk.value?.contains(document.activeElement)
   request?.abort()
+  evaluation?.abort()
   work.leave()
   openId.value = ''
   lane.value = ''
@@ -328,6 +338,8 @@ function close() {
   workIds.value = []
   store.closeConversation()
   tell()
+  // Back to where it was chosen.
+  if (inside) void nextTick(() => desk.value?.querySelector<HTMLElement>(`[data-conversation="${CSS.escape(id)}"]`)?.focus())
 }
 
 /** Shows a message that is not loaded, with what stands around it. */
@@ -355,8 +367,9 @@ function read(id: string) {
 const readUpTo = new Map<string, string>()
 
 async function send(draft: ReplyDraft) {
-  if (store.hasAfter) await toLatest()
-  void store.reply(tenantId.value, draft, { id: auth.user?.id ?? '', name: auth.user?.name ?? '' })
+  // To the conversation it was written in, whatever is open a moment later.
+  void store.reply(tenantId.value, openId.value, draft, { id: auth.user?.id ?? '', name: auth.user?.name ?? '' })
+  if (store.hasAfter) { await toLatest(); return }
   await nextTick()
   pane.value?.toLatest()
 }
@@ -372,9 +385,13 @@ const anchor = computed(() => {
 watch(() => lane.value === 'work' && !!work.threadId.value, visible => { work.chat.visible = visible }, { immediate: true })
 
 function showLane(tab: LaneTab | '') {
+  // A phone has the one door.
+  const door = phone.value ? 'work' : lane.value
+  const back = !tab && lanePane.value?.holds()
   if (!tab) work.leave()
   lane.value = tab
   tell()
+  if (back) void nextTick(() => pane.value?.focusDoor(door))
 }
 function openThread(id: string) {
   lane.value = 'work'
@@ -389,16 +406,24 @@ function give(draft: ReplyDraft) {
   const from = pane.value?.replyBox()?.getBoundingClientRect()
   lane.value = 'work'
   void work.give(draft)
+  // The box they were written in is the customer's again: what is typed next goes on in the thread.
+  void nextTick(() => lanePane.value?.write())
   // Where the first words of the thread will stand: the lane itself is still on its way in.
   const card = desk.value?.getBoundingClientRect()
   carry(draft.text, from, card && new DOMRect(card.right - 300, card.top + 170, 280, 40))
 }
 /** An agent's answer goes into the reply box, for the person to read over and send. */
 function use(words: string, from: DOMRect | undefined) {
-  const id = work.threadId.value
+  const id = openId.value, thread = work.threadId.value === NEW_THREAD ? '' : work.threadId.value
+  // The reply box may hold words for an agent: they go where such words belong.
+  const draft = store.drafts[id]
+  if (draft?.internal && (draft.text.trim() || draft.files.length)) work.keep(draft)
   if (room.value.over) showLane('')
   carry(words, from, pane.value?.replyBox()?.getBoundingClientRect())
-  setTimeout(() => { pane.value?.take(words, id === NEW_THREAD ? '' : id) }, still() ? 0 : 380)
+  setTimeout(() => {
+    store.takeWords(id, words, thread)
+    if (openId.value === id) pane.value?.taken()
+  }, still() ? 0 : 380)
 }
 
 // ---------- Evaluations ----------
@@ -406,7 +431,11 @@ const groups = ref<QcEvaluationGroup[]>([])
 const evaluating = ref(false)
 const timeline = computed(() => buildQcTimeline(groups.value))
 const classified = computed(() => groups.value.filter(group => group.job_type === 'classification'))
-async function loadEvaluations(id: string, signal: AbortSignal) {
+let evaluation: AbortController | null = null
+async function loadEvaluations(id: string) {
+  evaluation?.abort()
+  const { signal } = evaluation = new AbortController()
+  groups.value = []
   evaluating.value = true
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${id}/evaluations`, { signal })
@@ -445,23 +474,46 @@ let ready = false
 watch(() => [route.query.conv, route.query.tab, route.query.work, route.query.thread], () => { if (ready) follow() })
 
 // ---------- What comes in while the page is open ----------
-const refreshList = useQueuedRefresh(async () => { if (!loading.value) await store.refreshConversations(tenantId.value, query(), openId.value).catch(() => {}) })
-const refreshOpen = useQueuedRefresh(async () => { if (openId.value && !loadingMessages.value) await store.refreshMessages(tenantId.value).catch(() => {}) })
-const refreshThreads = useQueuedRefresh(async () => { await Promise.all([work.refresh(), work.news()]) })
-/** Events come in bursts, a message and its picture: one reading is enough for them. */
-const PAUSE = 300
-const soon: Record<string, number> = {}
-function later(name: string, run: () => void) {
-  clearTimeout(soon[name])
-  soon[name] = window.setTimeout(run, PAUSE)
+const refresh = {
+  list: useQueuedRefresh(async () => { await Promise.all([store.refreshConversations(tenantId.value, query(), openId.value).catch(() => {}), findRow()]) }),
+  open: useQueuedRefresh(async () => { if (openId.value) await store.refreshMessages(tenantId.value).catch(() => {}) }),
+  threads: useQueuedRefresh(async () => { await Promise.all([work.refresh(), work.news()]) }),
+}
+type Part = keyof typeof refresh
+/** What is out of date and cannot be read right now: it is on its way already, or nobody looks. */
+const stale = new Set<Part>()
+const held = (part: Part) => document.hidden || (part === 'list' && loading.value) || (part === 'open' && loadingMessages.value)
+function renew(part: Part) {
+  if (held(part)) stale.add(part)
+  else { stale.delete(part); refresh[part]() }
+}
+const catchUp = () => { for (const part of [...stale]) if (!held(part)) renew(part) }
+watch([loading, loadingMessages], catchUp)
+document.addEventListener('visibilitychange', catchUp)
+onBeforeUnmount(() => { document.removeEventListener('visibilitychange', catchUp) })
+/** Events come in bursts, a message and its picture: one reading is enough for them. And not everyone who looks reads in the same moment. */
+const PAUSE = 250
+const soon: Partial<Record<Part, number>> = {}
+function later(...parts: Part[]) {
+  for (const part of parts) {
+    clearTimeout(soon[part])
+    soon[part] = window.setTimeout(() => { renew(part) }, PAUSE + Math.random() * 250)
+  }
 }
 const { connected } = useTenantEvents(() => tenantId.value, event => {
-  if (event === 'inbox_updated') { later('list', refreshList); later('open', refreshOpen) }
-  if (event === 'inbox_threads_updated') { later('threads', refreshThreads); later('list', refreshList) }
+  if (event === 'inbox_updated') later('list', 'open')
+  if (event === 'inbox_threads_updated') later('threads', 'list')
 }, () => {
   // The first time all of it has only just been read.
-  if (ready) { refreshList(); refreshOpen(); refreshThreads() }
+  if (ready) { renew('list'); renew('open'); renew('threads') }
+  askAbilities()
 })
+/** Whom the person can tag. A line that was cut may have taken the answer with it. */
+function askAbilities() {
+  if (!ready) return
+  if (!work.chat.abilities) void work.chat.loadAbilities()
+  if (!work.chat.agents) void work.chat.loadAgents()
+}
 /** Said only when it lasts: a line that is cut for a moment is nobody's worry. */
 const offline = ref(false)
 let cut = 0
@@ -472,21 +524,21 @@ watch(connected, there => {
 })
 
 onMounted(async () => {
-  store.reset()
+  store.reset(tenantId.value)
   work.chat.enter(tenantId.value, auth.user?.id ?? '', false)
-  void work.chat.loadAbilities()
-  void work.chat.loadAgents()
   // Staff who read messages may not see the channel list: it only names and fills a filter.
   if (auth.canView('channels')) void channels.fetchChannels(tenantId.value).catch(() => {})
   void loadVerdicts()
   // A linked conversation does not wait for the list.
   ready = true
-  const listed = loadList()
+  askAbilities()
+  const list = loadList()
   if (route.query.conv) follow()
-  await listed
+  await list
 })
 onBeforeUnmount(() => {
   request?.abort()
+  evaluation?.abort()
   clearTimeout(cut)
   Object.values(soon).forEach(clearTimeout)
   store.closeConversation()
@@ -547,11 +599,19 @@ async function download() {
 .messages-desk.is-reading { block-size: max(520px, 100dvh - var(--v-layout-top, 0px) - 48px); }
 .messages-desk.is-measured { transition: block-size 0.44s cubic-bezier(0.2, 0.8, 0.2, 1); }
 
+/* The red of the buttons in the lane, to be read on dark too. */
+.messages-desk :deep(.v-btn.text-primary) { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))) !important; }
+
 /* The lane pushes the conversation aside while it opens; without room for that it comes over it. */
 .lane-enter-active, .lane-leave-active { transition: inline-size 0.42s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .lane-enter-from, .lane-leave-to { inline-size: 0; }
 .lane-over-enter-active, .lane-over-leave-active { transition: transform 0.38s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .lane-over-enter-from, .lane-over-leave-to { transform: translateX(102%); }
+/* What lies under the lane waits; a press on it closes the lane. */
+.messages-scrim { position: absolute; inset: 0; z-index: 2; background: rgba(15, 23, 42, 0.22); cursor: pointer; }
+.v-theme--dark .messages-scrim { background: rgba(0, 0, 0, 0.42); }
+.scrim-enter-active, .scrim-leave-active { transition: opacity 0.3s ease; }
+.scrim-enter-from, .scrim-leave-to { opacity: 0; }
 .line-leave-active { transition: opacity 0.16s ease; }
 .line-leave-to { opacity: 0; }
 
@@ -594,6 +654,6 @@ async function download() {
 @keyframes pane-over { from { opacity: 0.4; transform: translateX(56px); } }
 @keyframes blank-in { from { opacity: 0; transform: scale(0.8); } }
 @media (prefers-reduced-motion: reduce) {
-  .messages-top, .messages-desk, .lane-enter-active, .lane-leave-active, .lane-over-enter-active, .lane-over-leave-active { transition: none !important; }
+  .messages-top, .messages-desk, .lane-enter-active, .lane-leave-active, .lane-over-enter-active, .lane-over-leave-active, .scrim-enter-active, .scrim-leave-active { transition: none !important; }
 }
 </style>

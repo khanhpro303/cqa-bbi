@@ -84,6 +84,19 @@ describe('a thread beside a conversation', () => {
     expect([thread.threadId.value, streams[1]!.signal.aborted]).toEqual(['', true])
   })
 
+  it('keeps what is written to an agent about one customer away from the next one', async () => {
+    const { thread } = await beside()
+    thread.begin()
+    thread.keep({ ...NO_REPLY, text: 'Xem nợ chị Hạnh', internal: true })
+    thread.keep({ ...NO_REPLY, text: 'gồm tháng 12', internal: true })
+    expect(thread.chat.draft).toBe('Xem nợ chị Hạnh\ngồm tháng 12')
+    thread.leave()
+    thread.chat.place = { conversation_id: 'c2' }
+    expect(thread.chat.draft).toBe('')
+    thread.begin('m1')
+    expect(thread.chat.draft).toBe('Xem nợ chị Hạnh\ngồm tháng 12')
+  })
+
   it('does not touch the chat of the panel', async () => {
     const panel = useAppChatStore()
     panel.enter('t1', 'u1', true)
@@ -146,6 +159,15 @@ it('hands an answer to the reply box in plain words, only where the customer can
   await flushPromises()
   await wrapper.get(find('thread-use')).trigger('click')
   expect(wrapper.getComponent(ThreadChat).emitted('use')![0]![0]).toBe('Xong')
+  // An answer with a card speaks to the person: "look at it and confirm".
+  const { thread } = wrapper.vm as unknown as { thread: ReturnType<typeof useWorkThread> }
+  const { actions } = thread.chat
+  thread.chat.actions = [{ id: 'a1', message_id: 'r2', status: 'pending' } as never]
+  await nextTick()
+  expect(wrapper.find(find('thread-use')).exists()).toBe(false)
+  thread.chat.actions = actions
+  await nextTick()
+  expect(wrapper.find(find('thread-use')).exists()).toBe(true)
   canReply.value = false
   await nextTick()
   expect(wrapper.find(find('thread-use')).exists()).toBe(false)

@@ -28,8 +28,8 @@
           </button>
         </div>
         <div class="inbox-kinds" role="group" :aria-label="t('channel_type')">
-          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: kind.value, channel: '' })">
-            <ChannelAvatar v-if="kind.value" :channel-type="kind.value" size="18" aria-hidden="true" />
+          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, channel: '' })">
+            <ChannelAvatar :channel-type="kind.value" size="18" aria-hidden="true" />
             <span class="inbox-kind__name">{{ kind.title }}</span>
           </button>
         </div>
@@ -48,9 +48,9 @@
         <p v-if="offline" class="inbox-offline" role="status"><v-icon size="15" aria-hidden="true">mdi-wifi-off</v-icon>{{ t('msg_offline') }}</p>
         <div v-if="rows.length" class="inbox-rows">
           <span v-if="mark" class="inbox-mark" :class="{ 'is-still': !gliding }" :style="{ height: `${mark.height}px`, transform: `translateY(${mark.top}px)` }" aria-hidden="true" />
-          <TransitionGroup :name="gliding ? 'row' : 'still'" tag="ul" @after-enter="place" @after-leave="place">
+          <TransitionGroup :name="gliding ? 'row' : 'still'" tag="ul" @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)" @after-enter="place" @after-leave="place">
             <li v-for="row in rows" :key="row.id">
-              <InboxRow :row="row" :open="row.id === openId" :avatar-url="avatarOf(row)" :verdict="evaluated[row.id]" :draft="store.drafts[row.id]" :folded="folded && !peeking" @open="emit('open', row.id)" />
+              <InboxRow :row="row" :open="row.id === openId" :avatar-url="avatarOf(row)" :verdict="evaluated[row.id]" :draft="store.drafts[row.id]" :folded="folded && !peeking" @open="emit('open', row.id, $event)" />
             </li>
           </TransitionGroup>
           <div v-if="store.cursor" class="inbox-more"><BotWaiting v-if="loadingMore" /></div>
@@ -64,7 +64,7 @@
         </div>
         <div v-else class="cqa-empty">
           <v-icon size="36" aria-hidden="true">{{ empty.icon }}</v-icon>
-          <span>{{ t(empty.text) }}</span>
+          <span>{{ t(empty.text, { name: filters.search }) }}</span>
           <v-btn v-if="empty.connect" variant="tonal" color="primary" size="small" class="text-none" :to="channelsPage">{{ t('go_to_channels') }}</v-btn>
         </div>
       </div>
@@ -103,7 +103,7 @@ const props = defineProps<{
   /** Where channels are connected; '' for who may not. */
   channelsPage: string
 }>()
-const emit = defineEmits<{ open: [id: string]; more: []; reload: []; export: [] }>()
+const emit = defineEmits<{ open: [id: string, keys: boolean]; more: []; reload: []; export: [] }>()
 const filters = defineModel<InboxFilters>('filters', { required: true })
 const { t } = useI18n()
 const store = useConversationStore()
@@ -129,7 +129,7 @@ const verdicts = computed(() => [
 const rows = computed(() => (props.extra ? [props.extra, ...store.conversations] : store.conversations))
 const empty = computed(() => {
   const { view, kind, search: words } = filters.value
-  if (kind || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: 'msg_empty_filtered', connect: false }
+  if (kind || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
   if (view !== 'all') return { icon: 'mdi-check-circle-outline', text: `msg_empty_${view}`, connect: false }
   return { icon: 'mdi-message-text-outline', text: 'msg_empty_desc', connect: !!props.channelsPage }
 })
@@ -151,6 +151,12 @@ watch(() => [rows.value, props.openId], () => {
 }, { flush: 'post' })
 watch(() => props.loading, loading => { if (!loading) requestAnimationFrame(() => { gliding.value = rows.value.length > 0 }) })
 onMounted(() => { void nextTick(place) })
+
+/** The arrows go from row to row. */
+function step(by: number) {
+  const all = [...scroller.value?.querySelectorAll<HTMLElement>('.inbox-row') ?? []]
+  all[all.indexOf(document.activeElement as HTMLElement) + by]?.focus()
+}
 
 function onScroll() {
   const box = scroller.value
@@ -201,13 +207,11 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-views button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-inline-size: 0; block-size: 32px; padding: 0 4px; border: 0; border-radius: 9px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
 .inbox-views button[aria-pressed='true'] { color: rgb(var(--v-theme-on-surface)); }
 .inbox-views button:focus-visible, .inbox-kind:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
-.inbox-views__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgba(var(--v-theme-on-surface), 0.09); font-size: 0.6875rem; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
-.inbox-views button[aria-pressed='true'] .inbox-views__count { background: rgba(var(--v-theme-primary), 0.12); color: rgb(var(--v-theme-primary)); }
+.inbox-views__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgba(var(--v-theme-on-surface), 0.09); color: rgb(var(--v-theme-on-surface)); font-size: 0.6875rem; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
+.inbox-views button[aria-pressed='true'] .inbox-views__count { background: rgba(var(--v-theme-primary), 0.12); }
 
-/* More of them may lie beyond the edge. */
-.inbox-kinds { display: flex; gap: 6px; padding: 10px 26px 11px 14px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent calc(100% - 4px)); }
-.inbox-kind { display: inline-flex; flex: none; align-items: center; gap: 6px; block-size: 28px; padding: 0 10px 0 6px; border: 1px solid var(--cqa-line); border-radius: 14px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.7813rem; cursor: pointer; transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease; }
-.inbox-kind:first-child { padding-inline-start: 10px; }
+.inbox-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 11px; }
+.inbox-kind { display: inline-flex; flex: none; align-items: center; gap: 5px; block-size: 28px; padding: 0 9px 0 5px; border: 1px solid var(--cqa-line); border-radius: 14px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.75rem; cursor: pointer; transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease; }
 .inbox-kind:hover { background: var(--cqa-tint); }
 .inbox-kind[aria-pressed='true'] { border-color: rgba(var(--v-theme-primary), 0.45); background: rgba(var(--v-theme-primary), 0.08); color: rgb(var(--v-theme-on-surface)); font-weight: 600; }
 .inbox-kind__name { white-space: nowrap; }

@@ -4,7 +4,7 @@
   the app it came from, so nobody writes in the wrong one.
 -->
 <template>
-  <aside class="lane" :class="{ 'is-over': over }" :aria-label="t('msg_lane')" data-testid="lane">
+  <aside ref="lane" class="lane" :class="{ 'is-over': over }" :aria-label="t('msg_lane')" data-testid="lane" @keydown.esc="onEscape">
     <div class="lane-body">
       <header class="lane-head">
         <div ref="bar" class="lane-tabs" role="tablist" :aria-label="t('msg_lane')" @keydown="onKey">
@@ -17,7 +17,7 @@
       </header>
       <div id="lane-panel" class="lane-panel" role="tabpanel" :aria-labelledby="`lane-tab-${tab}`">
         <Transition :name="way">
-          <ThreadChat v-if="tab === 'work' && threadId" key="thread" class="lane-view" :thread-id="threadId" :name="threads.find(item => item.id === threadId)?.title || ''" :state="state" :customer="customer" :anchor="anchor" :can-reply="canReply" @back="emit('thread', '')" @find="emit('find', $event)" @use="(words, from) => emit('use', words, from)" @go="emit('go', $event)" />
+          <ThreadChat v-if="tab === 'work' && threadId" key="thread" ref="chat" class="lane-view" :thread-id="threadId" :name="threads.find(item => item.id === threadId)?.title || ''" :state="state" :customer="customer" :anchor="anchor" :can-reply="canReply" @back="emit('thread', '')" @find="emit('find', $event)" @use="(words, from) => emit('use', words, from)" @go="emit('go', $event)" />
           <div v-else :key="tab" class="lane-view lane-scroll" tabindex="0">
             <ThreadList v-if="tab === 'work'" :threads="threads" :loaded="threadsLoaded" @open="emit('thread', $event)" @begin="emit('begin')" />
             <QcPanel v-else-if="tab === 'qc'" :loading="evaluating" :timeline="timeline" :channel="channel" :customer="customer" />
@@ -90,7 +90,27 @@ function place() {
 }
 watch([() => props.tab, tabs], () => { void nextTick(place) })
 const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
-onMounted(() => { place(); if (bar.value) sizes?.observe(bar.value) })
+const chosen = () => bar.value?.querySelector<HTMLElement>('[aria-selected="true"]')
+onMounted(() => {
+  place()
+  if (bar.value) sizes?.observe(bar.value)
+  // What opened it lies under it now.
+  if (props.over && !(props.tab === 'work' && props.threadId)) chosen()?.focus({ preventScroll: true })
+})
+/** Over the conversation it closes like everything that lies over something. */
+function onEscape(event: KeyboardEvent) {
+  if (!props.over || event.defaultPrevented || event.isComposing) return
+  event.stopPropagation()
+  emit('close')
+}
+const lane = useTemplateRef('lane')
+const chat = useTemplateRef('chat')
+defineExpose({
+  /** The person is in it. */
+  holds: () => !!lane.value?.contains(document.activeElement),
+  /** To the field of the open thread. */
+  write: () => chat.value?.focus(),
+})
 onBeforeUnmount(() => sizes?.disconnect())
 function onKey(event: KeyboardEvent) {
   const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
@@ -98,7 +118,7 @@ function onKey(event: KeyboardEvent) {
   event.preventDefault()
   const at = tabs.value.findIndex(item => item.name === props.tab)
   emit('tab', tabs.value[(at + step + tabs.value.length) % tabs.value.length]!.name)
-  void nextTick(() => bar.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus())
+  void nextTick(() => chosen()?.focus())
 }
 </script>
 
@@ -106,7 +126,7 @@ function onKey(event: KeyboardEvent) {
 .lane { position: relative; z-index: 1; flex: none; inline-size: var(--lane-width); min-block-size: 0; overflow: hidden; border-inline-start: 1px solid var(--cqa-line); background: rgb(var(--v-theme-surface)); }
 /* It keeps its width while the lane opens, so nothing in it wraps anew. */
 .lane-body { display: flex; flex-direction: column; inline-size: calc(var(--lane-width) - 1px); block-size: 100%; }
-.lane.is-over { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 2; box-shadow: -22px 0 48px -28px rgba(15, 23, 42, 0.5); }
+.lane.is-over { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 3; box-shadow: -22px 0 48px -28px rgba(15, 23, 42, 0.5); }
 .lane-head { display: flex; flex: none; align-items: center; gap: 4px; min-block-size: 64px; padding: 0 8px 0 10px; border-block-end: 1px solid var(--cqa-line); }
 .lane-tabs { position: relative; display: flex; flex: 1; align-self: stretch; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
 .lane-tabs button { display: flex; flex: none; align-items: center; gap: 6px; padding: 0 10px; border: 0; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.875rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }

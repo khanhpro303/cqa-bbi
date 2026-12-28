@@ -32,7 +32,7 @@
           v-for="(message, i) in chat.messages" :key="message.id" :message="message" :last="i === lastAnswer" :can-ask-again="!chat.busy"
           :actions="chat.actions.filter(action => action.message_id === message.id)" @edit="composer?.edit(message)" @again="again(i)" @go="emit('go', $event)"
         >
-          <button v-if="canReply && message.role !== 'user' && message.status === 'done' && message.text" type="button" class="thread-use" data-testid="thread-use" @click="use(message.text, $event)">
+          <button v-if="canReply && message.role !== 'user' && message.status === 'done' && message.text && !asks.has(message.id)" type="button" class="thread-use" data-testid="thread-use" @click="use(message.text, $event)">
             <v-icon size="17" aria-hidden="true">mdi-arrow-left-bottom</v-icon>{{ t('msg_thread_use') }}
           </button>
         </ChatMessage>
@@ -40,7 +40,7 @@
       </template>
     </div>
 
-    <ChatComposer ref="composer" :placeholder="t('msg_thread_hint')">
+    <ChatComposer ref="composer" :placeholder="t('msg_thread_hint')" :note="t('msg_thread_note')">
       <Transition name="to-end">
         <button v-if="!chat.atEnd && chat.messages.length" type="button" class="thread-to-end" :aria-label="t(below ? 'apc_to_report' : 'apc_to_end')" :title="t(below ? 'apc_to_report' : 'apc_to_end')" @click="toEnd(true); onScroll()"><v-icon size="20">mdi-arrow-down</v-icon><i v-if="below" /></button>
       </Transition>
@@ -105,11 +105,14 @@ function use(words: string, event: MouseEvent) {
   emit('use', plainAnswer(words), stood?.getBoundingClientRect())
 }
 
+/** Answers with a card speak to the person ("look at it and confirm"), not to the customer. */
+const asks = computed(() => new Set(chat.actions.map(action => action.message_id)))
+
 /** What had the focus is gone: it goes to the field, or where no keyboard may jump up to the heading. */
 const arrive = () => { void nextTick(() => (touch ? title.value?.focus({ preventScroll: true }) : composer.value?.focus())) }
 onMounted(() => { chat.atEnd = true; toNewest(); arrive() })
 watch(() => props.threadId, (_, before) => { if (before !== NEW_THREAD) arrive() })
-defineExpose({ focus: () => composer.value?.focus() })
+defineExpose({ focus: arrive })
 </script>
 
 <style scoped>

@@ -77,7 +77,7 @@ const chatSetup = (keeps: boolean) => () => {
   /** The answer being written, in any chat. */
   const turn = ref<{ chatId: string; messageId: string } | null>(null)
   /** Sent once the running answer is done. */
-  const queued = ref<(ChatDraft & { chatId: string; page: string }) | null>(null)
+  const queued = ref<(ChatDraft & { chatId: string; /** Where it goes when it is taken back. */ key: string; page: string }) | null>(null)
   /** An answer came while the panel was closed. */
   const unread = ref(false)
   /** Chats in which an agent reported something the person has not seen, newest first. */
@@ -108,18 +108,20 @@ const chatSetup = (keeps: boolean) => () => {
   const running = computed(() => turn.value?.chatId === shownId.value)
   /** What waits for its turn in the chat on screen. */
   const waiting = computed(() => (queued.value?.chatId === shownId.value ? queued.value : null))
+  /** Where the draft of a chat lies. A new one has no id yet: beside a customer's conversation it is of that conversation, so nothing written about one customer turns up at another. */
+  const draftKey = (chatId: string) => chatId || (place.value ? `new:${place.value.conversation_id}` : '')
   const draft = computed({
-    get: () => drafts.value[shownId.value]?.text ?? '',
-    set: text => { setDraft(shownId.value, { text }) },
+    get: () => drafts.value[draftKey(shownId.value)]?.text ?? '',
+    set: text => { setDraft(draftKey(shownId.value), { text }) },
   })
-  const setDraft = (chatId: string, change: Partial<ChatDraft>) => {
-    drafts.value = { ...drafts.value, [chatId]: { ...EMPTY, ...drafts.value[chatId], ...change } }
+  const setDraft = (key: string, change: Partial<ChatDraft>) => {
+    drafts.value = { ...drafts.value, [key]: { ...EMPTY, ...drafts.value[key], ...change } }
   }
   /** What is being written: the question written anew, else the draft of the chat on screen. */
-  const writing = computed<ChatDraft & { keep?: ChatFile[] }>(() => editing.value ?? drafts.value[shownId.value] ?? EMPTY)
+  const writing = computed<ChatDraft & { keep?: ChatFile[] }>(() => editing.value ?? drafts.value[draftKey(shownId.value)] ?? EMPTY)
   function write(change: Partial<ChatDraft & { keep: ChatFile[] }>) {
     if (editing.value) editing.value = { ...editing.value, ...change }
-    else setDraft(shownId.value, change)
+    else setDraft(draftKey(shownId.value), change)
   }
   /** There is something new to look at, in any chat. */
   const alert = computed(() => unread.value || news.value.length > 0)
@@ -335,6 +337,7 @@ const chatSetup = (keeps: boolean) => () => {
   async function send(text: string, from = '', replaces = '', waited = '', { files = [], mentions = [], keep }: Partial<Along> & { keep?: ChatFile[] } = {}): Promise<boolean> {
     text = text.trim()
     const chatId = waited || shownId.value
+    const key = draftKey(chatId)
     const ready = !loading.value && !loadFailed.value
     const onScreen = ready && chatId === shownId.value
     const now = visit, mine = page
@@ -348,17 +351,17 @@ const chatSetup = (keeps: boolean) => () => {
     const written: ChatDraft = { text, files, mentions }
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
-      if (!replaces) addDraft(chatId, written)
+      if (!replaces) addDraft(key, written)
       else if (asked?.text === text && !files.length && kept.length === (asked.files?.length ?? 0)) return
       else if (asked && here()) editing.value ??= { id: replaces, page: from, ...written, keep: kept }
-      else addDraft(chatId, written)
+      else addDraft(key, written)
     }
     if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
       if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
       const all = queued.value ? join(queued.value, written) : written
       if (all.files.length > ATTACH_MAX_FILES) { problem.value = 'too_many_files'; giveBack(); return false }
-      queued.value = { chatId, ...all, page: from }
+      queued.value = { chatId, key, ...all, page: from }
       return true
     }
     const cut = replaces ? before.findIndex(m => m.id === replaces) : before.length
@@ -389,10 +392,10 @@ const chatSetup = (keeps: boolean) => () => {
         : [ask] as const))
       if (now !== visit) return true
       const { id } = data.chat
-      if (queued.value) queued.value = { ...queued.value, chatId: id }
+      if (queued.value) queued.value = { ...queued.value, chatId: id, key: id }
       if (here()) {
         // What was written meanwhile belongs to the chat that now has an id.
-        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': EMPTY, [id]: drafts.value['']! }
+        if (!chatId && drafts.value[key]) drafts.value = { ...drafts.value, [key]: EMPTY, [id]: drafts.value[key]! }
         chat.value = data.chat
         messages.value = [...stay, data.question, data.answer]
         // What was done already stands under the new answer, as on the server.
@@ -447,7 +450,7 @@ const chatSetup = (keeps: boolean) => () => {
   function unqueue() {
     const left = queued.value
     queued.value = null
-    if (left) addDraft(left.chatId, left)
+    if (left) addDraft(left.key, left)
   }
   /** One thing written after another. */
   const join = (a: ChatDraft, b: ChatDraft): ChatDraft => ({
@@ -456,7 +459,7 @@ const chatSetup = (keeps: boolean) => () => {
     mentions: [...a.mentions, ...b.mentions.filter(m => !a.mentions.some(old => old.id === m.id))],
   })
   /** Puts something before what is being written in a chat. */
-  const addDraft = (chatId: string, { text, files, mentions }: ChatDraft) => { setDraft(chatId, join({ text, files, mentions }, drafts.value[chatId] ?? EMPTY)) }
+  const addDraft = (key: string, { text, files, mentions }: ChatDraft) => { setDraft(key, join({ text, files, mentions }, drafts.value[key] ?? EMPTY)) }
 
   /** Follows an answer to its end, over broken connections. */
   async function follow(chatId: string, messageId: string) {
@@ -549,7 +552,7 @@ const chatSetup = (keeps: boolean) => () => {
     turn.value = null
     const left = queued.value
     queued.value = null
-    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left)
+    if (left) addDraft(left.key, left)
   }
 
   async function stop() {

@@ -161,7 +161,7 @@ describe('the parts beside the messages', () => {
   it('tells the time in short, and in full', () => {
     const now = Date.parse('2026-12-25T12:00:00Z')
     const ago = (minutes: number) => shortTimeAgo(new Date(now - minutes * 60000).toISOString(), 'en', now)
-    expect([ago(0), ago(5), ago(3 * 60), ago(26 * 60)]).toEqual(['now', '5 min. ago', '3 hr. ago', 'yesterday'])
+    expect([ago(0), ago(5), ago(3 * 60), ago(26 * 60)]).toEqual(['Now', '5 min. ago', '3 hr. ago', 'Yesterday'])
     expect(ago(30 * 24 * 60)).toMatch(/^\d{2}\/\d{2}$/)
     expect(shortTimeAgo(null, 'en')).toBe('—')
     expect(exactTime('nope', 'en')).toBe('—')

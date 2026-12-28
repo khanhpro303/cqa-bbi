@@ -4,6 +4,7 @@ export default {
   msg_inbox: 'Danh sách hội thoại',
   msg_search: 'Tìm theo tên khách',
   msg_empty_filtered: 'Không có hội thoại nào khớp bộ lọc.',
+  msg_empty_search: 'Không tìm thấy khách nào tên “{name}”.',
   msg_group: 'Nhóm chat',
   msg_pick_title: 'Chọn một hội thoại để bắt đầu',
   msg_pick_hint: "Trả lời khách ngay tại đây, hoặc gõ {'@'} để giao việc cho agent mà khách không thấy.",
@@ -33,6 +34,7 @@ export default {
   msg_load_failed: 'Chưa tải được tin nhắn.',
   msg_unread_line: 'Tin chưa đọc',
   msg_drop: 'Thả file vào đây để gửi {name}',
+  msg_drop_agent: 'Thả file vào đây để gửi agent, khách không thấy',
   msg_quote_open: 'Xem tin gốc',
   msg_via_cqa: 'gửi từ CQA',
   msg_sending: 'Đang gửi',
@@ -64,7 +66,7 @@ export default {
   msg_file_large: 'File {name} nặng hơn {max} MB.',
 
   // Why nothing can be sent
-  msg_shut_no_permission: 'Bạn đang có quyền xem. Cần trả lời khách, nhờ quản trị viên bật quyền sửa cho nhóm Hội thoại.',
+  msg_shut_no_permission: 'Bạn đang có quyền xem. Cần trả lời khách, nhờ quản trị viên bật quyền Sửa ở mục Hội thoại.',
   msg_shut_channel_off: 'Kênh này đang tắt nên chưa gửi được tin.',
   msg_shut_account_changed: 'Kênh đã đổi sang tài khoản {app} khác nên không gửi tiếp vào hội thoại này được.',
   msg_shut_unsupported: 'Chưa trả lời từ đây được. Hãy trả lời khách trong {app}.',
@@ -74,8 +76,10 @@ export default {
   msg_send_again: 'Gửi lại',
   msg_send_discard: 'Bỏ tin',
   msg_send_unknown: 'Chưa chắc khách đã nhận. Xem trong {app} trước khi gửi lại.',
-  msg_send_err_rejected: 'Chưa gửi được.',
-  msg_send_err_offline: 'Mất kết nối, chưa gửi được.',
+  msg_send_unsure: 'Mất kết nối, chưa rõ tin đã đi chưa. Có mạng lại CQA sẽ tự kiểm tra.',
+  msg_send_failed: 'Chưa gửi được: {why}',
+  msg_send_err_rejected: 'Kênh không nhận tin này.',
+  msg_send_err_offline: 'Mất kết nối.',
   msg_send_err_channel_off: 'Kênh đang tắt.',
   msg_send_err_gateway_offline: 'Tài khoản Zalo của kênh đang mất kết nối.',
   msg_send_err_expired: 'Chờ gửi quá lâu nên đã dừng.',
@@ -117,6 +121,7 @@ export default {
   msg_thread_whole: 'Về cả hội thoại',
   msg_thread_begin: 'Agent đọc được hội thoại với {name} và làm theo quyền của bạn. Khách không thấy gì trong luồng này.',
   msg_thread_hint: 'Bạn cần agent làm gì?',
+  msg_thread_note: 'Agent có thể nhầm. Đọc lại trước khi gửi khách.',
   msg_thread_use: 'Đưa vào ô trả lời',
   msg_idea_reply: 'Soạn câu trả lời cho tin này',
   msg_idea_order: 'Kiểm tra đơn hàng và công nợ của khách',
@@ -133,7 +138,7 @@ export default {
 
   // Export
   msg_export: 'Xuất tin nhắn',
-  msg_export_desc: 'Xuất toàn bộ cuộc chat trong khoảng thời gian để AI đọc và phân tích.',
+  msg_export_desc: 'Xuất mọi hội thoại trong khoảng thời gian để AI đọc và phân tích.',
   msg_export_from: 'Từ ngày',
   msg_export_to: 'Đến ngày',
   msg_export_format: 'Định dạng',
@@ -144,12 +149,12 @@ export default {
   msg_export_failed: 'Lỗi xuất tin nhắn',
 
   // The conversation as a text file
-  msg_download_name: 'Cuộc chat: {name}',
+  msg_download_name: 'Hội thoại: {name}',
   msg_download_count: 'Số tin nhắn: {count}',
   msg_download_review: 'Nhận xét: {text}',
 
   // Quality checks
-  msg_qc_empty: 'Cuộc chat này chưa được đánh giá chất lượng.',
+  msg_qc_empty: 'Hội thoại này chưa được đánh giá chất lượng.',
   msg_qc_latest: 'Mới nhất',
   msg_qc_score: 'Điểm {score}/100',
   msg_qc_skipped: 'Bỏ qua',
@@ -165,6 +170,6 @@ export default {
   msg_qc_history: 'Lịch sử đánh giá chất lượng',
 
   // Classification
-  msg_class_empty: 'Cuộc chat này chưa được phân loại.',
+  msg_class_empty: 'Hội thoại này chưa được phân loại.',
   msg_class_none: 'Không phân loại được',
 }

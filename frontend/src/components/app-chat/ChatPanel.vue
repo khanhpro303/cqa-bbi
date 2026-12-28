@@ -73,7 +73,7 @@
         </template>
       </div>
 
-      <ChatComposer ref="composer" :page="page" :closed="!!tourView">
+      <ChatComposer ref="composer" v-model:with-page="withPage" :page="page" :closed="!!tourView">
         <Transition name="to-end">
           <button v-if="!chat.atEnd && chat.messages.length" type="button" class="chat-to-end" :aria-label="t(below ? 'apc_to_report' : 'apc_to_end')" :title="t(below ? 'apc_to_report' : 'apc_to_end')" data-testid="chat-to-end" @click="toEnd(true); onScroll()"><v-icon size="20">mdi-arrow-down</v-icon><i v-if="below" class="chat-to-end__new" /></button>
         </Transition>
@@ -152,6 +152,9 @@ const heading = computed(() => {
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 const canAsk = computed(() => !chat.abilities || chat.abilities.ready)
+/** The open page goes along with a question. */
+const withPage = ref(true)
+watch(() => props.page.text, () => { withPage.value = true })
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
 const touch = window.matchMedia?.('(pointer: coarse)').matches
 /** The box may be on its way: another view of the panel was open. */
@@ -162,14 +165,14 @@ function suggest(key: string) {
   const begun = key.replace('apc_ask_', 'apc_begin_')
   if (te(begun)) { chat.draft = [chat.draft.trim(), t(begun)].filter(Boolean).join('\n'); focus(); return }
   chat.atEnd = true
-  void chat.send(t(key), composer.value?.withPage ? props.page.text : '')
+  void chat.send(t(key), withPage.value ? props.page.text : '')
   if (!touch) focus()
 }
 
 function onEscape(event: KeyboardEvent) {
   if (event.isComposing || document.querySelector('.v-overlay--active')) return
   event.stopPropagation()
-  if (chat.editing) composer.value?.cancelEdit()
+  if (chat.editing) { chat.editing = null; focus() }
   else if (chat.view !== 'chat') chat.view = 'chat'
   else emit('close')
 }

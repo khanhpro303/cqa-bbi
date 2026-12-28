@@ -196,15 +196,18 @@ describe('Messages channel placeholders and avatars', () => {
     expect(wrapper.text()).toContain('msg_empty_desc')
     expect(wrapper.text()).toContain('go_to_channels')
     const kinds = wrapper.findAll('.inbox-kind')
-    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['all', 'Messenger', 'channel_zalo', 'channel_personal_zalo'])
-    expect(kinds[0]!.attributes('aria-pressed')).toBe('true')
-
-    await kinds[2]!.trigger('click')
+    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['Messenger', 'channel_zalo', 'channel_personal_zalo'])
+    await kinds[1]!.trigger('click')
     await flushPromises()
-    expect(kinds[2]!.attributes('aria-pressed')).toBe('true')
+    expect(kinds[1]!.attributes('aria-pressed')).toBe('true')
     expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30, channel_type: 'zalo_oa' } })
     expect(wrapper.text()).toContain('msg_empty_filtered')
     expect(wrapper.text()).not.toContain('go_to_channels')
+    // Pressed again, it lets go.
+    await kinds[1]!.trigger('click')
+    await flushPromises()
+    expect(kinds[1]!.attributes('aria-pressed')).toBe('false')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30 } })
     wrapper.unmount()
   })
 

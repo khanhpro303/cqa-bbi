@@ -113,14 +113,24 @@ const touch = window.matchMedia?.('(pointer: coarse)').matches
 const placeholder = computed(() => (draft.value.internal ? t('msg_reply_hint_internal')
   : t(canTag.value && !touch ? 'msg_reply_hint_tag' : 'msg_reply_hint', { name: props.customer })))
 
-/** An "@" with the beginning of an agent's name that was typed on without choosing it: this is hardly for the customer. */
-const looksInternal = () => [...draft.value.text.matchAll(/(?:^|\s)@(\S+)/g)].some(([, word]) => agentsLike(chat.agents ?? [], word!).length > 0)
+/** An "@" that was typed on without choosing an agent, with the beginning of a name of one, or while nobody knows their names: this is hardly for the customer. */
+function looksInternal(): boolean {
+  const words = [...draft.value.text.matchAll(/(?:^|\s)@(\S+)/g)].map(([, word]) => word!)
+  if (!words.length) return false
+  if (!chat.abilities || (canTag.value && !chat.agents)) { askWho(); return true }
+  return canTag.value && words.some(word => agentsLike(chat.agents!, word).length > 0)
+}
+/** Whom the person can tag was not told yet, or the asking failed. */
+function askWho() {
+  if (!chat.abilities) void chat.loadAbilities()
+  if (!chat.agents) void chat.loadAgents()
+}
 /** The person said that it is, for what is in the box now. */
 let forCustomer = false
 
 function submit() {
   if (!canSend.value) return
-  if (!draft.value.internal && !forCustomer && canTag.value && looksInternal()) { write({ internal: true, thread: '' }); sift(); return }
+  if (!draft.value.internal && !forCustomer && looksInternal()) { write({ internal: true, thread: '' }); sift(); return }
   forCustomer = false
   const said = { ...draft.value }
   tagger.value?.hide()
@@ -192,6 +202,7 @@ function onInput(event: Event) {
   if (!text) forCustomer = false
   write({ text, ...(text || draft.value.files.length ? {} : { internal: false, mentions: [], anchor: '', thread: '' }) })
   void fit()
+  if (!chat.abilities && text.includes('@')) askWho()
   look()
 }
 /** Puts words into the field at a place, with the caret after them. */
@@ -248,14 +259,15 @@ async function fit() {
 }
 function focus() {
   const input = field.value
-  input?.focus({ preventScroll: true })
-  input?.setSelectionRange(input.value.length, input.value.length)
+  // Nothing can be written: what can be done instead.
+  if (!input) { foot.value?.querySelector('button')?.focus({ preventScroll: true }); return }
+  input.focus({ preventScroll: true })
+  input.setSelectionRange(input.value.length, input.value.length)
 }
-/** Takes words from elsewhere (an agent's answer) behind what is written already. */
-function take(words: string, thread: string) {
-  const { text, internal } = draft.value
-  write({ text: internal || !text.trim() ? words : `${text.trimEnd()}\n${words}`, internal: false, mentions: [], anchor: '', thread })
-  if (internal) sift()
+/** Words from elsewhere (an agent's answer) stand in it now, for the person to read over. */
+function taken() {
+  problem.value = ''
+  forCustomer = false
   void fit()
   void nextTick(() => { if (!touch) focus() })
 }
@@ -270,7 +282,7 @@ const height = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObs
 })
 onMounted(() => { if (foot.value) height?.observe(foot.value) })
 onBeforeUnmount(() => { height?.disconnect(); lift('0px') })
-defineExpose({ focus, attach, take, box, shut })
+defineExpose({ focus, attach, taken, box, shut })
 </script>
 
 <style scoped>
@@ -307,7 +319,7 @@ defineExpose({ focus, attach, take, box, shut })
 .is-internal .reply-line { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); }
 .reply-line.is-why { min-block-size: 52px; gap: 8px; }
 .reply-line.is-why > span { padding-block: 8px; white-space: normal; }
-.reply-line.is-why button { color: rgb(var(--v-theme-primary)); }
+.reply-line.is-why button { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); }
 .reply-line .reply-from { max-inline-size: 45%; background: rgba(var(--v-theme-primary), 0.08); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); }
 .reply-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-problem { display: flex; align-items: center; gap: 6px; margin: 0 6px 8px; color: color-mix(in srgb, rgb(var(--v-theme-error)) 80%, rgb(var(--v-theme-on-surface))); font-size: 0.8125rem; }

@@ -580,7 +580,7 @@ defineExpose({ showWorkMessage, showMessage, toLatest, scroller, list })
 
 .message-typing :deep(canvas) { color: var(--thread-accent); }
 
-.message-via { font-weight: 400; opacity: 0.85; }
+.message-via { font-weight: 400; }
 /* What the message answers: a press leads to it. */
 .message-quote {
   display: grid;
@@ -605,8 +605,10 @@ button.message-quote:focus-visible { outline: 2px solid var(--thread-accent); ou
 
 /* ---------- Written here: on its way, with the customer, or not ---------- */
 .message-stack { transition: opacity 0.3s ease; }
-.message-row--going .message-stack { opacity: 0.68; }
-.message-row--unsent .message-stack { opacity: 0.8; }
+.message-row--going .message-stack { opacity: 0.78; }
+.message-row--unsent:not(.message-row--bare) .message-bubble { outline: 1.5px dashed color-mix(in srgb, rgb(var(--v-theme-error)) 55%, transparent); outline-offset: 2px; }
+.is-zalo .message-row--unsent:not(.message-row--bare) .message-bubble { outline: 0; }
+.is-zalo .message-row--unsent:not(.message-row--bare) .message-stack { outline: 1.5px dashed color-mix(in srgb, rgb(var(--v-theme-error)) 55%, transparent); outline-offset: 2px; }
 .message-row--going .message-meta, .message-row--unsent .message-meta { opacity: 1; }
 
 /* ---------- Pictures and files ---------- */

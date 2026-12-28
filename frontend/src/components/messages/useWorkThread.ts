@@ -33,6 +33,11 @@ export function useWorkThread(tenantId: () => string, conversationId: () => stri
     return told && told !== 'answering' ? told : last?.role === 'assistant' && last.status === 'done' ? 'done' : 'idle'
   })
 
+  /** What was being written to an agent goes on in the open thread. */
+  function keep({ text, files, mentions }: ReplyDraft) {
+    const { text: there, files: others, mentions: named } = chat.writing
+    chat.write({ text: [there.trim(), text.trim()].filter(Boolean).join('\n'), files: [...others, ...files], mentions: [...named, ...mentions.filter(m => !named.some(old => old.id === m.id))] })
+  }
   function leave() {
     if (!threadId.value) return
     threadId.value = newAnchor.value = ''
@@ -77,5 +82,5 @@ export function useWorkThread(tenantId: () => string, conversationId: () => stri
     chat.visible = false
   })
   const busy = computed(() => atWork(state.value))
-  return { chat, threadId, newAnchor, anchorId, listed, state, busy, open, begin, give, leave, refresh, news }
+  return { chat, threadId, newAnchor, anchorId, listed, state, busy, open, begin, give, keep, leave, refresh, news }
 }

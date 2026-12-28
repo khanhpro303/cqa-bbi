@@ -36,7 +36,7 @@ async function box(rules: Partial<SendRules> = {}, tools = ['my_assistant_work']
     global: { plugins: [i18n], provide: { [CHAT_HERE as symbol]: chat }, stubs: { VIcon: true, VSpacer: true } },
   })
   const field = () => wrapper.get<HTMLTextAreaElement>(find('reply-input'))
-  return { wrapper, store, field, type: (text: string) => field().setValue(text), enter: (more = {}) => field().trigger('keydown', { key: 'Enter', ...more }) }
+  return { wrapper, store, chat, field, type: (text: string) => field().setValue(text), enter: (more = {}) => field().trigger('keydown', { key: 'Enter', ...more }) }
 }
 
 describe('where the customer is answered', () => {
@@ -136,15 +136,23 @@ describe('words for an agent never reach the customer', () => {
     expect(wrapper.get('[role=alert]').text()).toContain('nợ.xlsx')
   })
 
-  it('puts an answer behind what is written, and drops what was meant for an agent', async () => {
-    const { wrapper, store, type } = await box()
-    const take = (words: string) => { (wrapper.vm as unknown as { take: (words: string, thread: string) => void }).take(words, 'k1'); return flushPromises() }
-    await type('Chào chị')
-    await take('Đơn đang giao ạ')
-    expect(store.drafts.c1).toMatchObject({ text: 'Chào chị\nĐơn đang giao ạ', thread: 'k1', internal: false })
-    store.writeDraft('c1', { text: 'xem nợ', internal: true })
-    await take('Dạ hết nợ ạ')
-    expect(store.drafts.c1).toMatchObject({ text: 'Dạ hết nợ ạ', internal: false })
+  it('sends no "@" to the customer while it is not known whom the person can tag', async () => {
+    const { wrapper, type, chat } = await box()
+    chat.abilities = null
+    chat.agents = null
+    api.get.mockClear()
+    api.get.mockRejectedValue(new Error('down'))
+    await type('@kế xem nợ')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('send')).toBeUndefined()
+    expect(wrapper.find(find('reply-internal')).exists()).toBe(true)
+    expect(api.get.mock.calls.map(([path]) => path)).toContain('/tenants/t1/app-chat')
+    // Words without an "@" are for the customer all the same.
+    await wrapper.get(find('reply-to-customer')).trigger('click')
+    await type('')
+    await type('Dạ chào chị')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('send')).toMatchObject([[{ text: 'Dạ chào chị' }]])
   })
 })
 

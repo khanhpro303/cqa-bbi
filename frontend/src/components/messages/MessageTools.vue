@@ -87,7 +87,11 @@ watch(() => props.list, (list, _, onCleanup) => {
   list.addEventListener('pointerleave', leave)
   list.addEventListener('pointerdown', onDown)
   list.addEventListener('click', onTap)
+  // The messages moved from under it.
+  const size = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { at.value = null })
+  size?.observe(list)
   onCleanup(() => {
+    size?.disconnect()
     list.removeEventListener('pointerover', onOver)
     list.removeEventListener('pointerleave', leave)
     list.removeEventListener('pointerdown', onDown)
@@ -116,8 +120,8 @@ onBeforeUnmount(() => clearTimeout(timer))
 button { display: flex; align-items: center; justify-content: center; min-inline-size: 28px; block-size: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.7813rem; font-weight: 600; cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease; }
 button:hover { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }
 button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
-.is-main { color: rgb(var(--v-theme-primary)); }
-.is-main:hover, .is-main:focus-visible { background: rgba(var(--v-theme-primary), 0.1); color: rgb(var(--v-theme-primary)); }
+.is-main { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); }
+.is-main:hover, .is-main:focus-visible { background: rgba(var(--v-theme-primary), 0.1); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); }
 /* The name unrolls: beside a wide bubble there is only room for the sign. */
 .is-main span { max-inline-size: 0; overflow: hidden; white-space: nowrap; transition: max-inline-size 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .message-tools:not(.is-over) .is-main:is(:hover, :focus-visible) span { max-inline-size: 90px; padding-inline: 5px 8px; }

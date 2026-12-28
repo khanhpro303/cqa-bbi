@@ -47,5 +47,7 @@ function summaryOf(group: QcEvaluationGroup): string {
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 h3 { flex: 1; min-inline-size: 0; margin: 0; font-size: 0.9375rem; font-weight: 650; line-height: 1.4; }
 time { color: var(--cqa-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+/* The color of a label is in its plate; its words are to be read. */
+.class-card :deep(.v-chip__content) { color: color-mix(in srgb, currentcolor 45%, rgb(var(--v-theme-on-surface))); }
 p { margin: 0; font-size: 0.875rem; line-height: 1.55; overflow-wrap: anywhere; }
 </style>

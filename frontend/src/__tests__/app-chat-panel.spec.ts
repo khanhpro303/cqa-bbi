@@ -442,8 +442,14 @@ describe('inside the panel', () => {
   })
 
   it('does not send the page once it is taken off, nor a text that is too long', async () => {
-    const { wrapper } = await panel('')
+    const { chat, wrapper } = await panel('')
     await wrapper.get(find('chat-page-remove')).trigger('click')
+    // A look at the history does not put it back.
+    chat.view = 'history'
+    await nextTick()
+    chat.view = 'chat'
+    await nextTick(); await nextTick()
+    expect(wrapper.find(find('chat-page-remove')).exists()).toBe(false)
     await wrapper.get(find('chat-input')).setValue('x'.repeat(21))
     expect(wrapper.get(find('chat-send')).attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain('20 ký tự')

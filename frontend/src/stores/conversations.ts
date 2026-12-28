@@ -117,7 +117,6 @@ interface OpenConversation {
   id: string
   conversation: { id: string; channel_id?: string; customer_name: string; message_count: number; thread_type?: string } | null
   messages: Message[]
-  outgoing: OutgoingMessage[]
   send: SendRules | null
   hasBefore: boolean
   hasAfter: boolean
@@ -131,13 +130,14 @@ const PAGE = 50
 /** How many conversations stay as they were read, to be there at once when the person comes back. */
 const KEPT = 12
 
-/** The code the API answered an error with; 'offline' when it did not. */
+/** The code the API answered an error with; 'offline' when it was not the API that spoke: what was asked for may have been done. */
 export function inboxErrorCode(error: unknown): string {
   if (error instanceof UnreadableFile) return 'file_unreadable'
   if (!axios.isAxiosError(error) || !error.response) return 'offline'
   const { error: code, reason } = (error.response.data ?? {}) as { error?: unknown; reason?: unknown }
   if (code === 'cannot_send' && typeof reason === 'string' && reason) return reason
-  return typeof code === 'string' && code ? code : 'rejected'
+  if (typeof code === 'string' && code) return code
+  return error.response.status >= 502 ? 'offline' : 'rejected'
 }
 
 /** The list of conversations, the one that is open, and what is sent from it. */
@@ -149,15 +149,25 @@ export const useConversationStore = defineStore('conversations', () => {
   /** Where the next rows begin; '' when all are there. */
   const cursor = ref('')
   let listAsk = 0
+  /** Rises with each request and each answer to a message sent: tells what a slow reading cannot know of. */
+  let tick = 0
+  /** When the person read a conversation. */
+  const seenAt = new Map<string, number>()
+  /** The rows of an answer. One that was asked for before the person read a conversation does not know that yet. */
+  function rowsOf(data: { data?: Conversation[] | null; counts?: { unread: number; waiting: number } }, asked: number): Conversation[] {
+    const late = (c: Conversation) => !!c.unread_count && (seenAt.get(c.id) ?? 0) > asked
+    const rows = data.data ?? []
+    if (data.counts) counts.value = { ...data.counts, unread: Math.max(0, data.counts.unread - rows.filter(late).length) }
+    return rows.map(c => (late(c) ? { ...c, unread_count: 0 } : c))
+  }
 
   async function fetchConversations(tenantId: string, params: Query = {}) {
-    const ask = ++listAsk
+    const ask = ++listAsk, asked = ++tick
     const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { per_page: ROWS, ...params } })
     if (ask !== listAsk) return
-    conversations.value = data.data ?? []
+    conversations.value = rowsOf(data, asked)
     total.value = data.total ?? 0
     cursor.value = data.next_cursor ?? ''
-    if (data.counts) counts.value = data.counts
   }
   async function fetchMoreConversations(tenantId: string, params: Query = {}) {
     if (!cursor.value) return
@@ -170,10 +180,10 @@ export const useConversationStore = defineStore('conversations', () => {
   }
   /** Reads the top of the list again. What was loaded further down stays below it, and `keep` stays although it left this view. */
   async function refreshConversations(tenantId: string, params: Query = {}, keep = '') {
-    const ask = listAsk
+    const ask = listAsk, asked = ++tick
     const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { per_page: ROWS, ...params } })
     if (ask !== listAsk) return
-    const top: Conversation[] = data.data ?? []
+    const top = rowsOf(data, asked)
     const fresh = new Set(top.map(c => c.id))
     const oldest = top.at(-1)?.last_message_at ?? ''
     const left = conversations.value.filter(c => !fresh.has(c.id))
@@ -182,27 +192,38 @@ export const useConversationStore = defineStore('conversations', () => {
     if (!below.length) cursor.value = data.next_cursor ?? ''
     conversations.value = stays ? [...top, stays, ...below].sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? '')) : [...top, ...below]
     total.value = data.total ?? 0
-    if (data.counts) counts.value = data.counts
   }
   function changeRow(id: string, change: Partial<Conversation>) {
     conversations.value = conversations.value.map(c => (c.id === id ? { ...c, ...change } : c))
+    if (linked.value?.id === id) linked.value = { ...linked.value, ...change }
+  }
+  /** The row of a conversation that a link led to, which the list may not hold. */
+  const linked = ref<Conversation | null>(null)
+  let linkedAsk = 0
+  async function fetchLinked(tenantId: string, id: string) {
+    const ask = ++linkedAsk, asked = ++tick
+    const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { conversation_id: id, per_page: 1 } })
+    if (ask === linkedAsk) linked.value = rowsOf({ data: data.data }, asked).find(c => c.id === id) ?? null
   }
 
   // ---------- The open conversation ----------
   const open = shallowRef<OpenConversation | null>(null)
   const messages = computed(() => open.value?.messages ?? [])
-  const outgoing = computed(() => open.value?.outgoing ?? [])
+  /** What was written here and is no message yet, by conversation: it stays until it arrived, or the person drops it. */
+  const unsent = ref<Record<string, OutgoingMessage[]>>({})
+  const outgoing = computed(() => unsent.value[open.value?.id ?? ''] ?? [])
   const send = computed(() => open.value?.send ?? null)
   const hasBefore = computed(() => open.value?.hasBefore ?? false)
   const hasAfter = computed(() => open.value?.hasAfter ?? false)
   const currentConversation = computed(() => open.value?.conversation ?? null)
   /** As they were read last, the newest one last. */
   const kept = new Map<string, OpenConversation>()
-  /** Rises with each request and each message sent: tells what a slow answer cannot know of yet. */
-  let tick = 0
-  const sentAt = new Map<string, number>()
-  /** The files of what is on its way, to send again what never arrived. */
-  const sentFiles = new Map<string, File[]>()
+  /** The newest reading that is on screen, by conversation. */
+  const readAt = new Map<string, number>()
+  /** What was sent from here, by its id: the files to send again what never arrived, and when it was last heard of. */
+  const sent = new Map<string, { files: File[]; thread: string; at: number }>()
+  /** The rules of a channel are the same for all of its conversations, or nearly: they stand until the server has spoken. */
+  const rules = new Map<string, SendRules>()
 
   const path = (tenantId: string, id: string) => `/tenants/${tenantId}/conversations/${id}`
 
@@ -215,19 +236,43 @@ export const useConversationStore = defineStore('conversations', () => {
   }
   const known = (id: string) => (open.value?.id === id ? open.value : kept.get(id))
 
-  /** What is on its way: the server's word, and what it has not heard of or did not know when it was asked. */
-  function onTheWay(id: string, saved: Message[], told: OutgoingMessage[], asked: number): OutgoingMessage[] {
-    const there = new Set([...told, ...saved].map(m => m.client_id).filter(Boolean))
-    const mine = (known(id)?.outgoing ?? []).filter(o => !there.has(o.client_id) && (o.local || (sentAt.get(o.client_id) ?? 0) > asked))
-    // The picture that was chosen here is shown until the message is a real one.
-    const pictures = new Map((known(id)?.outgoing ?? []).map(o => [`${o.client_id}/${o.attachments[0]?.name}`, o.attachments]))
-    return [...told.map(o => ({ ...o, attachments: pictures.get(`${o.client_id}/${o.attachments?.[0]?.name}`) ?? o.attachments ?? [] })), ...mine]
+  /** It arrived, or was dropped: its files and pictures are not needed any more. */
+  function forget(gone: OutgoingMessage[]) {
+    for (const { client_id: id, attachments } of gone) {
+      sent.delete(id)
+      for (const { url } of attachments) if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+    }
   }
+  function putUnsent(id: string, next: OutgoingMessage[]) {
+    const { [id]: before = [], ...others } = unsent.value
+    unsent.value = next.length ? { ...others, [id]: next } : others
+    const left = new Set(next.map(o => o.client_id))
+    forget(before.filter(o => !left.has(o.client_id)))
+  }
+  /** What is on its way: the server's word (none, when it read another stretch), and what it has not heard of or did not know when it was asked. */
+  function settle(id: string, saved: Message[], told: OutgoingMessage[] | null | undefined, asked: number) {
+    const before = unsent.value[id] ?? []
+    if (!before.length && !told?.length) return
+    const there = new Set([...told ?? [], ...saved].map(m => m.client_id).filter(Boolean))
+    const mine = before.filter(o => !there.has(o.client_id) && (!told || o.local || (sent.get(o.client_id)?.at ?? 0) > asked))
+      // Nobody knew whether it had arrived. Read after that, the server has not heard of it.
+      .map(o => (told && o.local && o.status === 'unknown' && (sent.get(o.client_id)?.at ?? 0) <= asked ? { ...o, status: 'failed' as const } : o))
+    // The picture that was chosen here is shown until the message is a real one.
+    const pictures = new Map(before.map(o => [`${o.client_id}/${o.attachments[0]?.name}`, o.attachments]))
+    putUnsent(id, [...(told ?? []).map(o => ({ ...o, attachments: pictures.get(`${o.client_id}/${o.attachments?.[0]?.name}`) ?? o.attachments ?? [] })), ...mine])
+  }
+  /** False for a reading that is older than what is on screen. */
+  function newest(id: string, asked: number) {
+    if (asked < (readAt.get(id) ?? 0)) return false
+    readAt.set(id, asked)
+    return true
+  }
+  function learn(channelId: string | undefined, send: SendRules | undefined) { if (channelId && send) rules.set(channelId, send) }
 
   /** Opens a conversation: at its end, around the message a piece of work came from (`workId`), or around one message. */
-  async function openConversation(tenantId: string, id: string, { workId = '', around = '', signal }: { workId?: string; around?: string; signal?: AbortSignal } = {}): Promise<string[]> {
+  async function openConversation(tenantId: string, id: string, { workId = '', around = '', channelId = '', signal }: { workId?: string; around?: string; channelId?: string; signal?: AbortSignal } = {}): Promise<string[]> {
     const there = !workId && !around ? kept.get(id) : undefined
-    if (open.value?.id !== id || !open.value.messages.length) open.value = there ?? { id, conversation: null, messages: [], outgoing: known(id)?.outgoing ?? [], send: null, hasBefore: false, hasAfter: false }
+    if (open.value?.id !== id || !open.value.messages.length) open.value = there ?? { id, conversation: null, messages: [], send: rules.get(channelId) ?? null, hasBefore: false, hasAfter: false }
     if (there) { await refreshMessages(tenantId); return [] }
     const asked = ++tick
     const { data } = await api.get(`${path(tenantId, id)}/messages`, {
@@ -235,33 +280,34 @@ export const useConversationStore = defineStore('conversations', () => {
       signal,
     })
     if (signal?.aborted || open.value?.id !== id) return []
+    readAt.set(id, asked)
     const saved: Message[] = data.messages ?? []
-    put({
-      id, conversation: data.conversation ?? null, messages: saved, outgoing: onTheWay(id, saved, data.outgoing ?? [], asked),
-      send: data.send ?? open.value.send, hasBefore: !!data.has_before, hasAfter: !!data.has_after,
-    })
+    learn(data.conversation?.channel_id, data.send)
+    settle(id, saved, data.outgoing, asked)
+    put({ id, conversation: data.conversation ?? null, messages: saved, send: data.send ?? open.value.send, hasBefore: !!data.has_before, hasAfter: !!data.has_after })
     return data.work_message_ids ?? []
   }
 
-  /** Reads the newest messages again and lays them over what is there. */
-  async function refreshMessages(tenantId: string) {
-    const before = open.value
-    if (!before) return
-    const { id } = before
+  /** Reads the newest messages of a conversation again and lays them over what is there. */
+  async function refreshMessages(tenantId: string, id = open.value?.id) {
+    if (!id) return
     const asked = ++tick
     const { data } = await api.get(`${path(tenantId, id)}/messages`, { params: { limit: PAGE } })
+    if (!newest(id, asked)) return
+    const read: Message[] = data.messages ?? []
+    settle(id, read, data.outgoing, asked)
+    learn(data.conversation?.channel_id, data.send)
     const now = known(id)
     if (!now) return
-    const newest: Message[] = data.messages ?? []
-    const rest = { conversation: data.conversation ?? now.conversation, send: data.send ?? now.send, outgoing: onTheWay(id, newest, data.outgoing ?? [], asked) }
+    const rest = { conversation: data.conversation ?? now.conversation, send: data.send ?? now.send }
     // The person reads far above: what is new waits at the end.
     if (now.hasAfter) { put({ ...now, ...rest }); return }
-    const fresh = new Set(newest.map(m => m.id))
+    const fresh = new Set(read.map(m => m.id))
     const joined = now.messages.some(m => fresh.has(m.id))
     // So much came that there is a gap between the two: the older part is loaded again when it is asked for.
-    if (!joined) { put({ ...now, ...rest, messages: newest, hasBefore: !!data.has_before }); return }
+    if (!joined) { put({ ...now, ...rest, messages: read, hasBefore: !!data.has_before }); return }
     const older = now.messages.slice(0, now.messages.findIndex(m => fresh.has(m.id)))
-    put({ ...now, ...rest, messages: [...older, ...newest], hasBefore: older.length ? now.hasBefore : !!data.has_before })
+    put({ ...now, ...rest, messages: [...older, ...read], hasBefore: older.length ? now.hasBefore : !!data.has_before })
   }
 
   async function fetchBefore(tenantId: string) {
@@ -285,6 +331,7 @@ export const useConversationStore = defineStore('conversations', () => {
 
   /** Seen up to its last message. */
   async function markRead(tenantId: string, id: string, until: string) {
+    seenAt.set(id, ++tick)
     const row = conversations.value.find(c => c.id === id)
     if (row?.unread_count) {
       counts.value = { ...counts.value, unread: Math.max(0, counts.value.unread - 1) }
@@ -301,37 +348,45 @@ export const useConversationStore = defineStore('conversations', () => {
     drafts.value = next.text || next.files.length || next.internal ? { ...others, [id]: next } : others
   }
 
-  function changeOutgoing(id: string, clientId: string, change: (mine: OutgoingMessage[]) => OutgoingMessage[]) {
-    const now = known(id)
-    if (!now) return
-    const at = now.outgoing.findIndex(o => o.client_id === clientId)
-    const others = now.outgoing.filter(o => o.client_id !== clientId)
-    others.splice(at < 0 ? others.length : at, 0, ...change(now.outgoing.filter(o => o.client_id === clientId)))
-    put({ ...now, outgoing: others })
+  /** An agent's answer goes behind what is written to the customer. What was meant for an agent makes room for it, its files too. */
+  function takeWords(id: string, words: string, thread: string) {
+    const { text, files, internal } = drafts.value[id] ?? NO_REPLY
+    writeDraft(id, { text: internal || !text.trim() ? words : `${text.trimEnd()}\n${words}`, files: internal ? [] : files, internal: false, mentions: [], anchor: '', thread })
   }
 
-  async function post(tenantId: string, id: string, clientId: string, text: string, files: File[], threadId: string, again = false) {
+  function changeUnsent(id: string, clientId: string, change: (mine: OutgoingMessage[]) => OutgoingMessage[]) {
+    const now = unsent.value[id] ?? []
+    const at = now.findIndex(o => o.client_id === clientId)
+    const others = now.filter(o => o.client_id !== clientId)
+    others.splice(at < 0 ? others.length : at, 0, ...change(now.filter(o => o.client_id === clientId)))
+    putUnsent(id, others)
+  }
+
+  async function post(tenantId: string, id: string, clientId: string, text: string, files: File[], thread: string) {
+    const heard = () => { const mine = sent.get(clientId); if (mine) mine.at = ++tick }
     // A reading that came first knows more: part of it may be with the customer already.
     const arrived = () => known(id)?.messages.some(m => m.client_id === clientId)
-    const body = { client_id: clientId, text, ...(threadId ? { thread_id: threadId } : {}) }
+    const body = { client_id: clientId, text, ...(thread ? { thread_id: thread } : {}) }
     try {
       const { data } = await api.post<{ outgoing: OutgoingMessage[] }>(`${path(tenantId, id)}/messages`, ...(files.length
         ? [await formWithFiles('message', body, files), { headers: { 'Content-Type': 'multipart/form-data' } }] as const
         : [body] as const))
-      sentAt.set(clientId, ++tick)
+      heard()
       const told = data.outgoing ?? []
-      if (!arrived()) changeOutgoing(id, clientId, mine => told.map((o, i) => ({ ...o, attachments: mine[i]?.attachments.length ? mine[i]!.attachments : o.attachments ?? [] })))
+      if (!arrived()) changeUnsent(id, clientId, mine => told.map((o, i) => ({ ...o, attachments: mine[i]?.attachments.length ? mine[i]!.attachments : o.attachments ?? [] })))
     } catch (error) {
       const code = inboxErrorCode(error)
-      changeOutgoing(id, clientId, mine => mine.map(o => (o.local || again ? { ...o, status: 'failed', error: code } : o)))
+      heard()
+      // Without an answer it may be with the server all the same: that is asked, now and whenever the line is back.
+      changeUnsent(id, clientId, mine => mine.map(o => (o.status === 'sending' ? { ...o, status: code === 'offline' ? 'unknown' : 'failed', error: code } : o)))
+      if (code === 'offline') await refreshMessages(tenantId, id).catch(() => { /* Still no line. */ })
     }
   }
 
-  /** Sends words and files to the customer. They stand in the conversation at once; what goes wrong is told there. */
-  function reply(tenantId: string, { text, files, thread }: Pick<ReplyDraft, 'text' | 'files' | 'thread'>, by: { id: string; name: string }) {
-    const now = open.value
+  /** Sends words and files to the customer of one conversation. They stand in it at once; what goes wrong is told there. */
+  function reply(tenantId: string, id: string, { text, files, thread }: Pick<ReplyDraft, 'text' | 'files' | 'thread'>, by: { id: string; name: string }) {
     text = text.trim()
-    if (!now || (!text && !files.length)) return
+    if (!text && !files.length) return
     const clientId = crypto.randomUUID()
     const base = { client_id: clientId, status: 'sending' as const, created_at: new Date().toISOString(), sent_by: by, local: true }
     const parts: OutgoingMessage[] = [
@@ -341,10 +396,10 @@ export const useConversationStore = defineStore('conversations', () => {
         return { ...base, id: `${clientId}/${i + 1}`, text: '', content_type: image ? 'image' : 'file', attachments: [{ type: image ? 'image' : 'file', name: file.name, size: file.size, ...(image ? { url: URL.createObjectURL(file) } : {}) }] }
       }),
     ]
-    if (files.length) sentFiles.set(clientId, files)
-    put({ ...now, outgoing: [...now.outgoing, ...parts] })
+    sent.set(clientId, { files, thread, at: tick })
+    putUnsent(id, [...unsent.value[id] ?? [], ...parts])
     // Its row says so at once, and rises to the top.
-    const row = conversations.value.find(c => c.id === now.id)
+    const row = conversations.value.find(c => c.id === id)
     if (row) {
       const last = parts.at(-1)!
       conversations.value = [
@@ -352,20 +407,20 @@ export const useConversationStore = defineStore('conversations', () => {
         ...conversations.value.filter(c => c !== row),
       ]
     }
-    return post(tenantId, now.id, clientId, text, files, thread)
+    return post(tenantId, id, clientId, text, files, thread)
   }
 
   /** Sends again what did not go out. The same id goes along, so nothing the customer has is sent twice. */
   function sendAgain(tenantId: string, id: string, clientId: string) {
-    const mine = known(id)?.outgoing.filter(o => o.client_id === clientId) ?? []
+    const mine = (unsent.value[id] ?? []).filter(o => o.client_id === clientId)
     if (!mine.length) return
-    changeOutgoing(id, clientId, all => all.map(o => (o.status === 'failed' || o.status === 'unknown' ? { ...o, status: 'sending', error: '' } : o)))
+    changeUnsent(id, clientId, all => all.map(o => (o.status === 'failed' || o.status === 'unknown' ? { ...o, status: 'sending', error: '' } : o)))
+    const { files = [], thread = '' } = sent.get(clientId) ?? {}
     // The files are on the server already, unless they never got there.
-    const files = mine.some(o => o.local) ? sentFiles.get(clientId) ?? [] : []
-    return post(tenantId, id, clientId, mine.find(o => o.content_type === 'text')?.text ?? '', files, '', true)
+    return post(tenantId, id, clientId, mine.find(o => o.content_type === 'text')?.text ?? '', mine.some(o => o.local) ? files : [], thread)
   }
   async function discard(tenantId: string, id: string, item: OutgoingMessage) {
-    changeOutgoing(id, item.client_id, mine => mine.filter(o => o.id !== item.id))
+    changeUnsent(id, item.client_id, mine => mine.filter(o => o.id !== item.id))
     if (item.local) return
     try { await api.delete(`${path(tenantId, id)}/outgoing/${item.id}`) } catch { /* It is there again with the next reading. */ }
   }
@@ -386,26 +441,31 @@ export const useConversationStore = defineStore('conversations', () => {
     threadsLoaded.value = true
   }
 
-  /** Another company, or the page was left. */
-  function reset() {
+  let tenant = ''
+  /** The page is opened anew. What never reached the server is only here: it stays, unless this is another company. */
+  function reset(tenantId: string) {
     listAsk++
+    linkedAsk++
     conversations.value = []
     total.value = 0
     counts.value = { unread: 0, waiting: 0 }
     cursor.value = ''
+    linked.value = null
     open.value = null
-    for (const { outgoing: left } of kept.values()) for (const o of left) for (const file of o.attachments) if (file.url?.startsWith('blob:')) URL.revokeObjectURL(file.url)
     kept.clear()
-    sentAt.clear()
-    sentFiles.clear()
+    readAt.clear()
+    seenAt.clear()
     threads.value = []
     threadsOf = ''
+    for (const id of Object.keys(unsent.value)) putUnsent(id, tenantId === tenant ? unsent.value[id]!.filter(o => o.local) : [])
+    if (tenantId !== tenant) { drafts.value = {}; rules.clear() }
+    tenant = tenantId
   }
 
   return {
-    conversations, total, counts, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow,
+    conversations, total, counts, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
     messages, outgoing, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
-    drafts, writeDraft, reply, sendAgain, discard,
+    drafts, writeDraft, takeWords, reply, sendAgain, discard,
     threads, threadsLoaded, fetchThreads, reset,
   }
 })

@@ -1,6 +1,6 @@
 <!-- One conversation in the list: who, the last words, and what waits in it. -->
 <template>
-  <button type="button" class="inbox-row cqa-glow" :class="{ 'is-open': open, 'is-unread': unread }" :aria-current="open ? 'true' : undefined" :title="folded ? name : undefined" :data-conversation="row.id" data-testid="inbox-row" @pointermove="glow" @click="emit('open')">
+  <button type="button" class="inbox-row cqa-glow" :class="{ 'is-open': open, 'is-unread': unread }" :aria-current="open ? 'true' : undefined" :title="folded ? name : undefined" :data-conversation="row.id" data-testid="inbox-row" @pointermove="glow" @click="emit('open', $event.detail === 0)">
     <span class="inbox-face">
       <span v-if="row.thread_type === 'group'" class="inbox-face__group" :title="t('msg_group')"><v-icon size="23">mdi-account-group</v-icon></span>
       <IdentityAvatar v-else :name="row.customer_name" size="46" />
@@ -52,7 +52,7 @@ const props = defineProps<{
   /** Only the faces are to be seen. */
   folded: boolean
 }>()
-const emit = defineEmits<{ open: [] }>()
+const emit = defineEmits<{ /** `keys`: with the keyboard. */ open: [keys: boolean] }>()
 const { t, locale } = useI18n()
 
 const name = computed(() => props.row.customer_name || t('msg_unknown_customer'))
@@ -94,7 +94,7 @@ time { flex: none; color: var(--cqa-muted); font-size: 0.75rem; font-variant-num
 .is-unread .inbox-row__words { color: rgb(var(--v-theme-on-surface)); font-weight: 550; }
 .inbox-row__count { flex: none; min-inline-size: 20px; padding-inline: 6px; border-radius: 10px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: 0.6875rem; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .inbox-row__about { color: var(--cqa-muted); font-size: 0.75rem; line-height: 1.45; }
-.inbox-row__source { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
+.inbox-row__source { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-row__verdict { flex: none; min-height: 18px; padding: 0 7px; font-size: 0.6563rem; }
 .inbox-row__work { --tone: var(--v-theme-info); display: grid; flex: none; place-items: center; inline-size: 22px; block-size: 22px; border-radius: 50%; background: rgba(var(--tone), 0.14); color: color-mix(in srgb, rgb(var(--tone)) 70%, rgb(var(--v-theme-on-surface))); }
 .inbox-row__work.is-waiting { --tone: var(--v-theme-warning); }
