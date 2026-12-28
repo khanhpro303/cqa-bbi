@@ -175,10 +175,10 @@
 
         <v-card v-if="source?.enabled" class="cqa-floating drive-files" tag="section" aria-labelledby="kd-list-title">
           <div class="cqa-floating-head"><div class="head-words"><h2 id="kd-list-title">{{ $t('kd_list') }}</h2></div></div>
-          <StatusTiles v-model="state" class="file-tiles" :class="{ 'is-many': stateTiles.length > 5 }" :items="stateTiles" :label="$t('kd_filter_state')" testid="kd-state" />
+          <StatusTiles v-model="state" class="file-tiles" :class="{ 'is-many': stateTiles.length > 5, 'is-tight': stateTiles.length > 4 }" :items="stateTiles" :label="$t('kd_filter_state')" testid="kd-state" />
           <div class="cqa-tools file-tools">
             <v-text-field v-model="search" class="file-search" prepend-inner-icon="mdi-magnify" clearable single-line hide-details density="compact" :placeholder="$t('kd_search')" :aria-label="$t('kd_search')" data-testid="kd-search" />
-            <UserSelect v-model="reader" class="file-reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details data-testid="kd-reader" />
+            <UserSelect :model-value="reader" :clearable="!!reader" class="file-reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details data-testid="kd-reader" @update:model-value="reader = $event ?? ''" />
           </div>
           <p v-if="noteOf(reader)" class="reader-note" data-testid="kd-reader-note">{{ noteOf(reader) }}</p>
           <ul v-if="files.length" class="rows files" :aria-label="$t('kd_list')">
@@ -192,8 +192,9 @@
                 <div v-if="folderOf(file)" class="file-folder">{{ folderOf(file) }}</div>
               </div>
               <div class="file-about">
-                <div class="file-tags"><span v-for="tag in file.access_tags" :key="tag" class="tag">{{ tag }}</span></div>
+                <div class="file-tags"><span v-if="file.access_tags.length" class="d-sr-only">{{ $t('kd_col_rights') }}: </span><span v-for="tag in file.access_tags" :key="tag" class="tag">{{ tag }}</span></div>
                 <div class="file-state">
+                  <span class="d-sr-only">{{ $t('kd_col_state') }}: </span>
                   <span class="cqa-pill" :class="stateLook[file.state].tone ? `is-${stateLook[file.state].tone}` : 'is-quiet'">{{ $t(`kd_state_${file.state}`) }}</span>
                   <div v-if="file.state === 'failed'" class="row-note">{{ errorText(file.error) }}</div>
                   <div v-else-if="file.live && file.state !== 'ready'" class="row-note">{{ $t('kd_old_version') }}</div>
@@ -205,7 +206,7 @@
           <v-skeleton-loader v-else-if="filesLoading" type="list-item-avatar-two-line@4" />
           <div v-else class="cqa-empty rows-empty"><v-icon icon="mdi-text-box-search-outline" size="32" aria-hidden="true" />{{ $t(filesFailed ? 'kd_load_failed' : 'kd_list_empty') }}</div>
           <div v-if="files.length" class="cqa-foot">
-            <span>{{ $t('kd_range', { from: (page - 1) * perPage + 1, to: (page - 1) * perPage + files.length, total }) }}</span>
+            <span>{{ $t('kd_range', { from: loadedFrom + 1, to: loadedFrom + files.length, total }) }}</span>
             <v-pagination v-if="pages > 1" v-model="page" :length="pages" :total-visible="5" density="compact" />
           </div>
         </v-card>
@@ -440,7 +441,8 @@ const filesLoading = ref(false)
 const filesFailed = ref(false)
 const page = ref(1)
 const pages = ref(1)
-const perPage = ref(50)
+/** How many files come before the ones shown: `page` is ahead of them while the next ones load. */
+const loadedFrom = ref(0)
 const total = ref(0)
 const search = ref('')
 const state = ref<FileState | 'all'>('all')
@@ -477,17 +479,21 @@ let filesRequest = 0
 async function loadFiles() {
   if (!source.value?.enabled) return
   const current = ++filesRequest
+  const wanted = page.value
   filesLoading.value = true
   try {
     const response = await api.get(`${base.value}/files`, {
-      params: { page: page.value, state: state.value === 'all' ? '' : state.value, q: search.value || '', ...readerParams(reader.value) },
+      params: { page: wanted, state: state.value === 'all' ? '' : state.value, q: search.value || '', ...readerParams(reader.value) },
     })
     if (current !== filesRequest) return
     files.value = response.data.items || []
     filesFailed.value = false
     total.value = response.data.total || 0
-    perPage.value = response.data.per_page || 50
-    pages.value = Math.max(1, Math.ceil(total.value / perPage.value))
+    const perPage = response.data.per_page || 50
+    loadedFrom.value = (wanted - 1) * perPage
+    pages.value = Math.max(1, Math.ceil(total.value / perPage))
+    // A sync can take the last page away.
+    if (page.value > pages.value) page.value = pages.value
   } catch {
     if (current !== filesRequest) return
     // Files of the previous choice would pass for what this person may read.
@@ -503,7 +509,12 @@ watch(search, () => {
   if (typing) clearTimeout(typing)
   typing = setTimeout(firstPage, 300)
 })
-watch([state, reader], firstPage)
+watch(state, firstPage)
+watch(reader, () => {
+  // Files of the previous reader must not stand under the name of the next one.
+  files.value = []
+  firstPage()
+})
 watch(page, loadFiles)
 function firstPage() {
   if (page.value === 1) loadFiles()
@@ -733,7 +744,7 @@ onBeforeUnmount(() => {
 .try-answer > * { min-width: 0; }
 .try-answer .search-state { overflow-wrap: anywhere; }
 .hit-place { color: var(--cqa-muted); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
-.hit-open { display: inline-flex; align-items: center; gap: 5px; margin: 0 14px 12px; color: rgb(var(--v-theme-primary)); font-size: .8125rem; font-weight: 600; text-decoration: none; }
+.hit-open { display: inline-flex; align-items: center; gap: 5px; margin: 0 14px 12px; color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); font-size: .8125rem; font-weight: 600; text-decoration: none; }
 .hit-open:hover, .hit-open:focus-visible { text-decoration: underline; }
 .closed { display: flex; gap: 8px; padding: 10px 12px; border: 1px dashed rgba(var(--v-theme-on-surface), .2); border-radius: var(--cqa-radius-inner); color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
 .closed > div { min-width: 0; overflow-wrap: anywhere; }
@@ -742,7 +753,6 @@ onBeforeUnmount(() => {
 /* The list is long: its foot stays in view, so the card may clip but not scroll. */
 .drive-files { container: drive-files / inline-size; overflow: clip; }
 .file-tiles { border-top: 1px solid var(--cqa-line); }
-.file-tiles.is-many :deep(.strip) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .file-tools { flex-wrap: wrap; }
 .file-tools > .file-search { flex: 2 1 220px; }
 .file-reader { flex: 1 1 210px; min-width: 0; }
@@ -782,6 +792,17 @@ onBeforeUnmount(() => {
   .right-files { grid-area: 2 / 2; }
   .right .row-actions { grid-area: 1 / 3; }
 }
+/* Large counts need room: fewer tiles in a row, and the last one fills what is left of its row. */
+@container drive-files (min-width: 760.02px) {
+  .file-tiles.is-many :deep(.strip) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .file-tiles.is-many :deep(.status:last-child:nth-child(4n + 2)) { grid-column: span 3; }
+  .file-tiles.is-many :deep(.status:last-child:nth-child(4n + 3)) { grid-column: span 2; }
+}
+@container drive-files (min-width: 640.02px) and (max-width: 760px) {
+  .file-tiles.is-tight :deep(.strip) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(3n + 1)) { grid-column: 1 / -1; }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(3n + 2)) { grid-column: span 2; }
+}
 /* No room for columns: labels go under the name, the date stays at the end. */
 @container drive-files (max-width: 640px) {
   .files { display: block; }
@@ -792,7 +813,8 @@ onBeforeUnmount(() => {
   .file-about { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; grid-column: 2 / -1; }
   .file-tags:empty { display: none; }
   .file-tools { row-gap: 14px; }
-  .file-tiles.is-many :deep(.strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .file-tiles.is-tight :deep(.strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(odd)) { grid-column: 1 / -1; }
   .reader-note { padding-inline: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .rows > li { transition: none; } }

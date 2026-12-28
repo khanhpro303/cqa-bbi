@@ -246,6 +246,34 @@ describe('Drive knowledge tab', () => {
     expect(vm.stateTiles.map((tile: any) => [tile.value, tile.count])).toEqual([['all', 2], ['ready', 2], ['waiting', 0]])
   })
 
+  it('says which files are shown, not which are asked for, and leaves a page that a sync took away', async () => {
+    const { vm } = await mountDrive()
+    let total = 101
+    let open = () => {}
+    let gate = new Promise<void>((resolve) => { open = resolve })
+    const some = (count: number) => Array.from({ length: count }, (_, i) => ({ file_id: `f${i}`, name: 'a.md', path: 'a.md', access_tags: [], state: 'ready' }))
+    mocks.get.mockImplementation((path: string, options?: any) => {
+      if (!path.endsWith('/files')) return Promise.resolve({ data: overview })
+      const from = (options.params.page - 1) * 50
+      return gate.then(() => ({ data: { items: some(Math.max(0, Math.min(50, total - from))), total, per_page: 50 } }))
+    })
+    vm.page = 3
+    await flushPromises()
+    expect(vm.loadedFrom).toBe(0)
+    open()
+    await flushPromises()
+    expect([vm.loadedFrom, vm.files.length]).toEqual([100, 1])
+    total = 100
+    await vm.loadFiles()
+    await flushPromises()
+    expect([vm.page, vm.loadedFrom, vm.files.length]).toEqual([2, 50, 50])
+    // The previous reader's files leave before the next ones arrive.
+    gate = new Promise(() => {})
+    vm.reader = 'customer'
+    await flushPromises()
+    expect(vm.files).toEqual([])
+  })
+
   it('offers no change to someone who may only view', async () => {
     mocks.get.mockImplementation((path: string) => Promise.resolve({ data: path === base ? overview : path.endsWith('/users') ? users : { items: [], total: 0 } }))
     const wrapper = shallowMount(KnowledgeDrive, { props: { tenantId: 'tenant-1', canEdit: false }, global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true } })

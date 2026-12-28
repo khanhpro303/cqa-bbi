@@ -6,7 +6,7 @@ của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab 
 
 Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đặt. Bên dưới, cột trái có
 **Ai được đọc**, **Lớp quyền Google** và **File trong thư mục**; cột phải là **Tìm thử nội
-dung**. Trên điện thoại các phần xếp thành một cột.
+dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
 > Chỉ [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) của nhân viên tìm được
 > trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và

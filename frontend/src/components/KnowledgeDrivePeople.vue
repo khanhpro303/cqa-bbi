@@ -29,7 +29,7 @@
       </li>
     </ul>
     <p v-else class="nobody">{{ $t('kd_people_none') }}</p>
-    <v-pagination v-if="pages > 1" v-model="page" :length="pages" :total-visible="5" density="compact" size="small" class="mt-2" />
+    <v-pagination v-if="pages > 1" v-model="page" :length="pages" density="compact" size="small" class="mt-2" />
   </div>
 </template>
 

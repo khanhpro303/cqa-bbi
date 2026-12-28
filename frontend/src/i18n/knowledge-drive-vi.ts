@@ -61,7 +61,7 @@ export default {
   kd_external_confirm: 'Tôi hiểu khách sẽ đọc được các file mang tag này',
 
   kd_guard: 'Lớp quyền Google',
-  kd_guard_hint: 'Kiểm tra thêm danh sách chia sẻ của từng file trên Google Drive. Tag vẫn quyết định trước, lớp này chỉ bớt người đọc chứ không mở thêm cho ai.',
+  kd_guard_hint: 'Kiểm tra thêm danh sách chia sẻ của từng file trên Google Drive. Tag vẫn quyết định trước, lớp này chỉ bớt người đọc chứ không mở thêm cho ai. File Ngoại bộ không bị xét thêm, vì khách cũng đọc được.',
   kd_guard_switch: 'Nhân viên đã liên kết Google phải được chia sẻ file mới đọc được',
   kd_guard_needs: 'Trước khi bật, đổi quyền của {email} trên thư mục thành Người chỉnh sửa. Google chỉ cho người có quyền chia sẻ xem danh sách này. App vẫn chỉ đọc, nhưng ai có file khoá JSON thì sửa được thư mục, nên hãy giữ kỹ file đó.',
   kd_guard_reading: 'Đang đọc danh sách chia sẻ. Trong lúc này, người đã liên kết Google chỉ đọc được file ngoại bộ.',

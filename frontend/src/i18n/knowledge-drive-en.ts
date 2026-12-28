@@ -61,7 +61,7 @@ export default {
   kd_external_confirm: 'I understand that customers will be able to read files with this tag',
 
   kd_guard: 'Google guard',
-  kd_guard_hint: 'Also checks whom each file is shared with on Google Drive. Tags still come first: this can only remove readers, never add any.',
+  kd_guard_hint: 'Also checks whom each file is shared with on Google Drive. Tags still come first: this can only remove readers, never add any. External files skip this check, because customers can read them too.',
   kd_guard_switch: 'Staff who linked Google can read a file only if it is shared with them',
   kd_guard_needs: 'First make {email} an Editor of the folder. Google shows this list only to accounts that may share. The app still only reads, but whoever holds the JSON key file could edit the folder, so keep it safe.',
   kd_guard_reading: 'Reading whom files are shared with. Until then, people who linked Google can read only files open to customers.',

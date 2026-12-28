@@ -2,7 +2,7 @@
 
 ## 28/12/2026 · Giao diện mới cho tab Google Drive
 
-- **[Google Drive](/admin/drive-knowledge)** trong **Tài liệu chatbot**: thẻ thư mục ở trên cùng, quyền đọc và danh sách file bên trái, **Tìm thử nội dung** luôn ở bên phải khi cuộn.
+- **[Google Drive](/admin/drive-knowledge)** trong **Tài liệu chatbot**: thẻ thư mục ở trên cùng, quyền đọc và danh sách file bên trái, **Tìm thử nội dung** bên phải, đứng yên khi cuộn nếu màn hình đủ rộng.
 - **Lớp quyền Google** hiện từng nhân viên kèm ảnh đại diện và đã liên kết Google hay chưa. Ô chọn **Người hỏi** và **Xem như** cũng có ảnh đại diện.
 - Danh sách file lọc nhanh theo trạng thái, ngày sửa gọn trong một tờ lịch nhỏ. Quyền đọc và kết quả tìm không đổi.
 
