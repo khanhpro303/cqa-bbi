@@ -31,7 +31,7 @@
 
 | Tôi muốn… | Dùng tính năng nào? |
 | --- | --- |
-| Hỏi về trang đang mở hoặc tra số liệu theo quyền của mình | [Hỏi CQA](/admin/app-chat) |
+| Hỏi về trang đang mở, tra số liệu hoặc tìm tài liệu theo quyền của mình | [Hỏi CQA](/admin/app-chat) |
 | Dặn AI cách làm việc với mình | [Trí nhớ AI](/admin/agent-memory-permissions) |
 | Giao việc cho trợ lý riêng, gửi tệp và nhận kết quả | [Trợ lý của tôi](/admin/my-assistants) |
 | Hỏi bot trong Zalo hoặc nhờ bot theo dõi nhóm nội bộ | [Bot nhân viên](/admin/private-bot-overview) và [Đồng nghiệp](/admin/dong-nghiep) |

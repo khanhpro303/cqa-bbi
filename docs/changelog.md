@@ -1,5 +1,28 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Chat thử nằm ở robot góc màn hình
+
+- **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.
+- Mục **Chat thử** trong menu bên trái, nút **Thử Sales agent** ở **Agents AI** và **Nhiệm vụ bán hàng**, nút **Chat thử** ở **Tài liệu chatbot** được gom vào robot. Mở từ trang nào thì khung chọn sẵn loại bot của trang đó.
+- Nút **Thử** trên thẻ từng Bộ điều phối vẫn còn, để mở đúng bộ đó.
+
+## 28/12/2026 · Sửa lỗi AI phân loại việc Zalo hết giờ
+
+- Tác vụ AI có hạn giờ ngắn và nhiều provider không còn ngắt model đang trả lời dở để chuyển sang model dự phòng. App hỏi thêm model dự phòng và dùng câu trả lời về trước, nên nhóm Zalo ít bị sót việc hơn. Thời gian chờ tối đa giữ nguyên. Xem [cách xếp model dự phòng](/usage/ai-settings).
+- 9router hoặc OpenRouter nhận lệnh rồi treo giữa chừng thì app chuyển sang provider dự phòng, thay vì báo lỗi ngay.
+- Nội dung hướng dẫn cho chatbot, thứ tự model đã chọn và quyền không đổi.
+
+## 28/12/2026 · Hỏi CQA tìm được trong kho Google Drive
+
+- **[Hỏi CQA](/admin/app-chat#kho-google-drive)**, trong ứng dụng và qua Telegram, tìm được cả ghi chú trong [kho Google Drive](/admin/drive-knowledge), kèm tên và link. Trước đây chỉ trợ lý riêng tìm được kho này, nên file **Đã nạp** mà hỏi trong khung chat vẫn báo là chưa có.
+- Mỗi người chỉ nhận câu trả lời từ ghi chú mình được đọc. Chatbot trả lời khách không đổi.
+
+## 28/12/2026 · Giao diện mới cho tab Google Drive
+
+- **[Google Drive](/admin/drive-knowledge)** trong **Tài liệu chatbot**: thẻ thư mục ở trên cùng, quyền đọc và danh sách file bên trái, **Tìm thử nội dung** bên phải, đứng yên khi cuộn nếu màn hình đủ rộng.
+- **Lớp quyền Google** hiện từng nhân viên kèm ảnh đại diện và đã liên kết Google hay chưa. Ô chọn **Người hỏi** và **Xem như** cũng có ảnh đại diện.
+- Danh sách file lọc nhanh theo trạng thái, ngày sửa gọn trong một tờ lịch nhỏ. Quyền đọc và kết quả tìm không đổi.
+
 ## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
 
 - **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.
@@ -8,7 +31,7 @@
 
 ## 28/12/2026 · Sửa lỗi không lập được đơn cho khách và mẫu có thật
 
-- **[Hỏi CQA](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)**: có mã khách, mã SKU và số lượng thì trợ lý soạn thẻ đơn luôn. Vừa được mở quyền thì trợ lý làm lại được ngay trong cuộc chat đó.
+- **[Hỏi CQA](/admin/app-chat#viec-lam-thay-đoi-du-lieu)**: có mã khách, mã SKU và số lượng thì trợ lý soạn thẻ đơn luôn. Vừa được mở quyền thì trợ lý làm lại được ngay trong cuộc chat đó.
 - **Hỏi CQA, bot nội bộ trên Zalo và trợ lý được giao việc**: tìm thấy cả khách có trong danh sách khách hàng của ứng dụng mà Cloudify tìm không ra; tra màu, size được bằng mã SKU, không chỉ mã cha. Bot trả lời khách không đổi.
 
 ## 28/12/2026 · Hỏi CQA trên Telegram
@@ -24,7 +47,7 @@
 
 ## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
 
-- **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.
+- **[Lập đơn](/admin/app-chat#viec-lam-thay-đoi-du-lieu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.
 - **[Thao tác trên các trang](/admin/app-chat#thao-tac-tren-cac-trang)**: chiến dịch, nhóm, khách, kênh, tác vụ AI, khiếu nại, giao dịch, tài liệu và nhiều trang khác. Trợ lý chỉ làm sau khi bạn bấm xác nhận, theo đúng quyền của bạn trên trang đó.
 
 ## 27/12/2026 · Chatbot Zalo đọc file người nhắn gửi

@@ -666,6 +666,8 @@ describe('small things', () => {
     const may = (...names: string[]) => ({ ready: true, problem: '', max_text: 1, tools: names.map(name => ({ name, writes: false })) })
     expect(suggestionsFor(null, 'crm')).toEqual([])
     expect(suggestionsFor(may('internal_work_find', 'lookup_order'), 'crm')).toEqual(['apc_ask_order', 'apc_ask_my_work'])
+    // Documents are found in either store.
+    for (const store of ['search_knowledge', 'search_drive']) expect(suggestionsFor(may('internal_work_find', store), 'knowledge')).toEqual(['apc_ask_knowledge', 'apc_ask_my_work'])
     expect(suggestionsFor(may('internal_work_find', 'cqa_list_complaints', 'inventory_by_sku', 'lookup_order', 'cqa_get_stats'), '')).toHaveLength(4)
   })
 

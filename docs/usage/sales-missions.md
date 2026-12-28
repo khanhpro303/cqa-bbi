@@ -70,7 +70,7 @@ Tùy trạng thái, người có quyền Sửa có thể tạm dừng, tiếp t�
 
 ## Thử Sales agent trước khi dùng thật
 
-Mở **Chat thử** trong menu bên trái rồi chọn **Sales agent**, hoặc bấm **Thử Sales agent** ở trang **Nhiệm vụ bán hàng**. Khung chat mở bên phải, tạo một nhiệm vụ ảo và cho bạn đóng hai vai:
+Bấm robot nhỏ ở góc màn hình (điện thoại: trên thanh trên cùng) để mở **Chat thử**, rồi chọn **Sales agent**. Mở từ trang **Nhiệm vụ bán hàng** thì khung chọn sẵn **Sales agent**. Khung chat mở bên phải, tạo một nhiệm vụ ảo và cho bạn đóng hai vai:
 
 1. Chọn Sales agent, mã khách, chat 1:1 hoặc một nhóm khách, lô hàng, giá và ghi chú.
 2. Bấm **Bắt đầu phiên thử** rồi nhắn như khách. Chọn giao diện **Zalo** hoặc **Messenger** ở đầu khung; đổi giao diện không đổi cách bot trả lời.

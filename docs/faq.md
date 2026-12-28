@@ -54,7 +54,7 @@ Kiểm tra công tắc **Agents AI**, trạng thái kênh, bộ điều phối g
 
 ### Vì sao bot không tìm thấy tài liệu?
 
-Xem tài liệu đã sẵn sàng, đang bật và đúng đối tượng chưa. Thử tìm bằng từ khóa, kiểm tra nhãn của agent rồi hỏi cùng câu trong **Chat thử**, chế độ **Tài liệu**. Xem [Tài liệu chatbot](/admin/knowledge-base). Với [kho Google Drive](/admin/drive-knowledge), kiểm tra thêm quyền đọc của nhân viên và công cụ của trợ lý riêng.
+Xem tài liệu đã sẵn sàng, đang bật và đúng đối tượng chưa. Thử tìm bằng từ khóa, kiểm tra nhãn của agent rồi hỏi cùng câu trong **Chat thử** (robot nhỏ ở góc màn hình), chế độ **Tài liệu**. Xem [Tài liệu chatbot](/admin/knowledge-base). Với [kho Google Drive](/admin/drive-knowledge), kiểm tra thêm quyền đọc của nhân viên; hỏi qua trợ lý riêng thì kiểm tra cả công cụ của trợ lý.
 
 ### Đổi model mặc định mà kết quả vẫn dùng model cũ?
 

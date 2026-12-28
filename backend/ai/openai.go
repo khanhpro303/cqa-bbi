@@ -280,9 +280,14 @@ func (o *OpenAIProvider) doJSONPost(ctx context.Context, url string, reqBody int
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
 		return nil, &providerHTTPError{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
+	}
+	if readErr != nil {
+		// Headers came but the answer did not: a timeout or a dropped line,
+		// which a backup can serve, not a malformed answer.
+		return nil, fmt.Errorf("openai read response failed: %w", readErr)
 	}
 
 	return body, nil

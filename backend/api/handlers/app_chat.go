@@ -27,6 +27,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/mcp"
 )
@@ -56,6 +57,8 @@ type AppChatAPI struct {
 	hub *appchat.Hub
 	erp native.ToolServer
 	web agenttask.Web
+	// drive holds the company's notes for search_drive.
+	drive *drivekb.Service
 	// model is appChatModel; tests answer in its place.
 	model func(tenantID string) (native.Model, error)
 	// title is engine.NameAppChat; tests answer in its place.
@@ -74,7 +77,7 @@ const maxAppChatNamings = 8
 
 // NewAppChatAPI returns the API; one per process, as it holds the turns.
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
-	a := &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true},
+	a := &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true}, drive: drivekb.New(cfg),
 		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
 		naming: make(chan struct{}, maxAppChatNamings)}
 	a.telegram = newAppChatTelegram(a)
@@ -416,7 +419,7 @@ type appChatTurn struct {
 // answer runs the turn and saves how it ended.
 func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTurn) {
 	tools := &appChatTools{erp: a.erp, pages: a.pages, person: t.person, chatID: t.chat.ID, answerID: t.answer.ID, emit: live.Emit,
-		cfg: a.cfg, usage: a.usage(ctx, t.person), web: a.web}
+		cfg: a.cfg, usage: a.usage(ctx, t.person), web: a.web, drive: a.drive}
 	status, text, code := appchat.Failed, "", "app_chat_failed"
 	defer func() {
 		// Also after a panic of the turn, which the hub logs.

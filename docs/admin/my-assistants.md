@@ -136,7 +136,7 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 - Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
   cũ vẫn còn. Xóa việc đó thì mất kết quả, lịch sử và file; tin đã gửi qua Zalo, phiên agent đã ghi và việc khác
   đã dùng lại kết quả thì không mất theo.
-- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
+- [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này. Agent của công ty và chatbot thì không, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
 

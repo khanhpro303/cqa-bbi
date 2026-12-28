@@ -1,12 +1,13 @@
 # Chat trong app (Hỏi CQA)
 
-**Hỏi CQA** giúp bạn tra số liệu, đọc file, tra web, tìm đơn, lập, sửa, hủy đơn, thao tác trên các trang và giao việc cho agent ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
+**Hỏi CQA** giúp bạn tra số liệu, tìm tài liệu công ty, đọc file, tra web, tìm đơn, lập, sửa, hủy đơn, thao tác trên các trang và giao việc cho agent ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
 
 ## Mở khung chat
 
 - Bấm linh vật ở góc phải dưới, hoặc **Ctrl + J** (máy Mac: **⌘ + J**). Trên điện thoại, bấm avatar ở góc phải thanh trên cùng.
 - Trên máy tính, khung chat nằm cố định bên phải, phần chính thu gọn lại và menu trái gập thành cột biểu tượng. Kéo mép trái để đổi độ rộng. Màn hình hẹp hơn thì khung chat nằm đè lên trang; điện thoại thì chiếm cả màn hình.
 - Linh vật là con vật bạn chọn làm avatar trong hồ sơ. Dùng ảnh tự tải lên hoặc chưa chọn thì trợ lý là chú robot. Đưa chuột vào nút để linh vật 3D bước ra chào. Tắt linh vật 3D ở menu **⋮** của khung chat; máy bật chế độ giảm chuyển động thì luôn dùng hình tĩnh.
+- Robot nhỏ ngay phía trên linh vật (điện thoại: bên trái avatar trên thanh trên cùng) không phải Hỏi CQA: đó là lối vào **Chat thử**, nơi thử Sales agent, Tài liệu và Bộ điều phối trước khi dùng thật.
 
 ## Trong khung chat
 
@@ -14,9 +15,10 @@
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
 - **Gửi file** để trợ lý đọc: xem mục [Gửi file](#gui-file).
+- **Tìm trong kho Google Drive**: xem mục [Kho Google Drive](#kho-google-drive).
 - **Tra web**: xem mục [Tra web](#tra-web).
 - **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
-- **Vẽ biểu đồ**: xem mục [Biểu đồ](#biểu-đồ) bên dưới.
+- **Vẽ biểu đồ**: xem mục [Biểu đồ](#bieu-đo) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).
 - **Chat qua Telegram**: xem mục [Dùng qua Telegram](#telegram).
@@ -32,11 +34,21 @@ Bấm nút kẹp giấy, kéo thả file vào khung chat, hoặc dán ảnh ch�
 - Sửa một câu hỏi có file thì file được giữ lại; bỏ file nào thì bấm **×** ở file đó.
 - Mỗi người giữ tối đa 100 MB file trong tất cả cuộc chat tại một công ty. Xóa cuộc chat thì file của nó cũng bị xóa.
 
+## Kho Google Drive {#kho-google-drive}
+
+Hỏi về quy định, quy trình, quy chuẩn hay tài liệu của công ty thì trợ lý tìm ở cả **Tài liệu chatbot** và [kho Google Drive](./drive-knowledge.md). Có sẵn khi quản trị viên đã nối thư mục, không phải bật thêm. Câu trả lời kèm tên và link ghi chú.
+
+- **Chỉ trả lời từ ghi chú bạn được đọc**, xét lại ở mỗi lần tìm: tag quyền, bộ phận và lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý coi như không có.
+- Dán link ghi chú trên Drive vào câu hỏi cũng được, miễn là ghi chú đó đã nạp vào kho.
+- Ghi chú vừa sửa trên Drive mà app chưa nạp lại thì trợ lý trả lời theo bản cũ và nói rõ.
+- Ghi chú chỉ một số người được đọc thì trợ lý được dặn không tự đưa sang nơi người khác đọc được, như việc giao cho agent của công ty, việc nội bộ hay Tài liệu chatbot. Bạn vẫn nên xem kỹ thẻ trước khi xác nhận.
+- Mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng câu trả lời cũ vẫn còn trong cuộc chat của bạn.
+
 ## Tra web {#tra-web}
 
 Trợ lý tìm và đọc trang web công khai: giá thị trường, đối thủ, quy định, thông số. Câu trả lời kèm link nguồn. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho trợ lý Hỏi CQA tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Công tắc này riêng với công tắc của trợ lý riêng.
 
-- **Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa**, để dữ liệu đó không lọt ra ngoài qua câu tìm. Chỉ sản phẩm, giá, tồn kho, tài liệu và file bạn gửi là không tính; tra bất cứ thứ gì khác (đơn, khách hàng, công nợ, hội thoại, báo cáo, việc nội bộ, danh sách trợ lý) đều đóng web của cuộc chat đó. Điều đã dạy trợ lý về một khách hiện ra cùng kết quả cũng vậy. Muốn tra web tiếp thì mở cuộc chat mới.
+- **Cuộc chat đã đọc dữ liệu khách hàng thì không ra web nữa**, để dữ liệu đó không lọt ra ngoài qua câu tìm. Chỉ sản phẩm, giá, tồn kho, tài liệu, ghi chú Google Drive và file bạn gửi là không tính; tra bất cứ thứ gì khác (đơn, khách hàng, công nợ, hội thoại, báo cáo, việc nội bộ, danh sách trợ lý) đều đóng web của cuộc chat đó. Điều đã dạy trợ lý về một khách hiện ra cùng kết quả cũng vậy. Muốn tra web tiếp thì mở cuộc chat mới.
 - Trợ lý riêng của bạn đang chờ trả lời về một việc có dữ liệu khách hàng thì chưa cuộc chat nào ra web được, vì câu hỏi đó có trong mọi cuộc chat. Trả lời hoặc dừng việc đó, rồi mở cuộc chat mới.
 - Trợ lý chỉ mở trang vừa tìm được hoặc link chính bạn gửi.
 - Câu tìm được gửi tới Firecrawl. Mỗi câu trả lời tối đa 6 lần tìm hoặc đọc trang, tốn credit của công ty.
@@ -117,7 +129,8 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Gán vận đơn cho khách | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
-| Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
+| Tài liệu chatbot | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
+| Kho Google Drive | Mọi thành viên, khi đã nối thư mục; chỉ những ghi chú người đó được đọc, xem [Ai được đọc](./drive-knowledge.md#ai-đuoc-đoc) |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Gửi file cho trợ lý đọc | Mọi thành viên; chỉ đọc file do chính mình gửi trong cuộc chat đó |
 | Tra web | Mọi thành viên, khi Owner đã bật; xem [Tra web](#tra-web) |
@@ -174,6 +187,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Thao tác trên trang**: `app_find` và `app_do` không giữ danh sách quyền nào. `middleware.RouteOpen` hỏi chính các chốt chặn của route xem người đó có qua được không, rồi `appPages.do` gọi route đó dưới tên họ. Thêm thao tác ở `backend/api/handlers/app_chat_page_actions.go`, thêm trang ở `app_chat_page_modules.go`, nhãn `apc_a_`, `apc_f_`, `apc_v_` ở `frontend/src/i18n/app-chat-*.ts`. Route ghi mới mà không có thao tác thì phải ghi lý do vào `appPageNotHere` (`app_chat_pages_routes_test.go`), nếu không test sẽ không đạt. Chốt chặn mới của route phải có tên trong `guardNames` (`backend/api/middleware/probe.go`), nếu không route được coi là đóng.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
+- **Kho Google Drive**: `search_drive` của chat (`backend/api/handlers/app_chat_drive.go`) dùng chung `agenttask.DriveSearch` với trợ lý riêng, quyền đọc do `drivekb.Rules` quyết định.
 - **Tra web**: `search_web` của chat (`backend/agenttask/chat_web.go`) dùng chung Firecrawl với trợ lý riêng. Công cụ nào không có trong `appChatWebTools` (`backend/agents/app_chat.go`) thì dùng một lần là cuộc chat không ra web nữa, kể cả công cụ mới. Chỉ thêm vào đó công cụ không đọc dữ liệu khách hàng. Dữ liệu vào cuộc chat bằng đường khác (trong prompt, hoặc trí nhớ đi kèm kết quả) thì gọi `markPrivate` (`backend/api/handlers/app_chat_web.go`).
 - **Giao việc và báo cáo**: `backend/api/handlers/app_chat_agents.go` giao qua `giveAgentTask` như hai trang kia. `app_chat_reports.go` đọc trạng thái việc 5 giây một lần rồi ghi báo cáo vào cuộc chat; engine giao việc không biết tới chat này. Hướng dẫn cho AI sửa ở **AI Engines → Prompt**, mục **Chat trong app: file, web và giao việc cho agent**.
 - **Telegram**: cùng một chat, thêm một cửa vào. Webhook `POST /api/v1/webhooks/telegram/:hook` (`backend/api/handlers/app_chat_telegram.go`) ghi tin vào `app_chat_telegram_items` rồi trả lời Telegram ngay; `app_chat_telegram_work.go` lấy ra và gọi đúng các hàm `start`, `confirmAction`, `dismissAction` mà trang web gọi; `app_chat_telegram_say.go` dựng câu trả lời, thẻ và báo cáo. Bot API và đổi Markdown sang HTML của Telegram nằm ở `backend/telegrambot`. Thêm kiểu nội dung mới vào câu trả lời thì sửa cả `telegramLine.parts`. Nhãn của thẻ, báo cáo và lỗi lấy từ `app-chat-vi.ts`: sửa nhãn xong chạy `npx vitest run src/__tests__/app-chat-telegram.spec.ts -u` để ghi lại `app_chat_words.json`, nếu không test sẽ không đạt.

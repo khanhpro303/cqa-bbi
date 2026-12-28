@@ -5,7 +5,7 @@
     <v-tabs v-model="section" color="primary" class="mb-5" data-testid="knowledge-sections">
       <v-tab value="documents" prepend-icon="mdi-file-document-multiple-outline">{{ $t('kb_section_documents') }}</v-tab>
       <v-tab value="products" prepend-icon="mdi-package-variant-closed">{{ $t('kb_section_products') }}</v-tab>
-      <v-tab v-if="isAdmin" value="drive" prepend-icon="mdi-google-drive" data-testid="tab-drive">{{ $t('kd_tab') }}</v-tab>
+      <v-tab v-if="isAdmin" value="drive" data-testid="tab-drive"><img src="/assets/brand/google-drive-logo.svg" width="18" height="16" alt="" class="me-2">{{ $t('kd_tab') }}</v-tab>
     </v-tabs>
 
     <ProductAdvisory v-if="section === 'products'" :tenant-id="tenantId" :can-edit="canEdit" />
@@ -27,7 +27,6 @@
           <h2 id="kb-library-title">{{ $t('kb_library') }}</h2>
           <p>{{ $t('kb_library_desc') }}</p>
         </div>
-        <v-btn class="to-test-chat text-none" variant="tonal" color="primary" prepend-icon="mdi-message-flash-outline" data-guide="knowledge-try" data-testid="open-test-chat" @click="testChat.open('knowledge')">{{ $t('kb_chat_tab') }}</v-btn>
         <div v-if="canEdit" class="library-add" data-guide="knowledge-add">
           <v-btn class="text-none" color="primary" variant="flat" prepend-icon="mdi-upload" @click="uploadDialog = true">{{ $t('kb_upload') }}</v-btn>
           <v-btn class="text-none" variant="tonal" prepend-icon="mdi-text-box-plus-outline" @click="textDialog = true">{{ $t('kb_add_text') }}</v-btn>
@@ -304,7 +303,6 @@ import KnowledgeSheets from '../components/KnowledgeSheets.vue'
 import KnowledgeTagsInput, { MAX_DOCUMENT_TAGS, tagsProblem } from '../components/KnowledgeTagsInput.vue'
 import ProductAdvisory from '../components/ProductAdvisory.vue'
 import { useAuthStore } from '../stores/auth'
-import { useTestChatStore } from '../stores/testChat'
 import StatusTiles, { type StatusTile } from '../components/StatusTiles.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import { useFocusBack } from '../utils/focusBack'
@@ -341,7 +339,6 @@ type DocumentPatch = Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'enabled'
 const { t } = useI18n()
 const route = useRoute()
 const authStore = useAuthStore()
-const testChat = useTestChatStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const base = computed(() => `/tenants/${tenantId.value}/knowledge`)
 const canEdit = computed(() => authStore.canEdit('knowledge'))
@@ -1132,8 +1129,6 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
 @container knowledge (max-width: 640px) {
   .library-add { width: 100%; }
   .library-add > .v-btn { flex: 1 1 auto; }
-  .to-test-chat { order: -1; margin-inline-start: auto; }
-  .library-title { flex-basis: 0; order: -2; }
   .library-title p { display: none; }
   .tag-filter { flex: 1 1 190px; }
   .document { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 12px; padding: 14px; }

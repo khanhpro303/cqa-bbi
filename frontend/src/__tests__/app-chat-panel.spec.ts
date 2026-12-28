@@ -13,6 +13,7 @@ import { useAppChatStore } from '../stores/appChat'
 import { useArtifactPanelStore } from '../stores/artifactPanel'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
+import { useTestChatStore } from '../stores/testChat'
 
 const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined, pop: (_to: string, _from: string, _how: { direction: string }): void => {} }))
 const route = reactive({ path: '/t1/crm', fullPath: '/t1/crm?tab=orders' })
@@ -79,6 +80,65 @@ async function app() {
   return wrapper
 }
 const press = (key: string, more = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { key, ...more }))
+
+describe('the robot of the test chat', () => {
+  const robot = find('test-chat-open')
+  it('is there for whoever may try a bot, and opens the test chat', async () => {
+    const wrapper = await app()
+    expect(wrapper.find(robot).exists()).toBe(false)
+    expect(wrapper.getComponent(ChatLauncher).props('stacked')).toBe(false)
+    useAuthStore().tenantPerms = { role: 'member', permissions: { knowledge: 'r' } } as never
+    await nextTick()
+    expect(wrapper.getComponent(ChatLauncher).props('stacked')).toBe(true)
+    await wrapper.get(robot).trigger('click')
+    const test = useTestChatStore()
+    expect([test.isOpen, test.mode]).toEqual([true, 'knowledge'])
+    // The panel is on screen: its own button closes it.
+    test.visible = true
+    await nextTick()
+    expect(wrapper.find(robot).exists()).toBe(false)
+  })
+
+  it('stays beside the in-app chat, steps aside for the guide, and leaves phones to the top bar', async () => {
+    useAuthStore().tenantPerms = { role: 'owner', permissions: {} } as never
+    const wrapper = await app()
+    useAppChatStore().open()
+    await nextTick()
+    expect(wrapper.find(find('chat-open')).exists()).toBe(false)
+    expect(wrapper.get('.test-launcher').classes()).toContain('is-low')
+    useGuideStore().view = 'home'
+    await nextTick()
+    expect(wrapper.find(robot).exists()).toBe(false)
+    useGuideStore().view = 'closed'
+    display.mdAndUp.value = false
+    await nextTick()
+    expect(wrapper.find(robot).exists()).toBe(false)
+  })
+
+  it('calls out when the mouse rests on it, not when it passes by or a finger taps', async () => {
+    vi.useFakeTimers()
+    try {
+      useAuthStore().tenantPerms = { role: 'owner', permissions: {} } as never
+      const wrapper = mount(AppChat, { props: { tenantId: 't1', menu }, global, attachTo: document.body })
+      const place = wrapper.get('.test-launcher').element, invite = () => wrapper.find(find('test-chat-invite'))
+      const point = async (type: string, pointerType: string, ms: number) => {
+        place.dispatchEvent(new PointerEvent(type, { pointerType }))
+        vi.advanceTimersByTime(ms)
+        await nextTick()
+      }
+      await point('pointerenter', 'touch', 500)
+      expect(invite().exists()).toBe(false)
+      await point('pointerenter', 'mouse', 60)
+      await point('pointerleave', 'mouse', 500)
+      expect(invite().exists()).toBe(false)
+      await point('pointerenter', 'mouse', 500)
+      expect(invite().text()).toBe('Chào bạn, muốn chat thử với các thể loại bot thì nhào vô!')
+      await point('pointerleave', 'mouse', 0)
+      vi.advanceTimersByTime(1000)
+      expect(invite().exists()).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+})
 
 describe('the chat beside the page', () => {
   it('opens from the mascot, sends the open page along and closes again', async () => {

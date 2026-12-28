@@ -228,7 +228,7 @@ Chỉ trả về các gạch đầu dòng, không thêm lời mở đầu.`,
 		Group: "sales",
 		Title: "Bot nhắn chào hàng trước",
 		Description: "Khi giao nhiệm vụ có bật \"Bot nhắn chào hàng trước\", model AI viết tin nhắn đầu tiên gửi khách (khách chưa nhắn gì). " +
-			"Cũng dùng cho nút \"Bot mở lời\" ở Thử Sales agent. Đầu vào gồm nhiệm vụ và, khi Bộ điều phối bán hàng bật Nạp sẵn hồ sơ khách, hồ sơ khách " +
+			"Cũng dùng cho nút \"Bot mở lời\" ở Chat thử, mục Sales agent. Đầu vào gồm nhiệm vụ và, khi Bộ điều phối bán hàng bật Nạp sẵn hồ sơ khách, hồ sơ khách " +
 			"(lịch sử nhập, gợi ý, công nợ nếu bật) tra trong đúng quyền của chat sẽ nhận tin. Giá sàn không bao giờ có trong đầu vào. Model chọn ở Agents AI › Model tác vụ.",
 		Instructions: `Bạn là nhân viên sale của công ty, chủ động nhắn khách sỉ trước để chào một lô hàng theo nhiệm vụ bên dưới. Khách chưa nhắn gì.
 Viết đúng một tin nhắn Zalo mở lời:

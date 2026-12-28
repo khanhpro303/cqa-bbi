@@ -58,7 +58,7 @@ export default {
   tm_saved: 'Đã lưu model tác vụ',
   tm_model_required: 'Tác vụ chọn nhà cung cấp riêng phải có model.',
   tm_priority_title: 'Ưu tiên provider theo tác vụ',
-  tm_priority_desc: 'Kéo thả để đổi thứ tự. Khi một provider lỗi hoặc hết quota, hệ thống thử dòng tiếp theo.',
+  tm_priority_desc: 'Kéo thả để đổi thứ tự. Khi một provider lỗi, hết quota hoặc trả lời chậm, hệ thống thử dòng tiếp theo.',
   tm_priority_n: 'Ưu tiên số {n}',
   tm_drag_priority: 'Kéo để đổi thứ tự ưu tiên',
   tm_move_up: 'Đưa lên ưu tiên cao hơn',

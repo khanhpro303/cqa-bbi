@@ -2842,7 +2842,6 @@ export default {
   product_advisory_saved: "Đã lưu thông tin tư vấn sản phẩm.",
   product_advisory_save_failed: "Không lưu được thông tin sản phẩm.",
   kb_keyword_only: "Chưa cấu hình kho vector (Astra/Vectorize) nên bot đang tra tài liệu theo từ khoá. Tìm theo ý nghĩa sẽ bật khi có ASTRA_DB_* hoặc CHAT_MEMORY_VECTORIZE_*.",
-  kb_chat_tab: "Chat thử",
   kb_chat_description: "Dùng cấu hình bot và quyền tra tài liệu theo kênh, trong một phiên thử riêng.",
   kb_chat_channel: "Kênh Zalo",
   kb_chat_channel_default: "Bộ điều phối mặc định",

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -156,7 +157,20 @@ func (g *GeminiProvider) AnalyzeVideo(ctx context.Context, system, text string, 
 }
 
 func (p *fallbackProvider) AnalyzeVideo(ctx context.Context, system, text string, video VideoInput) (AIResponse, error) {
+	clip, shareable := video.Content.(io.ReaderAt)
+	if !shareable && video.Content != nil {
+		data, err := video.read()
+		if err != nil {
+			return AIResponse{}, err
+		}
+		clip = bytes.NewReader(data)
+	}
 	return p.run(ctx, func(ctx context.Context, client AIProvider) (AIResponse, error) {
+		video := video
+		if clip != nil {
+			// Models can overlap: each reads the clip at its own position.
+			video.Content = io.NewSectionReader(clip, 0, video.Size)
+		}
 		if provider, ok := client.(VideoProvider); ok {
 			return provider.AnalyzeVideo(ctx, system, text, video)
 		}

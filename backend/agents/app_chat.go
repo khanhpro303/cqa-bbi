@@ -114,7 +114,10 @@ var appChatRules = map[string]AppChatRule{
 	ToolLookupCustomerDebt: appRead("jobs:r", "crm:r"),
 	ToolDraftDebtReminder:  appRead("jobs:w", "crm:r"),
 
-	"search_knowledge":    appRead("knowledge:r"),
+	"search_knowledge": appRead("knowledge:r"),
+	// Every note has its own readers (drivekb.Rules), asked at each call. Only
+	// while the folder is connected (handlers.appChatToolNames).
+	ToolSearchDrive:       appRead(),
 	ToolReadAgentPlaybook: appRead(),
 
 	ToolComplaintRecord: appNo("Cần tin nhắn Zalo của khách làm bằng chứng; xem khiếu nại bằng cqa_list_complaints."),
@@ -146,7 +149,6 @@ var appChatRules = map[string]AppChatRule{
 	ToolWaitForTasks:  appNo(appNoTask),
 	ToolListTeammates: appNo(appNoTask),
 	ToolDelegateTask:  appNo(appNoTask),
-	ToolSearchDrive:   appNo(appNoTask),
 	ToolPastWork:      appNo(appNoTask),
 	// The bots and this chat draft orders themselves; these are the drafts of
 	// work given to an assistant.
@@ -186,7 +188,7 @@ var appChatRules = map[string]AppChatRule{
 // a new one too, closes the web to its chat for good.
 var appChatWebTools = []string{
 	"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-	"search_knowledge", ToolReadAgentPlaybook, ToolReadFile, ToolSearchWeb, ToolDrawChart,
+	"search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook, ToolReadFile, ToolSearchWeb, ToolDrawChart,
 	// They write what the member asked for, and read nothing back.
 	ToolSaveMyAssistant, ToolMyAssistantWork, ToolGiveAgentWork,
 	// Tools of the MCP module that list or count the app's own things.

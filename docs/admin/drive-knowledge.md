@@ -4,12 +4,19 @@ Tab **Google Drive** trên trang Tài liệu chatbot giữ một bản sao tìm 
 của các ghi chú Markdown trong **một thư mục Drive** của công ty, kèm quyền đọc
 của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab này.
 
-> Chỉ [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) của nhân viên tìm được
-> trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và
-> agent của công ty **chưa** trả lời từ kho này: `search_knowledge`, prompt, playbook và index của
-> Tài liệu chatbot không đổi.
+Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đặt. Bên dưới, cột trái có
+**Ai được đọc**, **Lớp quyền Google** và **File trong thư mục**; cột phải là **Tìm thử nội
+dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
-Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ trợ lý riêng.
+> Nhân viên hỏi kho này ở hai nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
+>
+> - [Hỏi CQA](./app-chat.md#kho-google-drive), trong ứng dụng và qua Telegram: có sẵn khi đã nối thư mục.
+> - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
+>   **Tìm trong kho Google Drive**.
+>
+> Chatbot trả lời khách, Internbot trên Zalo và agent của công ty **chưa** trả lời từ kho này.
+
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA và trợ lý riêng.
 
 ## Kết nối
 
@@ -46,11 +53,14 @@ Admin khai mỗi tag một lần ở mục **Ai được đọc**:
 | Loại | Ai đọc được |
 | --- | --- |
 | Phòng ban | Nhân viên có **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) nằm trong danh sách đã chọn |
-| Nội bộ | Mọi nhân viên trong whitelist, không gồm khách |
+| Nội bộ | Mọi thành viên của công ty trong ứng dụng, không gồm khách |
 | Ngoại bộ | Khách, và nhân viên cũng xem được |
 
 File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
 như** cho xem trước danh sách file của từng nhóm người đọc, hoặc của từng người.
+
+Bấm các ô số trên danh sách để lọc file theo trạng thái. Cột **Sửa trên Drive** là tờ lịch
+nhỏ kèm giờ, hoặc kèm năm nếu file sửa từ năm khác; rê chuột để xem đủ ngày giờ.
 
 ## Danh sách phòng ban
 
@@ -90,8 +100,8 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 | File có tag **Ngoại bộ** | Đúng tag, vì khách cũng đọc được |
 
 - Nhân viên liên kết Google trong Hồ sơ cá nhân. Tài khoản đó cũng dùng để
-  [đăng nhập](../reference/env-vars.md#đang-nhap-facebook-va-google). Trang này liệt kê
-  ai chưa liên kết. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
+  [đăng nhập](../reference/env-vars.md#đang-nhap-facebook-va-google). Mục này hiện
+  từng nhân viên kèm ảnh đại diện, ai chưa liên kết xếp trước. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
 - Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục, vì Google chỉ cho người có
   quyền chia sẻ xem danh sách này. Thư mục cũng phải cho phép người chỉnh sửa chia sẻ
   (mặc định của Google Drive). App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
@@ -113,7 +123,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 ## Tìm thử nội dung
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
-hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì trợ lý riêng của họ tìm được đúng phần đó.
+hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA và trợ lý riêng của họ tìm được đúng phần đó.
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
   bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ

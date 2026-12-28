@@ -33,7 +33,7 @@ export default {
   // Empty chat
   apc_welcome: 'Hi {name}, how can I help?',
   apc_welcome_plain: 'How can I help?',
-  apc_welcome_text: 'I look up numbers, read the files you send, prepare orders, hand out work and work on the pages with exactly your permissions. Anything that changes data waits for you to confirm.',
+  apc_welcome_text: 'I look up numbers, search documents, read the files you send, prepare orders, hand out work and work on the pages with exactly your permissions. Anything that changes data waits for you to confirm.',
   apc_loading: 'Opening the conversation',
   apc_load_failed: 'This conversation could not be opened.',
   apc_retry: 'Try again',

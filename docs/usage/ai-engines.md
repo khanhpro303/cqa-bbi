@@ -48,7 +48,7 @@ Tài liệu chatbot, Google Drive và quyền đọc tài liệu được quản
 2. Ghi lại giá trị đang chạy trước khi đổi prompt hoặc phạm vi ERP.
 3. Chỉ đổi một nhóm cấu hình trong mỗi lần lưu.
 4. Dùng nút kiểm tra của chính thẻ nếu có. Kiểm tra kết nối chỉ chứng minh thông tin kết nối dùng được, chưa chứng minh mọi hội thoại nghiệp vụ trả lời đúng.
-5. Chạy thử ở màn phù hợp. Mở **Chat thử** trong menu bên trái rồi chọn **Sales agent**, **Tài liệu** hoặc **Bộ điều phối**.
+5. Chạy thử ở màn phù hợp. Bấm robot nhỏ ở góc màn hình (điện thoại: trên thanh trên cùng) để mở **Chat thử**, rồi chọn **Sales agent**, **Tài liệu** hoặc **Bộ điều phối**.
 6. Kiểm tra **Nhật ký chi phí**, **Phiên agent** hoặc lịch sử của tính năng vừa thử nếu cần xem model, công cụ và lỗi.
 
 ## Khi một mục không xuất hiện

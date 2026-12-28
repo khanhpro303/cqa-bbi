@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div class="drive">
     <v-alert v-if="loadFailed" type="error" variant="tonal" density="compact" class="mb-4">
       {{ $t('kd_load_failed') }}
       <v-btn variant="text" size="small" @click="load">{{ $t('kb_retry') }}</v-btn>
@@ -7,210 +7,210 @@
     <v-progress-linear v-if="!data && !loadFailed" indeterminate color="primary" class="mb-4" />
 
     <template v-if="data">
-      <v-alert type="info" variant="tonal" density="compact" class="mb-4" data-testid="kd-who-uses">{{ $t('kd_who_uses') }}</v-alert>
-
-      <v-card v-if="!source?.enabled" class="cqa-floating" data-testid="kd-setup">
-        <v-card-title class="text-subtitle-1 font-weight-bold">{{ $t('kd_connect_title') }}</v-card-title>
-        <v-card-text>
-          <p class="mb-3">{{ $t('kd_connect_intro') }}</p>
-          <ol class="setup-steps mb-4">
-            <li>{{ $t('kd_step_key') }}</li>
-            <li>{{ $t('kd_step_share') }}</li>
-            <li>{{ $t('kd_step_paste') }}</li>
-          </ol>
-          <v-btn color="primary" variant="flat" prepend-icon="mdi-google-drive" data-testid="kd-open-connect" @click="openConnect">{{ $t('kd_connect') }}</v-btn>
-        </v-card-text>
-      </v-card>
-
-      <v-card v-else class="cqa-floating" data-testid="kd-status">
-        <v-card-text>
-          <div class="d-flex flex-wrap align-start ga-3">
-            <div class="drive-heading">
-              <div class="d-flex flex-wrap align-center ga-2">
-                <v-icon icon="mdi-google-drive" color="primary" />
-                <span class="text-subtitle-1 font-weight-bold">{{ source.folder_name }}</span>
-                <v-chip v-if="data.running || source.sync_requested_at" size="small" color="info" variant="tonal" data-testid="kd-running">
-                  {{ $t(data.running ? 'kd_running' : 'kd_requested') }}
-                </v-chip>
-              </div>
-              <div class="text-caption text-medium-emphasis mt-1">{{ $t('kd_account', { email: source.client_email }) }}</div>
-              <div class="text-caption text-medium-emphasis">
-                {{ $t('kd_checked', { time: when(source.checked_at) }) }} · {{ $t('kd_loaded', { time: when(data.loaded_at) }) }}
-              </div>
-            </div>
-            <v-spacer />
-            <div class="d-flex flex-wrap ga-2">
-              <v-btn color="primary" variant="flat" prepend-icon="mdi-sync" :loading="busy" :disabled="!!source.sync_requested_at" data-testid="kd-sync" @click="syncNow">{{ $t('kd_sync') }}</v-btn>
-              <v-btn variant="outlined" prepend-icon="mdi-cog-outline" data-testid="kd-settings" @click="openConnect">{{ $t('kd_settings') }}</v-btn>
-              <v-btn variant="text" color="error" @click="disconnectDialog = true">{{ $t('kd_disconnect') }}</v-btn>
-            </div>
+      <v-card v-if="!source?.enabled" class="cqa-floating banner" tag="section" data-testid="kd-setup">
+        <div class="banner-main">
+          <span class="banner-logo"><img src="/assets/brand/google-drive-logo.svg" alt=""></span>
+          <div class="banner-words">
+            <h2>{{ $t('kd_connect_title') }}</h2>
+            <p>{{ $t('kd_connect_intro') }}</p>
+            <ol class="setup-steps">
+              <li>{{ $t('kd_step_key') }}</li>
+              <li>{{ $t('kd_step_share') }}</li>
+              <li>{{ $t('kd_step_paste') }}</li>
+            </ol>
           </div>
-          <v-alert v-if="source.error" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="kd-error">
-            {{ $t('kd_paused', { reason: errorText(source.error) }) }}
-          </v-alert>
-          <div class="text-body-2 text-medium-emphasis mt-3">
-            {{ source.load_from_hour === source.load_to_hour ? $t('kd_schedule_all_day') : $t('kd_schedule', { from: source.load_from_hour, to: source.load_to_hour }) }}
+          <div v-if="canEdit" class="banner-actions">
+            <v-btn color="primary" variant="flat" class="text-none" prepend-icon="mdi-link-variant" data-testid="kd-open-connect" @click="openConnect">{{ $t('kd_connect') }}</v-btn>
           </div>
-        </v-card-text>
-      </v-card>
-
-      <section class="mb-6">
-        <div class="d-flex flex-wrap align-center ga-2 mb-1">
-          <h2 class="text-subtitle-1 font-weight-bold">{{ $t('kd_rights') }}</h2>
-          <v-spacer />
-          <v-btn v-if="canEdit" variant="outlined" size="small" prepend-icon="mdi-plus" data-testid="kd-add-right" @click="openRight()">{{ $t('kd_right_add') }}</v-btn>
         </div>
-        <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_rights_hint', { prefix: data.tag_prefix }) }}</p>
-        <v-alert v-if="data.unknown_tags.length" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="kd-unknown">
-          <div class="mb-2">{{ $t('kd_unknown_tags') }}</div>
-          <div class="d-flex flex-wrap ga-2">
-            <v-btn
-              v-for="item in data.unknown_tags" :key="item.tag" size="small" variant="outlined" :disabled="!canEdit"
-              data-testid="kd-unknown-tag" @click="openRight({ tag: item.tag, audience: 'department', departments: suggest(item.tag), files: item.files })"
-            >
-              {{ data.tag_prefix }}{{ item.tag }} · {{ $t('kd_files_count', { count: item.files }) }}
-            </v-btn>
+        <p class="banner-note" data-testid="kd-who-uses"><v-icon icon="mdi-information-outline" size="16" aria-hidden="true" /><span>{{ $t('kd_who_uses') }}</span></p>
+      </v-card>
+
+      <v-card v-else class="cqa-floating banner" tag="section" data-testid="kd-status">
+        <div class="banner-main">
+          <span class="banner-logo"><img src="/assets/brand/google-drive-logo.svg" alt=""></span>
+          <div class="banner-words">
+            <h2>
+              {{ source.folder_name }}
+              <span v-if="data.running || source.sync_requested_at" class="cqa-pill is-info is-live" data-testid="kd-running">{{ $t(data.running ? 'kd_running' : 'kd_requested') }}</span>
+            </h2>
+            <p>{{ $t('kd_account', { email: source.client_email }) }}</p>
           </div>
+          <div v-if="canEdit" class="banner-actions">
+            <v-btn color="primary" variant="flat" class="text-none" prepend-icon="mdi-sync" :loading="busy" :disabled="!!source.sync_requested_at" data-testid="kd-sync" @click="syncNow">{{ $t('kd_sync') }}</v-btn>
+            <v-btn variant="tonal" class="text-none" prepend-icon="mdi-cog-outline" data-testid="kd-settings" @click="openConnect">{{ $t('kd_settings') }}</v-btn>
+            <v-btn variant="text" class="text-none" color="error" @click="disconnectDialog = true">{{ $t('kd_disconnect') }}</v-btn>
+          </div>
+        </div>
+        <v-alert v-if="source.error" type="warning" variant="tonal" density="compact" class="mx-5 mb-4" data-testid="kd-error">
+          {{ $t('kd_paused', { reason: errorText(source.error) }) }}
         </v-alert>
-        <v-card class="cqa-floating">
-          <v-table density="comfortable">
-            <thead>
-              <tr>
-                <th>{{ $t('kd_tag') }}</th>
-                <th>{{ $t('kd_audience') }}</th>
-                <th>{{ $t('kd_files') }}</th>
-                <th class="text-right" />
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="right in data.rights" :key="right.tag" data-testid="kd-right">
-                <td><code>{{ data.tag_prefix }}{{ right.tag }}</code></td>
-                <td class="py-2">
-                  <div class="audience-cell">
-                    <v-chip size="small" variant="tonal" :color="audienceColor[right.audience]">{{ $t(`kd_aud_${right.audience}`) }}</v-chip>
-                    <span v-if="right.audience === 'department'" class="ml-2">{{ right.departments.map(label).join(', ') }}</span>
-                    <div v-if="nobody(right).length" class="text-caption text-warning">{{ $t('kd_department_nobody', { names: nobody(right).map(label).join(', ') }) }}</div>
-                  </div>
-                </td>
-                <td>{{ right.files }}</td>
-                <td class="text-right text-no-wrap">
-                  <template v-if="canEdit">
-                    <v-btn icon="mdi-pencil-outline" size="small" variant="text" :title="$t('kd_right_edit')" :aria-label="`${$t('kd_right_edit')} ${right.tag}`" @click="openRight(right)" />
-                    <v-btn icon="mdi-delete-outline" size="small" variant="text" :title="$t('kd_right_delete')" :aria-label="`${$t('kd_right_delete')} ${right.tag}`" @click="deleteTarget = right.tag" />
-                  </template>
-                </td>
-              </tr>
-              <tr v-if="!data.rights.length">
-                <td colspan="4" class="text-center text-medium-emphasis py-5">{{ $t('kd_rights_empty') }}</td>
-              </tr>
-            </tbody>
-          </v-table>
-        </v-card>
-      </section>
+        <ul class="banner-facts">
+          <li><v-icon icon="mdi-radar" size="16" aria-hidden="true" />{{ $t('kd_checked', { time: when(source.checked_at) }) }}</li>
+          <li><v-icon icon="mdi-tray-arrow-down" size="16" aria-hidden="true" />{{ $t('kd_loaded', { time: when(data.loaded_at) }) }}</li>
+          <li><v-icon icon="mdi-calendar-clock-outline" size="16" aria-hidden="true" />{{ source.load_from_hour === source.load_to_hour ? $t('kd_schedule_all_day') : $t('kd_schedule', { from: source.load_from_hour, to: source.load_to_hour }) }}</li>
+        </ul>
+        <p class="banner-note" data-testid="kd-who-uses"><v-icon icon="mdi-information-outline" size="16" aria-hidden="true" /><span>{{ $t('kd_who_uses') }}</span></p>
+      </v-card>
 
-      <section v-if="source && (source.enabled || source.google_guard)" class="mb-6" data-testid="kd-guard">
-        <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_guard') }}</h2>
-        <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_guard_hint') }}</p>
-        <v-card class="cqa-floating">
-          <v-card-text>
-            <v-switch
-              :model-value="source.google_guard" :label="$t('kd_guard_switch')" color="primary" density="compact" hide-details
-              :loading="busy" :disabled="!canEdit || busy" data-testid="kd-guard-switch" @update:model-value="saveGuard(!!$event)"
-            />
-            <p v-if="!source.google_guard" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ $t('kd_guard_needs', { email: source.client_email }) }}</p>
-            <template v-else>
-              <p v-if="source.enabled && !data.sharing" class="text-body-2 text-info mt-2 mb-0" data-testid="kd-guard-reading">{{ $t('kd_guard_reading') }}</p>
-              <ul v-if="guardNotes.length" class="guard-notes text-body-2 mt-2" data-testid="kd-guard-notes">
-                <li v-for="note in guardNotes" :key="note">{{ note }}</li>
-              </ul>
-            </template>
-            <v-alert v-if="guardError" type="error" variant="tonal" density="compact" class="mt-3" data-testid="kd-guard-error">{{ errorText(guardError) }}</v-alert>
-          </v-card-text>
-        </v-card>
-      </section>
-
-      <section v-if="source?.enabled" class="mb-6" data-testid="kd-try">
-        <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_try') }}</h2>
-        <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_try_hint') }}</p>
-        <form class="d-flex flex-wrap align-center ga-2 mb-3" @submit.prevent="trySearch">
-          <v-text-field v-model="question" :label="$t('kd_try_question')" density="compact" hide-details maxlength="500" class="drive-search" data-testid="kd-try-question" />
-          <v-autocomplete v-model="asker" :items="askerOptions" :label="$t('kd_try_as')" density="compact" hide-details class="drive-filter" data-testid="kd-try-as" />
-          <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-magnify" :loading="trying" :disabled="!question.trim() || !asker || trying" data-testid="kd-try-run">{{ $t('kd_try_run') }}</v-btn>
-        </form>
-        <p v-if="noteOf(asker)" class="text-caption text-medium-emphasis mb-3">{{ noteOf(asker) }}</p>
-        <v-alert v-if="tryFailed" type="error" variant="tonal" density="compact" role="alert">{{ $t('kd_try_failed') }}</v-alert>
-        <div v-else-if="answer" data-testid="kd-try-result">
-          <p role="status" class="text-body-2 mb-2">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question, asker: answer.asker }) }}</p>
-          <v-alert v-if="answer.problem" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="kd-try-problem">{{ $t(`kd_try_${answer.problem}`) }}</v-alert>
-          <v-card v-for="(passage, index) in answer.passages" :key="index" class="cqa-panel mb-2" data-testid="kd-try-passage">
-            <v-card-text class="py-3">
-              <div class="d-flex align-start ga-3">
-                <div class="drive-heading flex-grow-1">
-                  <a :href="passage.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ passage.name }}</a>
-                  <div class="text-caption text-medium-emphasis">{{ passage.heading || folderOf(passage) }}</div>
-                </div>
-                <span class="text-caption text-medium-emphasis text-no-wrap">{{ passage.by_words ? $t('kd_try_by_words') : `${$t('kb_score')} ${passage.score.toFixed(3)}` }}</span>
+      <div class="drive-columns" :class="{ 'has-side': source?.enabled }">
+        <div class="drive-access">
+          <v-card class="cqa-floating" tag="section" aria-labelledby="kd-rights-title">
+            <div class="cqa-floating-head">
+              <div class="head-words">
+                <h2 id="kd-rights-title">{{ $t('kd_rights') }}</h2>
+                <p>{{ $t('kd_rights_hint', { prefix: data.tag_prefix }) }}</p>
               </div>
-              <p class="passage-text text-body-2 mt-2 mb-0">{{ passage.content }}</p>
-            </v-card-text>
-          </v-card>
-          <div v-if="answer.closed.length" class="text-body-2 text-medium-emphasis" data-testid="kd-try-closed">
-            {{ $t('kd_try_closed') }}
-            <ul class="guard-notes mt-1">
-              <li v-for="note in answer.closed" :key="note.file_id"><a :href="note.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ note.name }}</a></li>
+              <v-btn v-if="canEdit" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-plus" data-testid="kd-add-right" @click="openRight()">{{ $t('kd_right_add') }}</v-btn>
+            </div>
+            <div v-if="data.unknown_tags.length" class="cqa-ask unknown" data-testid="kd-unknown">
+              <strong><v-icon icon="mdi-tag-text-outline" size="18" aria-hidden="true" /> {{ $t('kd_unknown_tags') }}</strong>
+              <div class="d-flex flex-wrap ga-2">
+                <v-btn
+                  v-for="item in data.unknown_tags" :key="item.tag" size="small" variant="outlined" class="text-none" :disabled="!canEdit"
+                  data-testid="kd-unknown-tag" @click="openRight({ tag: item.tag, audience: 'department', departments: suggest(item.tag), files: item.files })"
+                >
+                  {{ data.tag_prefix }}{{ item.tag }} · {{ $t('kd_files_count', { count: item.files }) }}
+                </v-btn>
+              </div>
+            </div>
+            <ul v-if="data.rights.length" class="rows" :aria-label="$t('kd_rights')">
+              <li v-for="right in data.rights" :key="right.tag" class="right" data-testid="kd-right">
+                <span class="row-icon" aria-hidden="true"><v-icon :icon="audienceLook[right.audience].icon" size="20" /></span>
+                <div class="right-main">
+                  <strong><span>{{ data.tag_prefix }}</span>{{ right.tag }}</strong>
+                  <div class="right-who">
+                    <span class="cqa-pill" :class="audienceLook[right.audience].tone">{{ $t(`kd_aud_${right.audience}`) }}</span>
+                    <template v-if="right.audience === 'department'"><span v-for="name in right.departments" :key="name" class="tag">{{ label(name) }}</span></template>
+                  </div>
+                  <div v-if="nobody(right).length" class="row-note cqa-state is-warning">{{ $t('kd_department_nobody', { names: nobody(right).map(label).join(', ') }) }}</div>
+                </div>
+                <span class="right-files">{{ $t('kd_files_count', { count: right.files }) }}</span>
+                <div v-if="canEdit" class="cqa-row-actions row-actions">
+                  <v-btn icon="mdi-pencil-outline" size="small" density="comfortable" variant="text" :title="$t('kd_right_edit')" :aria-label="`${$t('kd_right_edit')} ${right.tag}`" @click="openRight(right)" />
+                  <v-btn icon="mdi-delete-outline" size="small" density="comfortable" variant="text" :title="$t('kd_right_delete')" :aria-label="`${$t('kd_right_delete')} ${right.tag}`" @click="deleteTarget = right.tag" />
+                </div>
+              </li>
             </ul>
-          </div>
-        </div>
-      </section>
+            <div v-else class="cqa-empty rows-empty"><v-icon icon="mdi-tag-off-outline" size="32" aria-hidden="true" />{{ $t('kd_rights_empty') }}</div>
+          </v-card>
 
-      <section v-if="source?.enabled">
-        <h2 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kd_list') }}</h2>
-        <div class="d-flex flex-wrap ga-2 mb-3">
-          <v-text-field v-model="search" :label="$t('kd_search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="drive-search" data-testid="kd-search" />
-          <v-select v-model="state" :items="stateOptions" :label="$t('kd_filter_state')" density="compact" hide-details clearable class="drive-filter" data-testid="kd-state" />
-          <v-autocomplete v-model="reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details class="drive-filter" data-testid="kd-reader" />
+          <v-card v-if="source && showsPeople" class="cqa-floating" tag="section" aria-labelledby="kd-guard-title" data-testid="kd-guard">
+            <div class="cqa-floating-head guard-head">
+              <span class="row-icon is-brand"><img src="/assets/brand/google-logo.svg" alt=""></span>
+              <div class="head-words">
+                <h2 id="kd-guard-title">{{ $t('kd_guard') }}</h2>
+                <p>{{ $t('kd_guard_hint') }}</p>
+              </div>
+            </div>
+            <div class="guard-switch">
+              <v-switch
+                :model-value="source.google_guard" :label="$t('kd_guard_switch')" color="primary" density="compact" hide-details
+                :loading="busy" :disabled="!canEdit || busy" data-testid="kd-guard-switch" @update:model-value="saveGuard(!!$event)"
+              />
+              <p v-if="!source.google_guard" class="guard-needs">{{ $t('kd_guard_needs', { email: source.client_email }) }}</p>
+              <v-alert v-if="guardError" type="error" variant="tonal" density="compact" class="mt-3" data-testid="kd-guard-error">{{ errorText(guardError) }}</v-alert>
+            </div>
+            <div class="guard-body">
+              <KnowledgeDrivePeople v-if="people.length" :people="people" />
+              <template v-if="source.google_guard">
+                <p v-if="source.enabled && !data.sharing" class="cqa-pill is-info is-live guard-reading" data-testid="kd-guard-reading">{{ $t('kd_guard_reading') }}</p>
+                <ul v-if="guardNotes.length" class="guard-notes" data-testid="kd-guard-notes">
+                  <li v-for="note in guardNotes" :key="note"><v-icon icon="mdi-information-outline" size="16" aria-hidden="true" /><span>{{ note }}</span></li>
+                </ul>
+              </template>
+            </div>
+          </v-card>
         </div>
-        <p v-if="noteOf(reader)" class="text-caption text-medium-emphasis mb-3" data-testid="kd-reader-note">{{ noteOf(reader) }}</p>
-        <v-card class="cqa-floating">
-          <v-table density="comfortable">
-            <thead>
-              <tr>
-                <th>{{ $t('kd_col_note') }}</th>
-                <th>{{ $t('kd_col_rights') }}</th>
-                <th>{{ $t('kd_col_state') }}</th>
-                <th>{{ $t('kd_col_modified') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="file in files" :key="file.file_id" data-testid="kd-file">
-                <td class="py-2">
-                  <div class="drive-heading">
-                    <a :href="file.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ file.name }}</a>
-                    <div v-if="folderOf(file)" class="text-caption text-medium-emphasis">{{ folderOf(file) }}</div>
+
+        <div v-if="source?.enabled" class="drive-side" data-testid="kd-try">
+          <v-card class="cqa-floating knowledge-playground">
+            <section class="playground-panel" aria-labelledby="kd-try-title">
+              <div class="playground-header">
+                <h2 id="kd-try-title">{{ $t('kd_try') }}</h2>
+                <p>{{ $t('kd_try_hint') }}</p>
+                <div class="playground-controls">
+                  <UserSelect v-model="asker" :items="askerOptions" :label="$t('kd_try_as')" density="compact" hide-details class="agent-select" data-testid="kd-try-as" />
+                </div>
+                <p v-if="noteOf(asker)">{{ noteOf(asker) }}</p>
+              </div>
+              <form class="playground-form" @submit.prevent="trySearch">
+                <v-text-field v-model="question" :placeholder="$t('kd_try_question')" :aria-label="$t('kd_try_question')" density="compact" hide-details single-line maxlength="500" data-testid="kd-try-question" />
+                <v-btn type="submit" color="primary" variant="flat" icon="mdi-magnify" size="40" rounded="lg" :title="$t('kd_try_run')" :aria-label="$t('kd_try_run')" :disabled="!question.trim() || !asker || trying" data-testid="kd-try-run" />
+              </form>
+              <div class="search-results">
+                <p v-if="trying" role="status" class="search-state">{{ $t('kd_try_waiting') }}</p>
+                <v-alert v-else-if="tryFailed" type="error" variant="tonal" density="compact" role="alert">{{ $t('kd_try_failed') }}</v-alert>
+                <div v-else-if="answer" class="try-answer" data-testid="kd-try-result">
+                  <p role="status" class="search-state">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question, asker: answer.asker }) }}</p>
+                  <v-alert v-if="answer.problem" type="warning" variant="tonal" density="compact" data-testid="kd-try-problem">{{ $t(`kd_try_${answer.problem}`) }}</v-alert>
+                  <details v-for="(passage, index) in answer.passages" :key="index" class="search-hit" data-testid="kd-try-passage">
+                    <summary>
+                      <div class="hit-heading">
+                        <strong>{{ passage.name }}</strong>
+                        <span>{{ passage.by_words ? $t('kd_try_by_words') : `${$t('kb_score')} ${passage.score.toFixed(3)}` }}</span>
+                        <v-icon icon="mdi-chevron-down" size="18" class="hit-chevron" aria-hidden="true" />
+                      </div>
+                      <div v-if="passage.heading || folderOf(passage)" class="hit-place">{{ passage.heading || folderOf(passage) }}</div>
+                      <div class="hit-excerpt hit-preview" aria-hidden="true">{{ passage.content }}</div>
+                    </summary>
+                    <p class="hit-excerpt hit-full">{{ passage.content }}</p>
+                    <a :href="passage.url" target="_blank" rel="noopener noreferrer" class="hit-open">{{ $t('kd_open_file') }} <v-icon icon="mdi-open-in-new" size="14" aria-hidden="true" /></a>
+                  </details>
+                  <div v-if="answer.closed.length" class="closed" data-testid="kd-try-closed">
+                    <v-icon icon="mdi-lock-outline" size="16" aria-hidden="true" />
+                    <div>
+                      {{ $t('kd_try_closed') }}
+                      <ul>
+                        <li v-for="note in answer.closed" :key="note.file_id"><a :href="note.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ note.name }}</a></li>
+                      </ul>
+                    </div>
                   </div>
-                </td>
-                <td>
-                  <div class="d-flex flex-wrap ga-1">
-                    <v-chip v-for="tag in file.access_tags" :key="tag" size="x-small" variant="outlined">{{ tag }}</v-chip>
-                  </div>
-                </td>
-                <td>
-                  <div>
-                    <v-chip size="small" variant="tonal" :color="stateColor[file.state]">{{ $t(`kd_state_${file.state}`) }}</v-chip>
-                    <div v-if="file.state === 'failed'" class="text-caption text-medium-emphasis">{{ errorText(file.error) }}</div>
-                    <div v-else-if="file.live && file.state !== 'ready'" class="text-caption text-medium-emphasis">{{ $t('kd_old_version') }}</div>
-                  </div>
-                </td>
-                <td>{{ when(file.modified_at) }}</td>
-              </tr>
-              <tr v-if="!files.length && !filesLoading">
-                <td colspan="4" class="text-center text-medium-emphasis py-5">{{ $t(filesFailed ? 'kd_load_failed' : 'kd_list_empty') }}</td>
-              </tr>
-            </tbody>
-          </v-table>
+                </div>
+                <p class="search-state">{{ $t('kd_try_note') }}</p>
+              </div>
+            </section>
+          </v-card>
+        </div>
+
+        <v-card v-if="source?.enabled" class="cqa-floating drive-files" tag="section" aria-labelledby="kd-list-title">
+          <div class="cqa-floating-head"><div class="head-words"><h2 id="kd-list-title">{{ $t('kd_list') }}</h2></div></div>
+          <StatusTiles v-model="state" class="file-tiles" :class="{ 'is-many': stateTiles.length > 5, 'is-tight': stateTiles.length > 4 }" :items="stateTiles" :label="$t('kd_filter_state')" testid="kd-state" />
+          <div class="cqa-tools file-tools">
+            <v-text-field v-model="search" class="file-search" prepend-inner-icon="mdi-magnify" clearable single-line hide-details density="compact" :placeholder="$t('kd_search')" :aria-label="$t('kd_search')" data-testid="kd-search" />
+            <UserSelect :model-value="reader" :clearable="!!reader" class="file-reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details data-testid="kd-reader" @update:model-value="reader = $event ?? ''" />
+          </div>
+          <p v-if="noteOf(reader)" class="reader-note" data-testid="kd-reader-note">{{ noteOf(reader) }}</p>
+          <ul v-if="files.length" class="rows files" :aria-label="$t('kd_list')">
+            <li class="file files-head" aria-hidden="true">
+              <span class="files-head-note">{{ $t('kd_col_note') }}</span><span>{{ $t('kd_col_rights') }}</span><span>{{ $t('kd_col_state') }}</span><span>{{ $t('kd_col_modified') }}</span>
+            </li>
+            <li v-for="file in files" :key="file.file_id" class="file" data-testid="kd-file">
+              <span class="row-icon" aria-hidden="true"><v-icon :icon="fileKind(file.name).icon" size="20" /></span>
+              <div class="file-main">
+                <a :href="file.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ file.name }}</a>
+                <div v-if="folderOf(file)" class="file-folder">{{ folderOf(file) }}</div>
+              </div>
+              <div class="file-about">
+                <div class="file-tags"><span v-if="file.access_tags.length" class="d-sr-only">{{ $t('kd_col_rights') }}: </span><span v-for="tag in file.access_tags" :key="tag" class="tag">{{ tag }}</span></div>
+                <div class="file-state">
+                  <span class="d-sr-only">{{ $t('kd_col_state') }}: </span>
+                  <span class="cqa-pill" :class="stateLook[file.state].tone ? `is-${stateLook[file.state].tone}` : 'is-quiet'">{{ $t(`kd_state_${file.state}`) }}</span>
+                  <div v-if="file.state === 'failed'" class="row-note">{{ errorText(file.error) }}</div>
+                  <div v-else-if="file.live && file.state !== 'ready'" class="row-note">{{ $t('kd_old_version') }}</div>
+                </div>
+              </div>
+              <KnowledgeDriveDate class="file-date" :value="file.modified_at" :label="$t('kd_col_modified')" />
+            </li>
+          </ul>
+          <v-skeleton-loader v-else-if="filesLoading" type="list-item-avatar-two-line@4" />
+          <div v-else class="cqa-empty rows-empty"><v-icon icon="mdi-text-box-search-outline" size="32" aria-hidden="true" />{{ $t(filesFailed ? 'kd_load_failed' : 'kd_list_empty') }}</div>
+          <div v-if="files.length" class="cqa-foot">
+            <span>{{ $t('kd_range', { from: loadedFrom + 1, to: loadedFrom + files.length, total }) }}</span>
+            <v-pagination v-if="pages > 1" v-model="page" :length="pages" :total-visible="5" density="compact" />
+          </div>
         </v-card>
-        <v-pagination v-if="pages > 1" v-model="page" :length="pages" density="comfortable" class="mt-3" />
-      </section>
+      </div>
     </template>
 
     <v-dialog v-model="connectDialog" :persistent="busy" max-width="560px">
@@ -304,6 +304,13 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { useUserStore } from '../stores/users'
+import KnowledgeDriveDate from './KnowledgeDriveDate.vue'
+import KnowledgeDrivePeople, { type DrivePerson } from './KnowledgeDrivePeople.vue'
+import { fileKind } from './knowledgeFiles'
+import StatusTiles, { type StatusTile } from './StatusTiles.vue'
+import type { UserOption } from './users/UserListItem.vue'
+import UserSelect from './users/UserSelect.vue'
 
 type Audience = 'department' | 'internal' | 'external'
 type FileState = 'ready' | 'waiting' | 'no_tag' | 'unknown_tag' | 'bad_tag' | 'too_large' | 'failed'
@@ -320,7 +327,6 @@ interface Source {
   error: string
   google_guard: boolean
 }
-interface Member { user_id: string; name: string; email: string; department: string; google_linked: boolean }
 interface Right { tag: string; audience: Audience; departments: string[]; files: number }
 interface Overview {
   source: Source
@@ -331,7 +337,7 @@ interface Overview {
   unknown_tags: { tag: string; files: number }[]
   departments: { name: string; people: number }[]
   tag_prefix: string
-  members: Member[]
+  members: DrivePerson[]
   /** Missing until the sharing was read with the guard on. */
   sharing: { hidden: number; grouped: number; public: number } | null
 }
@@ -355,10 +361,20 @@ const { t } = useI18n()
 const base = computed(() => `/tenants/${props.tenantId}/knowledge/drive`)
 
 const audiences: Audience[] = ['department', 'internal', 'external']
-const audienceColor: Record<Audience, string> = { department: 'primary', internal: 'deep-purple', external: 'teal' }
+const audienceLook: Record<Audience, { icon: string; tone: string }> = {
+  department: { icon: 'mdi-office-building-outline', tone: 'is-info' },
+  internal: { icon: 'mdi-shield-account-outline', tone: 'is-quiet' },
+  external: { icon: 'mdi-account-group-outline', tone: 'is-warning' },
+}
 const states: FileState[] = ['ready', 'waiting', 'no_tag', 'unknown_tag', 'bad_tag', 'too_large', 'failed']
-const stateColor: Record<FileState, string> = {
-  ready: 'success', waiting: 'info', no_tag: 'grey', unknown_tag: 'warning', bad_tag: 'error', too_large: 'warning', failed: 'error',
+const stateLook: Record<FileState, { icon: string; tone?: StatusTile['tone'] }> = {
+  ready: { icon: 'mdi-check-circle-outline', tone: 'success' },
+  waiting: { icon: 'mdi-progress-clock', tone: 'info' },
+  no_tag: { icon: 'mdi-tag-off-outline' },
+  unknown_tag: { icon: 'mdi-tag-text-outline', tone: 'warning' },
+  bad_tag: { icon: 'mdi-alert-circle-outline', tone: 'error' },
+  too_large: { icon: 'mdi-weight', tone: 'warning' },
+  failed: { icon: 'mdi-alert-circle-outline', tone: 'error' },
 }
 const hours = Array.from({ length: 24 }, (_, value) => ({ title: `${value}h`, value }))
 
@@ -410,23 +426,43 @@ async function load() {
 // The first check starts by itself within a minute of connecting.
 const working = computed(() => !!source.value?.enabled && (data.value!.running || (source.value.google_guard && !data.value!.sharing && !source.value.error) || !!source.value.sync_requested_at || (!source.value.checked_at && !source.value.error)))
 
+// Avatars come from the list of users. Best effort: without it people show their initials.
+const userStore = useUserStore()
+const people = computed(() => {
+  const avatars = new Map(userStore.users.map((user) => [user.user_id, user.avatar]))
+  return (data.value?.members || []).map((member) => ({ ...member, avatar: avatars.get(member.user_id) }))
+})
+const showsPeople = computed(() => !!source.value && (source.value.enabled || source.value.google_guard))
+watch(showsPeople, (shown) => { if (shown) userStore.fetchUsers(props.tenantId).catch(() => {}) })
+
 // Files
 const files = ref<DriveFile[]>([])
 const filesLoading = ref(false)
 const filesFailed = ref(false)
 const page = ref(1)
 const pages = ref(1)
+/** How many files come before the ones shown: `page` is ahead of them while the next ones load. */
+const loadedFrom = ref(0)
+const total = ref(0)
 const search = ref('')
-const state = ref<FileState | null>(null)
+const state = ref<FileState | 'all'>('all')
 const reader = ref('')
-const stateOptions = computed(() => states.filter((s) => data.value?.states[s]).map((s) => ({ title: `${t(`kd_state_${s}`)} (${data.value!.states[s]})`, value: s })))
-const readerOptions = computed(() => [{ title: t('kd_reader_all'), value: '' }, ...askerOptions.value])
-const askerOptions = computed(() => [
-  { title: t('kd_reader_customer'), value: 'customer' },
-  { title: t('kd_reader_staff'), value: 'staff' },
-  ...(data.value?.departments || []).map((d) => ({ title: t('kd_reader_department', { name: label(d.name) }), value: `department:${d.name}` })),
-  ...(data.value?.members || []).map((m) => ({ title: m.name ? `${m.name} (${m.email})` : m.email, value: `member:${m.user_id}` })),
+// Only states that some file has, and the chosen one even after its last file left it.
+const stateTiles = computed<StatusTile<FileState | 'all'>[]>(() => {
+  const counts = data.value?.states || {}
+  return [
+    { value: 'all', label: t('kd_reader_all'), icon: 'mdi-file-document-multiple-outline', count: Object.values(counts).reduce((sum, count) => sum + count, 0), tone: 'primary' },
+    ...states.filter((s) => counts[s] || state.value === s).map((s) => ({ value: s, label: t(`kd_state_${s}`), count: counts[s] || 0, ...stateLook[s] })),
+  ]
+})
+const askerOptions = computed<UserOption[]>(() => [
+  kindOption('customer', t('kd_reader_customer'), 'mdi-account-group-outline'),
+  kindOption('staff', t('kd_reader_staff'), 'mdi-badge-account-outline'),
+  ...(data.value?.departments || []).map((d) => kindOption(`department:${d.name}`, t('kd_reader_department', { name: label(d.name) }), 'mdi-office-building-outline')),
+  ...people.value.map((m) => ({ title: m.name ? `${m.name} (${m.email})` : m.email, value: `member:${m.user_id}`, name: m.name || m.email, email: m.name && m.email, avatar: m.avatar })),
 ])
+const readerOptions = computed(() => [kindOption('', t('kd_reader_all'), 'mdi-file-document-multiple-outline'), ...askerOptions.value])
+function kindOption(value: string, title: string, icon: string): UserOption { return { value, title, name: title, icon } }
 // Only a person shows what the Google guard does: a kind of staff has no Google account.
 function noteOf(value: string | null) {
   const [kind, id] = (value || '').split(':')
@@ -443,15 +479,21 @@ let filesRequest = 0
 async function loadFiles() {
   if (!source.value?.enabled) return
   const current = ++filesRequest
+  const wanted = page.value
   filesLoading.value = true
   try {
     const response = await api.get(`${base.value}/files`, {
-      params: { page: page.value, state: state.value || '', q: search.value || '', ...readerParams(reader.value) },
+      params: { page: wanted, state: state.value === 'all' ? '' : state.value, q: search.value || '', ...readerParams(reader.value) },
     })
     if (current !== filesRequest) return
     files.value = response.data.items || []
     filesFailed.value = false
-    pages.value = Math.max(1, Math.ceil((response.data.total || 0) / (response.data.per_page || 50)))
+    total.value = response.data.total || 0
+    const perPage = response.data.per_page || 50
+    loadedFrom.value = (wanted - 1) * perPage
+    pages.value = Math.max(1, Math.ceil(total.value / perPage))
+    // A sync can take the last page away.
+    if (page.value > pages.value) page.value = pages.value
   } catch {
     if (current !== filesRequest) return
     // Files of the previous choice would pass for what this person may read.
@@ -467,7 +509,12 @@ watch(search, () => {
   if (typing) clearTimeout(typing)
   typing = setTimeout(firstPage, 300)
 })
-watch([state, reader], firstPage)
+watch(state, firstPage)
+watch(reader, () => {
+  // Files of the previous reader must not stand under the name of the next one.
+  files.value = []
+  firstPage()
+})
 watch(page, loadFiles)
 function firstPage() {
   if (page.value === 1) loadFiles()
@@ -564,7 +611,7 @@ const guardNotes = computed(() => {
   const { members = [], sharing } = data.value || {}
   const unlinked = members.filter((m) => !m.google_linked)
   const notes: string[] = []
-  if (unlinked.length) notes.push(t('kd_guard_unlinked', { count: unlinked.length, total: members.length, names: unlinked.slice(0, 10).map((m) => m.name || m.email).join(', ') + (unlinked.length > 10 ? '…' : '') }))
+  if (unlinked.length) notes.push(t('kd_guard_unlinked', { count: unlinked.length, total: members.length }))
   if (sharing?.hidden) notes.push(t('kd_guard_hidden', { count: sharing.hidden, email: source.value!.client_email }))
   if (sharing?.grouped) notes.push(t('kd_guard_grouped', { count: sharing.grouped }))
   if (sharing?.public) notes.push(t('kd_guard_public', { count: sharing.public }))
@@ -623,15 +670,152 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped src="./knowledgePlayground.css"></style>
 <style scoped>
-.drive-heading, .audience-cell { min-width: 0; overflow-wrap: anywhere; }
-.setup-steps { padding-left: 20px; }
-.setup-steps li { margin-bottom: 6px; }
-.guard-notes { padding-left: 20px; }
-.guard-notes li { margin-bottom: 4px; }
-.passage-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.drive-search { min-width: 220px; flex: 2 1 260px; }
-.drive-filter { min-width: 180px; flex: 1 1 180px; }
-.file-link { color: inherit; font-weight: 600; text-decoration: none; }
-.file-link:hover, .file-link:focus-visible { text-decoration: underline; }
+.drive { container: drive / inline-size; }
+.drive .cqa-floating { margin-bottom: 0; }
+
+/* The connected folder */
+.banner { background: linear-gradient(115deg, rgba(var(--v-theme-primary), .08), rgba(var(--v-theme-primary), 0) 55%), rgb(var(--v-theme-surface)); }
+.banner-main { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 16px; padding: 20px; }
+.banner-logo {
+  display: grid; place-items: center; flex: none; align-self: flex-start; width: 52px; height: 52px; border: 1px solid var(--cqa-line); border-radius: 15px;
+  background: #fff; box-shadow: var(--cqa-shadow-float);
+}
+.banner-logo img { width: 28px; height: 25px; }
+.banner-words { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.banner-words h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; }
+.banner-words h2 .cqa-pill { letter-spacing: normal; }
+.banner-words p { margin: 2px 0 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+.banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.banner-actions .v-btn { letter-spacing: normal; }
+.setup-steps { margin: 12px 0 0; padding-inline-start: 20px; font-size: .875rem; line-height: 1.55; }
+.setup-steps li + li { margin-top: 4px; }
+.banner-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; padding: 0 20px 16px; list-style: none; font-size: .8125rem; line-height: 1.5; }
+.banner-facts li, .banner-note { display: flex; align-items: flex-start; gap: 7px; }
+.banner-facts .v-icon, .banner-note .v-icon { flex: none; margin-top: 2px; color: var(--cqa-muted); }
+.banner-note { margin: 0; padding: 11px 20px; border-top: 1px solid var(--cqa-line); background: var(--cqa-tint); color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+
+/* Reading order: who may read, trying a search, the files. Wide pages put the
+   search beside the other two, where it stays in view. */
+.drive-columns { display: grid; gap: 20px; margin-top: 20px; }
+.drive-columns > * { min-width: 0; }
+.drive-access { display: grid; align-content: start; gap: 20px; }
+.drive-access > * { min-width: 0; }
+.head-words { flex: 1 1 240px; min-width: 0; }
+.head-words h2 { margin: 0; font-size: 1.0625rem; font-weight: 700; line-height: 1.4; letter-spacing: -.01em; }
+.head-words p { margin-top: 2px; font-size: .8125rem; line-height: 1.5; }
+
+.rows { margin: 0; padding: 0; border-top: 1px solid var(--cqa-line); list-style: none; }
+.rows > li + li { border-top: 1px solid var(--cqa-line); }
+.rows > li:not(.files-head) { transition: background-color .15s ease; }
+.rows > li:not(.files-head):hover { background: var(--cqa-tint); }
+.row-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px; background: rgba(var(--v-theme-on-surface), .06); color: var(--cqa-muted); }
+.row-icon.is-brand { border: 1px solid var(--cqa-line); background: #fff; }
+.row-icon.is-brand img { width: 20px; height: 20px; }
+.row-note { margin-top: 3px; font-size: .75rem; line-height: 1.45; }
+.row-note:not(.cqa-state) { color: var(--cqa-muted); }
+.row-actions .v-btn { color: var(--cqa-muted); }
+.rows-empty { padding: 32px 20px; border-top: 1px solid var(--cqa-line); }
+.tag { padding: 2px 9px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .06); font-size: .75rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+
+.unknown { display: grid; gap: 10px; margin: 0 20px 18px; }
+.unknown strong { display: flex; align-items: center; gap: 7px; font-size: .875rem; font-weight: 600; }
+.right { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px; padding: 12px 14px 12px 20px; }
+.right-main { min-width: 0; }
+.right-main strong { font-size: .9375rem; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.right-main strong > span { color: var(--cqa-muted); font-weight: 500; }
+.right-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.right-files { color: var(--cqa-muted); font-size: .8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.guard-head { flex-wrap: nowrap; justify-content: flex-start; align-items: flex-start; gap: 14px; }
+.guard-switch { padding: 10px 20px; border-block: 1px solid var(--cqa-line); background: var(--cqa-tint); }
+.guard-switch :deep(.v-label) { font-size: .875rem; opacity: 1; }
+.guard-needs { margin: 6px 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere; }
+.guard-body { display: grid; gap: 14px; padding: 16px 20px 18px; }
+.guard-body > * { min-width: 0; }
+.guard-reading { justify-self: start; margin: 0; font-weight: 500; }
+.guard-reading::before { flex: none; }
+.guard-notes { display: grid; gap: 6px; margin: 0; padding: 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; list-style: none; }
+.guard-notes li { display: flex; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.guard-notes .v-icon { flex: none; margin-top: 2px; }
+
+.try-answer { display: grid; gap: 8px; min-width: 0; }
+.try-answer > * { min-width: 0; }
+.try-answer .search-state { overflow-wrap: anywhere; }
+.hit-place { color: var(--cqa-muted); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.hit-open { display: inline-flex; align-items: center; gap: 5px; margin: 0 14px 12px; color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); font-size: .8125rem; font-weight: 600; text-decoration: none; }
+.hit-open:hover, .hit-open:focus-visible { text-decoration: underline; }
+.closed { display: flex; gap: 8px; padding: 10px 12px; border: 1px dashed rgba(var(--v-theme-on-surface), .2); border-radius: var(--cqa-radius-inner); color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+.closed > div { min-width: 0; overflow-wrap: anywhere; }
+.closed ul { margin: 4px 0 0; padding-inline-start: 16px; }
+
+/* The list is long: its foot stays in view, so the card may clip but not scroll. */
+.drive-files { container: drive-files / inline-size; overflow: clip; }
+.file-tiles { border-top: 1px solid var(--cqa-line); }
+.file-tools { flex-wrap: wrap; }
+.file-tools > .file-search { flex: 2 1 220px; }
+.file-reader { flex: 1 1 210px; min-width: 0; }
+.file-reader :deep(.v-field__input) { flex-wrap: nowrap; }
+.reader-note { margin: 0; padding: 0 20px 12px; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+.files { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(150px) fit-content(170px) auto; }
+.file { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 14px; align-items: center; padding: 10px 20px; }
+.files-head { padding-block: 8px; background: var(--cqa-tint); color: var(--cqa-muted); font-size: .75rem; font-weight: 650; white-space: nowrap; }
+.files-head-note { grid-column: 1 / 3; }
+.file-main { min-width: 0; overflow-wrap: anywhere; }
+.file-folder { margin-top: 1px; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.45; }
+.file-link { border-radius: 4px; color: inherit; font-size: .90625rem; font-weight: 600; line-height: 1.4; text-decoration: none; }
+.closed .file-link { font-size: inherit; }
+.file-link:hover { color: rgb(var(--v-theme-primary)); }
+.file-link:focus-visible, .hit-open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
+.file-about { display: contents; }
+.file-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+
+@container drive (min-width: 1060px) {
+  .drive-columns.has-side { grid-template: "access side" auto "files side" 1fr / minmax(0, 1fr) 372px; align-items: start; }
+  .has-side > .drive-access { grid-area: access; }
+  .has-side > .drive-files { grid-area: files; }
+  .drive-side { grid-area: side; position: sticky; top: 16px; }
+  .drive-side > .knowledge-playground { max-height: calc(100dvh - 32px); }
+}
+@container drive (max-width: 640px) {
+  .banner-main { padding: 16px 14px; }
+  .banner-words { flex-basis: 0; }
+  .banner-actions { width: 100%; }
+  .banner-actions > .v-btn { flex: 1 1 auto; }
+  .banner-facts { display: grid; padding: 0 14px 14px; }
+  .banner-note { padding-inline: 14px; }
+  .drive .cqa-floating-head { padding: 16px 14px 14px; }
+  .unknown { margin-inline: 14px; }
+  .guard-switch, .guard-body { padding-inline: 14px; }
+  .right { grid-template-columns: auto minmax(0, 1fr) auto; padding: 12px 6px 12px 14px; }
+  .right-files { grid-area: 2 / 2; }
+  .right .row-actions { grid-area: 1 / 3; }
+}
+/* Large counts need room: fewer tiles in a row, and the last one fills what is left of its row. */
+@container drive-files (min-width: 760.02px) {
+  .file-tiles.is-many :deep(.strip) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .file-tiles.is-many :deep(.status:last-child:nth-child(4n + 2)) { grid-column: span 3; }
+  .file-tiles.is-many :deep(.status:last-child:nth-child(4n + 3)) { grid-column: span 2; }
+}
+@container drive-files (min-width: 640.02px) and (max-width: 760px) {
+  .file-tiles.is-tight :deep(.strip) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(3n + 1)) { grid-column: 1 / -1; }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(3n + 2)) { grid-column: span 2; }
+}
+/* No room for columns: labels go under the name, the date stays at the end. */
+@container drive-files (max-width: 640px) {
+  .files { display: block; }
+  .files-head { display: none; }
+  .file { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 14px; }
+  .file .row-icon { grid-row: 1 / span 2; align-self: start; }
+  .file-date { grid-area: 1 / 3; align-self: start; }
+  .file-about { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; grid-column: 2 / -1; }
+  .file-tags:empty { display: none; }
+  .file-tools { row-gap: 14px; }
+  .file-tiles.is-tight :deep(.strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .file-tiles.is-tight :deep(.status:last-child:nth-child(odd)) { grid-column: 1 / -1; }
+  .reader-note { padding-inline: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .rows > li { transition: none; } }
 </style>
