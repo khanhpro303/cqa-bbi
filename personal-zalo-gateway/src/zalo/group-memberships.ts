@@ -13,6 +13,7 @@ export interface GroupMembership {
   total: number | null;
   captured_at: string;
   status: GroupMembershipStatus;
+  avatar?: string;
   members?: GroupMembershipMember[];
 }
 
@@ -28,6 +29,8 @@ interface GroupInfo {
   currentMems?: unknown;
   memVerList?: unknown;
   hasMoreMember?: unknown;
+  avt?: unknown;
+  fullAvt?: unknown;
   setting?: { lockViewMember?: unknown };
 }
 
@@ -89,10 +92,10 @@ function profileName(profile: unknown): string {
   return '';
 }
 
-function profileAvatar(profile: unknown): string {
+function profileAvatar(profile: unknown, keys = ['avatar', 'avatar_25']): string {
   if (!profile || typeof profile !== 'object') return '';
   const values = profile as Record<string, unknown>;
-  for (const key of ['avatar', 'avatar_25']) {
+  for (const key of keys) {
     const value = values[key];
     if (typeof value === 'string' && value.trim()) return value.trim();
   }
@@ -170,6 +173,8 @@ export async function readGroupMemberships(
       captured_at: capturedAt,
       status: complete ? 'ready' : 'partial',
     };
+    const photo = profileAvatar(info, ['avt', 'fullAvt']);
+    if (photo) group.avatar = photo;
 
     if (members && !restricted) {
       const listed = complete && total <= maxListedMembers ? candidates.ids : [...candidates.trusted];
@@ -319,8 +324,8 @@ export async function readMemberNames(api: GroupMembershipAPI, ids: string[]): P
 export function staleGroupMemberships(snapshot: GroupMembershipSnapshot): GroupMembershipSnapshot {
   return {
     account_external_id: snapshot.account_external_id,
-    groups: snapshot.groups.map(({ group_id, total, captured_at }) => ({
-      group_id, total, captured_at, status: 'stale',
+    groups: snapshot.groups.map(({ group_id, total, captured_at, avatar }) => ({
+      group_id, total, captured_at, status: 'stale', ...(avatar && { avatar }),
     })),
   };
 }
