@@ -112,7 +112,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		// The person in charge of a sales mission answering the bot: the
 		// answer is taken and acknowledged here too.
 		if req.ThreadType == personalZaloThreadUser {
-			identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				go func(ctx context.Context) {
 					if reply.Ack != "" {

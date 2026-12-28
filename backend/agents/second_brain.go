@@ -74,18 +74,16 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 	if err != nil || first.Before(since) {
 		return nil, err
 	}
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Turn: uuid.NewString()}, nil
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: slices.ContainsFunc(texts, func(text string) bool { return len(ordersIn(text)) > 0 }),
+		Turn: uuid.NewString()}, nil
 }
 
 // AnswersNoteDraft reports whether text has the code of a draft that waits for
 // the person grant names. The app showed it here and said until when, so the
-// answer needs no opening keyword and is not one to anything else the bot asked.
-// Nearly every message stops at its words, before grant is asked for.
+// answer needs no opening keyword. Nearly every message stops at its words,
+// before grant is asked for.
 func AnswersNoteDraft(ctx context.Context, tenantID, text string, grant func() *engine.SecondBrainGrant) bool {
-	var codes []string
-	for line := range strings.Lines(text) {
-		codes = append(codes, codesOf(line)...)
-	}
+	codes := ordersIn(text)
 	if len(codes) == 0 {
 		return false
 	}
@@ -103,6 +101,36 @@ func AnswersNoteDraft(ctx context.Context, tenantID, text string, grant func() *
 		log.Printf("[second-brain] tenant %s: find the draft a message answers: %v", tenantID, err)
 	}
 	return waiting > 0
+}
+
+// WithoutNoteAnswer splits off the lines of text that are about saving a note
+// draft of userID, for whoever takes the rest as the answer to something else.
+// It is wider than what saves: neither the exact words are needed, nor a draft
+// that still waits or the right to save it.
+func WithoutNoteAnswer(ctx context.Context, tenantID, userID, text string) (rest string, found bool) {
+	var others, codes []string
+	for line := range strings.Lines(text) {
+		if of := savesNote(line); len(of) > 0 {
+			codes = append(codes, of...)
+		} else {
+			others = append(others, line)
+		}
+	}
+	if len(codes) == 0 {
+		return text, false
+	}
+	var drafts int64
+	d, err := database(ctx)
+	if err == nil {
+		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND code <> ?", tenantID, userID, "").
+			Where("status = ? OR code IN ?", models.NoteDraft, codes).Count(&drafts).Error
+	}
+	if err != nil { // when in doubt it answers nothing else
+		log.Printf("[second-brain] tenant %s: find the draft a message is about: %v", tenantID, err)
+	} else if drafts == 0 {
+		return text, false
+	}
+	return strings.TrimSpace(strings.Join(others, "")), true
 }
 
 // maxZaloReply is how long one message on Zalo may be, in UTF-16 units.
@@ -182,9 +210,11 @@ var saveOrder = regexp.MustCompile(`^(?:(?:ok|oke|okay|okie|oki|ừ|ừm|uh|um|�
 // it says so anywhere, or starts with a no. Without accents only what can hardly
 // mean anything else counts: "cho" and "dung" are other words too. When in doubt
 // nothing is saved, and the person is told how to agree.
-var takenBack = regexp.MustCompile(` (?:đừng|dừng|khoan|chờ|đợi|thôi|huỷ|hủy|sửa|sua|nhầm|sai|từ từ|bỏ đi|bỏ bản|đổi (?:lại|thành|sang|giúp|chỗ)|` +
+var takenBack = regexp.MustCompile(` (?:đừng|dừng|khoan|chờ|đợi|thôi|huỷ|hủy|sửa|sua|nhầm|lộn|sai|khỏi|từ từ|bỏ đi|bỏ bản|đổi (?:ý|lại|thành|sang|giúp|chỗ)|doi y|` +
+	`(?:không|khong|ko|k|hông|chưa|chua) (?:muốn|muon|đồng ý|dong y|cần|can)|` +
 	`(?:không|khong|ko|k|hông|chưa|chua|dung|huy) (?:lưu|luu)|(?:được|đc|dc) (?:không|khong|ko|k|chưa|chua)) |` +
-	`^ (?:(?:à|ờ|ừ|ủa|ơ|ấy|dạ|em|bạn) )*(?:không|khong|ko|hông|k|chưa|chua|huy|thoi|đổi) `)
+	`^ (?:(?:à|ờ|ừ|ủa|ơ|ấy|dạ|em|bạn|anh|chị|chi|mình|minh|tôi|toi) )*(?:không|khong|ko|hông|k|chưa|chua|đổi) |` +
+	`^ (?:(?:à|ờ|ừ|ủa|ơ|ấy|dạ) )*(?:huy|thoi) `)
 
 // refusal is a line that is no more than a no: what comes right after it is what
 // the person does not want.
@@ -197,6 +227,35 @@ func codesOf(line string) []string {
 		return nil
 	}
 	return strings.FieldsFunc(found[1], func(r rune) bool { return r < '0' || r > '9' })
+}
+
+// ordersIn are the codes that text asks to save, taken back or not.
+func ordersIn(text string) (codes []string) {
+	for line := range strings.Lines(text) {
+		codes = append(codes, codesOf(line)...)
+	}
+	return codes
+}
+
+// saveWord is the word for saving, noteThat ("lưu ý") is another one.
+var (
+	saveWord = regexp.MustCompile(`(?:^|[^\pL])(?:lưu|luu)(?:[^\pL]|$)`)
+	noteThat = regexp.MustCompile(`(?:lưu|luu)\s+(?:ý|y)(?:[^\pL]|$)`)
+)
+
+// savesNote are the numbers that may be codes of drafts, in a line that says
+// anything about saving.
+func savesNote(line string) (codes []string) {
+	line = strings.ToLower(norm.NFC.String(line))
+	if !saveWord.MatchString(noteThat.ReplaceAllString(line, " ")) {
+		return nil
+	}
+	for _, digits := range strings.FieldsFunc(line, func(r rune) bool { return r < '0' || r > '9' }) {
+		if len(digits) == 4 {
+			codes = append(codes, digits)
+		}
+	}
+	return codes
 }
 
 // saveCodes are the codes that the messages of a turn agree to. Those that a

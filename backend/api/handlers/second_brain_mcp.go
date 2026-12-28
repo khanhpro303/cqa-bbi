@@ -218,7 +218,7 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 		}
 		return out, nil
 	}
-	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Chưa lưu gì: app chỉ nhận dòng ghi đúng LƯU và mã số, không kèm chữ khác, và bỏ qua nó khi dòng sau bảo khoan hay đừng. " +
+	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Chưa lưu gì: app chỉ nhận dòng ghi đúng LƯU và mã số, không kèm chữ khác, và bỏ qua nó khi ngay trước đó là một câu không hoặc dòng sau có lời rút lại (khoan, đừng, sửa, nhầm, sai...). " +
 		"Người dùng muốn lưu thì nhờ họ nhắn riêng một tin như vậy, với mã ghi ở cuối bản đó. Họ không còn thấy mã thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
 }
 

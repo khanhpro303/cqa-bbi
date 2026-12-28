@@ -57,8 +57,8 @@ type fakeDrive struct {
 	// not accepted, and hidden is how often a new file is not there yet.
 	noSignIn, noKey string
 	refused, hidden int
-	// downAt is a path that is out of order, bareAt one that is refused without
-	// a reason.
+	// downAt is a path that is out of order. The text of files whose path starts
+	// with bareAt is refused without a reason.
 	downAt, bareAt string
 	// onRead runs when the text of a file is asked for, onAsk before any other
 	// read, with its path, and before a sign-in, with "/token" and its scope.
@@ -118,7 +118,7 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	if d.bareAt == r.URL.Path {
+	if d.bareAt != "" && strings.HasPrefix(r.URL.Path, d.bareAt) && r.URL.Query().Get("alt") == "media" {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -920,6 +920,20 @@ func TestSyncGoesOnPastAFileRefusedWithoutAReasonMySQL(t *testing.T) {
 	h.syncNow()
 	if h.text(first) != "Nội quy" {
 		t.Fatalf("not tried again: %+v", h.file(first))
+	}
+
+	// Refused for one file after the other it is not about the files.
+	for i := range 3 * giveUpAfter {
+		h.drive.note(fmt.Sprintf("notec%09d", i), testRoot, fmt.Sprintf("C%d.md", i), tagged("quyen/noi-bo", "Chữ"))
+	}
+	h.drive.bareAt = "/files/note"
+	h.hourLater()
+	var failed int64
+	if err := db.DB.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ? AND error <> ''", h.tenant).Count(&failed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if src := h.source(); src.Error != ErrUnavailable || failed >= giveUpAfter {
+		t.Fatalf("source %q, %d files marked", src.Error, failed)
 	}
 }
 

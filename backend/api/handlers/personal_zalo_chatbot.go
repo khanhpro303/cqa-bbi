@@ -373,7 +373,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
-			identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 			// The person in charge of a sales mission answering the bot.
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				if reply.Ack == "" {
@@ -649,6 +648,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
+		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 		// Who trains the second brain may be telling how customers are handed to
 		// staff: there the agent tells, not the words.
 		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||

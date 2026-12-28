@@ -176,6 +176,8 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
   là còn trong giờ ghi ở cuối bản soạn.
 - Nhắn `LƯU` và mã số, có thể thêm “ok”, “nhé”, “giúp mình”, hoặc nhiều mã: “Lưu 4821 và 5932”. Nhắn tiếp “khoan”, “đừng”, “chờ”,
   “thôi”, “huỷ”, “sửa”, “đổi”, “nhầm”, “không” hay “chưa” ngay sau đó, khi bot chưa xử lý, thì app không lưu.
+- Bot đang chờ người nhắn duyệt giá một nhiệm vụ bán hàng thì tin có `LƯU` kèm mã số không tính là duyệt. Muốn duyệt trong cùng tin thì
+  ghi mã câu hỏi (`NV...`) ở dòng khác, rồi nhắn riêng dòng `LƯU` để lưu ghi chú.
 - Tin vừa lên đơn vừa ghi chú: Zalo cá nhân gửi bản xác nhận đơn trước và báo bản ghi chú đang chờ, nhắn “xem bản ghi chú” để xem.
   Zalo OA gửi bản ghi chú thành tin riêng.
 - Ghi chú chỉ dành cho một số người không hiện trên Zalo, kể cả khi tìm. Cần thì hỏi ở Hỏi CQA. Bản đang soạn trong app cũng không

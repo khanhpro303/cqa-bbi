@@ -1755,10 +1755,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The person in charge of a sales mission answering the bot's
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.
-		// "Ok lưu 4821" answers the note draft that the bot showed here, not the
-		// question: it must not approve a price.
-		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified &&
-			!answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser) {
+		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
 			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText); reply.Handled {
 				if activeSessionID == "" {
 					archiveClosedTurn()
@@ -2208,7 +2205,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] chat has an open order cart; treating %s reply as IN_SCOPE", intent)
 				intent = "IN_SCOPE"
 			}
-		} else if secondBrain != nil && len(secondBrain.Codes) > 0 {
+		} else if secondBrain != nil && secondBrain.Answered {
 			// LƯU and a code is for the agent, whatever else it reads like.
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else {

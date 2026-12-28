@@ -68,10 +68,5 @@ func personalZaloSalesManagerReply(ctx context.Context, req personalZaloChatbotR
 	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.StaffUserID == "" || db.DB == nil {
 		return salesmissions.ManagerReply{}
 	}
-	// "Ok lưu 4821" answers the note draft that the bot showed here, not the
-	// question: it must not approve a price.
-	if personalZaloAnswersNoteDraft(ctx, req, identity) {
-		return salesmissions.ManagerReply{}
-	}
 	return salesmissions.HandleManagerReply(ctx, req.TenantID, identity.StaffUserID, req.Text)
 }

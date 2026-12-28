@@ -214,6 +214,9 @@ type SecondBrainGrant struct {
 	// Codes are of the drafts that they typed the order to save, in the very
 	// messages this turn answers. The model cannot add to them.
 	Codes []string `json:"codes,omitempty"`
+	// Answered is that they typed such an order, taken back or not: the agent
+	// has to tell what became of it.
+	Answered bool `json:"answered,omitempty"`
 	// Turn finds the draft that this turn made, to put it under the reply.
 	Turn string `json:"turn"`
 }

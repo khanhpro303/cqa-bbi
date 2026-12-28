@@ -7,7 +7,6 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 )
@@ -62,8 +61,7 @@ func TestLinkedManagerAnswersSalesQuestionMySQL(t *testing.T) {
 	draft := models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: tenant, UserID: manager, Status: models.NoteDraft, Code: "4821",
 		TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
 	insert(&draft)
-	identity.SecondBrain = &engine.SecondBrainGrant{UserID: manager}
-	for text, answers := range map[string]bool{"Ok lưu 4821": false, "ok lưu 4821\nkhoan đã": false, "Ok lưu 9999": true, "đồng ý": true} {
+	for text, answers := range map[string]bool{"Ok lưu 4821": false, "ok lưu 4821\nkhoan đã": false, "Ok lưu 9999": false, "ok 4821": true, "đồng ý": true} {
 		if req.Text = text; personalZaloSalesManagerReply(ctx, req, identity).Handled != answers {
 			t.Errorf("%q answers the sales question: %v", text, !answers)
 		}

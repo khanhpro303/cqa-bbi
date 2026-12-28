@@ -105,6 +105,13 @@ func TestSaveCodesTakenBack(t *testing.T) {
 		"LƯU 4821\nk lưu nha":                               nil,
 		"LƯU 4821\nđược không?":                             nil,
 		"LƯU 4821\nđổi giá thành 600k nhé":                  nil,
+		"LƯU 4821\nanh không muốn lưu nữa":                  nil,
+		"LƯU 4821\nmình chưa muốn lưu":                      nil,
+		"LƯU 4821\nanh không đồng ý":                        nil,
+		"LƯU 4821\nanh đổi ý rồi":                           nil,
+		"LƯU 4821\nlộn rồi":                                 nil,
+		"LƯU 4821\nkhỏi lưu nha":                            nil,
+		"LƯU 4821\nanh cảm ơn":                              {"4821"},
 		"đừng\nlưu 4821":                                    nil,
 		"LƯU 4821\nkhông\nlưu 4821":                         nil,
 		"đừng\nà mà\nlưu 4821":                              {"4821"},
@@ -163,7 +170,7 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 		return grant
 	}
 	grant := turn(time.Now())
-	if grant == nil || grant.UserID != lan || !slices.Equal(grant.Codes, []string{"4821"}) {
+	if grant == nil || grant.UserID != lan || !slices.Equal(grant.Codes, []string{"4821"}) || !grant.Answered {
 		t.Fatalf("grant = %+v", grant)
 	}
 	if turn(linked.Add(-time.Minute)) != nil {
