@@ -1,9 +1,13 @@
 package workers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -13,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -218,7 +223,31 @@ func TestZaloOASecondBrainMySQL(t *testing.T) {
 	}
 }
 
-// Whatever the agent says, its reply on the OA ends with the draft it made.
+// noteDraftRuntime also draws a report, as the agents of the app may.
+type noteDraftRuntime struct {
+	recordingRuntime
+	report []byte
+}
+
+func (r *noteDraftRuntime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
+	out, err := r.recordingRuntime.Run(ctx, in)
+	out.SePayReportPNG = r.report
+	return out, err
+}
+
+func (r *noteDraftRuntime) AuthorizeSePayReport(context.Context, agents.RunInput) bool { return true }
+
+// Without a draft a reply is not touched.
+func TestZaloOAReplyWithoutNoteDraft(t *testing.T) {
+	for _, reply := range []string{"", " Dạ. \n", strings.Repeat("dài ", 2000)} {
+		if first, second := withZaloOANoteDraft(reply, ""); first != reply || second != "" {
+			t.Errorf("%.20q becomes %.20q and %q", reply, first, second)
+		}
+	}
+}
+
+// Whatever the agent says or sends on the OA, the draft it made follows whole,
+// and nothing else of the turn is lost to it.
 func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -256,48 +285,93 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 	if err := f.db.Create(&models.DriveKnowledgeSource{TenantID: f.tenant, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	runtime := &recordingRuntime{text: "Bạn xem giúp nhé."}
-	runtime.onRun = func(context.Context) {
+	runtime, preview, menu := &noteDraftRuntime{}, "", false
+	session := engine.BuildSessionKey(f.channel.ID, "10001", "")
+	runtime.onRun = func(ctx context.Context) {
 		p, err := engine.VerifyPermissionToken(runtime.inputs[len(runtime.inputs)-1].PermissionToken, key)
 		if err != nil || p.SecondBrain == nil || p.SecondBrain.UserID != f.staff || p.SecondBrain.Turn == "" {
 			t.Fatalf("the agent runs with %+v, %v", p, err)
 		}
 		now, none := time.Now(), models.KnowledgeTagList{}
 		if err := f.db.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: f.staff, Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
-			Preview: "Ghi chú mới: a.md\n\nNhắn LƯU 4821", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			Preview: preview, TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 			t.Fatal(err)
+		}
+		if menu {
+			engine.RecordPromptDelivery(ctx, session, "", nil)
 		}
 	}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
 	var replies []string
+	pictures, refuse := 0, "" // Zalo refuses the message that ends so
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "openapi.zalo.me" || !strings.Contains(r.URL.Path, "/message/") {
+		answer := `{"error":0,"data":{"attachment_id":"uploaded","message_id":"sent"}}`
+		switch {
+		case r.URL.Host != "openapi.zalo.me":
 			return nil, fmt.Errorf("no network in this test: %s", r.URL)
+		case strings.Contains(r.URL.Path, "/upload/"):
+			pictures++
+		case strings.Contains(r.URL.Path, "/message/"):
+			var body struct {
+				Message struct {
+					Text       string
+					Attachment any
+				}
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Message.Attachment == nil {
+				replies = append(replies, body.Message.Text)
+				if refuse != "" && strings.HasSuffix(body.Message.Text, refuse) {
+					answer = `{"error":-201,"message":"refused"}`
+				}
+			}
 		}
-		var body struct{ Message struct{ Text string } }
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		replies = append(replies, body.Message.Text)
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"error":0}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(answer))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = transport })
-	session := engine.BuildSessionKey(f.channel.ID, "10001", "")
-	if err := client.Set(t.Context(), session, pkg.NewUUID(), time.Minute).Err(); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() { _ = engine.ClearSessionState(context.Background(), session) })
+	var report bytes.Buffer
+	if err := png.Encode(&report, image.NewRGBA(image.Rect(0, 0, 5, 7))); err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{EncryptionKey: key}
-	p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
-	p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = "10001", oa, pkg.NewUUID(), "ghi vào second brain: đổi trong 7 ngày"
-	task, err := NewZaloWebhookTask(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"Bạn xem giúp nhé.\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821"}; !slices.Equal(replies, want) {
-		t.Errorf("sent %q", replies)
+	short := "Ghi chú mới: a.md\n\nNhắn LƯU 4821"
+	long := "Ghi chú mới: a.md\n" + strings.Repeat("Đổi trong 7 ngày.\n", 60) + "\nNhắn LƯU 4821"
+	answer := strings.TrimSpace(strings.Repeat("Mũ size L còn 12 cái ở kho chính.\n", 40))
+	for _, c := range []struct {
+		name, says, preview string
+		report              []byte
+		menu                bool
+		refuse              string
+		want                []string
+	}{
+		{name: "together", says: "Bạn xem giúp nhé.", preview: short, want: []string{"Bạn xem giúp nhé.\n\n" + short}},
+		{name: "too long for one message", says: answer, preview: long, want: []string{answer, long}},
+		// A retry would say the first part again.
+		{name: "the draft is refused", says: answer, preview: long, refuse: "LƯU 4821", want: []string{answer, long}},
+		{name: "with a picture", says: "Báo cáo đây.", preview: short, report: report.Bytes(), want: []string{"Báo cáo đây.\n\n" + short}},
+		{name: "the agent says nothing", preview: short, want: []string{short}},
+		{name: "the agent keeps quiet", says: engine.ZaloQuietReply, preview: short, want: []string{short}},
+		{name: "after a menu", says: "[RICH_MESSAGE_SENT]", preview: short, menu: true, want: []string{short}},
+	} {
+		replies, pictures = nil, 0
+		runtime.text, runtime.report, preview, menu, refuse = c.says, c.report, c.preview, c.menu, c.refuse
+		if err := client.Set(t.Context(), session, pkg.NewUUID(), time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+		p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = "10001", oa, pkg.NewUUID(), "ghi vào second brain: đổi trong 7 ngày"
+		task, err := NewZaloWebhookTask(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); (err != nil) != (c.refuse != "") || (err != nil && !errors.Is(err, asynq.SkipRetry)) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !slices.Equal(replies, c.want) || (pictures > 0) != (c.report != nil) {
+			t.Errorf("%s: %d pictures, sent %q", c.name, pictures, replies)
+		}
 	}
 }

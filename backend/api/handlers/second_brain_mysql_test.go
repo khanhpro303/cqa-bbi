@@ -18,10 +18,12 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -113,6 +115,21 @@ func TestSecondBrainInTheAppMySQL(t *testing.T) {
 	minh.ask(gin.H{"text": "Ghi vào second brain giúp"}, toolOnce(&got, agents.ToolSecondBrainRead, gin.H{}))
 	if strings.Contains(got, "Hỏi quyền") {
 		t.Errorf("without the right it reads %s", got)
+	}
+	// A turn without the right hears nothing of the vault, a turn with it hears
+	// when to use it and not remember.
+	turn := func(m *appChatMember) string {
+		m.ask(gin.H{"text": "Chào"}, func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+			return appChatSays("Chào"), nil
+		})
+		tools, _ := json.Marshal(f.seen[0].Tools)
+		return f.seen[0].System + string(tools)
+	}
+	if told := turn(minh); strings.Contains(told, "second_brain") || strings.Contains(told, "second brain") || !strings.Contains(told, `"remember"`) {
+		t.Errorf("without the right the turn has %s", told)
+	}
+	if told := turn(lan); !strings.Contains(told, "không gọi remember") || !strings.Contains(told, "Riêng second_brain_draft thì hỏi trước") {
+		t.Errorf("with the right the turn has %s", told)
 	}
 
 	note := gin.H{"rules_version": "abc", "folder": "quy-trinh", "name": "Đổi trả", "content": "---\ntags:\n  - quyen/noi-bo\n---\n> Đổi trong 7 ngày", "work": "tạo ghi chú đổi trả"}
@@ -256,6 +273,9 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 		t.Fatalf("opened with %v", opened)
 	}
 	note := map[string]any{"rules_version": "abc", "folder": "quy-trinh", "name": "Đổi trả", "content": "Đổi trong 7 ngày", "work": "tạo ghi chú"}
+	if out, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"note_id": "closed"}); !failed || out["error"] != "not_found" || !strings.Contains(fmt.Sprint(out["message"]), "mời họ nhắn ở Hỏi CQA, đừng tạo ghi chú mới thay thế") {
+		t.Errorf("a note that Zalo must not show: %v", out)
+	}
 	draft, failed := call(p, agents.ToolSecondBrainDraft, note)
 	code := v.drafts[0].Code
 	if failed || len(code) != 4 || strings.Contains(fmt.Sprint(draft), code) || draft["readers"] != "mọi nhân viên" || !v.asked[0].InZalo {
@@ -274,6 +294,17 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 	if again, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"draft_id": v.drafts[0].ID}); failed || strings.Contains(fmt.Sprint(again), code) || !slices.Equal(v.shown, []string{v.drafts[0].ID + " " + p.SecondBrain.Turn}) {
 		t.Errorf("looking at it again: %v, shown %v", again, v.shown)
 	}
+	// A draft that has run out is not shown as if it could still be saved.
+	expires := func(at time.Time) {
+		if err := db.DB.Model(&models.DriveNoteDraft{}).Where("id = ?", v.drafts[0].ID).Update("expires_at", at).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	expires(time.Now().Add(-time.Second))
+	if late, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"draft_id": v.drafts[0].ID}); failed || late["status"] != noteExpired || late["content"] != nil || len(v.shown) != 1 {
+		t.Errorf("too late: %v, shown %v", late, v.shown)
+	}
+	expires(time.Now().Add(time.Hour))
 	// The bot saving in the same turn, or making up a code, saves nothing.
 	for _, args := range []map[string]any{nil, {"code": code}, {"codes": []string{code}}} {
 		if out, _ := call(p, agents.ToolSecondBrainSave, args); out["status"] != "nothing_saved" || len(v.saved) != 0 {
@@ -352,10 +383,14 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	says := ""
+	if err := db.DB.AutoMigrate(&models.OrderAction{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.OrderAction{}) })
+	says, order := "", false
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
-	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(_ context.Context, in agents.RunInput) (agents.RunResult, error) {
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 		p, err := engine.VerifyPermissionToken(in.PermissionToken, stockFixtureSigningKey)
 		if err != nil || p.SecondBrain == nil || p.SecondBrain.Turn == "" {
 			t.Errorf("the agent runs with %+v, %v", p, err)
@@ -365,6 +400,13 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: "user-2", Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
 			Preview: "Ghi chú mới: a.md\n\nNhắn LƯU 4821", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 			t.Error(err)
+		}
+		if order {
+			action := &models.OrderAction{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, WorkKey: chatOrderWorkKey(p), ZaloUserID: "99112", Status: orderactions.StatusPending,
+				Kind: orderactions.KindCreate, Summary: "📝 XÁC NHẬN ĐƠN HÀNG\n1. MU01 x 2", Payload: "{}", CreatedAt: now, UpdatedAt: now}
+			if err := stagePersonalZaloOrder(ctx, p, action, ""); err != nil {
+				t.Error(err)
+			}
 		}
 		return agents.RunResult{Text: says}, nil
 	}))
@@ -390,7 +432,11 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(on).Error; err != nil {
 			t.Fatal(err)
 		}
-		for _, says = range []string{"Bạn xem giúp nhé.", engine.HumanReviewMarker} {
+		ask := func() (got struct {
+			Reply           string
+			DeliveryReceipt string `json:"delivery_receipt"`
+		}) {
+			t.Helper()
 			last++
 			req := message("99112")
 			req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
@@ -407,10 +453,36 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			if router.ServeHTTP(out, turn); rightsRead != 1 {
 				t.Errorf("%s: the right to train was read %d times in one turn", mode, rightsRead)
 			}
-			var got struct{ Reply string }
-			_ = json.Unmarshal(out.Body.Bytes(), &got)
-			if out.Code != http.StatusOK || !strings.HasSuffix(got.Reply, "\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821") || strings.Contains(got.Reply, engine.HumanReviewMarker) {
+			if _ = json.Unmarshal(out.Body.Bytes(), &got); out.Code != http.StatusOK {
 				t.Errorf("%s, the bot says %q: %d %s", mode, says, out.Code, out.Body)
+			}
+			return got
+		}
+		draft := "Ghi chú mới: a.md\n\nNhắn LƯU 4821"
+		order = false
+		for _, says = range []string{"Bạn xem giúp nhé.", engine.HumanReviewMarker} {
+			if got := ask(); !strings.HasSuffix(got.Reply, "\n\n"+draft) || strings.Contains(got.Reply, engine.HumanReviewMarker) {
+				t.Errorf("%s, the bot says %q: %q", mode, says, got.Reply)
+			}
+		}
+		for _, says = range []string{"", engine.ZaloQuietReply} {
+			if got := ask(); got.Reply != draft {
+				t.Errorf("%s, the bot says %q: %q", mode, says, got.Reply)
+			}
+		}
+		// An order of the same turn goes out as it was staged, so that it can
+		// be confirmed, and the person hears that a draft waits.
+		order, says = true, "Em lên đơn và soạn ghi chú rồi."
+		got := ask()
+		switch mode {
+		case "chatbot":
+			if got.DeliveryReceipt == "" || !strings.Contains(got.Reply, "MU01 x 2") || !strings.Contains(got.Reply, orderactions.ConfirmationInstruction) ||
+				!strings.HasSuffix(got.Reply, "\n\n"+agents.NoteDraftWaits) || strings.Contains(got.Reply, "4821") {
+				t.Errorf("with an order: receipt %q, %q", got.DeliveryReceipt, got.Reply)
+			}
+		case "internbot": // there it is only simulated, with nothing to confirm
+			if !strings.Contains(got.Reply, "MU01 x 2") || !strings.HasSuffix(got.Reply, "\n\n"+draft) {
+				t.Errorf("with a simulated order: %q", got.Reply)
 			}
 		}
 	}

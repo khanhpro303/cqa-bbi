@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -135,6 +136,87 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 	}
 }
 
+// What the company wants kept goes into the vault, in either chat, and not into
+// the bot's own memory. Changes to one note come in one draft.
+func TestSecondBrainToolsSayWhenToUseThem(t *testing.T) {
+	for _, inZalo := range []bool{false, true} {
+		tools := secondBrainTools(inZalo)
+		if read := tools[0].Description; !strings.Contains(read, `Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty`) || !strings.Contains(read, "không gọi remember") {
+			t.Errorf("on Zalo %t: %s", inZalo, read)
+		}
+		if draft := tools[1].Description; !strings.Contains(draft, "Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi") {
+			t.Errorf("on Zalo %t: %s", inZalo, draft)
+		}
+	}
+	if skill := engine.TaskPromptText("", engine.PromptSecondBrainSkill); !strings.Contains(skill, "đọc file=MOC trước rồi mới truyền moc") {
+		t.Error("the skill does not say where the headings of MOC are")
+	}
+}
+
+// On Zalo the bot offers only the rights that a note may have there.
+func TestSecondBrainOffersTheRightsOfTheChatMySQL(t *testing.T) {
+	staff := models.KnowledgeAccessTag{Tag: "noi-bo", Audience: models.AccessInternal}
+	kho := models.KnowledgeAccessTag{Tag: "kho", Audience: models.AccessDepartment, Departments: models.KnowledgeTagList{"kho"}}
+	guests := models.KnowledgeAccessTag{Tag: "khach", Audience: models.AccessExternal}
+	pending := models.KnowledgeAccessTag{Tag: drivekb.PendingTag, Audience: models.AccessInternal}
+	v := &vaultStub{vault: drivekb.Vault{Rules: "x", RulesVersion: "abc", CanCreate: true, Tags: []models.KnowledgeAccessTag{kho, staff, guests, pending}}}
+	person := workspacePerson{tenantID: newTaskERPFixture(t, nil).tenant}
+	open := func(inZalo bool) vaultOpening {
+		t.Helper()
+		body, err := secondBrain{vault: v, person: person, inZalo: inZalo}.read(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body.(vaultOpening)
+	}
+	if out := open(false); len(out.AccessTags) != 4 {
+		t.Errorf("in the app: %v", out.AccessTags)
+	}
+	if out := open(true); !slices.Equal(out.AccessTags, []vaultTag{{"quyen/noi-bo", "mọi nhân viên"}}) {
+		t.Errorf("on Zalo: %v", out.AccessTags)
+	}
+	v.vault.Tags = []models.KnowledgeAccessTag{kho}
+	if out := open(true); len(out.AccessTags) != 0 || !strings.Contains(out.Next, "chưa ghi được gì trên Zalo: mời người dùng nhắn ở Hỏi CQA") || !strings.Contains(vaultJSON(out), `"access_tags":[]`) {
+		t.Errorf("without a right for all staff: %v, %q", out.AccessTags, out.Next)
+	}
+}
+
+// Whatever is left out of the first answer, it says so and how to go on.
+func TestSecondBrainSaysWhatItLeftOut(t *testing.T) {
+	const ready = "Bạn đã có đủ kỹ năng và nguyên tắc"
+	index := "# Mục lục\n" + strings.Repeat("- [[Ghi chú]] — mô tả\n", 1500)
+	v := &vaultStub{vault: drivekb.Vault{Rules: "ngắn", Memory: "ngắn", RulesVersion: "abc", CanCreate: true}, index: drivekb.Contents{Text: index, Hidden: 3}}
+	out, size := openVault(t, v)
+	if n := len([]rune(out.Index)); n < 7000 || n > 8000 || size > 20000 || out.IndexNext == 0 || !strings.Contains(out.Next, fmt.Sprintf("file=INDEX, from=%d", out.IndexNext)) || !strings.Contains(out.Next, "search_drive") {
+		t.Errorf("%d characters of the index, %d in all, next = %q", n, size, out.Next)
+	}
+	if !strings.HasPrefix(out.Next, ready) || !strings.Contains(out.Next, "index đã bỏ 3 dòng: dòng về ghi chú không hiện được ở đây, hoặc dòng không có liên kết.") {
+		t.Errorf("next = %q", out.Next)
+	}
+	long := strings.Repeat("nguyên tắc dài\n", 2000)
+	for name, vault := range map[string]drivekb.Vault{"rules": {Rules: long, Memory: "ngắn"}, "memory": {Rules: "ngắn", Memory: long}} {
+		v.vault = vault
+		if out, _ := openVault(t, v); strings.Contains(out.Next, ready) || !strings.Contains(out.Next, name+" còn phần sau") {
+			t.Errorf("%s cut: next = %q", name, out.Next)
+		}
+	}
+	// All of it at once still fits.
+	v.vault = drivekb.Vault{Rules: long, Memory: long, Folders: strings.Split(strings.Repeat("thư mục,", maxVaultFolders+1), ",")}
+	for _, inZalo := range []bool{false, true} {
+		body, err := secondBrain{vault: v, inZalo: inZalo}.read(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next := len([]rune(body.(vaultOpening).Next)); next > maxVaultNext || jsonLetters(body) > maxVaultAnswer {
+			t.Errorf("on Zalo %t: %d characters, next takes %d", inZalo, jsonLetters(body), next)
+		}
+	}
+	contents, err := secondBrain{vault: v}.file(t.Context(), "INDEX", 0)
+	if err != nil || !strings.Contains(contents.(vaultFile).Note, "INDEX.md đã bỏ 3 dòng") {
+		t.Errorf("INDEX = %+v, %v", contents.(vaultFile).Note, err)
+	}
+}
+
 // A vault that does not fit in one answer is read on, and nothing can be
 // drafted by rules that were read in part.
 func TestSecondBrainReadsLongRulesToTheEnd(t *testing.T) {
@@ -196,6 +278,23 @@ func TestSecondBrainNotesFitTheChatMySQL(t *testing.T) {
 	}
 	if text, err := read(zalo, `{"query":"giá"}`); err != nil || strings.Contains(text, "triệu") || !strings.Contains(text, "8 giờ") {
 		t.Errorf("found on Zalo: %s, %v", text, err)
+	}
+	// What has only the sense of a code is not what was asked for.
+	const notExact = "Không ghi chú nào ở đây có nguyên văn chữ exact"
+	if text, _ := read(zalo, `{"query":"giờ làm","exact":"BH-05"}`); !strings.Contains(text, notExact) {
+		t.Errorf("without the code: %s", text)
+	}
+	v.found.Exact = 1 // the first, which is closed
+	if text, _ := read(zalo, `{"exact":"BH-05"}`); !strings.Contains(text, notExact) || strings.Contains(text, "Giá") {
+		t.Errorf("only a closed note has the code: %s", text)
+	}
+	v.found.Exact = 2
+	if text, _ := read(zalo, `{"exact":"BH-05"}`); strings.Contains(text, notExact) {
+		t.Errorf("with the code: %s", text)
+	}
+	v.found = drivekb.SearchResult{Passages: v.found.Passages[:1]}
+	if text, _ := read(zalo, `{"query":"giá"}`); !strings.Contains(text, "không hiện trên Zalo") || strings.Contains(text, notExact) {
+		t.Errorf("found nothing on Zalo: %s", text)
 	}
 	if _, err := read(app, `{"query":"giá"}`); secondBrainError("", err)["error"] != "use_search_drive" {
 		t.Errorf("the app has a search of its own: %v", err)
@@ -295,14 +394,33 @@ func TestSecondBrainSavesByCode(t *testing.T) {
 		}
 		return vaultJSON(body)
 	}
+	if text := run(); !strings.Contains(text, "app chỉ nhận dòng ghi đúng LƯU và mã số, không kèm chữ khác") || strings.Contains(text, "không có LƯU kèm mã số") {
+		t.Errorf("without a code: %s", text)
+	}
 	if text := run(); len(v.saved) != 0 || !strings.Contains(text, "nothing_saved") || !strings.Contains(text, "A.md") || !strings.Contains(text, "B.md") || strings.Contains(text, "1111") {
 		t.Errorf("without a code: saved %v, %s", v.saved, text)
 	}
 	if text := run("1111", "9999"); !slices.Equal(v.saved, []string{"a"}) || !strings.Contains(text, `"status":"saved"`) || !strings.Contains(text, `"status":"not_found"`) {
 		t.Errorf("saved %v, %s", v.saved, text)
+	} else if _, waiting, _ := strings.Cut(text, `"waiting":`); !strings.Contains(waiting, "B.md") || strings.Contains(waiting, "A.md") || !strings.Contains(text, "Còn bản đang chờ thì gọi second_brain_read") {
+		t.Errorf("the other draft is forgotten: %s", text)
 	}
-	v.drafts = v.drafts[:1]
-	if text := run("1111"); len(v.saved) != 1 || !strings.Contains(text, "Cũ.md") {
+	if text := run("1111", "2222"); strings.Contains(text, `"waiting"`) {
+		t.Errorf("nothing waits: %s", text)
+	}
+	// One that got no answer does not hide what became of the other.
+	save := v.save
+	v.save = func(id string) (models.DriveNoteDraft, error) {
+		if id == "b" {
+			return models.DriveNoteDraft{}, errors.New("no database")
+		}
+		return save(id)
+	}
+	if text := run("1111", "2222"); !strings.Contains(text, `"status":"saved"`) || !strings.Contains(text, "Chưa biết chắc B.md") {
+		t.Errorf("one without an answer: %s", text)
+	}
+	v.saved, v.drafts = nil, v.drafts[:1]
+	if text := run("1111"); len(v.saved) != 0 || !strings.Contains(text, "Cũ.md") {
 		t.Errorf("the same code again: saved %v, %s", v.saved, text)
 	}
 }

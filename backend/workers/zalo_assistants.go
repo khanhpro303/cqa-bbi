@@ -3,7 +3,9 @@ package workers
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -47,6 +49,40 @@ func zaloOASecondBrain(ctx context.Context, payload ZaloWebhookPayload, channel 
 		log.Printf("[second-brain] channel %s: read the sender's rights: %v", channel.ID, err)
 	}
 	return grant
+}
+
+// zaloOATextRunes is where the OA adapter starts to split a message.
+const zaloOATextRunes = 1800
+
+// withZaloOANoteDraft puts the note draft of a turn under its reply, or into a
+// message of its own after it: split by the adapter, neither would be whole. A
+// reply without a draft stays as it is.
+func withZaloOANoteDraft(reply, draft string) (first, second string) {
+	if draft == "" {
+		return reply, ""
+	}
+	whole := strings.TrimSpace(strings.TrimSpace(reply) + "\n\n" + draft)
+	if strings.TrimSpace(reply) != "" && utf8.RuneCountInString(whole) > zaloOATextRunes {
+		return reply, draft
+	}
+	return whole, ""
+}
+
+// sendZaloOANoteDraft shows the note draft of a turn that the ERP answered
+// itself, with a menu or an order to confirm: those are answered by a number or
+// XÁC NHẬN, the draft by LƯU and its code. It is sent once. Whoever asks for
+// the draft again gets it from there.
+func sendZaloOANoteDraft(ctx context.Context, adapter *channels.ZaloOAAdapter, channel models.Channel, senderID, draft string) {
+	if draft == "" {
+		return
+	}
+	on, err := agents.Enabled(ctx, channel.TenantID)
+	if err == nil && on {
+		err = adapter.SendTextMessage(ctx, senderID, draft)
+	}
+	if err != nil {
+		log.Printf("[second-brain] channel %s: send the draft after a menu: %v", channel.ID, err)
+	}
 }
 
 // zaloOAOwnChat is the chat a message came from, whose user is "" unless they

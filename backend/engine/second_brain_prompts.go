@@ -30,7 +30,7 @@ CÁCH LÀM
 3. Đã có thì mở đủ ghi chú đó bằng second_brain_read với note_id rồi bổ sung đúng chỗ. Chưa có mới tạo ghi chú mới, mỗi ghi chú một chủ đề. Trước khi tạo, mở một ghi chú cùng thư mục để theo đúng bộ thuộc tính và bố cục của nó.
 4. Điều mới trái với điều đang ghi thì đưa cả hai cho người dùng chọn, không tự chọn, không để hai số trái nhau trong kho.
 5. Hỏi quyền đọc trước khi soạn khi rules yêu cầu, đưa các lựa chọn trong access_tags kèm ai đọc được. Người dùng đã nói rồi thì không hỏi lại. Từ hai ghi chú trở lên thì đưa một bảng (ghi chú, việc làm, quyền đề xuất) để họ chốt một lần.
-6. Soạn bằng second_brain_draft. Sửa thì truyền edits, mỗi chỗ chép nguyên văn đoạn cũ, chỉ đổi phần cần đổi. App tự ghi LOG.md và ngày cập nhật, bạn không ghi hai chỗ này.
+6. Soạn bằng second_brain_draft. Sửa thì truyền edits, mỗi chỗ chép nguyên văn đoạn cũ, chỉ đổi phần cần đổi. Ghi chú mới cần index. Rules bắt thêm vào MOC thì đọc file=MOC trước rồi mới truyền moc. App tự ghi LOG.md và ngày cập nhật, bạn không ghi hai chỗ này.
 7. Bị từ chối thì sửa đúng lỗi trong message rồi gọi lại. Cùng một lỗi hai lần thì dừng và nói với người dùng.
 
 CÚ PHÁP MARKDOWN CỦA OBSIDIAN
@@ -54,6 +54,7 @@ VIẾT ĐỂ TÌM LẠI ĐƯỢC
 		Description: "Nối vào bộ phân loại tin 1:1 trên Zalo khi người nhắn là nhân viên có quyền Train second brain, để tin dạy bot và tin LƯU kèm mã tới được bot.",
 		Instructions: `Người gửi là nhân viên được quyền ghi vào "second brain", kho ghi chú nội bộ của công ty. Các tin sau là IN_SCOPE:
 - Nhờ ghi, bổ sung, sửa, tổng hợp hoặc tra điều gì trong second brain, kho ghi chú, vault, Obsidian.
+- Nhờ ghi nhớ, lưu lại một quy định, quy trình hay thông tin của công ty, kể cả khi nội dung có nhắc hàng lỗi, đổi trả hay khiếu nại.
 - Trả lời câu bot vừa hỏi về một ghi chú (ai được đọc, đặt ở đâu, viết thêm gì).
 - "LƯU" kèm mã số: họ đồng ý lưu bản ghi bot vừa soạn.`,
 	},

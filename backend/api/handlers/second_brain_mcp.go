@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -106,11 +108,19 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 			err = errSecondBrainArguments
 		}
 	}
+	if errors.Is(err, drivekb.ErrNoNote) {
+		err = errNotOnZalo
+	}
 	if err != nil {
 		return erpMCPResult([]byte(vaultJSON(secondBrainError(tenantID, err))), true)
 	}
 	return erpMCPResult([]byte(vaultJSON(body)), false)
 }
+
+// errNotOnZalo keeps the bot from writing again a note it was not shown. It says
+// the same of one that does not exist.
+var errNotOnZalo = appChatRefusal{"not_found", "Không có ghi chú này trong phần người dùng được xem ở đây. " +
+	"Ghi chú chỉ dành cho một số người thì không hiện trên Zalo: mời họ nhắn ở Hỏi CQA, đừng tạo ghi chú mới thay thế."}
 
 type zaloNoteDraft struct {
 	Status  string `json:"status"`
@@ -172,29 +182,44 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 			results = append(results, gin.H{"code": code, "status": "not_found", "result": "Không có bản nào đang chờ với mã này, chưa lưu gì."})
 			continue
 		}
+		var err error
 		if d.Status == models.NoteDraft {
-			if d, err = b.vault.SaveDraft(ctx, b.person.tenantID, b.person.userID, d.ID, max(time.Second, time.Until(deadline))); err != nil {
-				return nil, err
+			var saved models.DriveNoteDraft
+			if saved, err = b.vault.SaveDraft(ctx, b.person.tenantID, b.person.userID, d.ID, max(time.Second, time.Until(deadline))); err == nil {
+				d = saved
 			}
 		}
 		state := b.draftState(d)
+		if err != nil {
+			// It may have been written all the same, and those before it were.
+			log.Printf("[second-brain] tenant %s: save draft %s: %v", b.person.tenantID, d.ID, err)
+			state["status"], state["result"] = noteSaving, fmt.Sprintf("Chưa biết chắc %s đã lưu được chưa. Vài phút nữa hỏi lại để xem kết quả.", d.Path)
+		}
 		state["code"] = code
 		results = append(results, state)
 	}
-	if len(results) > 0 {
-		return gin.H{"results": results, "next": "Báo người dùng đúng status và result của từng bản, không nói đã lưu khi status khác saved."}, nil
-	}
-	if drafts, err = b.vault.RecentDrafts(ctx, b.person.tenantID, b.person.userID, true, recentNoteDrafts); err != nil {
-		return nil, err
+	recent, err := b.vault.RecentDrafts(ctx, b.person.tenantID, b.person.userID, true, recentNoteDrafts)
+	if err != nil {
+		if len(results) == 0 {
+			return nil, err
+		}
+		log.Printf("[second-brain] tenant %s: read the drafts that wait: %v", b.person.tenantID, err)
 	}
 	var waiting []gin.H
-	for _, d := range drafts {
-		if state := b.draftState(d); state["status"] == noteWaiting {
+	for _, d := range recent {
+		if state := b.draftState(d); state["status"] == noteWaiting && !slices.Contains(b.codes, d.Code) {
 			waiting = append(waiting, state)
 		}
 	}
-	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Tin này không có LƯU kèm mã số nên chưa lưu gì. " +
-		"Muốn lưu bản nào thì người dùng phải tự nhắn mã ghi ở cuối bản đó. Họ không còn thấy mã thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
+	if len(results) > 0 {
+		out := gin.H{"results": results, "next": "Báo người dùng đúng status và result của từng bản, không nói đã lưu khi status khác saved."}
+		if len(waiting) > 0 {
+			out["waiting"], out["next"] = waiting, out["next"].(string)+" Còn bản đang chờ thì gọi second_brain_read với draft_id để app gửi cho họ xem."
+		}
+		return out, nil
+	}
+	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Chưa lưu gì: app chỉ nhận dòng ghi đúng LƯU và mã số, không kèm chữ khác, và bỏ qua nó khi dòng sau bảo khoan hay đừng. " +
+		"Người dùng muốn lưu thì nhờ họ nhắn riêng một tin như vậy, với mã ghi ở cuối bản đó. Họ không còn thấy mã thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
 }
 
 // draftOfCode finds the draft a code stands for: one that waits before one
