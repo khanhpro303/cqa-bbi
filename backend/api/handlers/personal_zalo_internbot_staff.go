@@ -139,10 +139,13 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if simulated != "" {
 		reply = strings.TrimSpace(reply + "\n\n" + simulated)
 	}
-	if reply == "" || engine.IsZaloQuietReply(reply) {
-		return http.StatusNoContent
+	if engine.IsZaloQuietReply(reply) {
+		reply = ""
 	}
 	reply = agents.ShowNoteDraft(ctx, req.TenantID, result.grant.secondBrain, clipPersonalZaloInternbotText(reply, personalZaloTextLimit))
+	if reply == "" {
+		return http.StatusNoContent
+	}
 
 	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
 		return status

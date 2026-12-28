@@ -3694,6 +3694,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		modelReplyText := normalizeLangflowReply(modelText)
 		replyText := modelReplyText
+		// "" unless a staff member who may train the vault had a note drafted.
+		noteDraft := agents.NoteDraftText(ctx, matchedChannel.TenantID, secondBrain)
 		if groupAssistant {
 			markGroupLinesSeen(ctx, sessionKey, unseenGroupRaw)
 		}
@@ -3738,6 +3740,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)
 			}
+			sendZaloOANoteDraft(ctx, adapter, *matchedChannel, payload.Sender.ID, noteDraft)
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil
 		}
@@ -3766,9 +3769,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		} else if engine.IsZaloQuietReply(replyText) {
-			return nil
+			if noteDraft == "" {
+				return nil
+			}
+			replyText = ""
 		}
-		if !permissionHandover && strings.TrimSpace(replyText) == "" {
+		if !permissionHandover && strings.TrimSpace(replyText) == "" && noteDraft == "" {
 			log.Printf("[zalo-drop] reason=langflow_empty sender=%s flow=%s", payload.Sender.ID, flowIDToUse)
 			if reply := botFailureReply(nil, true); strings.TrimSpace(reply) != "" {
 				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
@@ -3860,7 +3866,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				knowledgeImageIDs = nil
 			}
 		}
-		if strings.TrimSpace(replyText) == "" {
+		if strings.TrimSpace(replyText) == "" && noteDraft == "" {
 			return nil
 		}
 
@@ -3907,7 +3913,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// A send held up by a token refresh asks the same question again.
 		ctx = channels.WithSendRecheck(ctx, sendRecheck)
-		replyText = agents.ShowNoteDraft(ctx, matchedChannel.TenantID, secondBrain, replyText)
+		// replyText stays what the agent said: its pictures depend on it.
+		firstText, noteText := withZaloOANoteDraft(replyText, noteDraft)
 
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.
@@ -3917,7 +3924,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					ZaloUserID: payload.Sender.ID,
 					SessionID:  activeSessionID,
 					Role:       "assistant",
-					Content:    replyText,
+					Content:    firstText,
 				}, astraEmbedder)
 				if err != nil {
 					log.Printf("[worker] failed to save assistant message to Astra DB: %v", err)
@@ -3928,9 +3935,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// 3. Send message back to Zalo
 		var sendErr error
 		if matchedGroup.ZaloGroupID != "" {
-			sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, replyText)
+			sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, firstText)
 		} else {
-			sendErr = adapter.SendTextMessage(ctx, payload.Sender.ID, replyText)
+			sendErr = adapter.SendTextMessage(ctx, payload.Sender.ID, firstText)
+			if sendErr == nil && noteText != "" {
+				if err := adapter.SendTextMessage(ctx, payload.Sender.ID, noteText); err != nil {
+					sendErr = fmt.Errorf("send the note draft: %w: %w", channels.ErrPartiallySent, err)
+				}
+			}
 		}
 		if errors.Is(sendErr, channels.ErrSendNoLongerAllowed) {
 			return nil

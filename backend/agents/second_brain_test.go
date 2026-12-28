@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -29,6 +31,30 @@ func TestSaveCodes(t *testing.T) {
 		"lưu":                        nil,
 		"4821":                       nil,
 		"khoan, chưa\nđừng lưu 4821": nil,
+
+		// As people type it.
+		"Ok lưu 4821":              {"4821"},
+		"ok, đồng ý lưu 4821":      {"4821"},
+		"LƯU4821":                  {"4821"},
+		"Lưu: 4821":                {"4821"},
+		"Lưu mã số 4821":           {"4821"},
+		"Lưu mã: 4821":             {"4821"},
+		"lưu 4821 giúp mình":       {"4821"},
+		"lưu giúp anh 4821 nhé em": {"4821"},
+		"lưu 4821 nhá":             {"4821"},
+		"Lưu bản 4821":             {"4821"},
+		"Lưu 4821 và 5932":         {"4821", "5932"},
+		"LƯU 4821 👍":               {"4821"},
+		"Lưu 4821 nhé 🙏🏻❤️":        {"4821"},
+		"chưa lưu 4821":            nil,
+		"lưu 4821 không?":          nil,
+		"lưu 4821 nhé?":            nil,
+		"lưu 4821 nhưng sửa giá":   nil,
+		"không lưu 4821":           nil,
+		"lưu 4821 rồi à":           nil,
+		"LƯU 4821 👎":               nil,
+		"lưu 48215932":             nil,
+		"lưu 4821 giá 5932":        nil,
 	} {
 		if got := saveCodes([]string{text}); !slices.Equal(got, want) {
 			t.Errorf("%q = %v, want %v", text, got, want)
@@ -36,6 +62,59 @@ func TestSaveCodes(t *testing.T) {
 	}
 	if got := saveCodes([]string{"lưu 1111", "lưu 2222", "lưu 1111"}); !slices.Equal(got, []string{"1111", "2222"}) {
 		t.Errorf("several messages = %v", got)
+	}
+}
+
+// Whoever takes it back in the same turn has nothing saved, whether they send
+// one message or several. What they agree to after that counts.
+func TestSaveCodesTakenBack(t *testing.T) {
+	for text, want := range map[string][]string{
+		"LƯU 4821\nkhoan, đừng lưu":                         nil,
+		"LƯU 4821\nĐỪNG":                                    nil,
+		"LƯU 4821\nchờ anh xem lại":                         nil,
+		"LƯU 4821\nđợi chút":                                nil,
+		"LƯU 4821\nà thôi":                                  nil,
+		"LƯU 4821\nhủy nhé":                                 nil,
+		"LƯU 4821\nhuỷ nhé":                                 nil,
+		"LƯU 4821\nu\u031B\u0300m, su\u031B\u0309a lại giá": nil, // letters in parts
+		"LƯU 4821\nkhông lưu nữa":                           nil,
+		"LUU 4821\nkhoan dung luu":                          nil,
+		"LUU 4821\nkhong luu nua":                           nil,
+		"LUU 4821\nthoi":                                    nil,
+		"LUU 4821\nsua lai gia":                             nil,
+		"LƯU 4821\nđừng lưu 5932":                           nil,
+		"khoan\nLƯU 4821":                                   {"4821"},
+		"LƯU 4821\nkhoan\nLƯU 5932":                         {"5932"},
+		"LƯU 4821\nkhoan\nà LƯU 4821 đi":                    {"4821"},
+		"LƯU 4821\nkhoan\nLƯU 4821 đi":                      {"4821"},
+		"LƯU 4821\ncho anh xem tồn kho mũ size L":           {"4821"},
+		"LƯU 4821\nthời gian giao hàng là bao lâu":          {"4821"},
+		"LƯU 4821\nkhoản nợ của S084 là bao nhiêu":          {"4821"},
+		"LƯU 4821\nanh Huy có đơn mới không":                {"4821"},
+	} {
+		for name, texts := range map[string][]string{"one message": {text}, "several": strings.Split(text, "\n")} {
+			if got := saveCodes(texts); !slices.Equal(got, want) {
+				t.Errorf("%s, %q = %v, want %v", name, text, got, want)
+			}
+		}
+	}
+}
+
+// The draft stays whole under any reply: a long one is cut and says so.
+func TestAddNoteDraftKeepsTheDraftWhole(t *testing.T) {
+	units := func(text string) int { return len(utf16.Encode([]rune(text))) }
+	draft := strings.Repeat("ghi 👍 ", 250) + "Nhắn LƯU 4821"
+	for _, reply := range []string{"Tồn kho: " + strings.Repeat("mũ 😀 ", 400), strings.Repeat("dài ", 499)} {
+		got := AddNoteDraft(reply, draft)
+		if units(got) > maxZaloReply || !strings.HasSuffix(got, replyWasCut+"\n\n"+draft) || !strings.HasPrefix(got, reply[:20]) || !utf8.ValidString(got) {
+			t.Errorf("%d units: %q", units(got), got)
+		}
+	}
+	if full := strings.Repeat("x", maxZaloReply-10); AddNoteDraft("Dạ, bạn xem nhé.", full) != full {
+		t.Error("a draft that fills the message shares it")
+	}
+	if got := AddNoteDraft(" Dạ. ", ""); got != " Dạ. " {
+		t.Errorf("without a draft the reply is %q", got)
 	}
 }
 
@@ -111,7 +190,7 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 	}
 	add(models.NoteDraft, grant.Turn, "bản đầu", now)
 	add(models.NoteDraft, grant.Turn, "bản sau", now.Add(time.Second))
-	for reply, want := range map[string]string{"Bạn xem nhé.": "Bạn xem nhé.\n\nbản sau", "": "bản sau", strings.Repeat("dài ", 499): "bản sau"} {
+	for reply, want := range map[string]string{"Bạn xem nhé.": "Bạn xem nhé.\n\nbản sau", "": "bản sau"} {
 		if got := ShowNoteDraft(t.Context(), tenant, grant, reply); got != want {
 			t.Errorf("%.20q: %q", reply, got)
 		}

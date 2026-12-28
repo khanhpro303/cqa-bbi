@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -339,10 +340,14 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	says := ""
+	if err := db.DB.AutoMigrate(&models.OrderAction{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.OrderAction{}) })
+	says, order := "", false
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
-	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(_ context.Context, in agents.RunInput) (agents.RunResult, error) {
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 		p, err := engine.VerifyPermissionToken(in.PermissionToken, stockFixtureSigningKey)
 		if err != nil || p.SecondBrain == nil || p.SecondBrain.Turn == "" {
 			t.Errorf("the agent runs with %+v, %v", p, err)
@@ -352,6 +357,13 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: "user-2", Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
 			Preview: "Ghi chú mới: a.md\n\nNhắn LƯU 4821", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 			t.Error(err)
+		}
+		if order {
+			action := &models.OrderAction{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, WorkKey: chatOrderWorkKey(p), ZaloUserID: "99112", Status: orderactions.StatusPending,
+				Kind: orderactions.KindCreate, Summary: "📝 XÁC NHẬN ĐƠN HÀNG\n1. MU01 x 2", Payload: "{}", CreatedAt: now, UpdatedAt: now}
+			if err := stagePersonalZaloOrder(ctx, p, action, ""); err != nil {
+				t.Error(err)
+			}
 		}
 		return agents.RunResult{Text: says}, nil
 	}))
@@ -377,7 +389,11 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(on).Error; err != nil {
 			t.Fatal(err)
 		}
-		for _, says = range []string{"Bạn xem giúp nhé.", engine.HumanReviewMarker} {
+		ask := func() (got struct {
+			Reply           string
+			DeliveryReceipt string `json:"delivery_receipt"`
+		}) {
+			t.Helper()
 			last++
 			req := message("99112")
 			req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
@@ -391,10 +407,36 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			turn.Header.Set("X-Request-ID", req.RequestID)
 			out := httptest.NewRecorder()
 			router.ServeHTTP(out, turn)
-			var got struct{ Reply string }
-			_ = json.Unmarshal(out.Body.Bytes(), &got)
-			if out.Code != http.StatusOK || !strings.HasSuffix(got.Reply, "\n\nGhi chú mới: a.md\n\nNhắn LƯU 4821") || strings.Contains(got.Reply, engine.HumanReviewMarker) {
+			if _ = json.Unmarshal(out.Body.Bytes(), &got); out.Code != http.StatusOK {
 				t.Errorf("%s, the bot says %q: %d %s", mode, says, out.Code, out.Body)
+			}
+			return got
+		}
+		draft := "Ghi chú mới: a.md\n\nNhắn LƯU 4821"
+		order = false
+		for _, says = range []string{"Bạn xem giúp nhé.", engine.HumanReviewMarker} {
+			if got := ask(); !strings.HasSuffix(got.Reply, "\n\n"+draft) || strings.Contains(got.Reply, engine.HumanReviewMarker) {
+				t.Errorf("%s, the bot says %q: %q", mode, says, got.Reply)
+			}
+		}
+		for _, says = range []string{"", engine.ZaloQuietReply} {
+			if got := ask(); got.Reply != draft {
+				t.Errorf("%s, the bot says %q: %q", mode, says, got.Reply)
+			}
+		}
+		// An order of the same turn goes out as it was staged, so that it can
+		// be confirmed, and the person hears that a draft waits.
+		order, says = true, "Em lên đơn và soạn ghi chú rồi."
+		got := ask()
+		switch mode {
+		case "chatbot":
+			if got.DeliveryReceipt == "" || !strings.Contains(got.Reply, "MU01 x 2") || !strings.Contains(got.Reply, orderactions.ConfirmationInstruction) ||
+				!strings.HasSuffix(got.Reply, "\n\n"+agents.NoteDraftWaits) || strings.Contains(got.Reply, "4821") {
+				t.Errorf("with an order: receipt %q, %q", got.DeliveryReceipt, got.Reply)
+			}
+		case "internbot": // there it is only simulated, with nothing to confirm
+			if !strings.Contains(got.Reply, "MU01 x 2") || !strings.HasSuffix(got.Reply, "\n\n"+draft) {
+				t.Errorf("with a simulated order: %q", got.Reply)
 			}
 		}
 	}
