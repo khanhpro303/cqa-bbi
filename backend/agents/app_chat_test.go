@@ -88,6 +88,11 @@ func TestAppChatPrompt(t *testing.T) {
 	if strings.Index(prompt, "VAI TRÒ") > strings.Index(prompt, "NGƯỜI ĐANG CHAT") {
 		t.Error("the member comes before the role")
 	}
+	// Whoever trains the vault is asked first, as its rules say.
+	trains := AppChatPrompt(AppChatAgent("tenant", []string{"search_products", ToolSecondBrainRead, ToolSecondBrainDraft}), "", "NGƯỜI ĐANG CHAT\n- Lan")
+	if extra, ok := strings.CutPrefix(trains, prompt); !ok || !strings.Contains(extra, "Riêng second_brain_draft thì hỏi trước") {
+		t.Errorf("with the vault it ends with %q", extra)
+	}
 }
 
 func TestAppChatPlan(t *testing.T) {

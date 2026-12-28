@@ -202,8 +202,14 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 	if rule := SecondBrainIntentRule(tenant, "cũ", nil); rule != "cũ" {
 		t.Errorf("without a grant the classifier reads %q", rule)
 	}
-	if rule := SecondBrainIntentRule(tenant, "cũ", grant); !strings.HasPrefix(rule, "cũ\n\n") || !strings.Contains(rule, "IN_SCOPE") {
+	if rule := SecondBrainIntentRule(tenant, "cũ", grant); !strings.HasPrefix(rule, "cũ\n\n") || !strings.Contains(rule, "IN_SCOPE") || !strings.Contains(rule, "Nhờ ghi nhớ, lưu lại một quy định") {
 		t.Errorf("with one it reads %q", rule)
+	}
+	// A company that wrote its own text keeps it.
+	prompt, _ := engine.LookupTaskPrompt(engine.PromptSecondBrainIntent)
+	must(t, db.DB.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: prompt.SettingKey(), ValuePlain: "Theo cách của công ty."}).Error)
+	if rule := SecondBrainIntentRule(tenant, "cũ", grant); rule != "cũ\n\nTheo cách của công ty." {
+		t.Errorf("with the company's own text it reads %q", rule)
 	}
 	for tier, want := range map[string]bool{TierPrivate: true, TierPublic: false} {
 		p := engine.GroupPermissionContext{AgentType: tier, SecondBrain: grant}
