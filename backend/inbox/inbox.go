@@ -72,14 +72,18 @@ func (c CannotSend) Error() string { return "inbox: cannot send: " + c.Reason }
 
 // Ability is what can be sent into a conversation.
 type Ability struct {
-	Allowed   bool     `json:"allowed"`
-	Reason    string   `json:"reason"`
-	MaxText   int      `json:"max_text"`
-	MaxFiles  int      `json:"max_files"`
-	MaxFileMB int      `json:"max_file_mb"`
-	Accept    []string `json:"accept"`
+	Allowed   bool   `json:"allowed"`
+	Reason    string `json:"reason"`
+	MaxText   int    `json:"max_text"`
+	MaxFiles  int    `json:"max_files"`
+	MaxFileMB int    `json:"max_file_mb"`
+	// MaxTotalMB is for all files of one press of send.
+	MaxTotalMB int      `json:"max_total_mb"`
+	Accept     []string `json:"accept"`
 	// SenderName is who the customer sees the message from.
 	SenderName string `json:"sender_name"`
+
+	folder string // Route.Folder
 }
 
 // Outgoing is one message to deliver.
@@ -105,6 +109,8 @@ type Route interface {
 	Send(ctx context.Context, channel models.Channel, conversation models.Conversation, out Outgoing) (messageID string, err error)
 	// Once: a delivery ID given twice is delivered once.
 	Once() bool
+	// Folder is where under a conversation's folder its files are kept.
+	Folder() string
 	// Raw marks the message in the conversation as this channel's own do.
 	Raw(channel models.Channel, conversation models.Conversation) map[string]any
 }

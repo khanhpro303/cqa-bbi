@@ -371,6 +371,12 @@ func (e *zaloJSONAPIError) Error() string {
 
 func (e *zaloJSONAPIError) Unwrap() error { return e.rejection }
 
+// ZaloUploadError is Zalo refusing a file. It is no ZaloAPIError: what callers
+// do on one is meant for a refused message.
+type ZaloUploadError struct{ Rejection ZaloAPIError }
+
+func (e *ZaloUploadError) Error() string { return e.Rejection.Error() }
+
 // IsZaloQuotaError reports whether err is Zalo saying the OA used up its API
 // call quota. Further calls fail the same way until the quota resets.
 func IsZaloQuotaError(err error) bool {
@@ -1310,7 +1316,7 @@ func (z *ZaloOAAdapter) doRequestMultipart(ctx context.Context, apiURL, fieldNam
 
 		if errCode, ok := result["error"].(float64); ok && errCode != 0 {
 			msg, _ := result["message"].(string)
-			return nil, fmt.Errorf("zalo api error %v: %s", errCode, msg)
+			return nil, &ZaloUploadError{ZaloAPIError{Code: int(errCode), Message: msg}}
 		}
 
 		return result, nil

@@ -38,7 +38,7 @@ type routeStub struct {
 }
 
 func (r *routeStub) Ability(context.Context, *gorm.DB, models.Channel, models.Conversation) (Ability, error) {
-	return Ability{MaxText: 20, MaxFiles: 2, MaxFileMB: 1, Accept: append(pictures(), ".pdf")}, nil
+	return Ability{MaxText: 20, MaxFiles: 2, MaxFileMB: 1, MaxTotalMB: 1, Accept: append(pictures(), ".pdf")}, nil
 }
 
 func (r *routeStub) Send(_ context.Context, _ models.Channel, _ models.Conversation, out Outgoing) (string, error) {
@@ -48,7 +48,8 @@ func (r *routeStub) Send(_ context.Context, _ models.Channel, _ models.Conversat
 	return r.do(out)
 }
 
-func (r *routeStub) Once() bool { return r.once }
+func (r *routeStub) Once() bool     { return r.once }
+func (r *routeStub) Folder() string { return "bots" }
 func (r *routeStub) Raw(models.Channel, models.Conversation) map[string]any {
 	return map[string]any{"sender_uid": "shop"}
 }
@@ -165,7 +166,7 @@ func TestSendsOnceMySQL(t *testing.T) {
 	if text.SenderType != "agent" || text.SenderName != "Lan" || text.Content != "Dạ có ạ" || text.ExternalMessageID != "m-1" || !strings.Contains(text.RawData, `"lan"`) || !strings.Contains(text.RawData, `"sender_uid"`) {
 		t.Errorf("recorded %+v", text)
 	}
-	if picture.ContentType != Image || !strings.Contains(picture.Attachments, queued[1].FilePath) {
+	if picture.ContentType != Image || !strings.Contains(queued[1].FilePath, f.conversation.ID+"/bots/") || !strings.Contains(picture.Attachments, queued[1].FilePath) {
 		t.Errorf("recorded %+v", picture)
 	}
 	if _, err := os.Stat(filepath.Join(f.FilesRoot, queued[1].FilePath)); err != nil {
@@ -199,6 +200,112 @@ func TestTwoPressesAtOnceMySQL(t *testing.T) {
 	}
 }
 
+// Many members press send at the same moment.
+func TestManySendAtOnceMySQL(t *testing.T) {
+	f := newInbox(t)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			in := f.in
+			in.UserID, in.ClientID = fmt.Sprint("member ", i), uuid.NewString()
+			if _, err := f.Send(t.Context(), in); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if rows := f.rows(); len(rows) != 20 {
+		t.Errorf("queued %d", len(rows))
+	}
+}
+
+// A message that cannot go yet holds back its own conversation, in order, and
+// no other one of the channel.
+func TestConversationsDoNotWaitForEachOtherMySQL(t *testing.T) {
+	f := newInbox(t)
+	other := f.conversation
+	other.ID, other.ExternalConversationID = uuid.NewString(), "user:2"
+	if err := db.DB.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	say := func(conversation, text string) {
+		in := f.in
+		in.ConversationID, in.ClientID, in.Text = conversation, uuid.NewString(), text
+		f.must(in)
+		time.Sleep(2 * time.Millisecond) // the order is by the millisecond
+	}
+	ok, down := f.route.do, true
+	f.route.do = func(out Outgoing) (string, error) {
+		if down && out.Text == "một" {
+			return "", ErrUnavailable
+		}
+		return ok(out)
+	}
+	went := func() (texts []string) {
+		for _, out := range f.route.got {
+			texts = append(texts, out.Text)
+		}
+		f.route.got = nil
+		return texts
+	}
+	say(f.conversation.ID, "một")
+	say(f.conversation.ID, "hai")
+	say(other.ID, "khác")
+	f.drain(t.Context(), f.conversation.ChannelID)
+	if got := went(); !slices.Equal(got, []string{"một", "khác"}) {
+		t.Errorf("while the first cannot go: %q", got)
+	}
+	// Another server is sending the first.
+	first := db.DB.Model(&models.InboxOutgoing{}).Where("tenant_id = ? AND text = 'một'", f.in.TenantID)
+	first.Session(&gorm.Session{}).Update("status", Sending)
+	f.due()
+	if got := went(); len(got) != 0 {
+		t.Errorf("passed the one being sent: %q", got)
+	}
+	first.Session(&gorm.Session{}).Update("status", Queued)
+	down = false
+	f.due()
+	if got := went(); !slices.Equal(got, []string{"một", "hai"}) {
+		t.Errorf("afterwards: %q", got)
+	}
+}
+
+// However many conversations keep failing, one that can be sent has its turn.
+func TestFailingConversationsDoNotStarveOthersMySQL(t *testing.T) {
+	f := newInbox(t)
+	ok := f.route.do
+	f.route.do = func(out Outgoing) (string, error) {
+		if out.Text != "khác" {
+			return "", ErrUnavailable
+		}
+		return ok(out)
+	}
+	for i := range giveUp + 2 {
+		other := f.conversation
+		other.ID, other.ExternalConversationID = uuid.NewString(), fmt.Sprint("user:x", i)
+		if err := db.DB.Create(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		in := f.in
+		in.ConversationID, in.ClientID, in.Text = other.ID, uuid.NewString(), "một"
+		if i == giveUp+1 {
+			in.Text = "khác"
+		}
+		f.must(in)
+		time.Sleep(2 * time.Millisecond)
+	}
+	f.drain(t.Context(), f.conversation.ChannelID)
+	if len(f.route.got) != giveUp {
+		t.Errorf("a channel that is down was tried %d times", len(f.route.got))
+	}
+	// Those tried are due again at once.
+	db.DB.Model(&models.InboxOutgoing{}).Where("tenant_id = ? AND error <> ''", f.in.TenantID).Update("next_at", time.Now().UTC())
+	f.drain(t.Context(), f.conversation.ChannelID)
+	if len(f.messages()) != 0 || len(f.route.got) < giveUp+2 || f.route.got[giveUp+1].Text != "khác" {
+		t.Errorf("tried %+v", f.route.got)
+	}
+}
+
 func TestRefusesWhatCannotGoMySQL(t *testing.T) {
 	f := newInbox(t)
 	for name, c := range map[string]struct {
@@ -212,6 +319,9 @@ func TestRefusesWhatCannotGoMySQL(t *testing.T) {
 		"a program":     {func(in *Request) { in.Files = []NewFile{{"a.exe", []byte("MZ")}} }, ErrFile},
 		"no picture":    {func(in *Request) { in.Files = []NewFile{{"a.png", []byte("text")}} }, ErrFile},
 		"too large":     {func(in *Request) { in.Files = []NewFile{{"a.pdf", make([]byte, 1<<20+1)}} }, ErrTooLarge},
+		"too much": {func(in *Request) {
+			in.Files = []NewFile{{"a.pdf", make([]byte, 600<<10)}, {"b.pdf", make([]byte, 600<<10)}}
+		}, ErrTooLarge},
 		"elsewhere":     {func(in *Request) { in.ConversationID = uuid.NewString() }, ErrNotFound},
 		"other company": {func(in *Request) { in.TenantID = uuid.NewString() }, ErrNotFound},
 	} {
@@ -488,14 +598,14 @@ func TestZaloOARouteMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer, asked := `{"error":0,"data":{"message_id":"z-1"}}`, []string{}
+	answer, upload, asked := `{"error":0,"data":{"message_id":"z-1"}}`, `{"error":0,"data":{"attachment_id":"att"}}`, []string{}
 	before := http.DefaultTransport
 	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.URL.Path+" "+string(body))
 		said := answer
 		if strings.Contains(r.URL.Path, "upload") {
-			said = `{"error":0,"data":{"attachment_id":"att"}}`
+			said = upload
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(said)), Request: r}, nil
 	})
@@ -530,6 +640,16 @@ func TestZaloOARouteMySQL(t *testing.T) {
 		answer = said
 		if _, err := route.Send(t.Context(), channel, person, Outgoing{Kind: Text, Text: "a"}); !errors.Is(err, want) {
 			t.Errorf("%s = %v, want %v", said, err, want)
+		}
+	}
+	for said, want := range map[string]error{
+		`{"error":-201,"message":"file is invalid"}`: Refused{CodeRejected},
+		`{"error":-32,"message":"quota"}`:            Refused{CodeQuota},
+		`<html>`:                                     ErrUnavailable,
+	} {
+		upload = said
+		if _, err := route.Send(t.Context(), channel, person, Outgoing{Kind: Image, Data: pngFile(t)}); !errors.Is(err, want) {
+			t.Errorf("a picture, %s = %v, want %v", said, err, want)
 		}
 	}
 	// A group nobody told CQA of is not taken for a person.
