@@ -49,7 +49,7 @@ var appPageNotHere = []struct {
 	{"it cannot be taken back, or clears much at once", []string{
 		"DELETE ", "DELETE /activity-logs", "* /agent-sessions*", "DELETE /agent-tasks/:taskId", "DELETE /channels/:channelId", "DELETE /channels/:channelId/conversations",
 		"* /chat-memory/*", "DELETE /crm/groups/:id", "POST /crm/groups/:id/clear-session", "DELETE /demo/reset", "DELETE /jobs/:jobId/*", "DELETE /knowledge/:docId",
-		"DELETE /notification-logs", "DELETE /settings/sepay/transactions/:txId", "* /erp/*/import", "* /knowledge/import-astra"}},
+		"DELETE /notification-logs", "DELETE /conversations/:conversationId/outgoing/:outgoingId", "DELETE /settings/sepay/transactions/:txId", "* /erp/*/import", "* /knowledge/import-astra"}},
 	{"files and pictures are sent on the page", []string{
 		"POST /crm/campaigns/upload", "POST /crm/order-tracking/:id/evidence", "* /knowledge/:docId/images*", "POST /knowledge/upload", "* /product-advisory*", "* /banners*"}},
 	{"a test, a preview or a search of its page", []string{
@@ -69,6 +69,7 @@ var appPageNotHere = []struct {
 		"PUT /agent-tasks/limits", "PUT /cloudify-orders", "PUT /cloudify-orders/debt-hold", "PUT /crm/promotions/config", "PUT /dropship/accounting", "PUT /erp/*/exclusions",
 		"* /recommendations/job", "* /recommendations/s*", "PUT /service-quality/policy", "* /settings/ai-agents*", "* /settings/ai-prompt*", "PUT /settings/analysis",
 		"PUT /settings/delivery-geography", "PUT /settings/general", "PUT /settings/work-calendar"}},
+	{"how far the member has read is theirs to say", []string{"POST /conversations/:conversationId/read"}},
 	{"where a card or a list stands on a board", []string{"* /customer-cases/board/*", "* /internal-work-board/*"}},
 }
 

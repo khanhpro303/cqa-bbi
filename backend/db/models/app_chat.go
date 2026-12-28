@@ -21,6 +21,10 @@ type AppChat struct {
 	// Telegram: the member used this chat on Telegram, so it says there too
 	// what an agent reports in it (AppChatTelegram).
 	Telegram bool `gorm:"not null;default:false" json:"telegram,omitempty"`
+	// ConversationID is the customer conversation the chat was opened beside
+	// on the Messages page, AnchorMessageID the message it was opened on.
+	ConversationID  string `gorm:"type:varchar(36);not null;default:'';index:idx_app_chat_conversation" json:"conversation_id,omitempty"`
+	AnchorMessageID string `gorm:"type:varchar(36);not null;default:''" json:"anchor_message_id,omitempty"`
 }
 
 // AppChatMessage is one message. An answer is written when its turn starts

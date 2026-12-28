@@ -28,6 +28,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
 // BotSenderName labels chatbot replies in `messages`. Their sender_type stays
@@ -415,6 +416,7 @@ func insertMessage(tx *gorm.DB, tenantID, convID string, m recordedMessage) (boo
 	}
 	if res.RowsAffected > 0 {
 		tx.Model(&models.Conversation{}).Where("id = ?", convID).UpdateColumn("message_count", gorm.Expr("message_count + 1"))
+		go realtime.Publish(context.Background(), tenantID, realtime.EventInboxUpdated)
 	} else if reply.MessageID != "" {
 		return false, engine.StoreZaloReplyReference(tx, tenantID, convID, m.ExternalID, reply.MessageID)
 	}

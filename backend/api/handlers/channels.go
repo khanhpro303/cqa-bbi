@@ -771,6 +771,9 @@ func deleteChannelCascade(tx *gorm.DB, tenantID, channelID string) ([]string, er
 	if err := tx.Where("channel_id = ? AND tenant_id = ?", channelID, tenantID).Delete(&models.Conversation{}).Error; err != nil {
 		return nil, fmt.Errorf("delete conversations: %w", err)
 	}
+	if err := forgetInbox(tx, tenantID, convIDs); err != nil {
+		return nil, fmt.Errorf("delete inbox: %w", err)
+	}
 	if err := tx.Unscoped().Model(&models.CRMGroup{}).Where("channel_id = ? AND tenant_id = ?", channelID, tenantID).Update("channel_id", nil).Error; err != nil {
 		return nil, fmt.Errorf("detach crm groups: %w", err)
 	}
@@ -952,6 +955,9 @@ func PurgeChannelConversations(c *gin.Context) {
 			return result.Error
 		}
 		convsDeleted = result.RowsAffected
+		if err := forgetInbox(tx, tenantID, convIDs); err != nil {
+			return err
+		}
 		return tx.Model(&channel).Updates(map[string]interface{}{
 			"last_sync_at": nil, "last_sync_status": nil, "last_sync_error": "", "sync_retry_state": nil, "updated_at": time.Now(),
 		}).Error

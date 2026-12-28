@@ -1,12 +1,22 @@
 # Quản lý tin nhắn
 
-Vào **Tin nhắn** để đọc lại hội thoại đã đồng bộ từ Messenger, Zalo OA và Zalo cá nhân. Đây là bản lưu chỉ đọc. CQA không gửi câu trả lời từ màn hình này.
+Vào **Tin nhắn** để đọc và trả lời khách từ một nơi, không phải mở từng ứng dụng chat. Trang này gom hội thoại của Zalo cá nhân, Zalo OA và Messenger, kể cả nhóm.
+
+| Kênh | Đọc | Trả lời từ CQA |
+| --- | --- | --- |
+| **Zalo cá nhân** (chat riêng và nhóm) | Có | Có: chữ, ảnh, file |
+| **Zalo OA** (chat riêng và nhóm) | Có | Có: chữ, ảnh |
+| **Messenger** | Có | Chưa. Trả lời trên Messenger hoặc Pancake như trước |
 
 ## Giao diện hộp thư
 
 Trên máy tính, danh sách hội thoại nằm bên trái và cuộc chat đang mở nằm bên phải. Trên điện thoại, chọn một hội thoại để mở toàn màn hình, rồi dùng nút quay lại để trở về danh sách.
 
-Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, thời gian tin mới nhất, số tin và trạng thái QC nếu đã có. Danh sách hiển thị theo trang để không tải toàn bộ lịch sử cùng lúc.
+Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất, số tin bạn chưa đọc và các luồng đang nhờ trợ lý. Tin mới tự hiện, không phải tải lại trang.
+
+- **Chưa đọc** là của riêng từng người: bạn đọc rồi thì đồng nghiệp vẫn thấy chưa đọc. Lần đầu bạn mở trang, mọi tin cũ được coi là đã đọc.
+- **Chờ trả lời** là hội thoại mà tin cuối cùng là của khách.
+- Hai mục này chỉ tính hội thoại có tin trong 30 ngày gần nhất.
 
 ## Tìm và lọc
 
@@ -29,6 +39,39 @@ Ba tab ở khung chi tiết gồm:
 
 Thanh **Hành trình Messenger** chỉ xuất hiện với dữ liệu hành trình tương ứng. Link từ công việc nội bộ có thể mở đúng hội thoại và lần lượt nhảy tới các tin nguồn được dẫn chứng.
 
+## Trả lời khách {#tra-loi-khach}
+
+Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
+
+- **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo hoặc OA của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
+- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo.
+- Chữ và từng file được gửi thành các tin riêng, theo thứ tự bạn bấm gửi.
+
+| | Zalo cá nhân | Zalo OA |
+| --- | --- | --- |
+| Chữ mỗi tin | 2.000 ký tự | 1.800 ký tự |
+| File mỗi lần gửi | 10 file, mỗi file 10 MB | 10 ảnh, mỗi ảnh 5 MB |
+| Loại file | JPG, PNG, PDF, Word, Excel, CSV, PowerPoint, TXT, ZIP, RAR, MP4 | JPG, PNG |
+
+Tin đang gửi nằm cuối cuộc chat cho tới khi đi xong. Có hai trường hợp cần để ý:
+
+- **Chưa gửi được**: khách chắc chắn chưa nhận. Đọc lý do rồi bấm gửi lại hoặc bỏ tin. Kênh mất kết nối thì hệ thống tự thử lại trong 10 phút, quá 10 phút mới báo lỗi, để câu trả lời không đến quá muộn.
+- **Không chắc đã đến**: mạng đứt đúng lúc gửi. Mở Zalo xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
+
+Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của cuộc chat cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin.
+
+Chưa làm được từ CQA: thu hồi tin, trích dẫn tin, tag thành viên nhóm.
+
+## Nhờ trợ lý ngay cạnh hội thoại {#luong-tro-ly}
+
+Từ một hội thoại, hoặc từ đúng một tin nhắn, mở một **luồng** để nhờ [Hỏi CQA](/admin/app-chat) hay tag một agent làm việc, trong lúc bạn vẫn trả lời khách bình thường. Ví dụ: “Soạn báo giá FF901 cho khách này”, “@Kế toán nội bộ kiểm tra công nợ của nhóm này”.
+
+- Trợ lý biết bạn đang nói về hội thoại nào và tin nào, tự đọc phần còn lại theo quyền của bạn.
+- Mở được nhiều luồng song song, tối đa 3 luồng cùng trả lời một lúc. Agent làm xong thì báo lại vào đúng luồng đó.
+- Trợ lý không tự nhắn khách. Bạn chép câu soạn sẵn sang ô trả lời, hoặc bảo trợ lý gửi rồi bấm xác nhận trên thẻ.
+- Luồng là cuộc chat riêng của bạn, cũng có trong lịch sử của Hỏi CQA. Đồng nghiệp chỉ thấy bạn đang có luồng ở đó, không đọc được nội dung.
+- Mỗi câu hỏi tốn chi phí AI như Hỏi CQA.
+
 ## Chia sẻ và tải một cuộc chat
 
 - Nút **Chia sẻ** sao chép đường dẫn mở đúng hội thoại trong workspace. Người nhận vẫn phải đăng nhập và có quyền xem tin nhắn.
@@ -38,7 +81,7 @@ Hai thao tác này không gửi nội dung sang kênh chat nguồn.
 
 ## Xuất nhiều hội thoại
 
-Người có quyền sửa **Tin nhắn** thấy nút **Xuất** phía trên danh sách.
+Người có quyền Sửa **Hội thoại** thấy nút **Xuất** phía trên danh sách.
 
 | Tùy chọn | Mô tả |
 | --- | --- |
@@ -54,4 +97,5 @@ Xuất dữ liệu dùng phạm vi ngày và loại kênh trong hộp xuất. C�
 1. Kiểm tra đúng loại kênh, kênh cụ thể và bộ lọc đánh giá.
 2. Mở **Kênh chat** để xem kênh có đang hoạt động và lần đồng bộ gần nhất có thành công không.
 3. Với Zalo cá nhân, kiểm tra thêm trạng thái gateway và bấm đồng bộ trong trang chi tiết kênh.
-4. Nếu kênh vừa bị tạm dừng, xem quy tắc từng loại kênh tại [Kết nối kênh chat](./channels.md).
+4. Kênh Zalo cá nhân đưa tin mới vào ngay khi có. Riêng ảnh và file do lần đồng bộ định kỳ tải về nên có thể đến sau.
+5. Nếu kênh vừa bị tạm dừng, xem quy tắc từng loại kênh tại [Kết nối kênh chat](./channels.md).

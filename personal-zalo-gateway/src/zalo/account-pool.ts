@@ -209,6 +209,25 @@ type InternalWorkDeliveryOutcome =
   | { status: 'sent'; messageId: string }
   | { status: 'in_progress' | 'unknown' | 'unavailable' | 'binding_mismatch' | 'delivery_conflict' };
 
+export interface StaffReplyDelivery {
+  tenantId: string;
+  channelId: string;
+  accountExternalId: string;
+  threadType: ThreadType;
+  threadId: string;
+  deliveryId: string;
+  digest: string;
+  expiresAt: number;
+  text: string;
+  media?: InternalWorkMedia;
+}
+
+// rejected: Zalo said no, so nothing arrived and asking again will not help.
+// unavailable: nothing was sent, the same delivery can be tried again.
+export type StaffReplyOutcome =
+  | { status: 'sent'; messageId: string }
+  | { status: 'in_progress' | 'unknown' | 'unavailable' | 'rejected' | 'binding_mismatch' | 'delivery_conflict' };
+
 type ReconciliationDeliveryOutcome = { status: 'sent'; messageId: string } | { status: 'unknown' | 'unavailable' };
 export type ScheduledFileOutcome =
   | 'sent'
@@ -300,6 +319,8 @@ export class ZaloAccountPool {
   private readonly instances = new Map<string, ZaloInstance>();
   private readonly disconnectHistory = new Map<string, number[]>();
   private readonly chatbotGuards = new Map<string, AccountChatbotGuards>();
+  // For accounts without the chatbot; the others share its limiter.
+  private readonly staffReplyLimiters = new Map<string, RateLimiter>();
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly pendingOperations = new Set<Promise<unknown>>();
   private readonly connectionGenerations = new Map<string, number>();
@@ -1394,6 +1415,88 @@ export class ZaloAccountPool {
       await this.store.completeScheduledFileDelivery(accountId, key, owner, messageId ? 'sent' : 'unknown', messageId);
     } catch {
       return { status: 'unknown' };
+    }
+    return messageId ? { status: 'sent', messageId } : { status: 'unknown' };
+  }
+
+  // Sends what a person wrote in CQA, as this account. For the bot it is a reply
+  // typed by hand on the account: it stops the answer it is working on.
+  async sendStaffReply(
+    accountId: string,
+    input: StaffReplyDelivery,
+    requestClosed: () => boolean = () => false,
+  ): Promise<StaffReplyOutcome> {
+    const key = `staff-reply:${input.deliveryId}`;
+    const owner = this.orderDraftAttemptOwner;
+    const instance = this.instances.get(accountId);
+    const bound = await this.store.getAccount(accountId);
+    if (!bound || bound.tenantId !== input.tenantId || bound.channelId !== input.channelId ||
+        bound.accountExternalId !== input.accountExternalId || input.threadId === input.accountExternalId) {
+      return { status: 'binding_mismatch' };
+    }
+    const canSend = () => Boolean(instance?.api) && !this.shuttingDown && this.canSendChatbotReply(accountId, instance!);
+    // A delivery that was tried before answers how it went, also while Zalo is disconnected.
+    if (!bound.scheduledFileDeliveries?.[key] && (!canSend() || !this.chatbotAccountMatches(bound, input.accountExternalId))) {
+      return { status: 'unavailable' };
+    }
+    const reservation = await this.store.reserveScheduledFileDelivery(accountId, key, input.digest, owner);
+    if (reservation === 'sent') {
+      const messageId = (await this.store.getAccount(accountId))?.scheduledFileDeliveries?.[key]?.messageId ?? '';
+      return messageId ? { status: 'sent', messageId } : { status: 'unknown' };
+    }
+    if (reservation === 'in_progress' || reservation === 'unknown') return { status: reservation };
+    if (reservation !== 'reserved') return { status: reservation === 'conflict' ? 'delivery_conflict' : 'unavailable' };
+
+    const chatbot = instance?.chatbot;
+    let limiter = chatbot?.guards.rateLimiter ?? this.staffReplyLimiters.get(accountId);
+    if (!limiter) this.staffReplyLimiters.set(accountId, limiter = new RateLimiter());
+    let invoked = false;
+    let rejected = false;
+    let messageId = '';
+    try {
+      await limiter.schedule(async (recordAttempt) => {
+        const latest = await this.store.getAccount(accountId);
+        if (requestClosed() || Date.now() >= input.expiresAt || !canSend() ||
+            !this.chatbotAccountMatches(latest, input.accountExternalId) || latest.channelId !== input.channelId) return;
+        recordAttempt();
+        invoked = true;
+        const media = input.media;
+        let sent: ZaloSendReceipt | undefined;
+        try {
+          sent = await instance!.api.sendMessage(media ? {
+            msg: '',
+            attachments: [{
+              data: media.data,
+              filename: media.filename,
+              metadata: { totalSize: media.data.length, ...(media.width && { width: media.width, height: media.height }) },
+            }],
+          } : input.text, input.threadId, input.threadType === 'group' ? 1 : 0);
+        } catch (error) {
+          // Zalo answers a text with a code only when it did not take it.
+          rejected = !media && error instanceof ZaloApiError && typeof error.code === 'number' && error.code !== 0;
+          logger.warn(`[zalo:${accountId}] staff reply ${rejected ? 'was rejected by Zalo' : 'has no receipt'}`, error);
+          return;
+        }
+        const id = String((media ? sent?.attachment?.[0] : sent?.message)?.msgId ?? '');
+        if (outboundMessageId.test(id) && /[1-9]/.test(id)) messageId = id;
+      });
+    } catch (error) {
+      logger.warn(`[zalo:${accountId}] staff reply failed`, error);
+    }
+    if (!invoked || rejected) {
+      await this.store.releaseScheduledFileDelivery(accountId, key, owner);
+      return { status: rejected ? 'rejected' : 'unavailable' };
+    }
+    // Zalo's copy of the message says the same a moment later, unless it is lost.
+    if (chatbot && messageId) {
+      const kind = input.media ? (input.media.width ? 'image' : 'file') : 'text';
+      await this.handleSelfMessage(accountId, chatbot, input.threadId, input.threadType, { id: messageId, contentType: kind, text: input.text })
+        .catch((error) => logger.error(`[zalo:${accountId}] could not note a staff reply`, error));
+    }
+    try {
+      await this.store.completeScheduledFileDelivery(accountId, key, owner, messageId ? 'sent' : 'unknown', messageId);
+    } catch {
+      return messageId ? { status: 'sent', messageId } : { status: 'unknown' };
     }
     return messageId ? { status: 'sent', messageId } : { status: 'unknown' };
   }

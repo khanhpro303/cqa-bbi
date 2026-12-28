@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Đọc và xử lý hội thoại
-    details: Tìm tin từ Zalo OA, Zalo cá nhân hoặc Messenger. Kiểm tra ai đang chờ trả lời và xem lại lịch sử chăm sóc.
+    details: Đọc tin từ Zalo OA, Zalo cá nhân hoặc Messenger, thấy ai đang chờ và trả lời khách Zalo ngay trong CQA.
     link: /usage/messages
     linkText: Mở hướng dẫn Tin nhắn
   - title: Chăm sóc khách hàng

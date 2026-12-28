@@ -130,7 +130,7 @@ func NewPersonalZaloImportHandler(ingestor engine.ConversationIngester) gin.Hand
 			totalDeduplicated += result.MessagesDeduplicated
 		}
 
-		if totalInserted > 0 {
+		if totalInserted > 0 && !req.Live {
 			db.LogActivity(
 				req.TenantID,
 				"",

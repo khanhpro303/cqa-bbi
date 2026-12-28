@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -496,6 +497,7 @@ func RemoveUserFromTenant(c *gin.Context) {
 	// Their personal assistants, in-app chats and Zalo staff records end with
 	// the membership: a staff record left active would keep them staff in chats
 	// and internal group notices.
+	var unsent []string
 	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&models.UserTenant{})
 		if result.Error != nil {
@@ -509,6 +511,12 @@ func RemoveUserFromTenant(c *gin.Context) {
 		}
 		if hasHandlerTable(tx, &models.AppChat{}) {
 			if err := appchat.DeleteOf(tx, tenantID, userID); err != nil {
+				return err
+			}
+		}
+		if hasHandlerTable(tx, &models.InboxOutgoing{}) {
+			var err error
+			if unsent, err = inbox.DeleteMember(tx, tenantID, userID); err != nil {
 				return err
 			}
 		}
@@ -526,6 +534,9 @@ func RemoveUserFromTenant(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "user_remove_failed"})
 		return
+	}
+	if inboxSender != nil {
+		inboxSender.RemoveFiles(unsent)
 	}
 	stopPersonalWork(c.Request.Context(), tenantID, userID, currentUserID, func(models.AgentTask) bool { return true })
 	agents.ForgetOwnLinks(c.Request.Context(), tenantID, userID)

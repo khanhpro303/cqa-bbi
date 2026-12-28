@@ -5,6 +5,7 @@ import { registerHealthRoutes, type GatewayRuntimeState } from './health.js';
 import { logger } from './logger.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { GatewayStore } from './store/file-store.js';
+import { LivePush } from './sync/live-push.js';
 import { SyncService } from './sync/sync-service.js';
 import { ZaloAccountPool } from './zalo/account-pool.js';
 
@@ -20,6 +21,8 @@ async function bootstrap(): Promise<void> {
     config.maxMessagesPerConversation,
     config.requestTimeoutMs,
   );
+  const livePush = new LivePush(config.requestTimeoutMs);
+  store.onLiveRecorded = (batch) => livePush.add(batch);
   const pool = new ZaloAccountPool(store);
   const runtime: GatewayRuntimeState = { started: false, shuttingDown: false };
   let shutdownPromise: Promise<void> | null = null;
@@ -28,7 +31,7 @@ async function bootstrap(): Promise<void> {
     runtime.shuttingDown = true;
     shutdownPromise = (async () => {
       const [syncDrained] = await Promise.all([
-        syncService.shutdown(config.shutdownTimeoutMs),
+        syncService.shutdown(config.shutdownTimeoutMs).finally(() => livePush.stop()),
         pool.shutdown(config.shutdownTimeoutMs),
       ]);
       if (!syncDrained) logger.warn('shutdown timed out while imports were still active');
