@@ -91,7 +91,8 @@ const removing = ref(false)
 /** How connecting an account went: "success", or a code of kd_err_*. */
 const outcome = ref('')
 
-const errorText = (code: string) => t(te(`kd_err_${code}`) ? `kd_err_${code}` : 'kd_err_internal')
+// Nothing here is tried again by itself, as syncing is: those codes have their own words.
+const errorText = (code: string) => t([`kd_note_err_${code}`, `kd_err_${code}`].find((key) => te(key)) ?? 'kd_note_err_internal')
 const editText = computed(() => {
   if (training.value!.edit_error) return errorText(training.value!.edit_error)
   return training.value!.can_edit ? t('kd_train_edit_ok') : t('kd_train_edit_needs', { email: props.serviceEmail })
@@ -102,7 +103,7 @@ const creates = computed(() => {
   const missing = { state: 'kd_train_missing', tone: 'is-quiet' }
   const problem = { state: 'kd_train_problem', tone: 'is-warning' }
   // A new note also adds lines to INDEX and LOG, which are changed like any note.
-  if (!can_edit && (!needs_author || author_works)) return { ...problem, text: editText.value }
+  if (!can_edit) return { ...problem, text: editText.value }
   if (!needs_author) return { ...ready, text: t('kd_train_new_shared') }
   if (author && author_works) return { ...ready, text: t('kd_train_new_ok', { email: author.email }) }
   if (!google_ready) return { ...missing, text: t('kd_train_new_off') }

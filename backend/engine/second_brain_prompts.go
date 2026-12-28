@@ -54,7 +54,7 @@ VIẾT ĐỂ TÌM LẠI ĐƯỢC
 		Description: "Nối vào bộ phân loại tin 1:1 trên Zalo khi người nhắn là nhân viên có quyền Train second brain, để tin dạy bot và tin LƯU kèm mã tới được bot.",
 		Instructions: `Người gửi là nhân viên được quyền ghi vào "second brain", kho ghi chú nội bộ của công ty. Các tin sau là IN_SCOPE:
 - Nhờ ghi, bổ sung, sửa, tổng hợp hoặc tra điều gì trong second brain, kho ghi chú, vault, Obsidian.
-- Nhờ ghi nhớ, lưu lại một quy định, quy trình hay thông tin của công ty, kể cả khi nội dung có nhắc hàng lỗi, đổi trả hay khiếu nại.
+- Nhờ ghi nhớ, lưu lại một quy định, quy trình hay thông tin của công ty, kể cả khi nội dung có nhắc hàng lỗi, đổi trả, khiếu nại hay chuyển cho nhân viên.
 - Trả lời câu bot vừa hỏi về một ghi chú (ai được đọc, đặt ở đâu, viết thêm gì).
 - "LƯU" kèm mã số: họ đồng ý lưu bản ghi bot vừa soạn.`,
 	},

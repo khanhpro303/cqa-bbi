@@ -91,6 +91,23 @@ func TestSaveCodesTakenBack(t *testing.T) {
 		"LƯU 4821\nthời gian giao hàng là bao lâu":          {"4821"},
 		"LƯU 4821\nkhoản nợ của S084 là bao nhiêu":          {"4821"},
 		"LƯU 4821\nanh Huy có đơn mới không":                {"4821"},
+		"LƯU 4821\nkhách đổi trả thì sao em":                {"4821"},
+		"LƯU 4821\ncảm ơn em":                               {"4821"},
+		"LƯU 4821\nà không":                                 nil,
+		"LƯU 4821\nko":                                      nil,
+		"LƯU 4821\nà chưa được":                             nil,
+		"LƯU 4821\nkhông phải bản này":                      nil,
+		"LƯU 4821\nnhầm rồi":                                nil,
+		"LƯU 4821\nsai rồi em":                              nil,
+		"LƯU 4821\nbỏ đi":                                   nil,
+		"LƯU 4821\ntừ từ đã":                                nil,
+		"LƯU 4821\nko lưu nữa":                              nil,
+		"LƯU 4821\nk lưu nha":                               nil,
+		"LƯU 4821\nđược không?":                             nil,
+		"LƯU 4821\nđổi giá thành 600k nhé":                  nil,
+		"đừng\nlưu 4821":                                    nil,
+		"LƯU 4821\nkhông\nlưu 4821":                         nil,
+		"đừng\nà mà\nlưu 4821":                              {"4821"},
 	} {
 		for name, texts := range map[string][]string{"one message": {text}, "several": strings.Split(text, "\n")} {
 			if got := saveCodes(texts); !slices.Equal(got, want) {

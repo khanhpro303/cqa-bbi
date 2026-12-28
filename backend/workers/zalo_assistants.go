@@ -51,6 +51,15 @@ func zaloOASecondBrain(ctx context.Context, payload ZaloWebhookPayload, channel 
 	return grant
 }
 
+// answersZaloOANoteDraft reports whether the message answers a note draft that
+// waits for its sender (agents.AnswersNoteDraft).
+func answersZaloOANoteDraft(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, credentials channels.ZaloOACredentials,
+	activeSessionID, staffUser string) bool {
+	return agents.AnswersNoteDraft(ctx, channel.TenantID, payload.Message.Text, func() *engine.SecondBrainGrant {
+		return zaloOASecondBrain(ctx, payload, channel, credentials, activeSessionID, staffUser)
+	})
+}
+
 // zaloOATextRunes is where the OA adapter starts to split a message.
 const zaloOATextRunes = 1800
 
@@ -72,12 +81,15 @@ func withZaloOANoteDraft(reply, draft string) (first, second string) {
 // itself, with a menu or an order to confirm: those are answered by a number or
 // XÁC NHẬN, the draft by LƯU and its code. It is sent once. Whoever asks for
 // the draft again gets it from there.
-func sendZaloOANoteDraft(ctx context.Context, adapter *channels.ZaloOAAdapter, channel models.Channel, senderID, draft string) {
+func sendZaloOANoteDraft(ctx context.Context, adapter *channels.ZaloOAAdapter, channel models.Channel, senderID string, grant *engine.SecondBrainGrant, draft string) {
 	if draft == "" {
 		return
 	}
-	on, err := agents.Enabled(ctx, channel.TenantID)
-	if err == nil && on {
+	may, err := zaloOATrainerStill(ctx, channel, senderID, grant)
+	if err == nil && may {
+		may, err = agents.Enabled(ctx, channel.TenantID)
+	}
+	if err == nil && may {
 		err = adapter.SendTextMessage(ctx, senderID, draft)
 	}
 	if err != nil {

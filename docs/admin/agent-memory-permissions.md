@@ -9,6 +9,8 @@
 3. Nếu chỉ dẫn gắn với khách cụ thể, nhập đúng **Mã khách liên quan** rồi nhấn Enter. Có thể chọn **Chuyên đề playbook** để gắn với một hướng dẫn nghiệp vụ.
 4. Bấm **Lưu**. Tìm lại theo nội dung, phạm vi hoặc nguồn ghi. Khi quy tắc hết hiệu lực, dùng **Bỏ ghi nhớ** để AI ngừng dùng.
 
+Người có quyền [Train second brain](./drive-knowledge.md#train-bang-chat) nhắn bot “ghi nhớ” một quy định hay quy trình chung của công ty thì bot ghi vào kho ghi chú Google Drive, không vào trang này. Muốn bot giữ ở đây thì nói rõ là bot cần nhớ hoặc làm theo.
+
 ## Vì sao có tác vụ bị giữ lại?
 
 **Lọc tác vụ tự động** dành cho chỉ dẫn giới hạn việc AI được tự làm. Ví dụ, một khách yêu cầu không nhận tin ưu đãi. Hãy gắn đúng mã khách và kiểm tra cả đối tượng của [chiến dịch](/usage/campaigns).

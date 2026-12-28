@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -36,9 +37,9 @@ const (
 	// saveLease is how long a run has a draft to itself.
 	saveLease = 2 * time.Minute
 	// lateYes is how long after its time a draft can still be agreed to: a yes
-	// sent before may reach the app later, once the turn on Zalo is collected and
-	// the bot has read it.
-	lateYes         = 2 * time.Minute
+	// sent before reaches the app once the turn on Zalo is collected and the bot
+	// has read it.
+	lateYes         = conversationturn.MaxAge + 2*time.Minute
 	maxSaveAttempts = 8
 	vaultLockWait   = 30 * time.Second
 	maxVaultDepth   = 30

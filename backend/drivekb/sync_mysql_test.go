@@ -57,8 +57,9 @@ type fakeDrive struct {
 	// not accepted, and hidden is how often a new file is not there yet.
 	noSignIn, noKey string
 	refused, hidden int
-	// downAt is a path that is out of order.
-	downAt string
+	// downAt is a path that is out of order, bareAt one that is refused without
+	// a reason.
+	downAt, bareAt string
 	// onRead runs when the text of a file is asked for, onAsk before any other
 	// read, with its path, and before a sign-in, with "/token" and its scope.
 	onRead, onAsk func(id string)
@@ -115,6 +116,10 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.downAt == r.URL.Path {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if d.bareAt == r.URL.Path {
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	q := r.URL.Query()
@@ -891,6 +896,30 @@ func TestSyncFailuresKeepDataMySQL(t *testing.T) {
 	h.wantReadable(id, "noi-bo", false)
 	if got := FileState(h.file(id), []string{"noi-bo"}, 1024); got != StateTooLarge {
 		t.Fatalf("state = %s", got)
+	}
+}
+
+// Google sometimes refuses one file without saying why. The others go on, and
+// the file is tried again later.
+func TestSyncGoesOnPastAFileRefusedWithoutAReasonMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	first, second := "notea000000001", "noteb000000001"
+	h.drive.note(first, testRoot, "A.md", tagged("quyen/noi-bo", "Nội quy"))
+	h.drive.note(second, testRoot, "B.md", tagged("quyen/noi-bo", "Giờ làm"))
+	h.drive.bareAt = "/files/" + first
+	h.syncNow()
+	if f := h.file(first); f.Error != ErrUnavailable || f.RetryAt == nil {
+		t.Fatalf("the refused file: %q, again at %v", f.Error, f.RetryAt)
+	}
+	if h.source().Error != "" || h.text(second) != "Giờ làm" {
+		t.Fatalf("the other file waits: source %q, text %q", h.source().Error, h.text(second))
+	}
+	h.drive.bareAt = ""
+	h.hourLater()
+	h.syncNow()
+	if h.text(first) != "Nội quy" {
+		t.Fatalf("not tried again: %+v", h.file(first))
 	}
 }
 

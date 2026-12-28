@@ -91,6 +91,7 @@ describe('what an entry says', () => {
   it.each([
     ['sync.error', '3/50 conversations failed to sync; retrying them next run (x: 3)', '3/50 hội thoại chưa đồng bộ được. Lần chạy sau sẽ thử lại.'],
     ['sync.error', 'Zalo API quota reached (err -32); 7 conversation(s) wait for the next run; 1 failed (x)', 'Zalo tạm hết lượt đọc dữ liệu. 7 hội thoại chờ lần chạy sau.'],
+    ['knowledge.drive.note_failed', 'drive_unavailable', 'Google Drive tạm thời không trả lời. Hãy thử lại sau.'],
     ['knowledge.drive.sync_failed', 'folder_not_found', 'Không thấy thư mục. Kiểm tra link và đã chia sẻ thư mục cho email của tài khoản dịch vụ chưa.'],
     ['notification.complaint_error', 'alert_group_not_configured', 'Chưa cấu hình nơi nhận cảnh báo.'],
     ['notification.error', 'smtp: connection refused', 'smtp: connection refused'],

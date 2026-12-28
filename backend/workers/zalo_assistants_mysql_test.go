@@ -27,6 +27,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"gorm.io/gorm"
 )
 
@@ -405,16 +406,45 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 			t.Errorf("closed chat, %q while the draft is %s: sent %q", c.text, c.status, replies)
 		}
 	}
+	// "Ok" in front of the code is about the draft, not about a sales mission.
+	question := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: f.tenant, MissionID: pkg.NewUUID(), Code: "NVAAAA", OwnerUserID: f.staff,
+		Status: salesmissions.QuestionPending, AskedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := f.db.AutoMigrate(&question); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&question).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&question) })
+	runs := len(runtime.inputs)
+	send("Ok lưu 4821", true)
+	if err := f.db.Take(&question, "id = ?", question.ID).Error; err != nil || question.Status != salesmissions.QuestionPending || len(runtime.inputs) != runs+1 {
+		t.Errorf("the yes to a draft answers a sales question: %+v, %v, sent %q", question, err, replies)
+	}
+	if err := f.db.Delete(&question).Error; err != nil {
+		t.Fatal(err)
+	}
 	// A draft does not go to a Zalo account that became someone else's while the
-	// agent worked.
-	run := runtime.onRun
-	runtime.onRun = func(ctx context.Context) {
-		run(ctx)
-		if err := f.db.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", f.tenant, "10001").Update("user_id", f.clerk).Error; err != nil {
+	// agent worked, not after a menu either.
+	link := func(user string) {
+		if err := f.db.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", f.tenant, "10001").Updates(map[string]any{
+			"user_id": user, "updated_at": time.Now().Add(-time.Hour)}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if send("ghi vào second brain: đổi trong 7 ngày", true); len(replies) != 0 {
-		t.Errorf("sent to someone else: %q", replies)
+	run := runtime.onRun
+	runtime.onRun = func(ctx context.Context) {
+		run(ctx)
+		link(f.clerk)
+	}
+	for _, menu = range []bool{false, true} {
+		if runtime.text = "Bạn xem giúp nhé."; menu {
+			runtime.text = "[RICH_MESSAGE_SENT]"
+		}
+		link(f.staff)
+		runs = len(runtime.inputs)
+		if send("ghi vào second brain: đổi trong 7 ngày", true); len(replies) != 0 || len(runtime.inputs) != runs+1 {
+			t.Errorf("after a menu %v, sent to someone else: %q, %d runs", menu, replies, len(runtime.inputs)-runs)
+		}
 	}
 }

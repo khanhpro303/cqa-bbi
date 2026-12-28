@@ -97,7 +97,7 @@ func (b secondBrain) trainer(ctx context.Context) drivekb.Trainer {
 func secondBrainTools(inZalo bool) []erpMCPTool {
 	text := func(description string) gin.H { return gin.H{"type": "string", "description": description} }
 	line := func(file string) gin.H {
-		return gin.H{"type": "object", "description": "Dòng thêm vào " + file + ".", "properties": gin.H{
+		return gin.H{"type": "object", "description": "Dòng thêm vào " + file + ". Sửa bản đang soạn mà không muốn dòng này nữa thì truyền heading và line đều rỗng.", "properties": gin.H{
 			"heading": text("Tên một mục đã có trong " + file + ", chép đúng."),
 			"line":    text("Một dòng dạng \"- [[Tên ghi chú]] — mô tả ngắn\"."),
 		}, "required": []string{"heading", "line"}, "additionalProperties": false}
@@ -120,7 +120,7 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 			Name: agents.ToolSecondBrainRead,
 			Description: "Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN và không tham số. " +
 				"Người dùng nhờ \"ghi nhớ\", \"nhớ giúp\", \"lưu lại\" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. " +
-				"remember chỉ dành cho cách làm việc riêng của người này hoặc điều cần nhớ về một khách hàng. " +
+				"remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. " +
 				"Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. " +
 				"Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa. " + ask,
 			InputSchema: gin.H{"type": "object", "properties": read, "additionalProperties": false},

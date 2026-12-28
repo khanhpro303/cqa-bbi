@@ -373,6 +373,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
+			identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 			// The person in charge of a sales mission answering the bot.
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				if reply.Ack == "" {
@@ -648,9 +649,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
-		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
 		// Who trains the second brain may be telling how customers are handed to
-		// staff: there the classifier and the agent tell, not the words.
+		// staff: there the agent tells, not the words.
 		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||
 			(identity.SecondBrain == nil && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
@@ -671,9 +671,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
 				// So does a staff member's answer to what their assistant wrote
-				// here, or their yes to the note draft shown here.
+				// here, or to the note draft shown here.
 				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL()) ||
-					agents.AgreedNoteDraft(ctx, req.TenantID, identity.SecondBrain)
+					personalZaloAnswersNoteDraft(ctx, req, identity)
 			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})

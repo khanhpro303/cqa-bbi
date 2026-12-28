@@ -1755,7 +1755,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The person in charge of a sales mission answering the bot's
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.
-		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
+		// "Ok lưu 4821" answers the note draft that the bot showed here, not the
+		// question: it must not approve a price.
+		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified &&
+			!answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser) {
 			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText); reply.Handled {
 				if activeSessionID == "" {
 					archiveClosedTurn()
@@ -1797,9 +1800,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL) {
 				start = zaloSessionNotice
 			}
-			// And their yes to the note draft that the bot showed them here.
-			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye && agents.AgreesToNoteDraft(userText) &&
-				agents.AgreedNoteDraft(ctx, matchedChannel.TenantID, zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser)) {
+			// And their answer to the note draft that the bot showed them here.
+			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
+				answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser) {
 				start = zaloSessionNotice
 			}
 			// A normal handoff closes the bot session. A verified customer can
@@ -2205,6 +2208,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] chat has an open order cart; treating %s reply as IN_SCOPE", intent)
 				intent = "IN_SCOPE"
 			}
+		} else if secondBrain != nil && len(secondBrain.Codes) > 0 {
+			// LƯU and a code is for the agent, whatever else it reads like.
+			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else {
 			var err error
 			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
@@ -3745,7 +3751,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)
 			}
-			sendZaloOANoteDraft(ctx, adapter, *matchedChannel, payload.Sender.ID, noteDraft)
+			sendZaloOANoteDraft(ctx, adapter, *matchedChannel, payload.Sender.ID, secondBrain, noteDraft)
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil
 		}

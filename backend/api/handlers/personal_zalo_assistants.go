@@ -87,3 +87,9 @@ func personalZaloSenderRule(ctx context.Context, req personalZaloChatbotRequest,
 	return agents.SecondBrainIntentRule(req.TenantID, agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity)),
 		identity.SecondBrain)
 }
+
+// personalZaloAnswersNoteDraft reports whether the message answers a note draft
+// that waits for its sender (agents.AnswersNoteDraft).
+func personalZaloAnswersNoteDraft(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) bool {
+	return agents.AnswersNoteDraft(ctx, req.TenantID, req.Text, func() *engine.SecondBrainGrant { return identity.SecondBrain })
+}

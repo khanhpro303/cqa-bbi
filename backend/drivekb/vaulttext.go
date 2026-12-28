@@ -380,7 +380,7 @@ func takesLines(text string) bool {
 	for n, at := range headings {
 		spot := spotUnder(lines, at, "")
 		above := n+1 < len(headings) && lines[headings[n+1]].level > lines[at].level
-		if named[headingKey(lines[at].title)] == 1 && headingKey(lines[at].title) != "" && !spot.table && (spot.last > at || !above) {
+		if named[headingKey(lines[at].title)] == 1 && headingKey(lines[at].title) != "" && !spot.table && (spot.last > at || (!above && spot.end == at)) {
 			return true
 		}
 	}

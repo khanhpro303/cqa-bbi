@@ -311,7 +311,7 @@ của mình vào tài khoản người khác thì sẽ dùng được trợ lý 
 Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
 nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
 tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
-mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **URL ứng dụng** trong Cài
 đặt để bot có liên kết mà gửi.
 
 Cách hoạt động:

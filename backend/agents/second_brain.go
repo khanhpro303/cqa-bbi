@@ -77,25 +77,30 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Turn: uuid.NewString()}, nil
 }
 
-// AgreesToNoteDraft reports whether the messages of a turn, as TurnSecondBrain
-// has them, may agree to a draft: it is worth asking AgreedNoteDraft.
-func AgreesToNoteDraft(texts ...string) bool { return len(saveCodes(texts)) > 0 }
-
-// AgreedNoteDraft reports whether the turn has the code of a draft that waits.
-// The app showed it here and said until when, so the answer needs no opening
-// keyword, as an order's does not.
-func AgreedNoteDraft(ctx context.Context, tenantID string, grant *engine.SecondBrainGrant) bool {
-	if grant == nil || len(grant.Codes) == 0 {
+// AnswersNoteDraft reports whether text has the code of a draft that waits for
+// the person grant names. The app showed it here and said until when, so the
+// answer needs no opening keyword and is not one to anything else the bot asked.
+// Nearly every message stops at its words, before grant is asked for.
+func AnswersNoteDraft(ctx context.Context, tenantID, text string, grant func() *engine.SecondBrainGrant) bool {
+	var codes []string
+	for line := range strings.Lines(text) {
+		codes = append(codes, codesOf(line)...)
+	}
+	if len(codes) == 0 {
+		return false
+	}
+	who := grant()
+	if who == nil {
 		return false
 	}
 	var waiting int64
 	d, err := database(ctx)
 	if err == nil {
-		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code IN ?", tenantID, grant.UserID, models.NoteDraft, grant.Codes).
+		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code IN ?", tenantID, who.UserID, models.NoteDraft, codes).
 			Count(&waiting).Error
 	}
 	if err != nil {
-		log.Printf("[second-brain] tenant %s: find the draft agreed to: %v", tenantID, err)
+		log.Printf("[second-brain] tenant %s: find the draft a message answers: %v", tenantID, err)
 	}
 	return waiting > 0
 }
@@ -129,7 +134,7 @@ func NoteDraftText(ctx context.Context, tenantID string, grant *engine.SecondBra
 
 const (
 	// replyWasCut ends a reply that gave way to the draft under it.
-	replyWasCut = "…\n(Câu trả lời dài quá nên phải cắt ở đây. Nhắn \"nói tiếp\" để xem phần còn lại.)"
+	replyWasCut = "…\n(Câu trả lời dài quá nên phải cắt ở đây. Nhắn lại câu hỏi để xem đủ.)"
 	// NoteDraftWaits tells of a draft that a reply has no room for.
 	NoteDraftWaits = "Bản ghi chú cũng đã soạn xong, chưa lưu. Nhắn \"xem bản ghi chú\" để xem và lưu."
 )
@@ -173,31 +178,50 @@ var saveOrder = regexp.MustCompile(`^(?:(?:ok|oke|okay|okie|oki|ừ|ừm|uh|um|�
 	`(?:[\s,]+(?:nha|nhá|nhé|nhe|ạ|đi|di|luôn|luon|ngay|giúp|giup|hộ|cho|với|voi|anh|chị|em|mình|minh|tôi|toi|bạn|ban|cảm ơn|cám ơn|cam on))*` +
 	`[\s.!👍👌🙏👏💯✅❤😊🙂😀😄😁🥰😍\p{Sk}\x{FE0F}]*$`)
 
-// takenBack is a line, down to its words, that stops what was just agreed to.
-// Without accents only what can hardly mean anything else counts: "cho", "dung"
-// and "huy" are other words too. When in doubt nothing is saved, and the person
-// is told how to agree.
-var takenBack = regexp.MustCompile(` (?:đừng|dừng|khoan|chờ|đợi|thôi|huỷ|hủy|sửa|không lưu|chưa lưu|sua|khong luu|chua luu|dung luu|huy luu) |^ thoi `)
+// takenBack is a line, down to its words, that stops what was just agreed to:
+// it says so anywhere, or starts with a no. Without accents only what can hardly
+// mean anything else counts: "cho" and "dung" are other words too. When in doubt
+// nothing is saved, and the person is told how to agree.
+var takenBack = regexp.MustCompile(` (?:đừng|dừng|khoan|chờ|đợi|thôi|huỷ|hủy|sửa|sua|nhầm|sai|từ từ|bỏ đi|bỏ bản|đổi (?:lại|thành|sang|giúp|chỗ)|` +
+	`(?:không|khong|ko|k|hông|chưa|chua|dung|huy) (?:lưu|luu)|(?:được|đc|dc) (?:không|khong|ko|k|chưa|chua)) |` +
+	`^ (?:(?:à|ờ|ừ|ủa|ơ|ấy|dạ|em|bạn) )*(?:không|khong|ko|hông|k|chưa|chua|huy|thoi|đổi) `)
+
+// refusal is a line that is no more than a no: what comes right after it is what
+// the person does not want.
+var refusal = regexp.MustCompile(`^ (?:(?:à|ờ|ừ) )*(?:đừng|đừng có|không|khong|ko|chưa|chua) $`)
+
+// codesOf are the codes of the drafts that line asks to save.
+func codesOf(line string) []string {
+	found := saveOrder.FindStringSubmatch(strings.ToLower(norm.NFC.String(strings.TrimSpace(line))))
+	if found == nil {
+		return nil
+	}
+	return strings.FieldsFunc(found[1], func(r rune) bool { return r < '0' || r > '9' })
+}
 
 // saveCodes are the codes that the messages of a turn agree to. Those that a
-// later line takes back are gone.
+// later line takes back are gone, and so are those right after a bare no.
 func saveCodes(texts []string) (codes []string) {
+	refused := false // by the line before
 	for _, text := range texts {
 		for line := range strings.Lines(text) {
-			line = strings.ToLower(norm.NFC.String(strings.TrimSpace(line)))
-			found := saveOrder.FindStringSubmatch(line)
-			if found == nil {
-				words := strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-				if takenBack.MatchString(" " + strings.Join(words, " ") + " ") {
-					codes = nil
-				}
+			line = strings.ToLower(norm.NFC.String(line))
+			words := " " + strings.Join(strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ") + " "
+			if words == "  " {
 				continue
 			}
-			for _, code := range strings.FieldsFunc(found[1], func(r rune) bool { return r < '0' || r > '9' }) {
-				if !slices.Contains(codes, code) {
-					codes = append(codes, code)
+			asked := codesOf(line)
+			switch {
+			case len(asked) > 0 && !refused:
+				for _, code := range asked {
+					if !slices.Contains(codes, code) {
+						codes = append(codes, code)
+					}
 				}
+			case len(asked) > 0, takenBack.MatchString(words):
+				codes = nil
 			}
+			refused = refusal.MatchString(words)
 		}
 	}
 	return codes

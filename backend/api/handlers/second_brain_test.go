@@ -141,7 +141,7 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 func TestSecondBrainToolsSayWhenToUseThem(t *testing.T) {
 	for _, inZalo := range []bool{false, true} {
 		tools := secondBrainTools(inZalo)
-		if read := tools[0].Description; !strings.Contains(read, `Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty`) || !strings.Contains(read, "không gọi remember") {
+		if read := tools[0].Description; !strings.Contains(read, `Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty`) || !strings.Contains(read, "không gọi remember") || !strings.Contains(read, "khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty") {
 			t.Errorf("on Zalo %t: %s", inZalo, read)
 		}
 		if draft := tools[1].Description; !strings.Contains(draft, "Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi") {

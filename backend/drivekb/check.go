@@ -432,6 +432,7 @@ func (s *Service) fileFailed(ctx context.Context, src models.DriveKnowledgeSourc
 	switch {
 	case errors.Is(cause, errNotFound):
 		code = ErrChanged // the change feed will say what happened to it
+	case errors.Is(cause, errUnexplained): // of this file, after several tries
 	case code == ErrForbidden, code == ErrTooLarge, code == ErrChanged, code == ErrEmbedding, code == ErrVectorStore:
 	default:
 		return cause

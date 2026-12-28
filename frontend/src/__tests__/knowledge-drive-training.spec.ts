@@ -48,15 +48,16 @@ describe('training the Drive notes by chat', () => {
   })
 
   it('says why new notes cannot be made when notes cannot be changed', async () => {
-    for (const place of [{ author, author_works: true }, { needs_author: false }]) {
+    for (const place of [{}, { author, author_works: true }, { needs_author: false }]) {
       const row = async (more: object) => (await show({ ...fresh, ...place, can_edit: false, ...more })).get(find('kd-train-new')).text()
       expect(await row({})).toContain('Cần xử lý')
       expect(await row({})).toContain('đổi quyền của bot@x.iam')
       expect(await row({})).not.toContain('kho@example.com')
       expect(await row({ edit_error: 'drive_api_disabled' })).toContain('Google Drive API chưa được bật')
     }
-    // Without an account that is what is missing first.
-    expect((await show({ ...fresh, can_edit: false })).get(find('kd-train-new')).text()).toContain('Nối một lần')
+    // The app does not come back to this by itself, as it does to syncing.
+    const down = await show({ ...fresh, can_edit: false, edit_error: 'drive_unavailable' })
+    expect(down.get(find('kd-train-edit')).text()).toContain('Google Drive tạm thời không trả lời. Hãy thử lại sau.')
   })
 
   it('sends the admin to Google, and only there', async () => {

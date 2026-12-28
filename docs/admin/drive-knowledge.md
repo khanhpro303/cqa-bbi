@@ -32,7 +32,7 @@ Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Driv
 
 Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
 duyệt. Khi soát và nạp, app chỉ xin quyền đọc (`drive.readonly`). Quyền ghi (`drive`) chỉ được xin
-lúc lưu một ghi chú đã có người xác nhận, và lúc tab này kiểm tra thư mục có sửa được không.
+lúc lưu một ghi chú đã có người xác nhận, và lúc app kiểm tra thư mục có sửa được không (ở tab này, khi bot mở kho và khi soạn).
 
 ## File nào được đọc
 
@@ -147,7 +147,9 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
 Nhắn cho bot điều cần nhớ, bot ghi thẳng vào thư mục này theo đúng nguyên tắc của thư mục, không
 cần nạp file hay mở Obsidian. Ví dụ: “ghi nhớ quy trình đổi trả mới: …”, “bổ sung vào ghi chú Đổi trả:
 hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hành, gom lại giúp tôi”. Nhờ “ghi nhớ”, “lưu lại” một quy định hay
-quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của bạn hoặc điều về một khách thì bot giữ ở trí nhớ riêng.
+quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của bạn, điều về
+một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ muốn bot nhớ cho cả công ty thì bot giữ ở
+[trí nhớ AI](./agent-memory-permissions.md).
 
 | Nhắn ở đâu | Xác nhận bằng cách |
 | --- | --- |
@@ -160,7 +162,7 @@ quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của 
    Obsidian. Không có `AGENTS.md` thì bot không ghi. Quy ước cho bot phải viết trong `AGENTS.md`: dòng không có liên kết trong
    `INDEX.md`, `MOC.md` thì bot không thấy.
 2. Tìm ghi chú liên quan để bổ sung vào chỗ có sẵn, thay vì tạo trùng.
-3. Hỏi ai được đọc nếu người nhắn chưa nói.
+3. Hỏi ai được đọc nếu người nhắn chưa nói và `AGENTS.md` yêu cầu hỏi.
 4. Soạn bản ghi, app cho xem nguyên văn đúng phần sẽ lưu. Khi sửa ghi chú, bản xem trước ghi rõ chỗ sửa nằm dưới tiêu đề nào,
    dòng + là thêm, dòng - là bỏ. Bản chờ xác nhận khoảng 30 phút, mỗi ghi chú một bản: soạn lại thì bản sau thay bản trước.
 5. Được xác nhận thì ghi lên Drive, thêm dòng vào `LOG.md`; ghi chú mới còn được thêm vào `INDEX.md`, và
@@ -173,7 +175,7 @@ quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của 
 - Mỗi tin trả lời kèm một bản soạn; không còn thấy mã thì nhờ bot gửi lại bản đó. Nhắn mã khi phiên chat đã đóng vẫn được, miễn
   là còn trong giờ ghi ở cuối bản soạn.
 - Nhắn `LƯU` và mã số, có thể thêm “ok”, “nhé”, “giúp mình”, hoặc nhiều mã: “Lưu 4821 và 5932”. Nhắn tiếp “khoan”, “đừng”, “chờ”,
-  “thôi”, “huỷ” hay “sửa” ngay sau đó, khi bot chưa xử lý, thì app không lưu.
+  “thôi”, “huỷ”, “sửa”, “đổi”, “nhầm”, “không” hay “chưa” ngay sau đó, khi bot chưa xử lý, thì app không lưu.
 - Tin vừa lên đơn vừa ghi chú: Zalo cá nhân gửi bản xác nhận đơn trước và báo bản ghi chú đang chờ, nhắn “xem bản ghi chú” để xem.
   Zalo OA gửi bản ghi chú thành tin riêng.
 - Ghi chú chỉ dành cho một số người không hiện trên Zalo, kể cả khi tìm. Cần thì hỏi ở Hỏi CQA. Bản đang soạn trong app cũng không

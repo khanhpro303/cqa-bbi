@@ -150,10 +150,11 @@ func TestTakesLines(t *testing.T) {
 		"# Mục lục\n" + table:                 false,
 		"```\n## Kho\n```\n<!--\n## Kho\n-->": false,
 		"## Kho\n- a\n## Kho\n":               false,
-		"# Mục lục\n\n## Kho\n" + table + "\n## Mới\n":        true,
-		"# Mục lục\n- [[B]]\n\n## Kho\n" + table:              true,
-		"# Mục lục\n- *(Chưa có tài liệu)*\n## Kho\n" + table: true,
-		"---\ntype: index\n---\n## Kho\n":                     true,
+		"# Mục lục\n" + table + "\n## Cách dùng\nĐọc bảng trên.\n": false,
+		"# Mục lục\n\n## Kho\n" + table + "\n## Mới\n":             true,
+		"# Mục lục\n- [[B]]\n\n## Kho\n" + table:                   true,
+		"# Mục lục\n- *(Chưa có tài liệu)*\n## Kho\n" + table:      true,
+		"---\ntype: index\n---\n## Kho\n":                          true,
 	} {
 		if got := takesLines(text); got != want {
 			t.Errorf("%q: %v", text, got)

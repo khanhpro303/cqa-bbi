@@ -77,6 +77,8 @@ var (
 	errNotFound = errors.New("drive file not found")
 	// errBadRequest is how Google answers a page token it no longer accepts.
 	errBadRequest = errors.New("drive rejected the request")
+	// errUnexplained is a refusal without a reason.
+	errUnexplained = errors.New("drive refused without a reason")
 	// errTrashed is a root folder that someone moved to the trash.
 	errTrashed = errors.New("the folder is in the trash")
 )
@@ -350,10 +352,11 @@ func (c *driveClient) refusal(resp *http.Response) (retry bool, err error) {
 		c.token = ""
 		c.mu.Unlock()
 		return true, coded(ErrUnavailable, cause)
-	case busyStatus(resp.StatusCode), resp.StatusCode == http.StatusForbidden && reason == "",
-		reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
-		// Google gives the reason of every refusal that is about rights.
+	case busyStatus(resp.StatusCode), reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
 		return true, coded(ErrUnavailable, cause)
+	case resp.StatusCode == http.StatusForbidden && reason == "":
+		// Google gives the reason of every refusal that is about rights.
+		return true, coded(ErrUnavailable, fmt.Errorf("%w: %w", errUnexplained, cause))
 	}
 	switch reason {
 	case "dailyLimitExceeded", "sharingRateLimitExceeded", "UrlLeaseLimitExceeded":
