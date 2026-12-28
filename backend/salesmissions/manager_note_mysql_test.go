@@ -77,6 +77,16 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 			}
 		}
 	}
+	// The "ok" after the note was saved does not either, and is told why.
+	must(db.DB.Model(&draft).Update("status", models.NoteDraft).Error)
+	HandleManagerReply(t.Context(), tenant, person, "LƯU 4821")
+	after := q
+	reply := HandleManagerReply(t.Context(), tenant, person, "ok cảm ơn em")
+	must(db.DB.Take(&after, "id = ?", q.ID).Error)
+	if after.ApprovedPrice > 0 || !strings.Contains(reply.Ack, "Nhắn lại kèm mã") {
+		t.Errorf("a later ok: %v, %+v", after.ApprovedPrice, reply)
+	}
+	must(db.DB.Save(&q).Error)
 	// A mistyped code, while a draft waits.
 	if reply, allowed := say(models.NoteDraft, "Ok lưu 4812"); allowed || reply.Handled {
 		t.Errorf("a mistyped code: allowed %v, %+v", allowed, reply)

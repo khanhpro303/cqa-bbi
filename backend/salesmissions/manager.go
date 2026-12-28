@@ -472,6 +472,7 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 		return takeReply(ctx, tenantID, userID, text, waiting)
 	}
 	if !codeInText.MatchString(text) {
+		needCode(ctx, waiting)
 		return ManagerReply{}
 	}
 	reply := takeReply(ctx, tenantID, userID, text, waiting)
@@ -479,6 +480,19 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 		reply.Ack += "\n\n" + noteNotSaved
 	}
 	return reply
+}
+
+// needCode has the questions that wait take only an answer with their code: the
+// person is talking with the bot about something else, and their next "ok" may
+// be about that too.
+func needCode(ctx context.Context, waiting []models.SalesMissionQuestion) {
+	ids := make([]string, len(waiting))
+	for i, q := range waiting {
+		ids[i] = q.ID
+	}
+	if err := conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id IN ?", ids).Update("needs_code", true).Error; err != nil {
+		log.Printf("[sales-missions] questions %v: an answer without the code still counts: %v", ids, err)
+	}
 }
 
 // takeReply is HandleManagerReply for a message about nothing else, with the
