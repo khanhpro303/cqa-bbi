@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Hỏi CQA tìm được trong kho Google Drive
+
+- **[Hỏi CQA](/admin/app-chat#kho-google-drive)**, trong ứng dụng và qua Telegram, tìm được cả ghi chú trong [kho Google Drive](/admin/drive-knowledge), kèm tên và link. Trước đây chỉ trợ lý riêng tìm được kho này, nên file **Đã nạp** mà hỏi trong khung chat vẫn báo là chưa có.
+- Mỗi người chỉ nhận câu trả lời từ ghi chú mình được đọc. Chatbot trả lời khách không đổi.
+
 ## 28/12/2026 · Giao diện mới cho tab Google Drive
 
 - **[Google Drive](/admin/drive-knowledge)** trong **Tài liệu chatbot**: thẻ thư mục ở trên cùng, quyền đọc và danh sách file bên trái, **Tìm thử nội dung** bên phải, đứng yên khi cuộn nếu màn hình đủ rộng.
@@ -14,7 +19,7 @@
 
 ## 28/12/2026 · Sửa lỗi không lập được đơn cho khách và mẫu có thật
 
-- **[Hỏi CQA](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)**: có mã khách, mã SKU và số lượng thì trợ lý soạn thẻ đơn luôn. Vừa được mở quyền thì trợ lý làm lại được ngay trong cuộc chat đó.
+- **[Hỏi CQA](/admin/app-chat#viec-lam-thay-đoi-du-lieu)**: có mã khách, mã SKU và số lượng thì trợ lý soạn thẻ đơn luôn. Vừa được mở quyền thì trợ lý làm lại được ngay trong cuộc chat đó.
 - **Hỏi CQA, bot nội bộ trên Zalo và trợ lý được giao việc**: tìm thấy cả khách có trong danh sách khách hàng của ứng dụng mà Cloudify tìm không ra; tra màu, size được bằng mã SKU, không chỉ mã cha. Bot trả lời khách không đổi.
 
 ## 28/12/2026 · Hỏi CQA trên Telegram
@@ -30,7 +35,7 @@
 
 ## 27/12/2026 · Hỏi CQA thao tác thay bạn trong ứng dụng
 
-- **[Lập đơn](/admin/app-chat#việc-làm-thay-đổi-dữ-liệu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.
+- **[Lập đơn](/admin/app-chat#viec-lam-thay-đoi-du-lieu)** ngay trong khung chat, bên cạnh sửa và hủy đơn. Đơn bị khóa thì mục **Trợ lý làm được gì** ghi rõ lý do và nơi mở.
 - **[Thao tác trên các trang](/admin/app-chat#thao-tac-tren-cac-trang)**: chiến dịch, nhóm, khách, kênh, tác vụ AI, khiếu nại, giao dịch, tài liệu và nhiều trang khác. Trợ lý chỉ làm sau khi bạn bấm xác nhận, theo đúng quyền của bạn trên trang đó.
 
 ## 27/12/2026 · Chatbot Zalo đọc file người nhắn gửi

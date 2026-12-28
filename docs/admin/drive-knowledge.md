@@ -8,12 +8,15 @@ Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đ
 **Ai được đọc**, **Lớp quyền Google** và **File trong thư mục**; cột phải là **Tìm thử nội
 dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
-> Chỉ [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) của nhân viên tìm được
-> trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và
-> agent của công ty **chưa** trả lời từ kho này: `search_knowledge`, prompt, playbook và index của
-> Tài liệu chatbot không đổi.
+> Nhân viên hỏi kho này ở hai nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
+>
+> - [Hỏi CQA](./app-chat.md#kho-google-drive), trong ứng dụng và qua Telegram: có sẵn khi đã nối thư mục.
+> - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
+>   **Tìm trong kho Google Drive**.
+>
+> Chatbot trả lời khách, Internbot trên Zalo và agent của công ty **chưa** trả lời từ kho này.
 
-Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ trợ lý riêng.
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA và trợ lý riêng.
 
 ## Kết nối
 
@@ -50,7 +53,7 @@ Admin khai mỗi tag một lần ở mục **Ai được đọc**:
 | Loại | Ai đọc được |
 | --- | --- |
 | Phòng ban | Nhân viên có **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) nằm trong danh sách đã chọn |
-| Nội bộ | Mọi nhân viên trong whitelist, không gồm khách |
+| Nội bộ | Mọi thành viên của công ty trong ứng dụng, không gồm khách |
 | Ngoại bộ | Khách, và nhân viên cũng xem được |
 
 File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
@@ -120,7 +123,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 ## Tìm thử nội dung
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
-hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì trợ lý riêng của họ tìm được đúng phần đó.
+hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA và trợ lý riêng của họ tìm được đúng phần đó.
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
   bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ

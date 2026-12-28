@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_who_uses: 'A staff member’s personal assistant can search this library once its “Search the Google Drive library” tool is ticked, and only sees notes its owner may read. The chatbot does not answer from it yet.',
+  kd_who_uses: 'Staff ask this library through Ask CQA (in the app or on Telegram), or through a personal assistant with “Search the Google Drive library” ticked. Each person only gets content from notes they may read. The chatbot that answers customers does not use it yet.',
   kd_load_failed: 'The Drive library could not be loaded.',
   kd_connect_title: 'Connect a Google Drive folder',
   kd_connect_intro: 'The app only reads the .md files in one folder you choose, and changes nothing on Drive.',
@@ -51,7 +51,7 @@ export default {
   kd_aud_department: 'Department',
   kd_aud_department_hint: 'Only staff of the chosen departments.',
   kd_aud_internal: 'Internal',
-  kd_aud_internal_hint: 'Every listed staff member. Customers cannot read it.',
+  kd_aud_internal_hint: 'Every member of the company in the app. Customers cannot read it.',
   kd_aud_external: 'External',
   kd_aud_external_hint: 'Customers can read it. Staff can too, to advise them.',
   kd_departments: 'Departments',
