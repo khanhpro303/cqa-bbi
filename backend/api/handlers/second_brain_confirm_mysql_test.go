@@ -194,3 +194,50 @@ func TestTrainersOnlyConfirmTheirZaloMySQL(t *testing.T) {
 		t.Errorf("logged %d times, %v", logged, err)
 	}
 }
+
+// A reply waits its turn at the gateway. One of a turn that could train the
+// vault may show a draft with its code: it goes out only while the account is
+// still that person's.
+func TestPersonalZaloSecondBrainReplyRecheckMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	channel, message := personalZaloStaffChat(t, f)
+	trainedVault(t, f.tenant)
+	f.member(t, "user-2", `{"second_brain":"rw"}`)
+	req := message("99112")
+	const reply = "Ghi chú mới: a.md\n\nNhắn LƯU 4821 trước 10:00 để lưu."
+	send := func(grant *engine.SecondBrainGrant) int {
+		t.Helper()
+		written := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(written)
+		writePersonalZaloDirectReply(c, f.cfg.EncryptionKey, req, gin.H{"reply": reply}, personalZaloERPIdentity{}, personalZaloDirectGrant{secondBrain: grant})
+		var out struct {
+			Token string `json:"delivery_token"`
+		}
+		if err := json.Unmarshal(written.Body.Bytes(), &out); err != nil || out.Token == "" {
+			t.Fatalf("reply = %s, %v", written.Body, err)
+		}
+		check := req
+		check.DeliveryToken, check.DeliveryPart, check.DeliveryDigest = out.Token, "text", personalZaloIdentityDigest(reply)
+		c, _ = gin.CreateTestContext(httptest.NewRecorder())
+		checkPersonalZaloDelivery(c, t.Context(), f.cfg.EncryptionKey, channel, check, nil)
+		return c.Writer.Status()
+	}
+	grant := personalZaloSecondBrain(t.Context(), req, personalZaloERPIdentity{ID: "staff-2", AgentType: agents.TierPrivate})
+	if grant == nil {
+		t.Fatal("no grant")
+	}
+	if code := send(grant); code != http.StatusOK {
+		t.Errorf("reply to the person themselves = %d", code)
+	}
+	for _, user := range []string{"user-1", ""} {
+		if err := db.DB.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND zalo_user_id = ?", channel.ID, "99112").Update("user_id", user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if code := send(grant); code != http.StatusNoContent {
+			t.Errorf("after the account was linked to %q = %d", user, code)
+		}
+		if code := send(nil); code != http.StatusOK {
+			t.Errorf("any other reply, linked to %q = %d", user, code)
+		}
+	}
+}
