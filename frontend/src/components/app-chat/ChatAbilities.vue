@@ -10,8 +10,8 @@
       <h3>{{ t(group.key) }}</h3>
       <ul>
         <!-- Highlight the first action requiring confirmation, or the first lookup for read-only access. -->
-        <li v-for="(name, index) in group.names" :key="name" :data-guide="index === 0 && group === groups.at(-1) ? 'chat-abilities' : undefined">
-          <v-icon size="16" aria-hidden="true">{{ group.icon }}</v-icon>{{ name }}
+        <li v-for="({ name, icon }, index) in group.tools" :key="name" :data-guide="index === 0 && group === groups.at(-1) ? 'chat-abilities' : undefined">
+          <v-icon size="16" aria-hidden="true">{{ icon }}</v-icon>{{ name }}
         </li>
       </ul>
     </section>
@@ -45,15 +45,16 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppChatStore } from '../../stores/appChat'
 import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
-import { chatToolLabel } from './words'
+import { chatToolLabel, chatToolLogo } from './words'
 
 const { t, te } = useI18n()
 const chat = useAppChatStore()
 const groups = computed(() => [
   { key: 'apc_can_read', icon: 'mdi-magnify', writes: false },
   { key: 'apc_can_write', icon: 'mdi-hand-back-right-outline', writes: true },
-].map(group => ({ ...group, names: [...new Set((chat.abilities?.tools ?? []).filter(tool => tool.writes === group.writes && tool.name !== 'app_do').map(tool => chatToolLabel(tool.name, { t, te })))] }))
-  .filter(group => group.names.length))
+].map(group => ({ ...group, tools: [...new Map((chat.abilities?.tools ?? []).filter(tool => tool.writes === group.writes && tool.name !== 'app_do')
+  .map(tool => [chatToolLabel(tool.name, { t, te }), chatToolLogo(tool.name) ?? group.icon]))].map(([name, icon]) => ({ name, icon })) }))
+  .filter(group => group.tools.length))
 
 /** Things under the same heading, in the order they come. */
 function under<T>(list: T[], heading: (item: T) => string, name: (item: T) => string) {

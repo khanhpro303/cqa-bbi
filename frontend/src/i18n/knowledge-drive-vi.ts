@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_who_uses: 'Trợ lý riêng của nhân viên tìm được trong kho này khi được tick công cụ “Tìm trong kho Google Drive”, và chỉ thấy ghi chú mà chủ của nó được đọc. Chatbot chưa trả lời từ kho này.',
+  kd_who_uses: 'Nhân viên hỏi kho này bằng Hỏi CQA (trong ứng dụng hoặc Telegram), hoặc bằng trợ lý riêng đã tick “Tìm trong kho Google Drive”. Mỗi người chỉ nhận nội dung từ ghi chú mình được đọc. Chatbot trả lời khách chưa dùng kho này.',
   kd_load_failed: 'Không tải được kho Drive.',
   kd_connect_title: 'Kết nối thư mục Google Drive',
   kd_connect_intro: 'App chỉ đọc file .md trong một thư mục bạn chọn, và không sửa gì trên Drive.',
@@ -51,7 +51,7 @@ export default {
   kd_aud_department: 'Phòng ban',
   kd_aud_department_hint: 'Chỉ nhân viên của phòng ban được chọn.',
   kd_aud_internal: 'Nội bộ',
-  kd_aud_internal_hint: 'Mọi nhân viên trong danh sách. Khách không đọc được.',
+  kd_aud_internal_hint: 'Mọi thành viên của công ty trong ứng dụng. Khách không đọc được.',
   kd_aud_external: 'Ngoại bộ',
   kd_aud_external_hint: 'Khách đọc được. Nhân viên cũng xem được để tư vấn.',
   kd_departments: 'Phòng ban',

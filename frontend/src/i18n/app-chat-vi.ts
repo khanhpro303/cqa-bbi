@@ -33,7 +33,7 @@ export default {
   // Màn hình trống
   apc_welcome: 'Chào {name}, mình giúp gì được cho bạn?',
   apc_welcome_plain: 'Mình giúp gì được cho bạn?',
-  apc_welcome_text: 'Mình tra số liệu, đọc file bạn gửi, soạn đơn, giao việc và thao tác trên các trang bằng đúng quyền của bạn. Việc nào làm thay đổi dữ liệu đều chờ bạn bấm xác nhận.',
+  apc_welcome_text: 'Mình tra số liệu, tìm tài liệu, đọc file bạn gửi, soạn đơn, giao việc và thao tác trên các trang bằng đúng quyền của bạn. Việc nào làm thay đổi dữ liệu đều chờ bạn bấm xác nhận.',
   apc_loading: 'Đang mở cuộc trò chuyện',
   apc_load_failed: 'Chưa mở được cuộc trò chuyện này.',
   apc_retry: 'Thử lại',

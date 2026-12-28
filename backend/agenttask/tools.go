@@ -348,14 +348,7 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		page, _ := strconv.Atoi(strings.Trim(string(args["page"]), `"`))
 		return b.readFile(ctx, t, c, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from}, page, str("question"))
 	case agents.ToolSearchDrive:
-		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
-		exact := str("exact")
-		if exact == "" { // a code of digits may come as a number
-			var number json.Number
-			_ = json.Unmarshal(args["exact"], &number)
-			exact = number.String()
-		}
-		return b.searchDrive(ctx, t, str("query"), exact, str("note_id"), from)
+		return b.searchDrive(ctx, t, args)
 	case agents.ToolSearchWeb:
 		return b.searchWeb(ctx, t, str("query"), str("page"))
 	case agents.ToolPastWork:

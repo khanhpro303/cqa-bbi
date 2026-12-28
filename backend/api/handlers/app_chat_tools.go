@@ -26,6 +26,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/mcp"
 	"github.com/vietbui/chat-quality-agent/orderactions"
@@ -37,8 +38,8 @@ const appChatMaxActions = 6
 // appChatTools serves the tools of one turn. Each goes to what already serves
 // it: the catalog's to the ERP MCP server, the app's own data to the tools of
 // the MCP module, the member's assistants and internal work to the functions
-// behind the Zalo tools, files and the web to those behind the tools of a task
-// run. A tool that writes prepares an action instead.
+// behind the Zalo tools, files, Drive notes and the web to those behind the tools
+// of a task run. A tool that writes prepares an action instead.
 type appChatTools struct {
 	erp    native.ToolServer
 	pages  *appPages
@@ -51,10 +52,11 @@ type appChatTools struct {
 	// emit tells the member's page (appchat.Turn.Emit).
 	emit func(name string, data any)
 	// cfg and usage are for the model that looks at pictures, web is where
-	// search_web goes.
+	// search_web goes, drive where search_drive does.
 	cfg   *config.Config
 	usage engine.AIUsageScope
 	web   agenttask.Web
+	drive *drivekb.Service
 
 	mu       sync.Mutex
 	steps    []appchat.Step
@@ -77,9 +79,16 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 	if err != nil {
 		return nil, err
 	}
+	drive, err := drivekb.GetSource(ctx, person.tenantID)
+	if err != nil {
+		return nil, err
+	}
 	return slices.DeleteFunc(names, func(name string) bool {
 		if name == agents.ToolSearchWeb {
 			return !web
+		}
+		if name == agents.ToolSearchDrive {
+			return drive == nil || !drive.Enabled
 		}
 		if tool, ok := findOrderTool(name); ok {
 			allowed, _ := orderactions.WriteScope(scope, tool.resource)
@@ -139,7 +148,7 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 		}
 	}
-	for _, spec := range []ai.ToolSpec{appChatFileMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()} {
+	for _, spec := range []ai.ToolSpec{appChatFileMCPTool(), appChatDriveMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()} {
 		if s.signed(spec.Name) {
 			out = append(out, spec)
 		}
@@ -160,6 +169,10 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			out[i].Description = text
 		}
 		switch spec.Name {
+		case knowledgeMCPToolName:
+			if s.signed(agents.ToolSearchDrive) {
+				out[i].Description += appChatDriveToo
+			}
 		case agents.ToolInternalWorkPlan:
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
 		case agents.ToolMyAssistantWork:
@@ -259,6 +272,8 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 	case name == agents.ToolReadFile:
 		result, err = s.readFile(ctx, person, args)
 		return result, false, err
+	case name == agents.ToolSearchDrive:
+		return s.searchDrive(ctx, person, args), false, nil
 	case name == agents.ToolSearchWeb:
 		result, err = s.searchWeb(ctx, person, args)
 		return result, false, err
@@ -267,6 +282,9 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 	// What the company taught about a customer may come along with any result.
 	if err == nil && agentmemory.HasAddendum(result.Text) {
 		err = s.markPrivate(ctx, person)
+	}
+	if err == nil && !result.IsError && name == knowledgeMCPToolName && s.signed(agents.ToolSearchDrive) {
+		result.Text += "\n\n" + strings.TrimSpace(appChatDriveToo)
 	}
 	return result, false, err
 }

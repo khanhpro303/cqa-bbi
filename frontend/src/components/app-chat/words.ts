@@ -6,6 +6,8 @@ export function chatToolLabel(tool: string, tr: Translator): string {
   // "Create draft order (old)" is about the Zalo bots, which have a cart; a card here gives out the work.
   return ['draft_order_create', 'internal_work_plan'].includes(tool) ? tr.t(`apc_do_${tool}`) : toolLabel(tool, tr)
 }
+/** The provider a tool reads from, shown beside its name. */
+export const chatToolLogo = (tool: string) => tool === 'search_drive' ? 'mdi-google-drive' : undefined
 /** Why something was not done; name is the file that is about. */
 export function chatError(code: string, tr: Translator, name = ''): string {
   if (tr.te(`apc_err_${code}`)) return tr.t(`apc_err_${code}`)
