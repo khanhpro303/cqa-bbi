@@ -1,7 +1,13 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import axios from 'axios'
 import api from '../api'
+import { formWithFiles, UnreadableFile } from '../components/agent-tasks/giveTask'
+import type { ChatMention } from '../components/app-chat/types'
 import type { MessageMention } from '../utils/mentions'
+
+/** The last words of a conversation, as its row in the list says them. */
+export interface LastMessage { sender_type: string; sender_name: string; text: string; content_type: string }
 
 export interface Conversation {
   id: string
@@ -17,6 +23,10 @@ export interface Conversation {
   owner_name?: string
   owner_email?: string
   created_at: string
+  last_message?: LastMessage | null
+  unread_count?: number
+  /** The person's own threads beside it, by what they are at. */
+  threads?: { total: number; working: number; waiting: number }
 }
 
 export interface Message {
@@ -29,30 +39,373 @@ export interface Message {
   attachments: string
   sent_at: string
   mentions?: MessageMention[]
+  /** The message it answers; `id` is empty when that one is not kept here. */
+  quote?: { id: string; sender_name: string; text: string } | null
+  /** The member of staff who wrote it here, in the name of the account. */
+  sent_by?: { id: string; name: string } | null
+  /** Given by the page that sent it: its bubble stays the same one from the first moment on. */
+  client_id?: string
+  /** On its way to the customer still (see OutgoingMessage). */
+  status?: SendStatus
 }
 
-export const useConversationStore = defineStore('conversations', () => {
-  const conversations = ref<Conversation[]>([])
-  const messages = ref<Message[]>([])
-  const total = ref(0)
-  const currentConversation = ref<{ id: string; channel_id?: string; customer_name: string; message_count: number; thread_type?: string } | null>(null)
+export type SendStatus = 'queued' | 'sending' | 'failed' | 'unknown'
+/** Written here and not yet a message of the conversation. */
+export interface OutgoingMessage {
+  id: string
+  client_id: string
+  text: string
+  content_type: string
+  attachments: { type: string; name: string; size: number; url?: string }[]
+  status: SendStatus
+  /** A code: why it did not go out. */
+  error?: string
+  created_at: string
+  sent_by?: { id: string; name: string } | null
+  /** Only here so far: the server has not said that it has it. */
+  local?: boolean
+}
 
-  async function fetchConversations(tenantId: string, params: Record<string, string | number> = {}) {
-    const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params })
-    conversations.value = data.data
-    total.value = data.total
+/** What can be sent to this customer, by the word of the server. */
+export interface SendRules {
+  allowed: boolean
+  /** A code: why nothing can be sent. */
+  reason: string
+  max_text: number
+  max_files: number
+  max_file_mb: number
+  /** Extensions, as an <input type="file"> takes them. */
+  accept: string
+  /** The account the customer sees. */
+  sender_name: string
+}
+
+export type WorkState = 'answering' | 'working' | 'waiting' | 'done' | 'failed' | 'idle'
+/** A chat with an agent that stands beside a conversation. */
+export interface WorkThread {
+  id: string
+  title: string
+  anchor_message_id: string
+  agent_names: string[]
+  state: WorkState
+  last_text: string
+  updated_at: string
+  /** It has something its owner has not seen. */
+  news: boolean
+  /** When words from it last went to the customer. */
+  sent_at?: string | null
+  owner?: { id: string; name: string } | null
+  mine: boolean
+}
+
+/** What is being written to a customer, kept while other conversations are read. */
+export interface ReplyDraft {
+  text: string
+  files: File[]
+  mentions: ChatMention[]
+  /** Meant for an agent: the customer will not see it. */
+  internal: boolean
+  /** The message the work is about; empty for the newest one of the customer. */
+  anchor: string
+  /** The thread the words came from. */
+  thread: string
+}
+export const NO_REPLY: Readonly<ReplyDraft> = { text: '', files: [], mentions: [], internal: false, anchor: '', thread: '' }
+
+/** One conversation as far as it was read: a stretch of its messages without gaps. */
+interface OpenConversation {
+  id: string
+  conversation: { id: string; channel_id?: string; customer_name: string; message_count: number; thread_type?: string } | null
+  messages: Message[]
+  outgoing: OutgoingMessage[]
+  send: SendRules | null
+  hasBefore: boolean
+  hasAfter: boolean
+}
+
+export type InboxView = 'all' | 'unread' | 'waiting'
+type Query = Record<string, string | number>
+
+const ROWS = 30
+const PAGE = 50
+/** How many conversations stay as they were read, to be there at once when the person comes back. */
+const KEPT = 12
+
+/** The code the API answered an error with; 'offline' when it did not. */
+export function inboxErrorCode(error: unknown): string {
+  if (error instanceof UnreadableFile) return 'file_unreadable'
+  if (!axios.isAxiosError(error) || !error.response) return 'offline'
+  const { error: code, reason } = (error.response.data ?? {}) as { error?: unknown; reason?: unknown }
+  if (code === 'cannot_send' && typeof reason === 'string' && reason) return reason
+  return typeof code === 'string' && code ? code : 'rejected'
+}
+
+/** The list of conversations, the one that is open, and what is sent from it. */
+export const useConversationStore = defineStore('conversations', () => {
+  // ---------- The list ----------
+  const conversations = ref<Conversation[]>([])
+  const total = ref(0)
+  const counts = ref({ unread: 0, waiting: 0 })
+  /** Where the next rows begin; '' when all are there. */
+  const cursor = ref('')
+  let listAsk = 0
+
+  async function fetchConversations(tenantId: string, params: Query = {}) {
+    const ask = ++listAsk
+    const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { per_page: ROWS, ...params } })
+    if (ask !== listAsk) return
+    conversations.value = data.data ?? []
+    total.value = data.total ?? 0
+    cursor.value = data.next_cursor ?? ''
+    if (data.counts) counts.value = data.counts
+  }
+  async function fetchMoreConversations(tenantId: string, params: Query = {}) {
+    if (!cursor.value) return
+    const ask = listAsk
+    const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { per_page: ROWS, ...params, cursor: cursor.value } })
+    if (ask !== listAsk) return
+    const there = new Set(conversations.value.map(c => c.id))
+    conversations.value = [...conversations.value, ...(data.data as Conversation[] ?? []).filter(c => !there.has(c.id))]
+    cursor.value = data.next_cursor ?? ''
+  }
+  /** Reads the top of the list again. What was loaded further down stays below it, and `keep` stays although it left this view. */
+  async function refreshConversations(tenantId: string, params: Query = {}, keep = '') {
+    const ask = listAsk
+    const { data } = await api.get(`/tenants/${tenantId}/conversations`, { params: { per_page: ROWS, ...params } })
+    if (ask !== listAsk) return
+    const top: Conversation[] = data.data ?? []
+    const fresh = new Set(top.map(c => c.id))
+    const oldest = top.at(-1)?.last_message_at ?? ''
+    const left = conversations.value.filter(c => !fresh.has(c.id))
+    const below = data.next_cursor ? left.filter(c => (c.last_message_at ?? '') <= oldest) : []
+    const stays = left.find(c => c.id === keep && !below.includes(c))
+    if (!below.length) cursor.value = data.next_cursor ?? ''
+    conversations.value = stays ? [...top, stays, ...below].sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? '')) : [...top, ...below]
+    total.value = data.total ?? 0
+    if (data.counts) counts.value = data.counts
+  }
+  function changeRow(id: string, change: Partial<Conversation>) {
+    conversations.value = conversations.value.map(c => (c.id === id ? { ...c, ...change } : c))
   }
 
-  async function fetchMessages(tenantId: string, conversationId: string, workId?: string, signal?: AbortSignal): Promise<string[]> {
-    const { data } = await api.get(`/tenants/${tenantId}/conversations/${conversationId}/messages`, {
-      params: workId ? { work_id: workId } : undefined,
+  // ---------- The open conversation ----------
+  const open = shallowRef<OpenConversation | null>(null)
+  const messages = computed(() => open.value?.messages ?? [])
+  const outgoing = computed(() => open.value?.outgoing ?? [])
+  const send = computed(() => open.value?.send ?? null)
+  const hasBefore = computed(() => open.value?.hasBefore ?? false)
+  const hasAfter = computed(() => open.value?.hasAfter ?? false)
+  const currentConversation = computed(() => open.value?.conversation ?? null)
+  /** As they were read last, the newest one last. */
+  const kept = new Map<string, OpenConversation>()
+  /** Rises with each request and each message sent: tells what a slow answer cannot know of yet. */
+  let tick = 0
+  const sentAt = new Map<string, number>()
+  /** The files of what is on its way, to send again what never arrived. */
+  const sentFiles = new Map<string, File[]>()
+
+  const path = (tenantId: string, id: string) => `/tenants/${tenantId}/conversations/${id}`
+
+  function put(next: OpenConversation) {
+    if (open.value?.id === next.id) open.value = next
+    kept.delete(next.id)
+    // Only the end of a conversation is kept: what comes back is its newest messages.
+    if (!next.hasAfter) kept.set(next.id, next)
+    if (kept.size > KEPT) kept.delete(kept.keys().next().value!)
+  }
+  const known = (id: string) => (open.value?.id === id ? open.value : kept.get(id))
+
+  /** What is on its way: the server's word, and what it has not heard of or did not know when it was asked. */
+  function onTheWay(id: string, saved: Message[], told: OutgoingMessage[], asked: number): OutgoingMessage[] {
+    const there = new Set([...told, ...saved].map(m => m.client_id).filter(Boolean))
+    const mine = (known(id)?.outgoing ?? []).filter(o => !there.has(o.client_id) && (o.local || (sentAt.get(o.client_id) ?? 0) > asked))
+    // The picture that was chosen here is shown until the message is a real one.
+    const pictures = new Map((known(id)?.outgoing ?? []).map(o => [`${o.client_id}/${o.attachments[0]?.name}`, o.attachments]))
+    return [...told.map(o => ({ ...o, attachments: pictures.get(`${o.client_id}/${o.attachments?.[0]?.name}`) ?? o.attachments ?? [] })), ...mine]
+  }
+
+  /** Opens a conversation: at its end, around the message a piece of work came from (`workId`), or around one message. */
+  async function openConversation(tenantId: string, id: string, { workId = '', around = '', signal }: { workId?: string; around?: string; signal?: AbortSignal } = {}): Promise<string[]> {
+    const there = !workId && !around ? kept.get(id) : undefined
+    if (open.value?.id !== id || !open.value.messages.length) open.value = there ?? { id, conversation: null, messages: [], outgoing: known(id)?.outgoing ?? [], send: null, hasBefore: false, hasAfter: false }
+    if (there) { await refreshMessages(tenantId); return [] }
+    const asked = ++tick
+    const { data } = await api.get(`${path(tenantId, id)}/messages`, {
+      params: { limit: PAGE, ...(workId ? { work_id: workId } : around ? { around } : {}) },
       signal,
     })
-    if (signal?.aborted) return []
-    messages.value = data.messages
-    currentConversation.value = data.conversation
+    if (signal?.aborted || open.value?.id !== id) return []
+    const saved: Message[] = data.messages ?? []
+    put({
+      id, conversation: data.conversation ?? null, messages: saved, outgoing: onTheWay(id, saved, data.outgoing ?? [], asked),
+      send: data.send ?? open.value.send, hasBefore: !!data.has_before, hasAfter: !!data.has_after,
+    })
     return data.work_message_ids ?? []
   }
 
-  return { conversations, messages, total, currentConversation, fetchConversations, fetchMessages }
+  /** Reads the newest messages again and lays them over what is there. */
+  async function refreshMessages(tenantId: string) {
+    const before = open.value
+    if (!before) return
+    const { id } = before
+    const asked = ++tick
+    const { data } = await api.get(`${path(tenantId, id)}/messages`, { params: { limit: PAGE } })
+    const now = known(id)
+    if (!now) return
+    const newest: Message[] = data.messages ?? []
+    const rest = { conversation: data.conversation ?? now.conversation, send: data.send ?? now.send, outgoing: onTheWay(id, newest, data.outgoing ?? [], asked) }
+    // The person reads far above: what is new waits at the end.
+    if (now.hasAfter) { put({ ...now, ...rest }); return }
+    const fresh = new Set(newest.map(m => m.id))
+    const joined = now.messages.some(m => fresh.has(m.id))
+    // So much came that there is a gap between the two: the older part is loaded again when it is asked for.
+    if (!joined) { put({ ...now, ...rest, messages: newest, hasBefore: !!data.has_before }); return }
+    const older = now.messages.slice(0, now.messages.findIndex(m => fresh.has(m.id)))
+    put({ ...now, ...rest, messages: [...older, ...newest], hasBefore: older.length ? now.hasBefore : !!data.has_before })
+  }
+
+  async function fetchBefore(tenantId: string) {
+    const now = open.value, first = now?.messages[0]
+    if (!now?.hasBefore || !first) return
+    const { data } = await api.get(`${path(tenantId, now.id)}/messages`, { params: { limit: PAGE, before: first.id } })
+    const then = open.value
+    if (then?.id !== now.id || then.messages[0]?.id !== first.id) return
+    put({ ...then, messages: [...(data.messages ?? []), ...then.messages], hasBefore: !!data.has_before })
+  }
+  async function fetchAfter(tenantId: string) {
+    const now = open.value, last = now?.messages.at(-1)
+    if (!now?.hasAfter || !last) return
+    const { data } = await api.get(`${path(tenantId, now.id)}/messages`, { params: { limit: PAGE, after: last.id } })
+    const then = open.value
+    if (then?.id !== now.id || then.messages.at(-1)?.id !== last.id) return
+    const there = new Set(then.messages.map(m => m.id))
+    put({ ...then, messages: [...then.messages, ...(data.messages as Message[] ?? []).filter(m => !there.has(m.id))], hasAfter: !!data.has_after })
+  }
+  function closeConversation() { open.value = null }
+
+  /** Seen up to its last message. */
+  async function markRead(tenantId: string, id: string, until: string) {
+    const row = conversations.value.find(c => c.id === id)
+    if (row?.unread_count) {
+      counts.value = { ...counts.value, unread: Math.max(0, counts.value.unread - 1) }
+      changeRow(id, { unread_count: 0 })
+    }
+    await api.post(`${path(tenantId, id)}/read`, { until })
+  }
+
+  // ---------- Writing ----------
+  const drafts = ref<Record<string, ReplyDraft>>({})
+  function writeDraft(id: string, change: Partial<ReplyDraft>) {
+    const next = { ...NO_REPLY, ...drafts.value[id], ...change }
+    const { [id]: _, ...others } = drafts.value
+    drafts.value = next.text || next.files.length || next.internal ? { ...others, [id]: next } : others
+  }
+
+  function changeOutgoing(id: string, clientId: string, change: (mine: OutgoingMessage[]) => OutgoingMessage[]) {
+    const now = known(id)
+    if (!now) return
+    const at = now.outgoing.findIndex(o => o.client_id === clientId)
+    const others = now.outgoing.filter(o => o.client_id !== clientId)
+    others.splice(at < 0 ? others.length : at, 0, ...change(now.outgoing.filter(o => o.client_id === clientId)))
+    put({ ...now, outgoing: others })
+  }
+
+  async function post(tenantId: string, id: string, clientId: string, text: string, files: File[], threadId: string, again = false) {
+    // A reading that came first knows more: part of it may be with the customer already.
+    const arrived = () => known(id)?.messages.some(m => m.client_id === clientId)
+    const body = { client_id: clientId, text, ...(threadId ? { thread_id: threadId } : {}) }
+    try {
+      const { data } = await api.post<{ outgoing: OutgoingMessage[] }>(`${path(tenantId, id)}/messages`, ...(files.length
+        ? [await formWithFiles('message', body, files), { headers: { 'Content-Type': 'multipart/form-data' } }] as const
+        : [body] as const))
+      sentAt.set(clientId, ++tick)
+      const told = data.outgoing ?? []
+      if (!arrived()) changeOutgoing(id, clientId, mine => told.map((o, i) => ({ ...o, attachments: mine[i]?.attachments.length ? mine[i]!.attachments : o.attachments ?? [] })))
+    } catch (error) {
+      const code = inboxErrorCode(error)
+      changeOutgoing(id, clientId, mine => mine.map(o => (o.local || again ? { ...o, status: 'failed', error: code } : o)))
+    }
+  }
+
+  /** Sends words and files to the customer. They stand in the conversation at once; what goes wrong is told there. */
+  function reply(tenantId: string, { text, files, thread }: Pick<ReplyDraft, 'text' | 'files' | 'thread'>, by: { id: string; name: string }) {
+    const now = open.value
+    text = text.trim()
+    if (!now || (!text && !files.length)) return
+    const clientId = crypto.randomUUID()
+    const base = { client_id: clientId, status: 'sending' as const, created_at: new Date().toISOString(), sent_by: by, local: true }
+    const parts: OutgoingMessage[] = [
+      ...(text ? [{ ...base, id: `${clientId}/0`, text, content_type: 'text', attachments: [] }] : []),
+      ...files.map((file, i) => {
+        const image = file.type.startsWith('image/')
+        return { ...base, id: `${clientId}/${i + 1}`, text: '', content_type: image ? 'image' : 'file', attachments: [{ type: image ? 'image' : 'file', name: file.name, size: file.size, ...(image ? { url: URL.createObjectURL(file) } : {}) }] }
+      }),
+    ]
+    if (files.length) sentFiles.set(clientId, files)
+    put({ ...now, outgoing: [...now.outgoing, ...parts] })
+    // Its row says so at once, and rises to the top.
+    const row = conversations.value.find(c => c.id === now.id)
+    if (row) {
+      const last = parts.at(-1)!
+      conversations.value = [
+        { ...row, last_message_at: base.created_at, last_message: { sender_type: 'agent', sender_name: by.name, text: last.text || last.attachments[0]?.name || '', content_type: last.content_type } },
+        ...conversations.value.filter(c => c !== row),
+      ]
+    }
+    return post(tenantId, now.id, clientId, text, files, thread)
+  }
+
+  /** Sends again what did not go out. The same id goes along, so nothing the customer has is sent twice. */
+  function sendAgain(tenantId: string, id: string, clientId: string) {
+    const mine = known(id)?.outgoing.filter(o => o.client_id === clientId) ?? []
+    if (!mine.length) return
+    changeOutgoing(id, clientId, all => all.map(o => (o.status === 'failed' || o.status === 'unknown' ? { ...o, status: 'sending', error: '' } : o)))
+    // The files are on the server already, unless they never got there.
+    const files = mine.some(o => o.local) ? sentFiles.get(clientId) ?? [] : []
+    return post(tenantId, id, clientId, mine.find(o => o.content_type === 'text')?.text ?? '', files, '', true)
+  }
+  async function discard(tenantId: string, id: string, item: OutgoingMessage) {
+    changeOutgoing(id, item.client_id, mine => mine.filter(o => o.id !== item.id))
+    if (item.local) return
+    try { await api.delete(`${path(tenantId, id)}/outgoing/${item.id}`) } catch { /* It is there again with the next reading. */ }
+  }
+
+  // ---------- Threads with agents ----------
+  const threads = ref<WorkThread[]>([])
+  const threadsLoaded = ref(false)
+  let threadsOf = ''
+  async function fetchThreads(tenantId: string, id: string) {
+    if (threadsOf !== id) {
+      threadsOf = id
+      threads.value = []
+      threadsLoaded.value = false
+    }
+    const { data } = await api.get<{ threads?: WorkThread[] | null }>(`${path(tenantId, id)}/threads`)
+    if (threadsOf !== id) return
+    threads.value = data.threads ?? []
+    threadsLoaded.value = true
+  }
+
+  /** Another company, or the page was left. */
+  function reset() {
+    listAsk++
+    conversations.value = []
+    total.value = 0
+    counts.value = { unread: 0, waiting: 0 }
+    cursor.value = ''
+    open.value = null
+    for (const { outgoing: left } of kept.values()) for (const o of left) for (const file of o.attachments) if (file.url?.startsWith('blob:')) URL.revokeObjectURL(file.url)
+    kept.clear()
+    sentAt.clear()
+    sentFiles.clear()
+    threads.value = []
+    threadsOf = ''
+  }
+
+  return {
+    conversations, total, counts, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow,
+    messages, outgoing, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
+    drafts, writeDraft, reply, sendAgain, discard,
+    threads, threadsLoaded, fetchThreads, reset,
+  }
 })

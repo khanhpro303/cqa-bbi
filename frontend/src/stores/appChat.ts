@@ -49,7 +49,7 @@ export function chatErrorCode(error: unknown): string {
 /** The customer's conversation a chat stands beside, and the message it was opened from. */
 export interface ChatPlace { conversation_id: string; anchor_message_id?: string }
 
-/** `keeps`: this browser remembers which chat was open and whether the panel was. */
+/** `keeps`: the one chat of the panel, whose answer goes on being followed when another is read; this browser remembers which was open. */
 const chatSetup = (keeps: boolean) => () => {
   const tenantId = ref('')
   const userId = ref('')
@@ -175,6 +175,12 @@ const chatSetup = (keeps: boolean) => () => {
     page++
     reading++
     clearTimeout(readAgain)
+    // Threads run side by side: one that is left goes on by itself, and is followed again when it is read.
+    if (!keeps && turn.value?.messageId) {
+      following?.abort()
+      following = null
+      endTurn()
+    }
     editing.value = null
     if (turn.value?.chatId === '') turn.value = { ...turn.value, chatId: NAMELESS }
     if (queued.value?.chatId === '') queued.value = { ...queued.value, chatId: NAMELESS }
@@ -395,7 +401,8 @@ const chatSetup = (keeps: boolean) => () => {
         remember({ chat: id })
         if (!chatId) void awaitName(data.chat)
       }
-      void follow(id, data.answer.id)
+      if (!keeps && !here() && !way.stopped) endTurn()
+      else void follow(id, data.answer.id)
       if (way.stopped) void stop()
       // The person came back to it while the message was on its way.
       if (!here() && chat.value?.id === id) void read(id)
@@ -672,7 +679,8 @@ const chatSetup = (keeps: boolean) => () => {
 export const useAppChatStore = defineStore('appChat', chatSetup(true))
 /** The thread open beside a customer's conversation (components/messages): the same chat, in a place of its own. */
 export const useThreadChatStore = defineStore('threadChat', chatSetup(false))
-export type AppChatStore = ReturnType<typeof useAppChatStore>
+/** What the two have in common: all but what Pinia adds under a name of its own. */
+export type AppChatStore = Omit<ReturnType<typeof useAppChatStore>, `$${string}`>
 
 /** What shows a thread provides its chat; everything else belongs to the in-app chat. */
 export const CHAT_HERE: InjectionKey<AppChatStore> = Symbol('chat')

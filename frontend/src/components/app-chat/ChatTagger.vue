@@ -19,8 +19,9 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch 
 import { useI18n } from 'vue-i18n'
 import { useChatHere } from '../../stores/appChat'
 import { agentsLike, tagAt, type Tag } from './tagging'
-import type { ChatAgent } from './types'
+import type { ChatAgent, ChatMention } from './types'
 
+const props = defineProps<{ /** Who is tagged already, when the field is not the one of the chat. */ mentions?: ChatMention[] }>()
 const emit = defineEmits<{ pick: [agent: ChatAgent, tag: Tag] }>()
 const { t } = useI18n()
 const chat = useChatHere()
@@ -52,7 +53,7 @@ const option = computed(() => (tag.value && found.value[active.value] ? `${listI
 
 /** Reads the field: the keyboards that build words out of keys have not told v-model yet. */
 function look({ value, selectionStart, selectionEnd }: HTMLTextAreaElement) {
-  const now = selectionStart === selectionEnd ? tagAt(value, selectionStart, chat.writing.mentions) : null
+  const now = selectionStart === selectionEnd ? tagAt(value, selectionStart, props.mentions ?? chat.writing.mentions) : null
   if (now?.from !== closed) closed = -1
   if (now && !tag.value) void chat.loadAgents()
   if (now?.query !== tag.value?.query) active.value = 0

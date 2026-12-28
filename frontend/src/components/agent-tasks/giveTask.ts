@@ -19,7 +19,7 @@ export interface TaskPayload {
 
 // UnreadableFile is a file the browser can no longer read: it was changed or
 // moved after it was chosen.
-class UnreadableFile extends Error {
+export class UnreadableFile extends Error {
   file: string
   constructor(file: string) {
     super(`cannot read ${file}`)

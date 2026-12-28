@@ -10,6 +10,8 @@ export default {
   apc_back: 'Back to the conversation',
   apc_new: 'New conversation',
   apc_history: 'Conversation history',
+  apc_beside: 'A thread in the conversation with {name}',
+  apc_beside_open: 'Open conversation',
   apc_history_new: 'Conversation history, there is something new',
   apc_has_news: 'Something new',
   apc_menu: 'More options',

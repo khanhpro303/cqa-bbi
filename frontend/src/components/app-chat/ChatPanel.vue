@@ -28,6 +28,9 @@
     </header>
 
     <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
+    <button v-if="chat.chat?.conversation_id && view === 'chat'" type="button" class="chat-beside" data-testid="chat-conversation" @click="emit('go', `/${chat.tenantId}/messages?conv=${chat.chat.conversation_id}&thread=${chat.chat.id}`)">
+      <v-icon size="16" aria-hidden="true">mdi-source-branch</v-icon><span>{{ t('apc_beside', { name: chat.chat.conversation_name || t('msg_unknown_customer') }) }}</span><strong>{{ t('apc_beside_open') }}</strong>
+    </button>
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
     <ChatTelegram v-else-if="view === 'telegram'" />
@@ -111,6 +114,7 @@ import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
 import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
 import { suggestionsFor } from './suggestions'
+import { useChatView } from './useChatView'
 import type { Chat } from './types'
 import { chatError } from './words'
 
@@ -149,8 +153,6 @@ const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 const canAsk = computed(() => !chat.abilities || chat.abilities.ready)
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
-/** The number of the newest answer: it alone can be asked for again. */
-const lastAnswer = computed(() => chat.messages.reduce((last, m, i) => (m.role === 'assistant' ? i : last), -1))
 const touch = window.matchMedia?.('(pointer: coarse)').matches
 /** The box may be on its way: another view of the panel was open. */
 const focus = () => { void nextTick(() => composer.value?.focus()) }
@@ -162,14 +164,6 @@ function suggest(key: string) {
   chat.atEnd = true
   void chat.send(t(key), composer.value?.withPage ? props.page.text : '')
   if (!touch) focus()
-}
-/** Asks the question of this answer once more. */
-function again(index: number) {
-  const question = chat.messages.slice(0, index).reverse().find(m => m.role === 'user')
-  if (!question) return
-  chat.editing = null
-  chat.atEnd = true
-  void chat.send(question.text, question.page, question.id, '', { mentions: question.mentions })
 }
 
 function onEscape(event: KeyboardEvent) {
@@ -201,52 +195,7 @@ function openNews(id: string) {
 }
 
 // ---------- Reading ----------
-/** A report came below what is being read. */
-const below = computed(() => !chat.atEnd && chat.news.some(n => n.id === chat.chat?.id))
-function onScroll() {
-  const box = list.value
-  // A report that waits below is read once all of it shows: the mascot under it need not.
-  if (box) chat.atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < (below.value ? 130 : 72)
-}
-function toEnd(smooth = false) {
-  const box = list.value
-  box?.scrollTo?.({ top: box.scrollHeight, behavior: smooth && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' })
-}
-/** To the newest message. An answer longer than the view is read from its question on. */
-function toNewest() {
-  const box = list.value, shown = box?.querySelectorAll<HTMLElement>('.chat-message')
-  // A report is asked by nobody just before it: it is read from its own top.
-  const answer = shown?.[shown.length - 1], question = newest()?.role === 'report' ? answer : shown?.[shown.length - 2]
-  if (box && question && answer && chat.messages.at(-1)?.status !== 'running' && answer.offsetHeight > box.clientHeight - 60) {
-    box.scrollTo?.({ top: box.scrollTop + question.getBoundingClientRect().top - box.getBoundingClientRect().top - 12 })
-  } else toEnd()
-}
-// Only what is new moves the view: a card that is confirmed stays where it was pressed.
-const newest = () => chat.messages.at(-1)
-watch([() => newest()?.id, () => newest()?.status, () => newest()?.steps?.length, () => newest()?.charts?.length, () => chat.actions.length, () => chat.view, () => chat.called], async () => {
-  if (!chat.atEnd || chat.view !== 'chat') return
-  await nextTick()
-  toNewest()
-})
-watch(() => chat.chat?.id, () => { chat.atEnd = true })
-
-const doing = computed(() => {
-  const step = chat.messages.at(-1)?.steps?.at(-1)
-  if (!step) return t('apc_thinking')
-  return t(step.status === 'running' ? 'apc_looking' : 'apc_writing')
-})
-/** Read out once, when the whole answer is there. */
-const said = ref('')
-watch(() => chat.running, running => {
-  if (running) said.value = ''
-  else if (chat.messages.at(-1)?.status === 'done') said.value = t('apc_answered')
-})
-
-watch(() => newest()?.id, (_, before) => {
-  const report = newest()?.report
-  // Not in a chat that is just being opened.
-  if (report && before) said.value = t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
-})
+const { below, onScroll, toEnd, toNewest, doing, said, lastAnswer, again } = useChatView(chat, list, () => chat.view === 'chat')
 
 // ---------- The mascot ----------
 watch(() => chat.pulse, pulse => {
@@ -304,6 +253,11 @@ onMounted(() => {
 
 .chat-head__new { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border: 1.5px solid rgb(var(--v-theme-surface)); border-radius: 50%; background: rgb(var(--v-theme-primary)); }
 .chat-told { flex: none; padding: 2px 8px 2px 16px; border-bottom: 1px solid var(--cqa-line); background: rgba(var(--v-theme-primary), 0.07); }
+
+.chat-beside { display: flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 6px 16px; border-bottom: 1px solid var(--cqa-line); color: var(--cqa-muted); font-size: 0.8125rem; text-align: start; cursor: pointer; }
+.chat-beside:hover { background: var(--cqa-tint); }
+.chat-beside span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-beside strong { flex: none; color: var(--chat-link); font-weight: 600; }
 
 .chat-list { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 18px 16px 8px; overflow-y: auto; overscroll-behavior: contain; outline: none; }
 .chat-list__wait { display: grid; flex: 1; place-content: center; justify-items: center; gap: 12px; color: var(--cqa-muted); }

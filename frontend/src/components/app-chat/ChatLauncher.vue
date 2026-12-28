@@ -92,12 +92,12 @@ defineExpose({ focus: () => button.value?.focus() })
 <style scoped>
 .chat-launcher {
   position: fixed;
-  /* Beside whatever stands on the right; above a page's own foot and the guide's button. */
-  right: calc(var(--cqa-side, 0px) + 20px);
-  bottom: calc(88px + env(safe-area-inset-bottom));
+  /* Beside whatever stands on the right (--cqa-side), and beside the open lane of the Messages page (--cqa-lane); above a page's own foot, the guide's button and the reply box of that page (--cqa-lift). */
+  right: calc(var(--cqa-side, 0px) + var(--cqa-lane, 0px) + 20px);
+  bottom: calc(max(88px, var(--cqa-lift, 0px)) + env(safe-area-inset-bottom));
   z-index: 1100;
   font-family: var(--cqa-font);
-  transition: right 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: right 0.2s cubic-bezier(0.4, 0, 0.2, 1), bottom 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .chat-launcher__button {
   position: relative;

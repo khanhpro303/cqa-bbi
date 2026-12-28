@@ -10,6 +10,8 @@ export default {
   apc_back: 'Quay lại cuộc trò chuyện',
   apc_new: 'Cuộc trò chuyện mới',
   apc_history: 'Lịch sử trò chuyện',
+  apc_beside: 'Luồng việc trong hội thoại với {name}',
+  apc_beside_open: 'Mở hội thoại',
   apc_history_new: 'Lịch sử trò chuyện, có cập nhật mới',
   apc_has_news: 'Có cập nhật mới',
   apc_menu: 'Tùy chọn khác',
