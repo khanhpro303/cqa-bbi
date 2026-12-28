@@ -15,7 +15,7 @@ export interface PermissionGroup {
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'channels', label: 'Kênh chat', icon: 'mdi-message-processing-outline', area: 'operations', hint: 'Danh sách kênh, kết nối, đồng bộ' },
-  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat' },
+  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat (sửa = trả lời khách từ CQA, xuất hội thoại)' },
   { key: 'service_quality', label: 'Chất lượng CSKH', icon: 'mdi-star-check-outline', area: 'customers', hint: 'Báo cáo, đánh giá và hàng chờ Messenger. Sửa để đánh dấu đã xử lý và đồng bộ nhãn.' },
   { key: 'cases', label: 'Khiếu nại', icon: 'mdi-alert-circle-outline', area: 'customers', hint: 'Ca khiếu nại trong Insights khách (sửa = xử lý ca, duyệt khiếu nại do trợ lý riêng soạn)' },
   { key: 'reports', label: 'Báo cáo vận hành', icon: 'mdi-chart-box-outline', area: 'operations', hint: 'Xem báo cáo vận hành hằng ngày' },

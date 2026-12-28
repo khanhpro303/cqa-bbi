@@ -94,7 +94,7 @@
                 <div v-else class="message-bubble">
                   <component :is="msg.quote.id ? 'button' : 'div'" v-if="msg.quote" :type="msg.quote.id ? 'button' : undefined" class="message-quote" :title="msg.quote.id ? t('msg_quote_open') : undefined" @click="msg.quote.id && emit('open', msg.quote.id)">
                     <strong v-if="msg.quote.sender_name">{{ msg.quote.sender_name }}</strong>
-                    <span>{{ msg.quote.text || t('msg_file_note') }}</span>
+                    <span>{{ lastWords(msg.quote, t) }}</span>
                   </component>
                   <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
@@ -188,6 +188,7 @@ import BotWaiting from '../BotWaiting.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
+import { lastWords } from './sendWords'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 

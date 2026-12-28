@@ -20,8 +20,8 @@
         </div>
       </div>
       <div class="messages-detail-actions">
-        <div class="lane-doors" role="group" :aria-label="t('msg_lane')">
-          <button v-for="door in doors" :key="door.name" type="button" :class="{ 'is-on': lane === door.name, 'is-aside': door.name !== 'work' }" :aria-pressed="lane === door.name" :title="door.title" :data-testid="`lane-${door.name}`" :data-guide="door.name === 'work' ? 'messages-work' : undefined" @click="emit('lane', lane === door.name ? '' : door.name)">
+        <div class="lane-doors" data-guide="messages-work" role="group" :aria-label="t('msg_lane')">
+          <button v-for="door in doors" :key="door.name" type="button" :class="{ 'is-on': lane === door.name, 'is-aside': door.name !== 'work' }" :aria-pressed="lane === door.name" :title="door.title" :data-testid="`lane-${door.name}`" @click="emit('lane', lane === door.name ? '' : door.name)">
             <v-icon size="19" aria-hidden="true">{{ door.icon }}</v-icon>
             <span class="lane-doors__name">{{ door.title }}</span>
             <span v-if="door.count" class="lane-doors__count" :class="door.tone">{{ door.count }}</span>

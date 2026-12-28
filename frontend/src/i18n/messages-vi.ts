@@ -68,7 +68,7 @@ export default {
   msg_shut_channel_off: 'Kênh này đang tắt nên chưa gửi được tin.',
   msg_shut_account_changed: 'Kênh đã đổi sang tài khoản {app} khác nên không gửi tiếp vào hội thoại này được.',
   msg_shut_unsupported: 'Chưa trả lời từ đây được. Hãy trả lời khách trong {app}.',
-  msg_shut_not_configured: 'Kênh này chưa cài đặt xong phần gửi tin. Nhờ quản trị viên kiểm tra ở trang Kênh.',
+  msg_shut_not_configured: 'Kênh này chưa cài đặt xong phần gửi tin. Nhờ quản trị viên kiểm tra ở trang Kênh chat.',
 
   // What did not go out
   msg_send_again: 'Gửi lại',

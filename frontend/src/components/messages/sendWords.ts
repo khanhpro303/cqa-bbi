@@ -26,10 +26,19 @@ export function messageWords(message: Pick<Message, 'content' | 'content_type' |
   return files[0]?.name || t('msg_file_note')
 }
 
-/** The same for the last message of a row in the list, which comes ready cut. */
-export function lastWords({ text, content_type: type }: LastMessage, t: Translator['t']): string {
-  if (text.trim()) return text
-  return t(type === 'sticker' ? 'msg_sticker_note' : type.startsWith('image') || type === 'photo' ? 'msg_image_note' : 'msg_file_note')
+/**
+ * The same for words that come cut short: the last message of a row in the list, a quoted
+ * one. Some channels keep a picture or a link as JSON, and half of that can only be
+ * searched for its title; a message without words comes as its kind, "[image]".
+ */
+export function lastWords({ text, content_type: type = '' }: Pick<LastMessage, 'text'> & { content_type?: string }, t: Translator['t']): string {
+  const kind = /^\[(\w+)\]$/.exec(text.trim())?.[1] ?? type
+  if (/^\s*\{\s*"/.test(text)) {
+    const titles = [...text.matchAll(/"(?:title|description)"\s*:\s*("(?:[^"\\]|\\.)+")/g)].map(([, title]) => { try { return String(JSON.parse(title!)) } catch { return '' } })
+    const title = titles.find(words => words.trim() && !/^https?:/.test(words))
+    if (title) return title
+  } else if (text.trim() && !/^\[\w+\]$/.test(text.trim())) return text
+  return t(kind === 'sticker' ? 'msg_sticker_note' : kind.startsWith('image') || kind === 'photo' ? 'msg_image_note' : 'msg_file_note')
 }
 
 /** An agent's answer the way it is written in a chat app, which knows no headings, tables or bold: plain lines. */
@@ -37,11 +46,11 @@ export function plainAnswer(markdown: string): string {
   return markdown
     .replace(/\r/g, '')
     .replace(/^```.*$/gm, '')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s{0,3}>\s?/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '- ')
-    .replace(/^\s*\|?[\s:|-]*-{3,}[\s:|-]*\|?\s*$\n?/gm, '')
-    .replace(/^\s*\|(.+)\|\s*$/gm, (_, cells: string) => cells.split('|').map(cell => cell.trim()).filter(Boolean).join(' - '))
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]{0,3}>[ \t]?/gm, '')
+    .replace(/^[ \t]*[-*+][ \t]+/gm, '- ')
+    .replace(/^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*\|?[ \t]*$\n?/gm, '')
+    .replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, cells: string) => cells.split('|').map(cell => cell.trim()).filter(Boolean).join(' - '))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, words: string, url: string) => (words === url ? url : `${words}: ${url}`))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')

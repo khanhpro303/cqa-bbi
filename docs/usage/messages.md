@@ -10,7 +10,7 @@ Vào **Tin nhắn** để đọc và trả lời khách từ một nơi, không 
 
 ## Giao diện hộp thư
 
-Trên máy tính, danh sách hội thoại nằm bên trái và cuộc chat đang mở nằm bên phải. Trên điện thoại, chọn một hội thoại để mở toàn màn hình, rồi dùng nút quay lại để trở về danh sách.
+Trên máy tính, danh sách hội thoại nằm bên trái, cuộc chat đang mở ở giữa, và làn bên phải chứa **Luồng việc**, **Đánh giá**, **Phân loại** của cuộc chat đó. Mở hoặc đóng làn bằng ba nút trên đầu cuộc chat. Khi thiếu chỗ, danh sách thu lại còn ảnh đại diện: rê chuột vào để xem lại đầy đủ. Trên điện thoại, mỗi lần hiện một phần: chọn một hội thoại để mở, rồi dùng nút quay lại để trở về danh sách.
 
 Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất, số tin bạn chưa đọc và các luồng đang nhờ trợ lý. Tin mới tự hiện, không phải tải lại trang.
 
@@ -24,6 +24,7 @@ Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất
 | --- | --- |
 | Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
 | Các nút loại kênh | Lọc nhanh Tất cả, Messenger, Zalo OA hoặc Zalo cá nhân. |
+| **Tất cả / Chưa đọc / Chờ trả lời** | Chọn nhóm hội thoại cần xem, kèm số đang có. |
 | **Bộ lọc → Kênh** | Chọn đúng một Page, OA hoặc tài khoản Zalo. Danh sách này đi theo loại kênh đang chọn. |
 | **Bộ lọc → Đánh giá** | Chọn đã/chưa đánh giá, Đạt hoặc Không đạt. |
 
@@ -31,17 +32,16 @@ Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loạ
 
 ## Đọc một hội thoại
 
-Ba tab ở khung chi tiết gồm:
-
-- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, sticker, file và link mà hệ thống đã lưu được. Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn.
-- **Đánh giá** hiển thị lần QC mới nhất, điểm, thay đổi so với lần trước và lịch sử đánh giá. Khi chưa có tác vụ QC, tab hiện trạng thái trống.
+- **Cuộc chat** hiển thị nội dung, người gửi, thời gian, ảnh, sticker, file và link mà hệ thống đã lưu được. Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
+- **Luồng việc**: xem [Nhờ trợ lý ngay cạnh hội thoại](#luong-tro-ly).
+- **Đánh giá** hiển thị lần QC mới nhất, điểm, thay đổi so với lần trước và lịch sử đánh giá. Khi chưa có tác vụ QC, mục này trống.
 - **Phân loại** hiển thị nhãn và tóm tắt từ các tác vụ phân loại đã chạy.
 
 Thanh **Hành trình Messenger** chỉ xuất hiện với dữ liệu hành trình tương ứng. Link từ công việc nội bộ có thể mở đúng hội thoại và lần lượt nhảy tới các tin nguồn được dẫn chứng.
 
 ## Trả lời khách {#tra-loi-khach}
 
-Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
+Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter để xuống dòng). Kéo thả, dán hoặc bấm nút ghim để thêm ảnh và file. Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
 
 - **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo hoặc OA của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
 - **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo.
@@ -66,16 +66,26 @@ Chưa làm được từ CQA: thu hồi tin, trích dẫn tin, tag thành viên 
 
 Từ một hội thoại, hoặc từ đúng một tin nhắn, mở một **luồng** để nhờ [Hỏi CQA](/admin/app-chat) hay tag một agent làm việc, trong lúc bạn vẫn trả lời khách bình thường. Ví dụ: “Soạn báo giá FF901 cho khách này”, “@Kế toán nội bộ kiểm tra công nợ của nhóm này”.
 
+Có ba cách mở luồng:
+
+- Gõ **@** trong ô trả lời và chọn agent. Ô chuyển sang màu đỏ với dòng **Giao việc cho agent, khách không thấy**, nút Gửi thành **Mở luồng**.
+- Đưa chuột vào một tin (trên điện thoại: chạm vào tin) rồi bấm biểu tượng nhánh để giao việc về đúng tin đó.
+- Bấm **Luồng việc → Mở luồng mới**.
+
+Một đường đỏ nối tin của khách với luồng đang xử lý tin đó. Đường chuyển màu cam khi luồng đang chờ bạn.
+
 - Trợ lý biết bạn đang nói về hội thoại nào và tin nào, tự đọc phần còn lại theo quyền của bạn.
 - Mở được nhiều luồng song song, tối đa 3 luồng cùng trả lời một lúc. Agent làm xong thì báo lại vào đúng luồng đó.
-- Trợ lý không tự nhắn khách. Bạn chép câu soạn sẵn sang ô trả lời, hoặc bảo trợ lý gửi rồi bấm xác nhận trên thẻ.
+- Trợ lý không tự nhắn khách. Bấm **Đưa vào ô trả lời** dưới câu soạn sẵn, đọc lại rồi gửi, hoặc bảo trợ lý gửi rồi bấm xác nhận trên thẻ.
 - Luồng là cuộc chat riêng của bạn, cũng có trong lịch sử của Hỏi CQA. Đồng nghiệp chỉ thấy bạn đang có luồng ở đó, không đọc được nội dung.
 - Mỗi câu hỏi tốn chi phí AI như Hỏi CQA.
 
 ## Chia sẻ và tải một cuộc chat
 
-- Nút **Chia sẻ** sao chép đường dẫn mở đúng hội thoại trong workspace. Người nhận vẫn phải đăng nhập và có quyền xem tin nhắn.
-- Nút **Tải xuống** tạo file TXT của hội thoại đang mở. Nếu có QC, file kèm kết quả đánh giá đang hiển thị.
+Bấm nút **⋮** trên đầu cuộc chat:
+
+- **Chia sẻ** sao chép đường dẫn mở đúng hội thoại trong workspace. Người nhận vẫn phải đăng nhập và có quyền xem tin nhắn.
+- **Tải xuống** tạo file TXT của cả hội thoại đang mở. Nếu có QC, file kèm kết quả đánh giá đang hiển thị.
 
 Hai thao tác này không gửi nội dung sang kênh chat nguồn.
 

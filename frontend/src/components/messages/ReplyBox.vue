@@ -51,7 +51,7 @@
         />
         <ChatFiles class="reply-files" :files="draft.files.map(f => ({ id: '', name: f.name, size: f.size }))" removable @remove="detach" />
         <div class="reply-bar">
-          <input ref="picker" type="file" multiple hidden :accept="accept" data-testid="reply-files-input" @change="choose" />
+          <input ref="picker" type="file" multiple hidden :accept="accept.join(',')" data-testid="reply-files-input" @change="choose" />
           <button v-if="maxFiles" type="button" :aria-label="t('msg_reply_attach')" :title="t('msg_reply_attach')" data-testid="reply-attach" @click="picker?.click()"><v-icon size="20">mdi-paperclip</v-icon></button>
           <button v-if="canTag" type="button" :aria-label="t('msg_reply_tag')" :title="t('msg_reply_tag')" data-testid="reply-tag" @mousedown.prevent @click="startTag"><v-icon size="20">mdi-at</v-icon></button>
           <small v-if="tooLong" role="alert">{{ t('msg_reply_long', { count: length.toLocaleString(locale), max: max.toLocaleString(locale) }) }}</small>
@@ -120,7 +120,7 @@ let forCustomer = false
 
 function submit() {
   if (!canSend.value) return
-  if (!draft.value.internal && !forCustomer && canTag.value && looksInternal()) { write({ internal: true, thread: '' }); return }
+  if (!draft.value.internal && !forCustomer && canTag.value && looksInternal()) { write({ internal: true, thread: '' }); sift(); return }
   forCustomer = false
   const said = { ...draft.value }
   tagger.value?.hide()
@@ -134,32 +134,36 @@ function toCustomer() {
   if (shut.value) { write(NO_REPLY); return }
   forCustomer = true
   write({ internal: false, anchor: '' })
+  sift()
   focus()
 }
 
 // ---------- Files ----------
 const problem = ref('')
 const maxFiles = computed(() => (draft.value.internal ? ATTACH_MAX_FILES : rules.value?.max_files ?? 0))
-const accept = computed(() => (draft.value.internal ? ATTACH_EXTENSIONS.join(',') : rules.value?.accept ?? ''))
+/** By extension: ".jpg". */
+const accept = computed<readonly string[]>(() => (draft.value.internal ? ATTACH_EXTENSIONS : rules.value?.accept ?? []))
 const maxBytes = computed(() => (draft.value.internal ? ATTACH_MAX_BYTES : (rules.value?.max_file_mb ?? 0) * 1024 * 1024))
-function takes(file: File): boolean {
-  const kinds = accept.value.split(',').map(kind => kind.trim().toLowerCase()).filter(Boolean), name = file.name.toLowerCase()
-  return !kinds.length || kinds.some(kind => (kind.startsWith('.') ? name.endsWith(kind) : kind.endsWith('/*') ? file.type.startsWith(kind.slice(0, -1)) : file.type === kind))
+/** Why a file cannot go along; '' when it can. */
+function refusal(file: File, count: number): string {
+  if (count >= maxFiles.value) return t('msg_file_many', { max: maxFiles.value })
+  if (!accept.value.some(kind => file.name.toLowerCase().endsWith(kind))) return t('msg_file_kind', { name: file.name })
+  if (!file.size) return t('msg_file_empty', { name: file.name })
+  return file.size > maxBytes.value ? t('msg_file_large', { name: file.name, max: Math.round(maxBytes.value / 1024 / 1024) }) : ''
 }
-function attach(chosen: File[]) {
+function attach(chosen: File[], there: readonly File[] = draft.value.files) {
   problem.value = ''
-  const files = [...draft.value.files]
+  const files = [...there]
   for (const file of chosen) {
-    if (files.some(there => sameFile(there, file))) continue
-    if (files.length >= maxFiles.value) problem.value = t('msg_file_many', { max: maxFiles.value })
-    else if (!takes(file)) problem.value = t('msg_file_kind', { name: file.name })
-    else if (!file.size) problem.value = t('msg_file_empty', { name: file.name })
-    else if (file.size > maxBytes.value) problem.value = t('msg_file_large', { name: file.name, max: Math.round(maxBytes.value / 1024 / 1024) })
-    else { files.push(file); continue }
-    break
+    if (files.some(old => sameFile(old, file))) continue
+    const why = refusal(file, files.length)
+    if (why) problem.value ||= why
+    else files.push(file)
   }
   write({ files })
 }
+/** The words are for the other one now, who may take other files. */
+const sift = () => { if (draft.value.files.length) attach(draft.value.files, []) }
 function detach(index: number) {
   problem.value = ''
   write({ files: draft.value.files.filter((_, i) => i !== index) })
@@ -215,6 +219,7 @@ function tag(agent: ChatAgent, { from, query }: Tag) {
     internal: true, thread: '',
     mentions: [...draft.value.mentions.filter(m => m.id !== id && m.name !== name), { id, name, personal }],
   })
+  sift()
 }
 
 // ---------- Writing ----------
@@ -250,6 +255,7 @@ function focus() {
 function take(words: string, thread: string) {
   const { text, internal } = draft.value
   write({ text: internal || !text.trim() ? words : `${text.trimEnd()}\n${words}`, internal: false, mentions: [], anchor: '', thread })
+  if (internal) sift()
   void fit()
   void nextTick(() => { if (!touch) focus() })
 }

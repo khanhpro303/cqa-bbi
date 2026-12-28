@@ -74,8 +74,8 @@ export interface SendRules {
   max_text: number
   max_files: number
   max_file_mb: number
-  /** Extensions, as an <input type="file"> takes them. */
-  accept: string
+  /** The kinds of files it takes, by extension: ".jpg". */
+  accept: string[]
   /** The account the customer sees. */
   sender_name: string
 }

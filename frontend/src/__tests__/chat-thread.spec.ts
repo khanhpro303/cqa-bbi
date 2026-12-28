@@ -50,13 +50,14 @@ describe('a conversation in the look of its app', () => {
     expect(faces('zalo')).toEqual([true, false, false])
   })
 
-  it('says where to answer, since nothing is sent from here', () => {
-    const wrapper = thread([message()], { platform: 'zalo' })
-    expect(wrapper.get('.chat-readonly').text()).toBe('msg_readonly_in Zalo')
+  it('leaves the place under the messages to the page, which knows how to answer', () => {
+    const wrapper = mount(ChatThread, {
+      props: { messages: [message()], platform: 'zalo', loading: false, images: {}, workIds: new Set<string>() },
+      slots: { foot: '<form class="answer" />' }, global,
+    })
+    expect(wrapper.find('.messages-thread .answer').exists()).toBe(false)
+    expect(wrapper.find('.answer').exists()).toBe(true)
     wrapper.unmount()
-    const other = thread([message()], { platform: 'default' })
-    expect(other.get('.chat-readonly').text()).toBe('msg_readonly')
-    other.unmount()
   })
 
   it('writes the day, and the hour again after a long pause', () => {
