@@ -39,6 +39,8 @@ func (a assistantProposals) Propose(ctx context.Context, t models.AgentTask, too
 		return a.proposeComplaint(ctx, t, data)
 	case agents.ToolProposeCustomerMessage:
 		return a.proposeCustomerMessage(ctx, t, data)
+	case agents.ToolEmailCustomer:
+		return a.proposeCustomerEmail(ctx, t, data)
 	}
 	return agenttask.Proposal{}, fmt.Errorf("unknown tool %s", tool)
 }
@@ -54,6 +56,8 @@ func (a assistantProposals) Carry(ctx context.Context, t models.AgentTask, actio
 		return a.carryComplaint(ctx, t, action.Args)
 	case agents.ToolProposeCustomerMessage:
 		return a.carryCustomerMessage(ctx, t, action.Args)
+	case agents.ToolEmailCustomer:
+		return a.carryCustomerEmail(ctx, t, action.Args)
 	}
 	return "", notStarted(t, fmt.Errorf("unknown tool %s", action.Tool))
 }
@@ -104,7 +108,7 @@ func findProposalCustomer(ctx context.Context, tenantID, raw string) (customer m
 	}
 	like := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(code) + " - %"
 	var rows, found []models.CachedCustomer
-	if err := db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND (ma = ? OR ma LIKE ? ESCAPE '!')", tenantID, code, like).
+	if err := db.DB.WithContext(ctx).Select("ma", "ho_va_ten", "email").Where("tenant_id = ? AND (ma = ? OR ma LIKE ? ESCAPE '!')", tenantID, code, like).
 		Order("ma").Find(&rows).Error; err != nil {
 		return customer, false, err
 	}

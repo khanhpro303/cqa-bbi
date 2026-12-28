@@ -76,6 +76,9 @@ func visibleAgentTaskMCPTools(turn mcpTurn) []erpMCPTool {
 	var out []erpMCPTool
 	for _, spec := range agenttask.Specs() {
 		if turn.permissions.ToolAllowed(spec.Name) {
+			if spec.Name == agents.ToolEmailCustomer {
+				spec.Description += "\n" + engine.TaskPromptInstructions(turn.permissions.TenantID, engine.PromptCustomerEmailTool)
+			}
 			out = append(out, agentTaskMCPTool(spec))
 		}
 	}

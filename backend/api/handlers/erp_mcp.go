@@ -279,6 +279,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleInternalGroupMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleCustomerEmailMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
@@ -367,6 +368,12 @@ func ERPMCP(c *gin.Context) {
 				// a chat does wait for.
 				c.Request = c.Request.WithContext(pkg.WithCloudifyBackground(c.Request.Context()))
 			}
+		}
+		// The same tool in a staff member's own chat; on a task it is one of
+		// the task tools below.
+		if params.Name == agents.ToolEmailCustomer && (turn.permissions == nil || turn.permissions.AgentTaskID == "") {
+			reply(handleCustomerEmailTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
+			return
 		}
 		if agenttask.IsTool(params.Name) {
 			reply(handleAgentTaskMCPTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))

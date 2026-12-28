@@ -271,7 +271,7 @@ func DeleteTenant(c *gin.Context) {
 		}
 		for _, model := range []any{
 			&models.DongNghiepSession{}, &models.InternalWorkReminderDelivery{}, &models.InternalWorkReminderSchedule{},
-			&models.InternalWorkManagerReport{}, &models.InternalWorkNotice{},
+			&models.InternalWorkManagerReport{}, &models.InternalWorkNotice{}, &models.CustomerEmail{},
 			&models.ManagedInternalWork{}, &models.InternalWorkBatch{},
 			&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{},
 			&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{},

@@ -50,6 +50,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
     areas: [
       { value: 'campaign', label: 'log_campaign', icon: 'mdi-bullhorn-outline' },
       { value: 'crm_group', label: 'log_gmf', icon: 'mdi-account-group-outline' },
+      { value: 'customer_email', label: 'al_area_customer_email', icon: 'mdi-email-outline' },
       { value: 'crm.promotions', label: 'al_area_promotions', icon: 'mdi-sale-outline' },
       { value: 'sales_mission', label: 'al_area_missions', icon: 'mdi-handshake-outline' },
       { value: 'cloudify_orders', label: 'al_area_orders', icon: 'mdi-package-variant' },

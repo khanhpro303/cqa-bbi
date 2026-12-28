@@ -82,6 +82,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `search_drive` | Tick ở [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Không hiện ở form agent công ty; lưu tên tool này vào agent công ty bị từ chối. [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này |
 | `search_web` | Tick ở [trợ lý riêng](./my-assistants.md#tim-tren-web), và Owner bật ở thẻ Firecrawl | Chỉ đọc web công khai qua Firecrawl, tối đa 10 lần mỗi cây việc; từ chối khi cây việc đã đọc dữ liệu khách hàng. Không hiện ở form agent công ty. Hỏi CQA có [công tắc riêng](./app-chat.md#tra-web) |
 | `propose_order`, `propose_complaint`, `propose_customer_message` | Tick ở [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin. Agent công ty không có |
+| `email_customer` | Tick trong nhóm "Khách hàng", ở agent công ty hoặc trợ lý riêng | [Soạn mail cho khách](./customer-email.md); gửi tới email của khách trên Cloudify sau khi duyệt. Người giao cần quyền CRM: sửa |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |

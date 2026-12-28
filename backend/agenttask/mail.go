@@ -15,7 +15,8 @@ type RouteMailer struct {
 	DB *gorm.DB
 }
 
-var errNoEmailRoute = errors.New("chưa có kênh email đang bật trong Cài đặt thông báo")
+// ErrNoEmailRoute means the tenant has no email route that can send.
+var ErrNoEmailRoute = errors.New("chưa có kênh email đang bật trong Cài đặt thông báo")
 
 func (m RouteMailer) route(ctx context.Context, tenantID string) (string, error) {
 	limits, _, err := LoadLimits(ctx, m.DB, tenantID)
@@ -24,7 +25,7 @@ func (m RouteMailer) route(ctx context.Context, tenantID string) (string, error)
 	}
 	if limits.EmailRouteID != "" {
 		if _, err := notifications.EmailRouteSender(ctx, tenantID, limits.EmailRouteID); err != nil {
-			return "", errNoEmailRoute
+			return "", ErrNoEmailRoute
 		}
 		return limits.EmailRouteID, nil
 	}
@@ -37,13 +38,22 @@ func (m RouteMailer) route(ctx context.Context, tenantID string) (string, error)
 			return r.ID, nil
 		}
 	}
-	return "", errNoEmailRoute
+	return "", ErrNoEmailRoute
 }
 
 // Ready reports whether the tenant can send task emails.
 func (m RouteMailer) Ready(ctx context.Context, tenantID string) error {
 	_, err := m.route(ctx, tenantID)
 	return err
+}
+
+// Sender is the address the tenant's task emails come from.
+func (m RouteMailer) Sender(ctx context.Context, tenantID string) (string, error) {
+	routeID, err := m.route(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	return notifications.EmailRouteSender(ctx, tenantID, routeID)
 }
 
 // Send sends an approved email with its files.

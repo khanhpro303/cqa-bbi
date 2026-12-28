@@ -32,6 +32,9 @@ func (p *fakeProposer) Carry(context.Context, models.AgentTask, Action) (string,
 func TestProposalsAreForAssistants(t *testing.T) {
 	mine, company := models.AgentTask{ID: "t", OwnerUserID: "u"}, models.AgentTask{ID: "t"}
 	for _, tool := range proposingTools {
+		if tool == agents.ToolEmailCustomer {
+			continue // TestCustomerEmailIsForCompanyAgentsToo
+		}
 		p := &fakeProposer{outcome: "Đã làm."}
 		if got := (Toolbox{Proposer: p}).propose(t.Context(), company, "agent", tool, nil); !got.IsError || p.calls != 0 {
 			t.Errorf("%s for a company agent = %+v", tool, got)
@@ -61,6 +64,24 @@ func TestProposalsAreForAssistants(t *testing.T) {
 		}
 		if info, ok := agents.LookupTool(tool); !ok || !info.Personal {
 			t.Errorf("%s is not a tool of personal assistants", tool)
+		}
+	}
+}
+
+// An email to a customer may also be proposed by a company agent, and carried
+// out for one; without anything behind it, it is refused like the others.
+func TestCustomerEmailIsForCompanyAgentsToo(t *testing.T) {
+	for name, task := range map[string]models.AgentTask{"assistant": {ID: "t", OwnerUserID: "u"}, "company agent": {ID: "t"}} {
+		refusing := Toolbox{Proposer: &fakeProposer{err: ProposalRefused{"chưa có email."}}}
+		if got := refusing.propose(t.Context(), task, "agent", agents.ToolEmailCustomer, nil); !got.IsError || !strings.Contains(got.Text, "chưa có email.") {
+			t.Errorf("%s: refused = %+v", name, got)
+		}
+		done := Toolbox{Proposer: &fakeProposer{outcome: "Đã gửi."}}
+		if got, err := done.RunAction(t.Context(), task, Action{Tool: agents.ToolEmailCustomer}); got != "Đã gửi." || err != nil {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+		if got := (Toolbox{}).propose(t.Context(), task, "agent", agents.ToolEmailCustomer, nil); !got.IsError {
+			t.Errorf("%s with nothing behind it = %+v", name, got)
 		}
 	}
 }

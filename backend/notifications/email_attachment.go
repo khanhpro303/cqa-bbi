@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 )
@@ -30,6 +31,27 @@ type EmailAttachment struct {
 
 // ErrEmailRouteUnusable means the saved route cannot send customer email.
 var ErrEmailRouteUnusable = errors.New("email route cannot send")
+
+// ErrEmailUnconfirmed marks (errors.Is) a failure that leaves it unknown
+// whether the email went out: the line was cut while the server was taking it.
+// After any other error the email certainly did not.
+var ErrEmailUnconfirmed = errors.New("email may have been sent")
+
+// emailUnconfirmed marks an error without changing what it says.
+type emailUnconfirmed struct{ error }
+
+func (e emailUnconfirmed) Unwrap() error        { return e.error }
+func (e emailUnconfirmed) Is(target error) bool { return target == ErrEmailUnconfirmed }
+
+// smtpDataError is smtpRouteError once the message is being handed over: only
+// a server that answered has surely refused it.
+func smtpDataError(ctx context.Context, message string, err error) error {
+	var answered *textproto.Error
+	if errors.As(err, &answered) {
+		return smtpRouteError(ctx, message, err)
+	}
+	return emailUnconfirmed{smtpRouteError(ctx, message, err)}
+}
 
 // EmailRouteSender returns the sender address of an email route that can
 // send now (enabled, complete, SMTP or Resend), for the UI and checks.
@@ -148,10 +170,10 @@ func (n *smtpRouteNotifier) sendWithAttachments(ctx context.Context, to []string
 		return err
 	}
 	if _, err := writer.Write(message); err != nil {
-		return smtpRouteError(ctx, "message transmission failed", err)
+		return smtpDataError(ctx, "message transmission failed", err)
 	}
 	if err := writer.Close(); err != nil {
-		return smtpRouteError(ctx, "message was rejected", err)
+		return smtpDataError(ctx, "message was rejected", err)
 	}
 	_ = client.Quit()
 	return nil
@@ -230,7 +252,7 @@ func (n *resendNotifier) sendWithAttachments(ctx context.Context, subject, html 
 	n.client = &client
 	resp, err := n.postEmail(ctx, payload)
 	if err != nil {
-		return err
+		return emailUnconfirmed{err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -241,13 +263,17 @@ func (n *resendNotifier) sendWithAttachments(ctx context.Context, subject, html 
 		case http.StatusTooManyRequests:
 			hint = ": rate limit exceeded"
 		}
-		return fmt.Errorf("Resend rejected the email (HTTP %d)%s", resp.StatusCode, hint)
+		err := fmt.Errorf("Resend rejected the email (HTTP %d)%s", resp.StatusCode, hint)
+		if resp.StatusCode >= 500 {
+			return emailUnconfirmed{err}
+		}
+		return err
 	}
 	var result struct {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result); err != nil || strings.TrimSpace(result.ID) == "" {
-		return errors.New("Resend response did not include an email ID")
+		return emailUnconfirmed{errors.New("Resend response did not include an email ID")}
 	}
 	return nil
 }

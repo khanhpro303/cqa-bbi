@@ -181,6 +181,8 @@ gửi. Chỉ người giao duyệt được, và chỉ trên trang.
 | **Soạn ghi nhận khiếu nại** (`propose_complaint`) | Khiếu nại: sửa. CRM: xem | Lưu vào khiếu nại của nhóm khách rồi báo nhân viên phụ trách, như khi bot ghi trong nhóm. Khách không nhận tin nào |
 | **Soạn tin cho khách** (`propose_customer_message`) | CRM: sửa | Gửi đúng nguyên văn vào nhóm Zalo của khách |
 
+Trợ lý còn tick được **Soạn và gửi mail cho khách** (`email_customer`), duyệt cùng cách này: xem [Soạn và gửi mail cho khách](./customer-email.md).
+
 Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
 trợ lý riêng soạn.
 

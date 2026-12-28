@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,5 +147,35 @@ func TestResendSplitsRecipientsAndRetriesRateLimit(t *testing.T) {
 	}
 	if want := [][]string{to[:50], to[:50], to[50:]}; !reflect.DeepEqual(requests, want) {
 		t.Fatalf("unexpected recipient batches: %v", requests)
+	}
+}
+
+// Callers that must not send twice tell a refusal from a line that was cut.
+func TestSendFailuresTellWhetherTheEmailMayBeOut(t *testing.T) {
+	answer := func(status int, body string) resendTestTransport {
+		return func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+	}
+	for name, test := range map[string]struct {
+		transport resendTestTransport
+		unknown   bool
+	}{
+		"refused":       {answer(http.StatusUnauthorized, "{}"), false},
+		"server failed": {answer(http.StatusBadGateway, ""), true},
+		"no email id":   {answer(http.StatusOK, "{}"), true},
+		"line cut":      {func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }, true},
+	} {
+		n := &resendNotifier{config: resendConfig{apiKey: resendFixtureCredential, from: "cqa@example.com"}, to: []string{"a@example.com"}, client: &http.Client{Transport: test.transport}}
+		err := n.sendWithAttachments(context.Background(), "x", "y", nil)
+		if err == nil || errors.Is(err, ErrEmailUnconfirmed) != test.unknown {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := smtpDataError(context.Background(), "message was rejected", &textproto.Error{Code: 554, Msg: "spam"}); errors.Is(err, ErrEmailUnconfirmed) || err.Error() != "SMTP message was rejected (code 554)" {
+		t.Errorf("refused by the server: %v", err)
+	}
+	if err := smtpDataError(context.Background(), "message was rejected", io.EOF); !errors.Is(err, ErrEmailUnconfirmed) || err.Error() != "SMTP message was rejected" {
+		t.Errorf("cut: %v", err)
 	}
 }

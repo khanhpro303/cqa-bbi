@@ -82,6 +82,8 @@ var toolRules = map[string]ruleNeed{
 	// The staff shipment tools' descriptions.
 	engine.PromptShipmentAssignTool: {tools: []string{ToolAssignShipment}},
 	engine.PromptShipmentDraftTool:  {tools: []string{ToolDraftShipment}},
+	// How the email_customer tool writes to a customer.
+	engine.PromptCustomerEmailTool: {tools: []string{ToolEmailCustomer}},
 	// The lookup_payment_account tool description.
 	engine.PromptPaymentAccountTool: {tools: []string{ToolLookupPaymentAccount}},
 
@@ -136,6 +138,7 @@ var messageTemplates = []string{
 	engine.PromptMyAssistantAsks,
 	engine.PromptMyAssistantDone,
 	engine.PromptMyAssistantCustomerDraft,
+	engine.PromptCustomerEmailFrame,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,

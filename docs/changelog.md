@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Công cụ soạn và gửi mail cho khách
+
+- Agent nội bộ và trợ lý riêng gắn thêm được công cụ **[Soạn và gửi mail cho khách](/admin/customer-email)**: AI viết mail, app gửi tới email của khách trên Cloudify. Mặc định tắt, chỉ agent được tick mới có.
+- Mail luôn là bản nháp: nhân viên đồng ý ở tin nhắn sau trong chat Zalo riêng, hoặc bấm duyệt trên trang việc, thì mới gửi. Người nhờ gửi cần quyền **CRM: sửa**.
+- Cách viết và phần ký tên sửa ở **AI Engines**. Bot trả lời khách không đổi.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.
