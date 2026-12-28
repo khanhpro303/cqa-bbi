@@ -15,8 +15,10 @@ type CustomerEmail struct {
 	// The private chat the email was asked for in.
 	SourceChannelID string `gorm:"type:char(36);not null;index:idx_customer_email_open,priority:2"`
 	SenderZaloID    string `gorm:"type:varchar(128);not null;index:idx_customer_email_open,priority:3"`
-	DraftTurnID     string `gorm:"type:varchar(128);not null"`
-	ConfirmTurnID   string `gorm:"type:varchar(128);not null;default:''"`
+	// AgentKey is the agent that wrote it, which the person's yes goes to.
+	AgentKey      string `gorm:"type:varchar(100);not null;default:''"`
+	DraftTurnID   string `gorm:"type:varchar(128);not null"`
+	ConfirmTurnID string `gorm:"type:varchar(128);not null;default:''"`
 	// CustomerMA is the ERP's full code, Recipients its addresses as shown to
 	// the person, separated by ", ".
 	CustomerMA   string `gorm:"type:varchar(255);not null;index:idx_customer_email_customer,priority:2"`
@@ -27,7 +29,12 @@ type CustomerEmail struct {
 	Body    string `gorm:"type:text;not null"`
 	// Files (JSON, or empty) are the attached ones: what the person was told of
 	// them, where they are and what they held.
-	Files       string     `gorm:"type:text"`
+	Files string `gorm:"type:text"`
+	// ReadBack is the whole email as the app itself shows it to the person
+	// under the bot's answer. ShownAt is when it did: nobody can agree to an
+	// email before that.
+	ReadBack    string     `gorm:"type:text"`
+	ShownAt     *time.Time `gorm:"precision:3"`
 	Status      string     `gorm:"type:varchar(20);not null;index:idx_customer_email_open,priority:4"`
 	Reason      string     `gorm:"type:varchar(1000);not null;default:''"`
 	ExpiresAt   time.Time  `gorm:"precision:3;not null"`
@@ -38,3 +45,16 @@ type CustomerEmail struct {
 }
 
 func (CustomerEmail) TableName() string { return "customer_emails" }
+
+// CustomerEmailFile is what a file from Google Drive held when a waiting email
+// was drafted with it: that is what goes out, whatever became of the file on
+// Google Drive. It is deleted once the email is sent or dropped.
+type CustomerEmailFile struct {
+	EmailID   string        `gorm:"type:char(36);primaryKey"`
+	SHA256    string        `gorm:"column:sha256;type:char(64);primaryKey"`
+	Data      []byte        `gorm:"type:mediumblob;not null"`
+	CreatedAt time.Time     `gorm:"not null;index"`
+	Email     CustomerEmail `gorm:"foreignKey:EmailID;constraint:OnDelete:CASCADE"`
+}
+
+func (CustomerEmailFile) TableName() string { return "customer_email_files" }

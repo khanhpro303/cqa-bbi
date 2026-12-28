@@ -89,6 +89,10 @@ func handleAgentTaskMCPTool(ctx context.Context, tenantID string, permission *en
 	if permission == nil || permission.AgentTaskID == "" || permission.TenantID != tenantID || db.DB == nil {
 		return erpMCPResult([]byte(`{"error":"forbidden_token","message":"Công cụ này chỉ dùng khi làm việc được giao."}`), true)
 	}
+	// Looking for a file to attach proposes nothing (customer_email_drive.go).
+	if name == agents.ToolEmailCustomer && string(args["action"]) == `"drive"` {
+		return handleCustomerEmailTaskDrive(ctx, tenantID, permission, args)
+	}
 	box := agentTaskToolbox
 	if box.Store.DB == nil {
 		box.Store = AgentTaskStore()

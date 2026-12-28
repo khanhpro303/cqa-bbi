@@ -139,6 +139,7 @@ var messageTemplates = []string{
 	engine.PromptMyAssistantDone,
 	engine.PromptMyAssistantCustomerDraft,
 	engine.PromptCustomerEmailFrame,
+	engine.PromptCustomerEmailReadBack,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,

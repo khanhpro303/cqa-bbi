@@ -193,7 +193,7 @@ export default {
   ag_tool_propose_customer_message: 'Soạn tin cho khách (chờ duyệt)',
   ag_tool_help_propose_customer_message: 'Trợ lý riêng soạn tin gửi nhóm Zalo của khách. Tin chỉ đi khi bạn bấm duyệt trên trang. Kênh chạy Internbot thì tin vào nhóm giám thị để nhân viên chuyển cho khách.',
   ag_tool_email_customer: 'Soạn và gửi mail cho khách',
-  ag_tool_help_email_customer: 'AI viết mail gửi tới email của khách trên Cloudify, kèm được file. Luôn là bản nháp: nhân viên đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.',
+  ag_tool_help_email_customer: 'AI viết mail gửi tới email của khách trên Cloudify, kèm được file, cả từ Google Drive. Nhân viên đọc và đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.',
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
   ag_tool_help_search_drive: 'Trợ lý riêng và Hỏi CQA tìm, đọc ghi chú nội bộ trong kho Google Drive của công ty, chỉ những ghi chú bạn được đọc. Kết quả trên trang việc chỉ bạn và chủ tài khoản đọc được. Hỏi CQA có sẵn, không cần chọn.',
   ag_tool_search_web: 'Tìm trên web',

@@ -149,14 +149,16 @@ func proposalSpecs() []ToolSpec {
 				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 1800 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
 				"group":         group,
 			})},
-		{agents.ToolEmailCustomer, "Soạn một email gửi khách hàng." + waits +
-			" Mỗi lần gọi một khách. Hệ thống tự lấy địa chỉ email của khách trên ERP và tự thêm phần ký tên; không nhận địa chỉ do bạn đưa vào.",
-			schema([]string{"customer_code", "subject", "body"}, map[string]any{
+		{agents.ToolEmailCustomer, "Soạn một email gửi khách hàng: cần customer_code, subject, body." + waits +
+			" action=drive thì chỉ tìm file để kèm trong thư mục Google Drive công ty đã kết nối, theo query, và việc vẫn chạy tiếp. Mỗi lần gọi một khách. Hệ thống tự lấy địa chỉ email của khách trên ERP và tự thêm phần ký tên; không nhận địa chỉ do bạn đưa vào.",
+			schema(nil, map[string]any{
+				"action":        map[string]any{"type": "string", "enum": []string{"draft", "drive"}, "description": "draft (mặc định): soạn email. drive: tìm file trên Google Drive."},
+				"query":         field("string", "Khi drive: vài từ trong tên hoặc nội dung file cần tìm, ví dụ catalogue LS2 2026."),
 				"customer_code": customer,
 				"subject":       field("string", "Tiêu đề email, một dòng, tối đa 200 ký tự."),
 				"body":          field("string", "Nguyên văn nội dung email, tối đa 5000 ký tự, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên."),
 				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
-					"description": fmt.Sprintf("File kèm: file_id của các file trong việc này (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
+					"description": fmt.Sprintf("File kèm: file_id của file trong việc này hoặc file tìm bằng action=drive, hay nguyên link Google Drive người giao đưa (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
 			})},
 	}
 }

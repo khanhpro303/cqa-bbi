@@ -32,9 +32,11 @@ import (
 
 // customerEmailFile is a file an email waits with.
 type customerEmailFile struct {
-	// ID is a task's file; URL is Zalo's link to one sent in a chat.
-	ID  string `json:"id,omitempty"`
-	URL string `json:"url,omitempty"`
+	// ID is a task's file; URL is Zalo's link to one sent in a chat; Link opens
+	// one that came from Google Drive (customer_email_drive.go).
+	ID   string `json:"id,omitempty"`
+	URL  string `json:"url,omitempty"`
+	Link string `json:"link,omitempty"`
 	// Label is how the approver tells the file from others.
 	Name   string `json:"name"`
 	Label  string `json:"label"`
@@ -128,6 +130,18 @@ func customerEmailLabels(files []customerEmailFile) []string {
 	return labels
 }
 
+// customerEmailFileLines also give the approver the link to what came from
+// Google Drive.
+func customerEmailFileLines(files []customerEmailFile) []string {
+	lines := customerEmailLabels(files)
+	for i, f := range files {
+		if lines[i] = "- " + lines[i]; f.Link != "" {
+			lines[i] += "\n  " + f.Link
+		}
+	}
+	return lines
+}
+
 // customerEmailTaskFiles are the files of t's tree with these IDs.
 func customerEmailTaskFiles(ctx context.Context, t models.AgentTask, ids []string) ([]customerEmailFile, error) {
 	ids, err := customerEmailFileIDs(ids)
@@ -137,9 +151,17 @@ func customerEmailTaskFiles(ctx context.Context, t models.AgentTask, ids []strin
 	var files []customerEmailFile
 	var found []models.AgentTaskFile
 	for _, id := range ids {
+		if isCustomerEmailDriveFile(id) {
+			file, f, err := customerEmailTaskDriveFile(ctx, t, id)
+			if err != nil {
+				return nil, err
+			}
+			files, found = append(files, file), append(found, f)
+			continue
+		}
 		f, err := (agenttask.Store{DB: db.DB}).File(ctx, t.TenantID, t.RootID, id)
 		if errors.Is(err, agenttask.ErrNotFound) {
-			return nil, notDone("không có file %s trong việc này. Chỉ dùng file_id của file trong việc.", id)
+			return nil, notDone("không có file %s trong việc này. Chỉ dùng file_id của file trong việc, file_id tìm bằng action=drive, hoặc link Google Drive.", id)
 		}
 		if err != nil {
 			return nil, err
@@ -208,23 +230,63 @@ func listCustomerEmailFiles(ctx context.Context, caller customerEmailCaller) (gi
 	for i, f := range sent {
 		files = append(files, gin.H{"file_id": f.ID, "name": names[i], "sent_at": customerEmailFileTime(f.SentAt, caller.scope.channel.TenantID)})
 	}
-	next := "Chọn đúng file nhân viên nói tới, mới nhất ở trên (ảnh đánh số theo thứ tự gửi, Ảnh 1 gửi trước nhất), rồi gọi action=draft với file_ids. Nhiều file mà chưa rõ file nào thì hỏi lại."
+	next := "Chọn đúng file nhân viên nói tới, mới nhất ở trên (ảnh đánh số theo thứ tự gửi, Ảnh 1 gửi trước nhất), rồi gọi action=draft với file_ids. Nhiều file mà chưa rõ file nào thì hỏi lại. Tài liệu chung của công ty (catalogue, bảng giá...) thì tìm bằng action=drive."
 	if len(files) == 0 {
-		next = "Nhân viên chưa gửi file nào vào chat riêng này trong 24 giờ qua. Nhờ họ gửi file vào đây rồi làm tiếp."
+		next = "Nhân viên chưa gửi file nào vào chat riêng này trong 24 giờ qua. Tài liệu chung của công ty thì tìm bằng action=drive; không thì nhờ họ gửi file hoặc link Google Drive vào đây rồi làm tiếp."
 	}
 	return gin.H{"files": files, "next": next}, nil
 }
 
-// customerEmailChatFiles are the files with these IDs that the person sent
-// the bot in this chat.
-func customerEmailChatFiles(ctx context.Context, caller customerEmailCaller, ids []string) ([]customerEmailFile, error) {
+// customerEmailChatFiles are the files with these IDs, with what they hold:
+// those the person sent the bot in this chat, and those on Google Drive.
+func customerEmailChatFiles(ctx context.Context, caller customerEmailCaller, ids []string) ([]customerEmailFile, []models.AgentTaskFile, error) {
 	ids, err := customerEmailFileIDs(ids)
 	if err != nil || len(ids) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
+	files, data := make([]customerEmailFile, len(ids)), make([]models.AgentTaskFile, len(ids))
+	var here, drive []int
+	var hereIDs []string
+	for i, id := range ids {
+		if isCustomerEmailDriveFile(id) {
+			drive = append(drive, i)
+		} else {
+			here, hereIDs = append(here, i), append(hereIDs, id)
+		}
+	}
+	// Each reports to the person what went wrong with it.
+	fetchCtx, cancel := context.WithDeadline(ctx, sentFilesBy(ctx))
+	defer cancel()
+	var fetch errgroup.Group
+	if len(here) > 0 {
+		fetch.Go(func() error {
+			sent, held, err := customerEmailSentFiles(ctx, caller, hereIDs)
+			for n, i := range here {
+				if err == nil {
+					files[i], data[i] = sent[n], held[n]
+				}
+			}
+			return err
+		})
+	}
+	for _, i := range drive {
+		fetch.Go(func() (err error) {
+			files[i], data[i], _, err = customerEmailDriveFile(fetchCtx, caller.scope.channel.TenantID, caller.userID, ids[i])
+			return err
+		})
+	}
+	if err := fetch.Wait(); err != nil {
+		return nil, nil, err
+	}
+	return files, data, checkCustomerEmailFiles(data)
+}
+
+// customerEmailSentFiles are the files with these IDs that the person sent
+// the bot in this chat.
+func customerEmailSentFiles(ctx context.Context, caller customerEmailCaller, ids []string) ([]customerEmailFile, []models.AgentTaskFile, error) {
 	sent, err := caller.chat().SentFiles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names := customerEmailSentNames(sent)
 	files := make([]customerEmailFile, len(ids))
@@ -232,23 +294,23 @@ func customerEmailChatFiles(ctx context.Context, caller customerEmailCaller, ids
 	for i, id := range ids {
 		at := slices.IndexFunc(sent, func(f agents.SentFile) bool { return f.ID == id })
 		if at < 0 {
-			return nil, notDone("không có file mã %s trong các file nhân viên gửi vào chat này 24 giờ qua. Xem lại bằng action=files, hoặc nhờ họ gửi lại file.", id)
+			return nil, nil, notDone("không có file mã %s trong các file nhân viên gửi vào chat này 24 giờ qua. Xem lại bằng action=files, tìm trên Google Drive bằng action=drive, hoặc nhờ họ gửi lại file.", id)
 		}
 		picked[i] = sent[at]
 		files[i] = customerEmailFile{URL: picked[i].URL, Name: names[at]}
 		if !picked[i].Photo && customerEmailFileTypes[fileread.Extension(files[i].Name)] == "" {
-			return nil, notDone("không kèm được file \"%s\": chỉ gửi được PDF, Word, Excel, PowerPoint, CSV, TXT và ảnh JPG, PNG, WebP.", files[i].Name)
+			return nil, nil, notDone("không kèm được file \"%s\": chỉ gửi được PDF, Word, Excel, PowerPoint, CSV, TXT và ảnh JPG, PNG, WebP.", files[i].Name)
 		}
 	}
 	data, err := downloadCustomerEmailFiles(ctx, files, sentFilesReserve)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range files {
 		if picked[i].Photo {
 			ext := photoExtension(data[i].Data)
 			if ext == "" {
-				return nil, notDone("có ảnh không phải JPG, PNG hay WebP nên không kèm được.")
+				return nil, nil, notDone("có ảnh không phải JPG, PNG hay WebP nên không kèm được.")
 			}
 			files[i].Name += ext
 		}
@@ -256,17 +318,22 @@ func customerEmailChatFiles(ctx context.Context, caller customerEmailCaller, ids
 		files[i].Label = fmt.Sprintf("%s (%s, gửi lúc %s)", files[i].Name, customerEmailFileSize(len(data[i].Data)),
 			customerEmailFileTime(picked[i].SentAt, caller.scope.channel.TenantID))
 	}
-	return files, checkCustomerEmailFiles(data)
+	return files, data, nil
 }
 
 // openCustomerEmailChatFiles fetches the files an agreed email waits with:
 // the same content the draft had, or none.
-func openCustomerEmailChatFiles(ctx context.Context, files []customerEmailFile) ([]models.AgentTaskFile, error) {
+func openCustomerEmailChatFiles(ctx context.Context, emailID string, files []customerEmailFile) ([]models.AgentTaskFile, error) {
 	data, err := downloadCustomerEmailFiles(ctx, files, customerEmailSendReserve)
 	if err != nil {
 		return nil, err
 	}
 	for i, f := range files {
+		if f.Link != "" {
+			if data[i], err = keptCustomerEmailFile(ctx, emailID, f); err != nil {
+				return nil, err
+			}
+		}
 		if customerEmailFileSum(data[i].Data) != f.SHA256 {
 			return nil, notDone("file \"%s\" không còn như lúc soạn mail. Nhờ nhân viên gửi lại file rồi soạn lại.", f.Name)
 		}
@@ -289,6 +356,9 @@ func downloadCustomerEmailFiles(ctx context.Context, files []customerEmailFile, 
 	defer cancel()
 	downloads, ctx := errgroup.WithContext(ctx)
 	for i, f := range files {
+		if f.URL == "" {
+			continue
+		}
 		downloads.Go(func() error {
 			data, err := readSentFile(ctx, f.URL, notifications.MaxEmailAttachmentBytes)
 			if !time.Now().Before(by) {

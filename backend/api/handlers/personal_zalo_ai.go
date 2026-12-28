@@ -138,6 +138,7 @@ func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req persona
 	}
 	chatKey := personalZaloSessionKey(req)
 	plan.Stick(ctx, chatKey)
+	personalZaloCustomerEmails(req).Keep(ctx, &plan)
 	if text := strings.TrimSpace(req.Text); text != "" {
 		from := plan.Selection.Agent.Key
 		reason := plan.Route(ctx, req.TenantID, agentRouterAsk(cfg, req.TenantID), agents.RouterInput(text)+personalZaloQuotedContext(req))

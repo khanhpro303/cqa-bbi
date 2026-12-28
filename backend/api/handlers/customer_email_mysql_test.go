@@ -34,6 +34,19 @@ func (m *customerMailbox) Send(_ context.Context, _ string, mail agenttask.Mail)
 	return m.fail
 }
 
+// showCustomerEmails moves the clock on, after the waiting emails were shown
+// under the bot's answer.
+func showCustomerEmails(t *testing.T, tenant string) func(time.Duration) {
+	move := moveDongNghiepClock(t)
+	return func(d time.Duration) {
+		if err := db.DB.Model(&models.CustomerEmail{}).Where("tenant_id = ? AND status = ? AND shown_at IS NULL", tenant, models.WorkNoticeDraft).
+			UpdateColumn("shown_at", dongNghiepClock()).Error; err != nil {
+			t.Fatal(err)
+		}
+		move(d)
+	}
+}
+
 func TestCustomerEmailAddresses(t *testing.T) {
 	for raw, want := range map[string][]string{
 		"":                                     nil,
@@ -59,7 +72,7 @@ func TestCustomerEmailChatMySQL(t *testing.T) {
 			setDongNghiepFixtureEnv(t)
 			f := newDongNghiepFixture(t, channel)
 			call := f.internalGroupCalls(t)
-			later := moveDongNghiepClock(t)
+			later := showCustomerEmails(t, f.tenant)
 			box := &customerMailbox{}
 			SetAgentTasks(agenttask.Toolbox{Mailer: box}, nil)
 			t.Cleanup(func() {
@@ -132,8 +145,8 @@ func TestCustomerEmailChatMySQL(t *testing.T) {
 			refused(owner(), draft("S001", ""), "cần subject")
 			refused(owner(), draft("S001", strings.Repeat("a", 201)), "200")
 			long := draft("S001", "Nghỉ Tết")
-			long["body"] = strings.Repeat("ấ", maxCustomerEmailReadBack)
-			refused(owner(), long, "không đọc lại trọn")
+			long["body"] = strings.Repeat("ấ", personalZaloTextLimit-100)
+			refused(owner(), long, "không hiện trọn")
 			own := owner()
 			own.Groups[0].Resources[0].ScopeType = "assigned"
 			refused(own, draft("S001", "Nghỉ Tết"), "trong phạm vi")
@@ -255,7 +268,7 @@ func TestCustomerEmailChatFilesMySQL(t *testing.T) {
 			setDongNghiepFixtureEnv(t)
 			f := newDongNghiepFixture(t, channel)
 			call := f.internalGroupCalls(t)
-			later := moveDongNghiepClock(t)
+			later := showCustomerEmails(t, f.tenant)
 			box := &customerMailbox{}
 			SetAgentTasks(agenttask.Toolbox{Mailer: box}, nil)
 			old := readSentFile
@@ -516,7 +529,7 @@ func TestCustomerEmailTaskMySQL(t *testing.T) {
 			id = give()
 			quote := file(id, "Báo giá.pdf")
 			f.propose(t, id, agents.ToolEmailCustomer, with(quote.ID))
-			if q := f.held(t, id); !strings.Contains(q.Text, "File kèm: Báo giá.pdf (1 KB, agent tạo lúc ") {
+			if q := f.held(t, id); !strings.Contains(q.Text, "File kèm:\n- Báo giá.pdf (1 KB, agent tạo lúc ") {
 				t.Errorf("the approver does not read of the file: %s", q.Text)
 			}
 			before := len(box.sent)

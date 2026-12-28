@@ -8,6 +8,9 @@ const (
 	PromptCustomerEmailTool = "chatbot_customer_email_tool"
 	// PromptCustomerEmailFrame is the email around the text the AI wrote.
 	PromptCustomerEmailFrame = "customer_email_frame"
+	// PromptCustomerEmailReadBack is how the app shows a waiting email in the
+	// chat of the person who asked for it, for their yes.
+	PromptCustomerEmailReadBack = "customer_email_read_back"
 )
 
 var customerEmailTaskPrompts = []TaskPrompt{
@@ -21,7 +24,8 @@ var customerEmailTaskPrompts = []TaskPrompt{
 - Tiêu đề ngắn, nói đúng việc. Nội dung mở đầu bằng lời chào có tên khách, nêu việc chính ngay, mỗi ý một đoạn ngắn, kết bằng điều cần khách làm hoặc phản hồi.
 - Giọng lịch sự, rõ ràng, xưng hô như công ty nói với khách. Viết tiếng Việt, trừ khi được nhờ viết ngôn ngữ khác.
 - Số liệu, mã đơn, giá, công nợ, ngày giao, khuyến mãi chỉ lấy từ người dùng hoặc từ công cụ đã tra; không bịa, không hứa thay công ty. Còn thiếu thì hỏi, không để chỗ trống kiểu [điền sau].
-- Mail có kèm file thì nói ngắn gọn file đó là gì. Không viết "đính kèm" khi không kèm file nào. Nhân viên nhắc tới file mà chưa thấy file thì nhờ họ gửi, không soạn thiếu file.
+- Mail có kèm file thì nói ngắn gọn file đó là gì. Không viết "đính kèm" khi không kèm file nào. Người dùng nhắc tới file mà chưa thấy file thì tìm trên Google Drive nếu là tài liệu chung của công ty (catalogue, bảng giá, chính sách), không có thì nhờ họ gửi file hoặc link Google Drive; không soạn thiếu file.
+- Tìm trên Google Drive ra nhiều file gần giống nhau (khác năm, khác bản) thì hỏi người dùng lấy file nào, đưa tên, thư mục và link để họ mở xem; không tự đoán. File trông là nội bộ (giá vốn, lương, hợp đồng của khách khác) thì không kèm, hỏi lại.
 - Không đưa thông tin của khách khác, giá vốn hay ghi chú nội bộ vào mail.
 - Không tự viết phần ký tên: hệ thống tự thêm.`,
 	},
@@ -44,6 +48,44 @@ Trân trọng,
 			{Name: "cong_ty", Description: "Tên công ty trong ứng dụng", Example: "BBI"},
 		},
 	},
+	{
+		Key:         PromptCustomerEmailReadBack,
+		Group:       "crm",
+		Kind:        TaskKindMessage,
+		Title:       "Mail cho khách: hỏi nhân viên duyệt trong chat",
+		Description: "App tự gắn đoạn này dưới câu trả lời của bot khi có mail chờ nhân viên đồng ý trong chat Zalo riêng, để không mail nào được gửi mà nhân viên chưa thấy nguyên văn. Đây là chữ nhân viên nhận được, không phải prompt cho AI.",
+		Instructions: `📧 MAIL CHỜ DUYỆT, CHƯA GỬI
+Tới: {nguoi_nhan}
+Tiêu đề: {tieu_de}
+{neu_file}File kèm:
+{neu_file}{file_kem}
+
+{noi_dung}
+
+Anh/chị đồng ý gửi mail này không? Cần sửa gì cứ nhắn em.`,
+		Required: []string{"{nguoi_nhan}", "{tieu_de}", "{neu_file}", "{file_kem}", "{noi_dung}"},
+		Placeholders: []TaskPlaceholder{
+			{Name: "nguoi_nhan", Description: "Tên khách và địa chỉ email nhận", Example: "An Phát (anphat@example.com)"},
+			{Name: "tieu_de", Description: "Tiêu đề mail", Example: "Lịch nghỉ Tết"},
+			{Name: "neu_file", Description: "Đặt đầu dòng: dòng chỉ hiện khi mail có file kèm", Line: true},
+			{Name: "file_kem", Description: "Các file kèm, mỗi file một dòng; file trên Google Drive có link để mở xem", Example: "- Catalogue.pdf (2,3 MB)"},
+			{Name: "noi_dung", Description: "Nguyên văn mail, gồm phần ký tên", Example: "Kính gửi Cửa hàng An Phát, ..."},
+		},
+	},
+}
+
+// CustomerEmailReadBack shows a waiting email to the person who must agree to
+// it. Nothing of the email is ever left out.
+func CustomerEmailReadBack(tenantID, to, subject string, files []string, body string) string {
+	fileLines := strings.Join(files, "\n")
+	text := strings.TrimSpace(FillMessageTemplate(TaskPromptText(tenantID, PromptCustomerEmailReadBack),
+		map[string]string{"nguoi_nhan": to, "tieu_de": subject, "file_kem": fileLines, "noi_dung": body}, map[string]bool{"neu_file": len(files) > 0}))
+	for _, part := range []string{to, subject, fileLines, body} {
+		if !strings.Contains(text, part) {
+			text += "\n\n" + part
+		}
+	}
+	return text
 }
 
 // CustomerEmailText is the email as the customer reads it: what was written,

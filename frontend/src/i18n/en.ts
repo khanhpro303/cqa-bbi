@@ -1128,7 +1128,7 @@ export default {
   internbot_caps_vs_chatbot_memory: 'When chat memory is enabled for the system, Internbot uses the customer card and latest session summary, including staff replies. Chatbot mode also requires "Bot uses customer profiles when replying" on the channel.',
   internbot_caps_vs_chatbot_title: 'Compared with Chatbot mode',
   internbot_caps_vs_chatbot_draft: 'Internbot sends replies, clarification questions, and order messages for customers through the supervisor group.',
-  internbot_caps_vs_chatbot_staff: 'When staff linked to the channel write 1:1, Internbot answers them directly with their own internal access, using the same drafting, tools, and order and complaint simulation. Internbot stays silent when staff write in a group.',
+  internbot_caps_vs_chatbot_staff: 'When staff linked to the channel write 1:1, Internbot answers them directly with their own internal access, using the same drafting, tools, and order and complaint simulation. Emails to customers (if the agent has that tool) are really sent, once the staff member has read and agreed to them. Internbot stays silent when staff write in a group.',
   internbot_caps_vs_chatbot_handover: 'When a customer complains or asks for a person, Internbot posts the handover sentence to the supervisor group instead of recording a complaint.',
   personal_zalo_handover_group_label: 'Internal group for handover',
   personal_zalo_handover_group_hint: "Choose a staff-only group linked to Zalo OA or approved for this personal Zalo account. Groups linked to customers are excluded.",

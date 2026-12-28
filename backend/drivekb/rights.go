@@ -24,6 +24,10 @@ type Reader struct {
 	// when it is not known.
 	Google         *GoogleAccount
 	GoogleUnlinked bool
+	// Manager is an owner or admin, who connects the folder and sees the names
+	// of all that is in it. It opens no note: it only counts for the files
+	// that carry no access tag (canTake).
+	Manager bool
 }
 
 // Readable returns the access tags whose documents r may read.

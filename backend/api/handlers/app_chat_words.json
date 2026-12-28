@@ -42,7 +42,7 @@
   "ag_tool_help_draft_order_update": "Bot đổi số lượng, thêm hoặc bỏ sản phẩm. Ghi chú được thêm vào dòng đầu, hoặc thay thế khi được yêu cầu rõ. Đơn chỉ được cập nhật sau khi người đang chat xác nhận.",
   "ag_tool_help_draft_shipment": "Chỉ cho nhân viên: bot điền sẵn form Tạo vận đơn rồi gửi link. Nhân viên mở link, xem giá cước và tự bấm Tạo; bot không tạo vận đơn thật.",
   "ag_tool_help_draw_chart": "Bot vẽ biểu đồ từ số đã tra được và hiện ngay dưới câu trả lời: cột, đường, tròn, phễu, bản đồ nhiệt và nhiều loại khác. Tự có trong chat trong app, không cần quyền riêng.",
-  "ag_tool_help_email_customer": "AI viết mail gửi tới email của khách trên Cloudify, kèm được file. Luôn là bản nháp: nhân viên đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.",
+  "ag_tool_help_email_customer": "AI viết mail gửi tới email của khách trên Cloudify, kèm được file, cả từ Google Drive. Nhân viên đọc và đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.",
   "ag_tool_help_find_customer": "Bot tìm thông tin khách hàng theo tên hoặc mã khách. Bot chỉ thấy những khách mà người đang chat được phép xem.",
   "ag_tool_help_find_people": "Tra tên và email của thành viên công ty để biết gửi cho ai.",
   "ag_tool_help_finish_task": "Agent ghi kết quả và kết thúc việc được giao.",

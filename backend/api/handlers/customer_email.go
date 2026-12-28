@@ -215,7 +215,7 @@ func (a assistantProposals) proposeCustomerEmail(ctx context.Context, t models.A
 	head += "\nTiêu đề: " + e.Subject
 	summary := fmt.Sprintf("Gửi mail \"%s\" cho %s", e.Subject, e.Customer)
 	if len(e.Files) > 0 {
-		head += "\nFile kèm: " + strings.Join(customerEmailLabels(e.Files), ", ")
+		head += "\nFile kèm:\n" + strings.Join(customerEmailFileLines(e.Files), "\n")
 		summary += fmt.Sprintf(" kèm %d file", len(e.Files))
 	}
 	return agenttask.Proposal{Args: e, Summary: summary, Text: head + "\n\n" + e.Body}, nil

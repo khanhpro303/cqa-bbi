@@ -4,7 +4,8 @@
 
 - Agent nội bộ và trợ lý riêng gắn thêm được công cụ **[Soạn và gửi mail cho khách](/admin/customer-email)**: AI viết mail, app gửi tới email của khách trên Cloudify. Mặc định tắt, chỉ agent được tick mới có.
 - Kèm được tối đa 5 file (tổng 10 MB): file nhân viên gửi bot trong chat Zalo riêng 24 giờ qua, hoặc file của việc giao.
-- Mail luôn là bản nháp: nhân viên đồng ý ở tin nhắn sau trong chat Zalo riêng, hoặc bấm duyệt trên trang việc, thì mới gửi. Người nhờ gửi cần quyền **CRM: sửa**.
+- File kèm lấy được từ Google Drive: bot tự tìm trong thư mục công ty đã kết nối, hoặc tải từ link nhân viên gửi đã mở cho người có link xem.
+- Mail luôn là bản nháp: app hiện nguyên văn mail trong chat Zalo riêng (OA, Zalo cá nhân, Internbot) và chỉ gửi khi nhân viên đồng ý ở tin nhắn sau, hoặc bấm duyệt trên trang việc. Người nhờ gửi cần quyền **CRM: sửa**.
 - Cách viết và phần ký tên sửa ở **AI Engines**. Bot trả lời khách không đổi.
 
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
