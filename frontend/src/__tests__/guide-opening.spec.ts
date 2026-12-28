@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import DefaultLayout from '../layouts/DefaultLayout.vue'
 import { useAuthStore } from '../stores/auth'
@@ -32,6 +32,9 @@ beforeEach(() => {
   setActivePinia(createPinia())
   api.get.mockReset().mockResolvedValue({ data: [] })
 })
+// The layout loads the guide on demand: a load still running when the file
+// ends fails the whole run.
+afterEach(() => vi.dynamicImportSettled())
 
 describe('guide for new users opens by itself', () => {
   it('on the home page for a person who has not seen it', async () => {
