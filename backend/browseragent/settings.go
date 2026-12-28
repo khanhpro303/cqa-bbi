@@ -27,6 +27,8 @@ type Grant struct {
 	Entries []string `json:"entries"`
 	Tools   []string `json:"tools"`
 	FlowID  string   `json:"flow_id"`
+	// Logins are the saved website sign-ins the agent may use.
+	Logins []string `json:"logins,omitempty"`
 }
 
 type Settings struct {

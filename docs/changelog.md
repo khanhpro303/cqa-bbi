@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Agent điều khiển trình duyệt qua Steel
+
+- **[Tác vụ trình duyệt](/admin/browser-tasks#chay-trinh-duyet-o-steel)** chạy được trên trình duyệt thuê của Steel, máy chủ không cần cài Chromium. Owner dán API key Steel trong **Thiết lập dùng chung** của **Trình duyệt MCP**.
+- **Website cần đăng nhập**: người quản lý tự đăng nhập một lần trong cửa sổ Steel, rồi chọn agent nào được dùng lại. CQA và agent không thấy mật khẩu. Mỗi lần bấm hoặc gõ vẫn phải có người duyệt.
+- Chưa có API key thì tính năng này chưa chạy. Chatbot trả lời khách và Hỏi CQA không đổi.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.

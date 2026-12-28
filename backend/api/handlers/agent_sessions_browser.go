@@ -29,11 +29,11 @@ func (a BrowserTaskAPI) SessionProvider() agentsession.Provider { return browser
 
 func (browserSessions) Name() string { return SourceBrowser }
 
-func (p browserSessions) Sources(_ context.Context, v agentsession.Viewer) []agentsession.SourceInfo {
+func (p browserSessions) Sources(ctx context.Context, v agentsession.Viewer) []agentsession.SourceInfo {
 	if !v.Allowed(models.PermAIAgentManagement, "r") {
 		return nil
 	}
-	return []agentsession.SourceInfo{{Key: SourceBrowser, CanCreate: v.Allowed(models.PermAIAgentManagement, "w")}}
+	return []agentsession.SourceInfo{{Key: SourceBrowser, CanCreate: v.Allowed(models.PermAIAgentManagement, "w") && p.api.canOpen(ctx, v.TenantID)}}
 }
 
 // visibleAgents is nil when every task is visible; otherwise the agents

@@ -112,6 +112,7 @@ func AutoMigrate() error {
 		&models.BrowserTask{},
 		&models.BrowserTaskStep{},
 		&models.BrowserTaskLog{},
+		&models.BrowserLogin{},
 		&models.AgentSession{},
 		&models.AgentSessionEvent{},
 		&models.AgentSessionLink{},

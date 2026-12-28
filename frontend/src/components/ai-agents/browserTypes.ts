@@ -27,6 +27,19 @@ export interface BrowserTenantSettings {
   open_sites?: boolean
   sites: BrowserSite[]
   health?: BrowserHealth | null
+  // Absent when the server can't use Steel browsers.
+  steel?: { has_key: boolean; required: boolean } | null
+}
+
+/** A website sign-in kept at Steel. Agents reuse it without seeing a password. */
+export interface BrowserLogin {
+  id: string
+  name: string
+  site: string
+  state: 'needed' | 'signing_in' | 'saving' | 'ready'
+  // This person opened the last sign-in window. Nobody else can use it.
+  mine?: boolean
+  signed_in_at?: string | null
 }
 
 export interface BrowserAgentGrant {
@@ -36,6 +49,8 @@ export interface BrowserAgentGrant {
   entries: string[]
   tools: string[]
   flow_id: string
+  logins?: string[]
+  login_options?: BrowserLogin[]
   sites?: BrowserSite[]
   tenant_enabled?: boolean
   open_sites?: boolean
@@ -44,6 +59,10 @@ export interface BrowserAgentGrant {
 export function browserError(error: any, fallback: string): string {
   if (error?.response?.status === 404) return 'Browser MCP chưa được bật trên máy chủ.'
   return error?.response?.data?.message || error?.response?.data?.error || fallback
+}
+
+export function siteHost(site: string): string {
+  return site.replace(/^https:\/\//, '')
 }
 
 export function isExactHTTPSURL(value: string): boolean {

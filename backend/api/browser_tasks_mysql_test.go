@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/browseragent"
@@ -85,12 +86,15 @@ func TestBrowserTaskQueueAndApproval(t *testing.T) {
 	previous := db.DB
 	db.DB = database
 	t.Cleanup(func() { db.DB = previous; sql, _ := database.DB(); _ = sql.Close() })
-	if err := database.AutoMigrate(&models.AIAgent{}, &models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
+	if err := database.AutoMigrate(&models.AIAgent{}, &models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, runtime := range []string{"native", "langflow"} {
 		t.Run(runtime, func(t *testing.T) {
 			tenant, agentID := uuid.NewString(), uuid.NewString()
+			if err := agentswitch.Set(database, tenant, true); err != nil {
+				t.Fatal(err)
+			}
 			agent := models.AIAgent{ID: agentID, TenantID: tenant, Key: runtime, Name: runtime, Runtime: runtime, Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
 			if err := database.Create(&agent).Error; err != nil {
 				t.Fatal(err)

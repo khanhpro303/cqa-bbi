@@ -25,6 +25,9 @@ type BrowserTaskAPI struct {
 	Settings browseragent.Settings
 	Policies *browseragent.Policies
 	Client   *playwright.Client
+	// Browsers opens browsers at Steel and keeps the saved sign-ins. Without
+	// it every browser comes from Client.
+	Browsers *browseragent.Browsers
 	Config   *config.Config
 	Enqueue  func(context.Context, string, string) error
 	Release  func(context.Context, string, string, uint64) error
@@ -38,6 +41,9 @@ func (a BrowserTaskAPI) Register(tenant *gin.RouterGroup) {
 		engines := tenant.Group("/browser-tasks/settings", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIEngines, "r"))
 		engines.GET("", a.settings)
 		engines.PUT("", middleware.RequirePermission(models.PermAIEngines, "w"), a.settings)
+		if a.Browsers != nil {
+			a.registerSteel(engines)
+		}
 		group.GET("/agents/:agentId", a.grant)
 		group.PUT("/agents/:agentId", middleware.RequirePermission(models.PermAIAgentManagement, "w"), a.grant)
 		group.POST("/agents/:agentId/test", middleware.RequirePermission(models.PermAIAgentManagement, "w"), a.test)
@@ -96,6 +102,12 @@ func (a BrowserTaskAPI) create(c *gin.Context) {
 	}
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: tenant, AgentID: agent.ID, Runtime: agent.Runtime,
 		TokenLimit: settings.MaxTokens, TimeLimit: settings.MaxSeconds, CreatedBy: middleware.GetUserID(c), Goal: strings.TrimSpace(input.Goal), EntryURL: input.EntryURL}
+	if a.Browsers != nil {
+		if err := a.Browsers.Ready(ctx, task); err != nil {
+			steelError(c, err)
+			return
+		}
+	}
 	if err := a.Store.Create(ctx, &task); err != nil {
 		browserTaskError(c, err)
 		return
