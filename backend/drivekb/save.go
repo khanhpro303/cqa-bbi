@@ -1,6 +1,7 @@
 package drivekb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -185,7 +187,12 @@ func (s *Service) save(ctx context.Context, d *models.DriveNoteDraft) (string, e
 	}
 	writer := client.with(writeScope, nil)
 	if !written {
-		if err := s.again(ctx, client, func() error { return s.writeNote(ctx, client, writer, *src, *d) }); err != nil {
+		tried := d.Attempts > 1
+		if err := s.again(ctx, client, func() error {
+			err := s.writeNote(ctx, client, writer, *src, *d, tried)
+			tried = true
+			return err
+		}); err != nil {
 			return StepNote, err
 		}
 		if err := s.finished(d, StepNote); err != nil {
@@ -226,8 +233,12 @@ func (s *Service) save(ctx context.Context, d *models.DriveNoteDraft) (string, e
 			return table.step, err
 		}
 	}
-	if err := s.loadSaved(ctx, *d); err != nil {
+	switch later, err := s.loadSaved(ctx, *d); {
+	case err != nil:
 		return StepLoad, err
+	case later != "":
+		d.Skipped = append(d.Skipped, StepLoad+": "+later)
+		return StepLoad, s.updateDraft(*d, map[string]any{"skipped": d.Skipped})
 	}
 	return StepLoad, s.finished(d, StepLoad)
 }
@@ -273,26 +284,15 @@ func reason(err error) string {
 	return CodeOf(err)
 }
 
-// writeNote puts the note on Google Drive, unless an earlier attempt did.
-func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, src models.DriveKnowledgeSource, d models.DriveNoteDraft) error {
-	now, err := client.file(ctx, d.FileID, fileFields)
+// writeNote puts the note on Google Drive, unless an earlier attempt did. tried
+// says that there may have been one.
+func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, src models.DriveKnowledgeSource, d models.DriveNoteDraft, tried bool) error {
+	if !d.IsNew {
+		return replaceNote(ctx, client, writer, src, d, tried)
+	}
+	_, err := client.file(ctx, d.FileID, fileFields)
 	missing := errors.Is(err, errNotFound)
 	if err != nil && !missing {
-		return err
-	}
-	if !d.IsNew {
-		switch {
-		case missing || now.Trashed:
-			return refuseNote("note_gone", "Ghi chú không còn trên Google Drive.")
-		case now.MD5 == d.NewMD5:
-			return nil
-		case now.MD5 != d.BaseMD5 || !slices.Contains(now.Parents, d.ParentID):
-			return errNoteMoved
-		}
-		if err := stillAgreed(ctx, client, src, d, errNoteMoved); err != nil {
-			return err
-		}
-		_, err := writer.replace(ctx, d.FileID, []byte(d.Content))
 		return err
 	}
 	if !missing {
@@ -301,7 +301,7 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 	if err := stillAgreed(ctx, client, src, d, errFolderGone); err != nil {
 		return err
 	}
-	if taken, err := nameTaken(ctx, client, d); err != nil || taken {
+	if taken, err := nameTaken(ctx, client, src, d); err != nil || taken {
 		if taken {
 			err = refuseNote("name_taken", "Kho vừa có một ghi chú khác cùng tên.")
 		}
@@ -327,9 +327,57 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 	return err
 }
 
+// replaceNote puts the text of d in place of the version it was made from.
+func replaceNote(ctx context.Context, client, writer *driveClient, src models.DriveKnowledgeSource, d models.DriveNoteDraft, tried bool) error {
+	look := func(as *driveClient) (written bool, err error) {
+		now, err := as.file(ctx, d.FileID, fileFields)
+		switch {
+		case errors.Is(err, errNotFound), err == nil && now.Trashed:
+			return false, refuseNote("note_gone", "Ghi chú không còn trên Google Drive.")
+		case err != nil:
+			return false, err
+		case now.MD5 == d.NewMD5, tried && now.MD5 != d.BaseMD5 && wroteBefore(ctx, client, d):
+			return true, nil
+		case now.MD5 != d.BaseMD5 || !slices.Contains(now.Parents, d.ParentID):
+			return false, errNoteMoved
+		}
+		return false, nil
+	}
+	if written, err := look(client); err != nil || written {
+		return err
+	}
+	if err := stillAgreed(ctx, client, src, d, errNoteMoved); err != nil {
+		return err
+	}
+	// That took a while, and Google has no change "only if still so". This look
+	// signs the writer in, so that nothing slow is left between it and the change.
+	if written, err := look(writer); err != nil || written {
+		return err
+	}
+	_, err := writer.replace(ctx, d.FileID, []byte(d.Content))
+	return err
+}
+
+// wroteBefore looks in the history of a note for the text of d, after the
+// version it was made from: an earlier attempt got through without an answer,
+// and someone has edited the note since.
+func wroteBefore(ctx context.Context, client *driveClient, d models.DriveNoteDraft) bool {
+	held, err := client.revisions(ctx, d.FileID)
+	if err != nil {
+		log.Printf("[drivekb] tenant=%s save draft %s, history: %v", d.TenantID, d.ID, err)
+		return false
+	}
+	base := len(held) - 1
+	for base >= 0 && held[base] != d.BaseMD5 {
+		base--
+	}
+	return base >= 0 && slices.Contains(held[base+1:], d.NewMD5)
+}
+
 var (
 	errNoteMoved  = refuseNote("note_changed", "Ghi chú đã được sửa hoặc chuyển chỗ trên Google Drive sau khi soạn.")
 	errFolderGone = refuseNote("folder_gone", "Thư mục để đặt ghi chú không còn trong kho.")
+	errArchived   = refuseNote("folder_archived", "Thư mục của ghi chú đã được chuyển vào lưu trữ.")
 )
 
 // stillAgreed holds a draft that is about to be written to what the person was
@@ -352,8 +400,10 @@ func stillAgreed(ctx context.Context, client *driveClient, src models.DriveKnowl
 }
 
 // inVault follows a folder up to the connected one, as Google Drive has it now:
-// what the last check listed may have been moved out since.
+// what the last check listed may have been moved out since, or into the archive
+// (errArchived), where nothing is written any more.
 func inVault(ctx context.Context, client *driveClient, rootID, folderID string) (bool, error) {
+	var why error
 	for level, depth := []string{folderID}, 0; len(level) > 0 && depth < maxVaultDepth; depth++ {
 		if slices.Contains(level, rootID) {
 			return true, nil
@@ -361,24 +411,28 @@ func inVault(ctx context.Context, client *driveClient, rootID, folderID string) 
 		var above []string
 		for _, id := range level {
 			f, err := client.file(ctx, id, fileFields)
-			if errors.Is(err, errNotFound) {
-				continue
-			}
-			if err != nil {
+			switch {
+			case errors.Is(err, errNotFound), err == nil && f.Trashed:
+			case err != nil:
 				return false, err
-			}
-			if !f.Trashed {
+			case archived(f.Name):
+				why = errArchived
+			default:
 				above = append(above, f.Parents...)
 			}
 		}
 		level = above
 	}
-	return false, nil
+	return false, why
 }
 
+// listedLate is how much later than it was made a new file may still show up in
+// what Google lists.
+const listedLate = 10 * time.Minute
+
 // nameTaken looks for another note with the name of d, in its folder now and
-// elsewhere in the vault as of the last check.
-func nameTaken(ctx context.Context, client *driveClient, d models.DriveNoteDraft) (bool, error) {
+// elsewhere in the vault as of the last check, or made by the app since.
+func nameTaken(ctx context.Context, client *driveClient, src models.DriveKnowledgeSource, d models.DriveNoteDraft) (bool, error) {
 	files, err := client.children(ctx, []string{d.ParentID}, false)
 	if err != nil {
 		return false, err
@@ -393,12 +447,30 @@ func nameTaken(ctx context.Context, client *driveClient, d models.DriveNoteDraft
 			names = append(names, f.Name)
 		}
 	}
+	// Once a check has seen a file, or should have, only the ledger counts: it
+	// may have been renamed or deleted since it was made.
+	listed := db.DB.Model(&models.DriveKnowledgeFile{}).Select("file_id").Where("tenant_id = ?", d.TenantID)
+	made := db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
+		Where("tenant_id = ? AND folder_id = ? AND is_new = ? AND file_id <> ? AND file_id NOT IN (?)", d.TenantID, d.FolderID, true, d.FileID, listed).
+		Where("(status = ? OR (status = ? AND JSON_CONTAINS(done, JSON_QUOTE(?))))", models.NoteSaved, models.NoteSaving, StepNote)
+	if src.CheckedAt != nil {
+		made = made.Where("updated_at > ?", src.CheckedAt.Add(-listedLate))
+	}
+	var since []string
+	if err := made.Pluck("name", &since).Error; err != nil {
+		return false, err
+	}
+	names = append(names, since...)
 	key := noteKey(d.Name)
 	return slices.ContainsFunc(names, func(name string) bool { return noteKey(name) == key }), nil
 }
 
 // addToFile changes one of the vault's own files by the text it has right now.
+// The writer signs in first: nothing slow may come between reading and changing.
 func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, day string, add func(text string) (string, error)) error {
+	if _, err := writer.accessToken(ctx); err != nil {
+		return err
+	}
 	files, err := ruleTexts(ctx, client, rootID)
 	if err != nil {
 		return err
@@ -411,6 +483,10 @@ func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, d
 	if err != nil {
 		return err
 	}
+	// Letters without a mark at the front, two bytes each, are valid UTF-8 too.
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return refuseNote("not_text", "File %s không ở dạng văn bản UTF-8.", name)
+	}
 	text, err := add(string(data))
 	if err != nil || text == string(data) {
 		return err
@@ -421,31 +497,32 @@ func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, d
 
 // loadSaved brings the saved note alone into what the bots search, so that it
 // can be asked about at once and a right that was taken away ends at once. The
-// other changed notes wait for their hour, as the admin has set.
-func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) error {
+// other changed notes wait for their hour, as the admin has set. later says why
+// this one waits for the sync too.
+func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) (later string, err error) {
 	ctx, src, release, ok := s.hold(ctx, d.TenantID)
 	if !ok {
-		return errBusy
+		return "", errBusy
 	}
 	defer release()
 	if !src.Enabled || src.FolderID != d.FolderID {
-		return refuseNote("drive_off", "Kho Google Drive đã ngắt kết nối hoặc đổi sang thư mục khác.")
+		return "", refuseNote("drive_off", "Kho Google Drive đã ngắt kết nối hoặc đổi sang thư mục khác.")
 	}
 	client, err := s.sourceClient(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	f, err := client.file(ctx, d.FileID, sharingFields)
 	if errors.Is(err, errNotFound) && d.IsNew {
 		// The rights of the folder may take a moment to reach a new file.
-		return coded(ErrUnavailable, err)
+		return "", coded(ErrUnavailable, err)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	ledger, err := loadLedger(ctx, d.TenantID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	folders := map[string]string{src.FolderID: ""}
 	for id, known := range ledger {
@@ -455,7 +532,7 @@ func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) error 
 	}
 	parent, inVault := knownParent(f, folders)
 	if !inVault || f.Trashed || !f.isNote() {
-		return refuseNote("note_gone", "Ghi chú không còn trong kho.")
+		return "", refuseNote("note_gone", "Ghi chú không còn trong kho.")
 	}
 	found := entry{driveFile: f, parent: parent, path: joinPath(folders[parent], f.Name)}
 	if src.GoogleGuard {
@@ -464,7 +541,7 @@ func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) error 
 	if err := s.guarded(ctx, src, func(tx *gorm.DB) error {
 		return saveEntries(tx, src, ledger, []entry{found}, s.now())
 	}); err != nil {
-		return err
+		return "", err
 	}
 	row := func() (r models.DriveKnowledgeFile, err error) {
 		err = db.DB.WithContext(ctx).Take(&r, "tenant_id = ? AND file_id = ?", d.TenantID, d.FileID).Error
@@ -472,31 +549,31 @@ func (s *Service) loadSaved(ctx context.Context, d models.DriveNoteDraft) error 
 	}
 	note, err := row()
 	if err != nil {
-		return err
+		return "", err
 	}
 	tags, err := fetchTags(ctx, client, note)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := s.saveTags(ctx, src, note, tags); err != nil {
-		return err
+		return "", err
 	}
 	rights, err := ListRights(ctx, db.DB, d.TenantID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !overlaps(tags.Access, RightTags(rights)) || tooLarge(note, src.MaxFileKB) {
-		return nil // open to nobody: there is nothing to search
+		return "", nil // open to nobody: there is nothing to search
 	}
 	if note, err = row(); err != nil {
-		return err
+		return "", err
 	}
 	if err := s.loadFile(ctx, src, client, note); err != nil {
 		// Kept with the note like any other load that failed: the next run of
 		// the sync tries again.
-		return s.fileFailed(ctx, src, note, err)
+		return reason(err), s.fileFailed(ctx, src, note, err)
 	}
-	return nil
+	return "", nil
 }
 
 func (s *Service) finished(d *models.DriveNoteDraft, step string) error {

@@ -180,6 +180,7 @@ export default {
   kd_err_note_gone: 'The note is no longer on Google Drive.',
   kd_err_note_changed: 'The note was edited on Google Drive after it was drafted.',
   kd_err_folder_gone: 'The folder for the note is no longer in the library.',
+  kd_err_folder_archived: 'The folder of the note was moved to the archive.',
   kd_err_rights_changed: 'Who may read the access tag of the note changed after it was drafted.',
   kd_err_name_taken: 'The library just got another note with the same name.',
 } as Record<string, string>

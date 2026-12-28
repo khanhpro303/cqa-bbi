@@ -503,6 +503,31 @@ func (c *driveClient) content(ctx context.Context, id string, head, maxBytes int
 	return c.get(ctx, "/files/"+url.PathEscape(id), url.Values{"alt": {"media"}, "supportsAllDrives": {"true"}}, rangeHeader, maxBytes)
 }
 
+// revisions lists the checksums of what a file has held, oldest first. Google
+// shows them to whoever may change the file, and keeps them for 30 days.
+func (c *driveClient) revisions(ctx context.Context, id string) ([]string, error) {
+	query := url.Values{"pageSize": {"1000"}, "fields": {"nextPageToken,revisions(md5Checksum)"}}
+	var out []string
+	for {
+		var page struct {
+			NextPageToken string `json:"nextPageToken"`
+			Revisions     []struct {
+				MD5 string `json:"md5Checksum"`
+			} `json:"revisions"`
+		}
+		if err := c.getJSON(ctx, "/files/"+url.PathEscape(id)+"/revisions", query, &page); err != nil {
+			return nil, err
+		}
+		for _, r := range page.Revisions {
+			out = append(out, r.MD5)
+		}
+		if page.NextPageToken == "" {
+			return out, nil
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
+}
+
 var driveIDExpr = regexp.MustCompile(`^[A-Za-z0-9_-]{10,128}$`)
 
 // ParseFolderID accepts a folder ID or a Drive folder link.

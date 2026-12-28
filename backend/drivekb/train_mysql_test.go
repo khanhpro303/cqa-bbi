@@ -641,6 +641,9 @@ func TestSaveKeepsToWhatWasShownMySQL(t *testing.T) {
 			h.drive.folder("folderkho00001", "outside0000001", "001-Kho")
 		}, "folder_gone", "note_changed"},
 		"the folder is thrown away": {func(h *harness) { h.drive.set(func() { h.drive.files["folderkho00001"].Trashed = true }) }, "folder_gone", "note_changed"},
+		"the folder is archived":    {func(h *harness) { h.drive.folder("folderkho00001", testRoot, "999-Kho") }, "folder_archived", "folder_archived"},
+		"a folder above it is archived": {func(h *harness) { h.drive.folder("folderkho00001", "folderold00001", "001-Kho") },
+			"folder_archived", "folder_archived"},
 		"the folder moves within the vault": {func(h *harness) {
 			h.drive.folder("inside00000001", testRoot, "002-Khối")
 			h.drive.folder("folderkho00001", "inside00000001", "001-Kho")
