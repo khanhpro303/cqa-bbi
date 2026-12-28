@@ -266,7 +266,10 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 	if out.FoldersLeft > 0 {
 		next = append(next, fmt.Sprintf("folders còn %d thư mục chưa hiện. Không thấy thư mục hợp thì hỏi người dùng đường dẫn.", out.FoldersLeft))
 	}
-	if !vault.CanCreate {
+	switch {
+	case !vault.CanEdit:
+		next = append(next, "Tài khoản đang nối chỉ xem được thư mục nên chưa lưu được gì. Đừng soạn. Báo người dùng nhờ quản trị đổi quyền của tài khoản đó trên thư mục thành Người chỉnh sửa, xem ở Tài liệu chatbot › Google Drive.")
+	case !vault.CanCreate:
 		next = append(next, "Kho chưa nối tài khoản Google nên chưa tạo được ghi chú mới, chỉ bổ sung được vào ghi chú có sẵn. Cần ghi chú mới thì báo người dùng nhờ quản trị nối ở Tài liệu chatbot › Google Drive.")
 	}
 	if index.Hidden > 0 {

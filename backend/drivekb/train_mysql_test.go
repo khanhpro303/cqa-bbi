@@ -755,3 +755,25 @@ func TestNoteAuthorMySQL(t *testing.T) {
 		t.Error("someone who left read the rules")
 	}
 }
+
+// People who train the vault hear that it can only be read before they agree
+// to a draft, and still read it then.
+func TestVaultThatCanOnlyBeReadMySQL(t *testing.T) {
+	h := newVault(t)
+	h.withAuthor()
+	for _, c := range []struct {
+		readOnly, down bool
+		want           bool
+	}{{false, false, true}, {true, false, false}, {true, true, true}} {
+		h.drive.set(func() {
+			h.drive.readOnly, h.drive.downAt = c.readOnly, ""
+			if c.down {
+				h.drive.downAt = "/files/" + testRoot
+			}
+		})
+		v, err := h.svc.Vault(context.Background(), h.tenant, h.anyone())
+		if err != nil || v.CanEdit != c.want || v.CanCreate != c.want || !strings.Contains(v.Rules, "Luôn hỏi quyền") {
+			t.Errorf("only read %v, no answer %v: %+v %v", c.readOnly, c.down, v, err)
+		}
+	}
+}

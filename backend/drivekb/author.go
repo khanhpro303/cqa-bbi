@@ -255,8 +255,12 @@ func (s *Service) CanEdit(ctx context.Context, tenantID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// Asked with the access that saving uses.
-	f, err := client.with(writeScope, nil).file(ctx, src.FolderID, "id,capabilities(canEdit,canAddChildren)")
+	return canEdit(ctx, client, src.FolderID)
+}
+
+// canEdit asks with the access that saving uses.
+func canEdit(ctx context.Context, client *driveClient, folderID string) (bool, error) {
+	f, err := client.with(writeScope, nil).file(ctx, folderID, "id,capabilities(canEdit,canAddChildren)")
 	if errors.Is(err, errNotFound) {
 		return false, coded(ErrFolder, err)
 	}

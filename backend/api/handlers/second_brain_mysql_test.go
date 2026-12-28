@@ -41,7 +41,7 @@ func trainedVault(t *testing.T, tenant string) *vaultStub {
 		t.Fatal(err)
 	}
 	staff := []models.KnowledgeAccessTag{{Tag: "noi-bo", Audience: models.AccessInternal}}
-	v := &vaultStub{vault: drivekb.Vault{Rules: "Hỏi quyền trước khi ghi", RulesVersion: "abc", Folders: []string{"quy-trinh"}, Tags: staff, CanCreate: true}}
+	v := &vaultStub{vault: drivekb.Vault{Rules: "Hỏi quyền trước khi ghi", RulesVersion: "abc", Folders: []string{"quy-trinh"}, Tags: staff, CanEdit: true, CanCreate: true}}
 	v.draft = func(req drivekb.DraftRequest) (drivekb.Draft, error) {
 		if req.RulesVersion != "abc" {
 			return drivekb.Draft{}, &drivekb.Refusal{Code: "read_rules_first", Message: "Đọc nguyên tắc trước."}

@@ -100,7 +100,7 @@ func openVault(t *testing.T, v noteVault) (vaultOpening, int) {
 // and what the vault itself asks for.
 func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 	v := &vaultStub{
-		vault: drivekb.Vault{Rules: "# Nguyên tắc\n> Hỏi quyền trước khi ghi", Memory: "Phòng ban: Kho", RulesVersion: "abc", Folders: []string{"01-quy-trinh"}, CanCreate: true,
+		vault: drivekb.Vault{Rules: "# Nguyên tắc\n> Hỏi quyền trước khi ghi", Memory: "Phòng ban: Kho", RulesVersion: "abc", Folders: []string{"01-quy-trinh"}, CanEdit: true, CanCreate: true,
 			Tags: []models.KnowledgeAccessTag{{Tag: "noi-bo", Audience: models.AccessInternal}, {Tag: "kho", Audience: models.AccessDepartment, Departments: models.KnowledgeTagList{"kho"}}}},
 		index:  drivekb.Contents{Text: "### Quy trình\n- [[Đổi trả]] — cách đổi", Hidden: 2},
 		drafts: []models.DriveNoteDraft{{ID: "d1", Status: models.NoteDraft, Path: "01-quy-trinh/Đổi trả.md", ExpiresAt: time.Now().Add(time.Hour)}},
@@ -124,6 +124,10 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 	v.vault.CanCreate = false
 	if out, _ = openVault(t, v); !strings.Contains(out.Next, "chưa tạo được ghi chú mới") || strings.Contains(out.Next, "Zalo") {
 		t.Errorf("without an author, next = %q", out.Next)
+	}
+	v.vault.CanEdit = false
+	if out, _ = openVault(t, v); !strings.Contains(out.Next, "chỉ xem được thư mục") || strings.Contains(out.Next, "chưa tạo được ghi chú mới") || out.Rules == "" {
+		t.Errorf("a folder that can only be read, next = %q", out.Next)
 	}
 	v.vault.Folders = strings.Split(strings.Repeat("thư mục,", maxVaultFolders+1), ",")
 	if out, _ = openVault(t, v); len(out.Folders) != maxVaultFolders || out.FoldersLeft != 2 || !strings.Contains(out.Next, "còn 2 thư mục") {

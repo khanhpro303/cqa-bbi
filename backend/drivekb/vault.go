@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -192,9 +194,13 @@ type Vault struct {
 	RulesVersion  string
 	Folders       []string
 	Tags          []models.KnowledgeAccessTag
-	// CanCreate says that new notes can be made, not only changed.
-	CanCreate bool
+	// CanEdit says that the app may write in the folder at all, CanCreate that
+	// new notes can be made too.
+	CanEdit, CanCreate bool
 }
+
+// editCheckWait is how long reading the vault waits for CanEdit.
+const editCheckWait = 5 * time.Second
 
 // Vault reads the rules of the vault.
 func (s *Service) Vault(ctx context.Context, tenantID string, who Trainer) (Vault, error) {
@@ -206,6 +212,18 @@ func (s *Service) Vault(ctx context.Context, tenantID string, who Trainer) (Vaul
 	if err != nil {
 		return Vault{}, err
 	}
+	// Asked beside the other reads. Without an answer the vault is read as if it
+	// may be changed: saving tells better.
+	editable := make(chan bool, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, editCheckWait)
+		defer cancel()
+		ok, err := canEdit(ctx, client, v.src.FolderID)
+		if err != nil {
+			log.Printf("[drivekb] tenant=%s can edit: %v", tenantID, err)
+		}
+		editable <- ok || err != nil
+	}()
 	files, err := ruleTexts(ctx, client, v.src.FolderID)
 	if err != nil {
 		return Vault{}, err
@@ -234,7 +252,8 @@ func (s *Service) Vault(ctx context.Context, tenantID string, who Trainer) (Vaul
 	if err != nil {
 		return Vault{}, err
 	}
-	out.CanCreate = author != nil
+	out.CanEdit = <-editable
+	out.CanCreate = out.CanEdit && author != nil
 	return out, nil
 }
 
