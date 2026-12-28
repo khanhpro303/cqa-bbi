@@ -3,7 +3,7 @@
   out onto the page and says hello; a click opens the chat.
 -->
 <template>
-  <div class="chat-launcher" :class="{ 'is-out': out }">
+  <div class="chat-launcher" :class="{ 'is-out': out, 'is-stacked': stacked }">
     <Transition name="say">
       <ChatNews v-if="news && !out" class="chat-launcher__news" :news="news" :others="others ?? 0" @open="emit('news', $event)" @close="emit('hush')" />
     </Transition>
@@ -45,6 +45,8 @@ const props = defineProps<{
   news?: News
   others?: number
   working: boolean
+  /** The robot of the test chat stands right above. */
+  stacked?: boolean
   /** An open file has the room of the chat. */
   covered: boolean
   /** Asked once each time it steps out: true for the long greeting of the day. */
@@ -138,6 +140,7 @@ defineExpose({ focus: () => button.value?.focus() })
   background: rgb(var(--v-theme-surface));
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 14px 28px -14px rgba(15, 23, 42, 0.4);
 }
+.is-stacked .chat-launcher__news { bottom: calc(100% + 76px); }
 .chat-launcher__scene { position: absolute; right: -20px; bottom: 46px; width: 244px; padding-bottom: 8px; pointer-events: none; }
 /* Only the mascot itself takes the mouse; the page around it stays in reach. */
 .chat-launcher__touch { position: absolute; right: 66px; bottom: 0; width: 112px; height: 168px; pointer-events: auto; cursor: pointer; }

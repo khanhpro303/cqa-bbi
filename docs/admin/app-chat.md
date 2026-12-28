@@ -7,6 +7,7 @@
 - Bấm linh vật ở góc phải dưới, hoặc **Ctrl + J** (máy Mac: **⌘ + J**). Trên điện thoại, bấm avatar ở góc phải thanh trên cùng.
 - Trên máy tính, khung chat nằm cố định bên phải, phần chính thu gọn lại và menu trái gập thành cột biểu tượng. Kéo mép trái để đổi độ rộng. Màn hình hẹp hơn thì khung chat nằm đè lên trang; điện thoại thì chiếm cả màn hình.
 - Linh vật là con vật bạn chọn làm avatar trong hồ sơ. Dùng ảnh tự tải lên hoặc chưa chọn thì trợ lý là chú robot. Đưa chuột vào nút để linh vật 3D bước ra chào. Tắt linh vật 3D ở menu **⋮** của khung chat; máy bật chế độ giảm chuyển động thì luôn dùng hình tĩnh.
+- Robot nhỏ ngay phía trên linh vật (điện thoại: bên trái avatar trên thanh trên cùng) không phải Hỏi CQA: đó là lối vào **Chat thử**, nơi thử Sales agent, Tài liệu và Bộ điều phối trước khi dùng thật.
 
 ## Trong khung chat
 

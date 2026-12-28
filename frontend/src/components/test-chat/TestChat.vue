@@ -1,6 +1,6 @@
 <!--
-  The one place to try the bots: a panel on the right, like the in-app chat, that any
-  page opens (stores/testChat). It stays as it is while the person moves between pages.
+  The one place to try the bots: a panel on the right, like the in-app chat, that the
+  robot in the corner (TestLauncher.vue) opens on any page. It stays as it is while the person moves between pages.
   An open file and the guide stand in the same place, so they cover it for a while.
 -->
 <template>
@@ -102,9 +102,8 @@ watch(() => test.asked, async () => {
 async function close() {
   test.close()
   await nextTick()
-  // Opened from the side menu of a phone, which has closed since: back to the button of that menu.
-  const there = from instanceof HTMLElement && from.isConnected && from.getBoundingClientRect().right >= 0
-  const back = there ? from as HTMLElement : document.querySelector<HTMLElement>('.v-app-bar-nav-icon')
+  // The robot is gone while the panel is open: back to the one that came in its place.
+  const back = from instanceof HTMLElement && from !== document.body && from.isConnected ? from : document.querySelector<HTMLElement>('[data-testid=test-chat-open]')
   back?.focus({ preventScroll: true })
 }
 function onEscape(event: KeyboardEvent) {

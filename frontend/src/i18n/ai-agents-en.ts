@@ -788,7 +788,6 @@ export default {
   ag_sales_contact: 'Channel to reach the person in charge',
   ag_sales_contact_hint: 'Zalo OA: messages the employee\'s Zalo in the OA staff list. Personal Zalo: messages from this account to the employee linked to it. If neither works, it goes to the mission\'s report group.',
   ag_sales_contact_auto: 'Automatic (the only active Zalo OA)',
-  ag_tab_sales_test: 'Try a Sales agent',
   sc_intro: 'Play the customer to try a Sales agent as in a real chat: the bot uses its real prompt, tools and the customer\'s real ERP data (read only). The mission here is a sandbox: nothing is sent to the customer or the person in charge, no order is written, and it never shows in the missions list. You also play the person in charge when the bot asks for direction.',
   sc_setup_title: 'Set up the test',
   sc_field_agent: 'Sales agent to try',

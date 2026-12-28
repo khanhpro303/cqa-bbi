@@ -13,8 +13,6 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1'
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const auth = vi.hoisted(() => ({ canEdit: () => true, tenantPerms: { role: 'owner' } }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
-const testChat = vi.hoisted(() => ({ open: vi.fn() }))
-vi.mock('../stores/testChat', () => ({ useTestChatStore: () => testChat }))
 
 const doc = { id: 'd1', title: 'Bảo hành', file_name: 'bh.pdf', source: 'upload', audience: 'public', enabled: true, status: 'ready', char_count: 100, chunk_count: 2, created_by: 'a@b', created_at: '2026-11-22T10:00:00Z' }
 const linkDoc = { ...doc, file_name: '', source: 'url', source_url: 'https://example.com/warranty', parser: 'firecrawl' }
@@ -83,12 +81,6 @@ describe('Knowledge page', () => {
       knownTags: [],
     })
     wrapper.unmount()
-  })
-
-  it('opens the test chat from the page, with its documents', async () => {
-    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
-    await wrapper.get('[data-testid="open-test-chat"]').trigger('click')
-    expect(testChat.open).toHaveBeenCalledWith('knowledge')
   })
 
   it('offers file and text input and still lists previously imported documents', async () => {

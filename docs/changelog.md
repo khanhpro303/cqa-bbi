@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Chat thử nằm ở robot góc màn hình
+
+- **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.
+- Mục **Chat thử** trong menu bên trái, nút **Thử Sales agent** ở **Agents AI** và **Nhiệm vụ bán hàng**, nút **Chat thử** ở **Tài liệu chatbot** được gom vào robot. Mở từ trang nào thì khung chọn sẵn loại bot của trang đó.
+- Nút **Thử** trên thẻ từng Bộ điều phối vẫn còn, để mở đúng bộ đó.
+
 ## 28/12/2026 · Sửa lỗi AI phân loại việc Zalo hết giờ
 
 - Tác vụ AI có hạn giờ ngắn và nhiều provider không còn ngắt model đang trả lời dở để chuyển sang model dự phòng. App hỏi thêm model dự phòng và dùng câu trả lời về trước, nên nhóm Zalo ít bị sót việc hơn. Thời gian chờ tối đa giữ nguyên. Xem [cách xếp model dự phòng](/usage/ai-settings).

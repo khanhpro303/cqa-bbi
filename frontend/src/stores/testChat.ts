@@ -10,9 +10,17 @@ export type TestSkin = 'zalo' | 'messenger'
 
 const SKIN_KEY = 'cqa_test_chat_skin'
 
+/** The bot a page is about, so that the robot in the corner starts with it. */
+function modeOf(path: string, tab: unknown): TestMode | undefined {
+  const page = path.split('/')[2]
+  if (page === 'knowledge') return 'knowledge'
+  if (page === 'ai-agents') return tab === 'teams' ? 'team' : 'sales'
+  return page === 'sales-missions' ? 'sales' : undefined
+}
+
 /**
- * The one place to try the bots, a panel on the right like the in-app chat. Any page
- * opens it; the layout shows it. What a person may try follows the API's own rules.
+ * The one place to try the bots, a panel on the right like the in-app chat. The robot
+ * in the corner opens it on every page; the layout shows it. What a person may try follows the API's own rules.
  */
 export const useTestChatStore = defineStore('testChat', () => {
   const auth = useAuthStore()
@@ -46,6 +54,11 @@ export const useTestChatStore = defineStore('testChat', () => {
     isOpen.value = true
     asked.value++
   }
+  /** Opened from the corner of a page. On a page about no bot, or one that is not theirs to try, the last one stays. */
+  function openOn({ path, query }: { path: string; query?: Record<string, unknown> }) {
+    const next = modeOf(path, query?.tab)
+    open(next && modes.value.includes(next) ? next : undefined)
+  }
   function close() {
     isOpen.value = false
   }
@@ -54,5 +67,5 @@ export const useTestChatStore = defineStore('testChat', () => {
     writeLocalStorage(SKIN_KEY, next)
   }
 
-  return { modes, isManager, isOpen, visible, beside, mode, wanted, teamId, asked, skin, open, close, setSkin }
+  return { modes, isManager, isOpen, visible, beside, mode, wanted, teamId, asked, skin, open, openOn, close, setSkin }
 })

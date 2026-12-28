@@ -1,6 +1,8 @@
 export default {
   // The test chat (components/test-chat)
   tc_name: 'Test chat',
+  tc_open: 'Open the test chat with the bots',
+  tc_invite: 'Hi there! Want to try chatting with all kinds of bots? Jump right in!',
   tc_safe: 'Nothing is really sent',
   tc_close: 'Close the test chat',
   tc_mode: 'Test with',

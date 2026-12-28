@@ -4,10 +4,8 @@
          below it only when they have something to say. -->
     <ModuleHero :scene="salesPage ? 'sales-missions' : 'ai-agents'" :title="$t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents')"
       :description="!salesPage && tab !== 'tasks' ? $t('ag_page_desc') : undefined">
-      <template v-if="canTestSales || (loaded && canViewAgentsCore)" #actions>
-        <v-btn v-if="canTestSales" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-message-flash-outline" data-testid="open-test-chat" @click="testChat.open('sales')">{{ $t('ag_tab_sales_test') }}</v-btn>
+      <template v-if="loaded && canViewAgentsCore" #actions>
         <AgentSwitchCard
-          v-if="loaded && canViewAgentsCore"
           v-model:settings="settings"
           :tenant-id="tenantId"
           :can-switch="canSwitch"

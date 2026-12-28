@@ -108,6 +108,25 @@ describe('who may try which bot', () => {
     test.open('sales')
     expect(test.mode).toBe('knowledge')
   })
+
+  it('starts from the robot with the bot the page is about, or with the last one', () => {
+    const test = useTestChatStore()
+    const from = (path: string, tab?: string) => { test.openOn({ path, query: { tab } }); return test.mode }
+    expect(from('/t1/knowledge')).toBe('knowledge')
+    expect(from('/t1/ai-agents', 'teams')).toBe('team')
+    expect(from('/t1/crm')).toBe('team')
+    expect(from('/t1/sales-missions')).toBe('sales')
+    test.wanted = 'knowledge'
+    test.close()
+    expect(from('/t1/crm')).toBe('knowledge')
+    test.wanted = 'team'
+    expect(from('/t1/knowledge')).toBe('knowledge')
+    expect(test.isOpen).toBe(true)
+    // Not theirs to try: what they had stays.
+    can({ knowledge: 'r' })
+    expect(from('/t1/ai-agents', 'teams')).toBe('knowledge')
+    expect(test.wanted).toBe('knowledge')
+  })
 })
 
 describe('the test chat beside the page', () => {
@@ -127,7 +146,16 @@ describe('the test chat beside the page', () => {
     await flushPromises()
     expect(test.visible).toBe(false)
     expect(document.activeElement).toBe(from)
+    // The robot goes as the panel opens: the one that comes back gets the focus.
     from.remove()
+    test.open('knowledge')
+    await flushPromises()
+    const robot = document.body.appendChild(document.createElement('button'))
+    robot.dataset.testid = 'test-chat-open'
+    await wrapper.get('h2').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(robot)
+    robot.remove()
   })
 
   it('wears the look of Zalo or Messenger, keeps the choice and the chat', async () => {

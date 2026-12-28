@@ -85,7 +85,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: a => a.manager ? 85 : a.edit('knowledge') ? 75 : 45,
     steps: [
       { key: 'knowledge_add', target: 'knowledge-add', when: a => a.edit('knowledge') },
-      { key: 'knowledge_try', target: 'knowledge-try' },
+      { key: 'knowledge_try', target: 'test-chat' },
     ],
   },
   {
