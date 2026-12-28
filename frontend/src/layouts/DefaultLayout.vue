@@ -17,6 +17,11 @@
       </v-chip>
     </v-app-bar-title>
     <v-spacer />
+    <v-btn v-if="tenantId && testChat.modes.length" icon size="small" :aria-label="$t('tc_open')" data-guide="test-chat" data-testid="test-chat-open" @click="testChat.openOn(route)">
+      <v-badge color="surface" icon="mdi-message-flash" offset-x="2" offset-y="2" location="bottom end">
+        <IdentityAvatar src="mascot:robot" size="26" />
+      </v-badge>
+    </v-btn>
     <v-btn v-if="tenantId && authStore.tenantPerms.role" icon size="small" class="mr-1" :aria-label="$t(chat.alert ? 'apc_open_new' : 'apc_open')" data-guide="assistant" data-testid="chat-open-bar" @click="appChat?.open()">
       <v-badge :model-value="chat.alert" dot color="warning">
         <IdentityAvatar :src="`mascot:${mascotOf(authStore.user?.avatar)}`" size="30" />
@@ -98,20 +103,6 @@
         @click="onNavClick"
       >
         <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t(item.label)" />
-      </v-list-item>
-      <!-- Not a page: the panel where every bot is tried, beside whatever page is open -->
-      <v-list-item
-        v-if="tenantId && testChat.modes.length"
-        prepend-icon="mdi-message-flash-outline"
-        :title="$t('tc_name')"
-        :active="testChat.isOpen"
-        rounded="lg"
-        color="primary"
-        class="mb-1"
-        data-testid="test-chat-open"
-        @click="openTestChat"
-      >
-        <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t('tc_name')" />
       </v-list-item>
     </v-list>
 
@@ -647,12 +638,6 @@ function onNavClick() {
   if (!mdAndUp.value) {
     drawer.value = false
   }
-}
-
-function openTestChat() {
-  onNavClick()
-  if (testChat.isOpen && testChat.visible) testChat.close()
-  else testChat.open()
 }
 
 async function handleLogout() {

@@ -1,6 +1,8 @@
 export default {
   // Khung chat thử (components/test-chat)
   tc_name: 'Chat thử',
+  tc_open: 'Mở Chat thử với các bot',
+  tc_invite: 'Chào bạn, muốn chat thử với các thể loại bot thì nhào vô!',
   tc_safe: 'Không tin nào được gửi thật',
   tc_close: 'Đóng chat thử',
   tc_mode: 'Thử với',

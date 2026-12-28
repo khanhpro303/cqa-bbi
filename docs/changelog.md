@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Chat thử nằm ở robot góc màn hình
+
+- **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.
+- Mục **Chat thử** trong menu bên trái, nút **Thử Sales agent** ở **Agents AI** và **Nhiệm vụ bán hàng**, nút **Chat thử** ở **Tài liệu chatbot** được gom vào robot. Mở từ trang nào thì khung chọn sẵn loại bot của trang đó.
+- Nút **Thử** trên thẻ từng Bộ điều phối vẫn còn, để mở đúng bộ đó.
+
 ## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
 
 - **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.

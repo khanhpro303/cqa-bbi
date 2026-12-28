@@ -2842,7 +2842,6 @@ export default {
   product_advisory_saved: "Product advisory information saved.",
   product_advisory_save_failed: "Could not save product information.",
   kb_keyword_only: "No vector store (Astra/Vectorize) is configured, so the bot searches documents by keyword. Semantic search turns on once ASTRA_DB_* or CHAT_MEMORY_VECTORIZE_* is set.",
-  kb_chat_tab: "Test chat",
   kb_chat_description: "Uses the channel's bot configuration and document access in a separate test session.",
   kb_chat_channel: "Zalo channel",
   kb_chat_channel_default: "Default team",

@@ -788,7 +788,6 @@ export default {
   ag_sales_contact: 'Kênh nhắn người phụ trách',
   ag_sales_contact_hint: 'Zalo OA: nhắn tới Zalo của nhân viên trong danh sách nhân viên của OA. Zalo cá nhân: nhắn từ tài khoản này tới nhân viên đã liên kết với nó. Nhắn không được thì gửi vào nhóm báo cáo của nhiệm vụ.',
   ag_sales_contact_auto: 'Tự chọn (Zalo OA duy nhất đang bật)',
-  ag_tab_sales_test: 'Thử Sales agent',
   sc_intro: 'Đóng vai khách để thử Sales agent như thật: bot dùng đúng prompt, công cụ và dữ liệu ERP thật của mã khách (chỉ đọc). Nhiệm vụ ở đây là nhiệm vụ ảo: không tin nào gửi tới khách hay người phụ trách, không ghi đơn, không hiện ở danh sách nhiệm vụ. Bạn cũng đóng vai người giao nhiệm vụ để trả lời khi bot xin ý kiến.',
   sc_setup_title: 'Thiết lập phiên thử',
   sc_field_agent: 'Sales agent cần thử',

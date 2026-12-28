@@ -1,6 +1,6 @@
 <!--
   The in-app chat: a panel on the right that pushes the page aside, and the
-  mascot that opens it. The layout mounts it on every page of a company.
+  mascot that opens it, with the robot of the test chat above. The layout mounts it on every page of a company.
   An open artifact and the test chat stand in the same place, so they cover the chat until they close.
 -->
 <template>
@@ -53,9 +53,11 @@
         />
       </div>
     </v-navigation-drawer>
+    <TestLauncher v-if="!phone && robot" :low="shown" @open="test.openOn(route)" />
     <ChatLauncher
       v-if="!phone && !shown && !test.beside && guide.view !== 'home'"
       ref="launcher"
+      :stacked="robot"
       :mascot="mascot"
       :person="person"
       :plain="chat.plain || guide.view === 'tour'"
@@ -86,6 +88,7 @@ import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import { useAuthStore } from '../../stores/auth'
 import { useGuideStore } from '../../stores/guide'
 import { useTestChatStore } from '../../stores/testChat'
+import TestLauncher from '../test-chat/TestLauncher.vue'
 import { mascotOf } from '../../utils/avatar'
 
 const ChatPanel = defineAsyncComponent(() => import('./ChatPanel.vue'))
@@ -129,6 +132,9 @@ watch(() => shown.value && !guide.chatPanel, value => {
 watch(() => guide.chatPanel, (panel, previous) => {
   if (panel && !previous && present.value) void chat.loadAbilities()
 })
+
+/** The robot of the test chat stands in the same corner, above the mascot. On a phone both are in the top bar. */
+const robot = computed(() => test.modes.length > 0 && !test.visible && guide.view !== 'home' && !guide.chatPanel)
 
 /** Opened just now by the person; a panel that was left open does not greet again. */
 const fresh = ref(false)
@@ -199,20 +205,23 @@ function onKey(event: KeyboardEvent) {
 const side = computed(() => (shown.value && phone.value ? '100vw' : `${docked.value || !shown.value ? mainRect.value.right : panelWidth.value}px`))
 watch(side, value => document.documentElement.style.setProperty('--cqa-side', value), { immediate: true })
 
-/** Room at the end of a page that scrolls, so that the round button covers no last row for good. */
+/** Room at the end of a page that scrolls, so that the round buttons cover no last row for good. */
 const FOOT = 128
+/** What the robot adds above the mascot. */
+const FOOT_ROBOT = 52
 const main = () => document.querySelector<HTMLElement>('.v-main')
 let foot = 0
 function fitFoot() {
   const page = main()
   if (!page) return
-  const wanted = !phone.value && !shown.value && page.offsetHeight - foot > window.innerHeight + 4 ? FOOT : 0
+  const room = phone.value ? 0 : shown.value ? (robot.value ? FOOT : 0) : FOOT + (robot.value ? FOOT_ROBOT : 0)
+  const wanted = page.offsetHeight - foot > window.innerHeight + 4 ? room : 0
   if (wanted === foot) return
   foot = wanted
   page.style.setProperty('--cqa-foot', `${foot}px`)
 }
 const pageSize = new ResizeObserver(fitFoot)
-watch([shown, phone], () => { void nextTick(fitFoot) })
+watch([shown, phone, robot], () => { void nextTick(fitFoot) })
 
 // ---------- On a phone the chat is a screen of its own ----------
 const { keyboardRoom } = usePhoneScreen(computed(() => shown.value && phone.value), () => {
