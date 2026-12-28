@@ -57,7 +57,7 @@ export default {
   tm_save_n: 'Save {n} changes',
   tm_saved: 'Task models saved',
   tm_model_required: 'A task with its own provider needs a model.',
-  tm_priority_desc: 'Drag to reorder. If one provider fails or runs out of quota, the system tries the next row.',
+  tm_priority_desc: 'Drag to reorder. If one provider fails, runs out of quota or is slow, the system tries the next row.',
   tm_priority_title: 'Provider priority by task',
   tm_priority_n: 'Priority {n}',
   tm_drag_priority: 'Drag to change priority',

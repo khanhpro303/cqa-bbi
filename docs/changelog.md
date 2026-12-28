@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Sửa lỗi AI phân loại việc Zalo hết giờ
+
+- Tác vụ AI có hạn giờ ngắn và nhiều provider không còn ngắt model đang trả lời dở để chuyển sang model dự phòng. App hỏi thêm model dự phòng và dùng câu trả lời về trước, nên nhóm Zalo ít bị sót việc hơn. Thời gian chờ tối đa giữ nguyên. Xem [cách xếp model dự phòng](/usage/ai-settings).
+- 9router hoặc OpenRouter nhận lệnh rồi treo giữa chừng thì app chuyển sang provider dự phòng, thay vì báo lỗi ngay.
+- Nội dung hướng dẫn cho chatbot, thứ tự model đã chọn và quyền không đổi.
+
 ## 28/12/2026 · Hỏi CQA tìm được trong kho Google Drive
 
 - **[Hỏi CQA](/admin/app-chat#kho-google-drive)**, trong ứng dụng và qua Telegram, tìm được cả ghi chú trong [kho Google Drive](/admin/drive-knowledge), kèm tên và link. Trước đây chỉ trợ lý riêng tìm được kho này, nên file **Đã nạp** mà hỏi trong khung chat vẫn báo là chưa có.

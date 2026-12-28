@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -19,6 +21,7 @@ type ProviderCandidate struct {
 	Client   AIProvider
 	Provider string
 	Model    string
+	Task     string // names the task in the timing log
 }
 
 // NewFallbackProvider tries the supplied clients in priority order. Each
@@ -76,20 +79,25 @@ func (p *fallbackProvider) AnalyzeImages(ctx context.Context, system, input stri
 }
 
 // ChatWithTools sends one request of a tool conversation. Each request picks
-// its candidate anew: the messages carry the whole conversation.
+// its candidate anew: the messages carry the whole conversation. The caller
+// runs the tools of the one answer returned, so overlapping models act once.
 func (p *fallbackProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
-	var out ToolChatResponse
-	response, err := p.run(ctx, func(ctx context.Context, client AIProvider) (AIResponse, error) {
-		caller, ok := client.(ToolCaller)
+	answers := make([]ToolChatResponse, len(p.candidates))
+	winner, response, err := p.choose(ctx, func(ctx context.Context, index int) (AIResponse, error) {
+		caller, ok := p.candidates[index].Client.(ToolCaller)
 		if !ok {
 			return AIResponse{}, errToolsUnavailable
 		}
 		var err error
-		out, err = caller.ChatWithTools(ctx, req)
-		return out.AIResponse, err
+		answers[index], err = caller.ChatWithTools(ctx, req)
+		return answers[index].AIResponse, err
 	})
+	if err != nil {
+		return ToolChatResponse{}, err
+	}
+	out := answers[winner]
 	out.AIResponse = response
-	return out, err
+	return out, nil
 }
 
 type schemaFallbackProvider struct{ *fallbackProvider }
@@ -111,16 +119,41 @@ func (p *schemaFallbackProvider) AnalyzeJSONSchema(ctx context.Context, system, 
 
 type fallbackAvailableKey struct{}
 
+// minModelShare is the time a model needs to answer without being rushed.
+// Where a task's deadline gives each candidate less, they overlap instead of
+// being cut off one after another.
+const minModelShare = 20 * time.Second
+
 var (
 	errVisionUnavailable = errors.New("configured AI provider does not support images")
 	errToolsUnavailable  = errors.New("configured AI provider does not support tool calls")
 )
 
 func (p *fallbackProvider) run(ctx context.Context, call func(context.Context, AIProvider) (AIResponse, error)) (AIResponse, error) {
+	_, response, err := p.choose(ctx, func(ctx context.Context, index int) (AIResponse, error) {
+		return call(ctx, p.candidates[index].Client)
+	})
+	return response, err
+}
+
+// chainCall asks the candidate at index.
+type chainCall func(ctx context.Context, index int) (AIResponse, error)
+
+// choose asks the candidates in priority order within the task's deadline and
+// returns the one that answered. Every call of a chain comes through here, so
+// a task with a short deadline is covered without doing anything itself.
+func (p *fallbackProvider) choose(ctx context.Context, call chainCall) (int, AIResponse, error) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline)/time.Duration(len(p.candidates)) < minModelShare {
+		return p.runOverlapping(ctx, deadline, call)
+	}
+	return p.runInOrder(ctx, call)
+}
+
+func (p *fallbackProvider) runInOrder(ctx context.Context, call chainCall) (int, AIResponse, error) {
 	var failures []error
-	for i, candidate := range p.candidates {
+	for i := range p.candidates {
 		if err := ctx.Err(); err != nil {
-			return AIResponse{}, err
+			return 0, AIResponse{}, err
 		}
 		remaining := len(p.candidates) - i
 		attemptCtx := ctx
@@ -132,23 +165,124 @@ func (p *fallbackProvider) run(ctx context.Context, call func(context.Context, A
 				attemptCtx, cancel = context.WithTimeout(attemptCtx, time.Until(deadline)/time.Duration(remaining))
 			}
 		}
-		response, err := call(attemptCtx, candidate.Client)
+		response, err := p.attempt(attemptCtx, i, call)
 		cancel()
 		if err == nil {
-			if response.Provider == "" {
-				response.Provider = candidate.Provider
-			}
-			if response.Model == "" {
-				response.Model = candidate.Model
-			}
-			return response, nil
+			return i, response, nil
 		}
-		failures = append(failures, fmt.Errorf("%s/%s: %w", candidate.Provider, candidate.Model, err))
+		failures = append(failures, err)
 		if !canFailOver(err) {
 			break
 		}
 	}
-	return AIResponse{}, errors.Join(failures...)
+	return 0, AIResponse{}, errors.Join(failures...)
+}
+
+// runOverlapping starts candidates when runInOrder would, but one whose share
+// has ended keeps running until any of them answers or the deadline passes.
+func (p *fallbackProvider) runOverlapping(ctx context.Context, deadline time.Time, call chainCall) (int, AIResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, AIResponse{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the candidates that lost
+
+	type result struct {
+		index    int
+		response AIResponse
+		err      error
+	}
+	results := make(chan result, len(p.candidates))
+	failures := make([]error, len(p.candidates))
+	started, running := 0, 0
+	var shareEnded <-chan time.Time
+	start := func() {
+		index := started
+		started++
+		running++
+		attemptCtx := ctx
+		shareEnded = nil
+		if remaining := len(p.candidates) - index; remaining > 1 {
+			attemptCtx = context.WithValue(ctx, fallbackAvailableKey{}, true)
+			shareEnded = time.After(time.Until(deadline) / time.Duration(remaining))
+		}
+		go func() {
+			done := result{index: index}
+			defer func() {
+				// Off the caller's goroutine nothing else would catch a panic.
+				if r := recover(); r != nil {
+					log.Printf("[ai-attempt] panic: %v\n%s", r, debug.Stack())
+					done.err = fmt.Errorf("%s/%s: panic in provider call", p.candidates[index].Provider, p.candidates[index].Model)
+				}
+				results <- done
+			}()
+			done.response, done.err = p.attempt(attemptCtx, index, call)
+		}()
+	}
+
+	start()
+	for running > 0 {
+		select {
+		case <-shareEnded:
+			start()
+		case done := <-results:
+			running--
+			if done.err == nil {
+				return done.index, done.response, nil
+			}
+			failures[done.index] = done.err
+			if done.index != started-1 || shareEnded == nil {
+				continue // its successor has started already, or there is none
+			}
+			if canFailOver(done.err) && ctx.Err() == nil {
+				start()
+			} else {
+				shareEnded = nil // start no more; the ones running may still answer
+			}
+		}
+	}
+	return 0, AIResponse{}, errors.Join(failures...)
+}
+
+// attempt calls one candidate, names it in the response or the error, and logs
+// how long it took. The log holds no prompt, answer or error text.
+func (p *fallbackProvider) attempt(ctx context.Context, index int, call chainCall) (AIResponse, error) {
+	candidate := p.candidates[index]
+	limit := "none"
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = fmt.Sprintf("%dms", time.Until(deadline).Milliseconds())
+	}
+	began := time.Now()
+	response, err := call(ctx, index)
+	log.Printf("[ai-attempt] task=%s provider=%s model=%s try=%d/%d took=%dms limit=%s result=%s",
+		candidate.Task, candidate.Provider, candidate.Model, index+1, len(p.candidates),
+		time.Since(began).Milliseconds(), limit, attemptResult(err))
+	if err != nil {
+		return AIResponse{}, fmt.Errorf("%s/%s: %w", candidate.Provider, candidate.Model, err)
+	}
+	if response.Provider == "" {
+		response.Provider = candidate.Provider
+	}
+	if response.Model == "" {
+		response.Model = candidate.Model
+	}
+	return response, nil
+}
+
+func attemptResult(err error) string {
+	var networkErr net.Error
+	switch status := providerHTTPStatus(err); {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case status != 0:
+		return fmt.Sprintf("http_%d", status)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkErr) && networkErr.Timeout():
+		return "timeout"
+	default:
+		return "error"
+	}
 }
 
 type providerHTTPError struct {

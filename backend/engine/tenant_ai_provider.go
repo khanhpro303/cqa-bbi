@@ -54,7 +54,7 @@ func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, f
 		if err != nil {
 			resolveErrors = append(resolveErrors, fmt.Errorf("%s: %w", resolved.Provider, err))
 		} else if resolved.Client != nil {
-			candidates = append(candidates, ai.ProviderCandidate{Client: resolved.Client, Provider: resolved.Provider, Model: resolved.Model})
+			candidates = append(candidates, ai.ProviderCandidate{Client: resolved.Client, Provider: resolved.Provider, Model: resolved.Model, Task: task})
 		}
 	}
 	addCandidate(primary, primaryErr)

@@ -70,6 +70,10 @@ func TestReportsMySQL(t *testing.T) {
 	if len(due) != 2 || due[0].Last || due[0].ChatID != chat.ID || due[0].UserID != lan.UserID || due[0].RootID != root.ID {
 		t.Fatalf("due = %+v", due)
 	}
+	// Created in one millisecond, the two are listed by their random IDs.
+	if due[0].TaskID != asks.ID {
+		asks, asksToo = asksToo, asks
+	}
 	// Not while an answer is being written.
 	if err := s.AddReport(ctx, due[0], Report{Kind: ReportBudget}, "Thêm 1 USD?"); !errors.Is(err, ErrBusy) {
 		t.Errorf("a report in the middle of an answer: %v", err)
