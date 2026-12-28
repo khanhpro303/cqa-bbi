@@ -567,7 +567,8 @@ func savedNote(d models.DriveNoteDraft) string {
 var noteTroubles = map[string]string{
 	"note_changed":           "ghi chú đã được sửa hoặc chuyển chỗ trên Google Drive sau khi soạn",
 	"note_gone":              "ghi chú không còn trên Google Drive",
-	"folder_gone":            "thư mục để đặt ghi chú không còn trên Google Drive",
+	"folder_gone":            "thư mục để đặt ghi chú không còn trong kho",
+	"rights_changed":         "người đọc của thẻ quyền trên ghi chú vừa được đổi trong app, soạn lại để xem lại ai đọc được",
 	"name_taken":             "kho vừa có một ghi chú khác cùng tên",
 	"heading_not_found":      "không còn mục đã chọn",
 	"heading_not_unique":     "có hai mục trùng tên",

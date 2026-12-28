@@ -51,6 +51,9 @@ type DriveNoteDraft struct {
 	// The access tags of the note before and after, without the prefix.
 	TagsBefore KnowledgeTagList `gorm:"type:json"`
 	Tags       KnowledgeTagList `gorm:"type:json"`
+	// RightsMD5 is of what Tags opened the note to when the person was shown it
+	// (drivekb.rightsSum).
+	RightsMD5 string `gorm:"column:rights_md5;type:char(32);not null;default:''"`
 
 	// Work says in a few words what was done, By who agreed to it: both go to
 	// the log of the vault.

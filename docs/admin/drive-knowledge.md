@@ -169,6 +169,8 @@ hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hàn
 - Không sửa `AGENTS.md`, `MEMORY.md`. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
 - Không ghi chồng: ngay trước khi lưu, app xem ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
   Hai người lưu cùng một giây vẫn có thể chồng nhau, khi đó lấy lại bản cũ trong **Lịch sử phiên bản** của Google Drive.
+- Không lưu khác với bản đã cho xem: nếu sau khi soạn, thư mục bị chuyển ra ngoài kho hoặc thẻ quyền của ghi chú được đổi người đọc
+  thì app bỏ bản soạn và báo lại. Soạn lại để xem đúng ai đọc được.
 - Không ghi khoá bí mật (API key, token, private key).
 - Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
   đọc, và bản ghi dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.

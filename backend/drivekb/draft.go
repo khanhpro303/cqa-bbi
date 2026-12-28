@@ -382,6 +382,7 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 
 	out := Draft{Before: v.rightsOf(d.TagsBefore), After: v.rightsOf(d.Tags), Locked: !overlaps(d.Tags, Readable(v.rules.Tags, v.reader))}
 	out.Wider = wider(out.Before, out.After)
+	d.RightsMD5 = rightsSum(out.After)
 	d.Preview = d.Content
 	if !d.IsNew {
 		d.Preview = lineDiff(base, d.Content)
@@ -440,6 +441,17 @@ func (v vaultView) rightsOf(tags []string) (out []models.KnowledgeAccessTag) {
 		}
 	}
 	return out
+}
+
+// rightsSum tells whether tags still open a note to the same people. An admin
+// may change what a tag stands for at any time.
+func rightsSum(rights []models.KnowledgeAccessTag) string {
+	lines := make([]string, len(rights))
+	for i, right := range rights {
+		lines[i] = strings.Join(append([]string{right.Tag, right.Audience}, slices.Sorted(slices.Values(right.Departments))...), "\x00")
+	}
+	slices.Sort(lines)
+	return checksum([]byte(strings.Join(lines, "\n")))
 }
 
 func forCustomers(right models.KnowledgeAccessTag) bool {

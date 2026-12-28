@@ -577,6 +577,62 @@ func TestSaveWritesOnceWhenAnswersAreLostMySQL(t *testing.T) {
 	h.wantOnce("Xuất hàng.md", d.LogLine)
 }
 
+func (h *harness) remap(tag, audience string, departments ...string) {
+	h.Helper()
+	if err := db.DB.Save(&models.KnowledgeAccessTag{TenantID: h.tenant, Tag: tag, Audience: audience, Departments: departments, CreatedAt: time.Now()}).Error; err != nil {
+		h.Fatal(err)
+	}
+}
+
+// What the person agreed to is the text, where it goes and who gets to read it:
+// the app and Google Drive may have changed the last two since.
+func TestSaveKeepsToWhatWasShownMySQL(t *testing.T) {
+	who := Reader{Staff: true, GoogleUnlinked: true}
+	edit := DraftRequest{NoteID: "nhaphang000001", Work: "sửa bước ký", Edits: []Edit{{"Ký biên bản.", "Ký."}}}
+	for name, c := range map[string]struct {
+		change    func(h *harness)
+		add, edit string // why it is not written
+	}{
+		"the tag opens to customers": {func(h *harness) { h.remap("noi-bo", models.AccessExternal) }, "rights_changed", "rights_changed"},
+		"the tag opens to fewer":     {func(h *harness) { h.remap("noi-bo", models.AccessDepartment, "kho vận") }, "rights_changed", "rights_changed"},
+		"another tag changes":        {func(h *harness) { h.remap("ke-toan", models.AccessExternal) }, "", ""},
+		"the folder leaves the vault": {func(h *harness) { h.drive.folder("folderkho00001", "elsewhere00001", "001-Kho") },
+			"folder_gone", "note_changed"},
+		"a folder above it leaves the vault": {func(h *harness) {
+			h.drive.folder("outside0000001", "elsewhere00001", "Ngoài")
+			h.drive.folder("folderkho00001", "outside0000001", "001-Kho")
+		}, "folder_gone", "note_changed"},
+		"the folder is thrown away": {func(h *harness) { h.drive.set(func() { h.drive.files["folderkho00001"].Trashed = true }) }, "folder_gone", "note_changed"},
+		"the folder moves within the vault": {func(h *harness) {
+			h.drive.folder("inside00000001", testRoot, "002-Khối")
+			h.drive.folder("folderkho00001", "inside00000001", "001-Kho")
+		}, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newVault(t)
+			h.withAuthor()
+			add, change := newNote(h.trainer(who)), edit
+			change.Trainer = h.trainer(who)
+			created, code := h.draft(add)
+			edited, code2 := h.draft(change)
+			if code+code2 != "" {
+				t.Fatal(code, code2)
+			}
+			c.change(h)
+			for _, d := range []struct{ id, file, want string }{{created.ID, created.FileID, c.add}, {edited.ID, edited.FileID, c.edit}} {
+				before := h.drive.textOf(d.file)
+				status := models.NoteSaved
+				if d.want != "" {
+					status = models.NoteFailed
+				}
+				if saved := h.save(d.id); saved.Status != status || saved.Error != d.want || (h.drive.textOf(d.file) == before) != (d.want != "") {
+					t.Errorf("%s: %s %q, text %q", saved.Path, saved.Status, saved.Error, h.drive.textOf(d.file))
+				}
+			}
+		})
+	}
+}
+
 func TestSaveTellsWhatItCouldNotWriteMySQL(t *testing.T) {
 	h := newVault(t)
 	h.withAuthor()

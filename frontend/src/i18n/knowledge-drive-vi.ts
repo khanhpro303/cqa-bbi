@@ -176,6 +176,7 @@ export default {
   kd_err_drive_off: 'Kho đã ngắt kết nối hoặc đổi sang thư mục khác.',
   kd_err_note_gone: 'Ghi chú không còn trên Google Drive.',
   kd_err_note_changed: 'Ghi chú đã được sửa trên Google Drive sau khi soạn.',
-  kd_err_folder_gone: 'Thư mục để đặt ghi chú không còn.',
+  kd_err_folder_gone: 'Thư mục để đặt ghi chú không còn trong kho.',
+  kd_err_rights_changed: 'Người đọc của thẻ quyền trên ghi chú đã được đổi sau khi soạn.',
   kd_err_name_taken: 'Kho vừa có một ghi chú khác cùng tên.',
 } as Record<string, string>

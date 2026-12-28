@@ -35,6 +35,7 @@ const (
 	saveLease       = 2 * time.Minute
 	maxSaveAttempts = 8
 	vaultLockWait   = 30 * time.Second
+	maxVaultDepth   = 30
 	keepDrafts      = 30 * 24 * time.Hour
 )
 
@@ -286,7 +287,10 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 		case now.MD5 == d.NewMD5:
 			return nil
 		case now.MD5 != d.BaseMD5 || !slices.Contains(now.Parents, d.ParentID):
-			return refuseNote("note_changed", "Ghi chú đã được sửa hoặc chuyển chỗ trên Google Drive sau khi soạn.")
+			return errNoteMoved
+		}
+		if err := stillAgreed(ctx, client, src, d, errNoteMoved); err != nil {
+			return err
 		}
 		_, err := writer.replace(ctx, d.FileID, []byte(d.Content))
 		return err
@@ -294,11 +298,7 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 	if !missing {
 		return nil
 	}
-	folder, err := client.file(ctx, d.ParentID, fileFields)
-	if errors.Is(err, errNotFound) || (err == nil && folder.Trashed) {
-		return refuseNote("folder_gone", "Thư mục để đặt ghi chú không còn trên Google Drive.")
-	}
-	if err != nil {
+	if err := stillAgreed(ctx, client, src, d, errFolderGone); err != nil {
 		return err
 	}
 	if taken, err := nameTaken(ctx, client, d); err != nil || taken {
@@ -325,6 +325,55 @@ func (s *Service) writeNote(ctx context.Context, client, writer *driveClient, sr
 		authorFailed(ctx, d.TenantID)
 	}
 	return err
+}
+
+var (
+	errNoteMoved  = refuseNote("note_changed", "Ghi chú đã được sửa hoặc chuyển chỗ trên Google Drive sau khi soạn.")
+	errFolderGone = refuseNote("folder_gone", "Thư mục để đặt ghi chú không còn trong kho.")
+)
+
+// stillAgreed holds a draft that is about to be written to what the person was
+// shown: its folder is in the vault, else moved, and its tags open it to the
+// same people.
+func stillAgreed(ctx context.Context, client *driveClient, src models.DriveKnowledgeSource, d models.DriveNoteDraft, moved error) error {
+	if ok, err := inVault(ctx, client, src.FolderID, d.ParentID); err != nil {
+		return err
+	} else if !ok {
+		return moved
+	}
+	rules, _, err := rulesOf(db.DB.WithContext(ctx), d.TenantID)
+	if err != nil {
+		return err
+	}
+	if rightsSum(vaultView{rules: rules}.rightsOf(d.Tags)) != d.RightsMD5 {
+		return refuseNote("rights_changed", "Thẻ quyền của ghi chú vừa được đổi người đọc trong app sau khi soạn.")
+	}
+	return nil
+}
+
+// inVault follows a folder up to the connected one, as Google Drive has it now:
+// what the last check listed may have been moved out since.
+func inVault(ctx context.Context, client *driveClient, rootID, folderID string) (bool, error) {
+	for level, depth := []string{folderID}, 0; len(level) > 0 && depth < maxVaultDepth; depth++ {
+		if slices.Contains(level, rootID) {
+			return true, nil
+		}
+		var above []string
+		for _, id := range level {
+			f, err := client.file(ctx, id, fileFields)
+			if errors.Is(err, errNotFound) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if !f.Trashed {
+				above = append(above, f.Parents...)
+			}
+		}
+		level = above
+	}
+	return false, nil
 }
 
 // nameTaken looks for another note with the name of d, in its folder now and
