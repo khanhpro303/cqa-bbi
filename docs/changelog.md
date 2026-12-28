@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Sửa lỗi AI phân loại việc Zalo hết giờ
+
+- Tác vụ AI có hạn giờ ngắn và nhiều provider không còn ngắt model đang trả lời dở để chuyển sang model dự phòng. App hỏi thêm model dự phòng và dùng câu trả lời về trước, nên nhóm Zalo ít bị sót việc hơn. Thời gian chờ tối đa giữ nguyên. Xem [cách xếp model dự phòng](/usage/ai-settings).
+- 9router hoặc OpenRouter nhận lệnh rồi treo giữa chừng thì app chuyển sang provider dự phòng, thay vì báo lỗi ngay.
+- Nội dung hướng dẫn cho chatbot, thứ tự model đã chọn và quyền không đổi.
+
 ## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
 
 - **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.

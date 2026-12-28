@@ -39,6 +39,8 @@ Tab **Model tác vụ** còn liệt kê model của từng agent khi có dữ li
 3. Nếu cần, bấm **Thêm provider dự phòng**. Kéo thả hoặc dùng nút đưa lên, xuống để xếp thứ tự. Mỗi nhà cung cấp chỉ xuất hiện một lần trong cùng danh sách.
 4. Lưu các thay đổi của tác vụ. Tải lại và kiểm tra đúng dòng, nhất là khi vừa sửa cả mặc định lẫn dự phòng.
 
+Với việc phải xong nhanh, như phân loại tin nhóm Zalo, đọc ảnh hay hiểu tin trả lời SePay, model đứng trước trả lời chậm thì app hỏi thêm model dự phòng mà không ngắt model đang chạy. Câu trả lời nào về trước thì dùng, tổng thời gian chờ không tăng. Những lần chậm như vậy có thể tốn thêm một lượt gọi model.
+
 Ví dụ, công ty muốn giữ nguyên model trả lời khách nhưng thay model đọc ảnh khiếu nại. Hãy sửa riêng dòng đọc ảnh và kiểm tra bằng một ảnh mẫu. Đổi model mặc định sẽ tác động đến cả những tác vụ khác đang kế thừa.
 
 Dòng **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** dùng chung cho ba chỗ đó. Việc này ngắn nên chọn model nhẹ, rẻ. Trước đây việc nội bộ và khiếu nại đặt tên bằng model của **Phân loại tin nhắn nhóm**; công ty đã chọn model ở đó thì dòng mới nhận sẵn đúng model ấy.
