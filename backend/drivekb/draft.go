@@ -159,28 +159,41 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	d.ID, d.Status, d.ExpiresAt, d.CreatedAt, d.UpdatedAt = pkg.NewUUID(), models.NoteDraft, now.Add(DraftTTL), now, now
 	d.Code, d.Turn, d.Done, d.Skipped = "", "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		mine := tx.Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Session(&gorm.Session{})
-		replaced := map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now}
+		// Drafts are found first and then changed by their ID. A change by
+		// anything else locks the room for new rows as well, and two drafts made
+		// at once would wait for each other.
+		var waiting []models.DriveNoteDraft
+		if err := tx.Select("id", "code", "is_new", "file_id", "parent_id", "name").
+			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Order("id").Find(&waiting).Error; err != nil {
+			return err
+		}
+		replace := func(id string) (bool, error) {
+			old := tx.Model(&models.DriveNoteDraft{}).Where("id = ? AND status = ?", id, models.NoteDraft).
+				Updates(map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now})
+			return old.RowsAffected == 1, old.Error
+		}
 		if req.DraftID != "" {
 			// It may have been agreed to since it was read. This draft would
 			// then take its file for its own.
-			old := mine.Model(&models.DriveNoteDraft{}).Where("id = ?", req.DraftID).Updates(replaced)
-			if old.Error != nil {
-				return old.Error
-			}
-			if old.RowsAffected != 1 {
+			if ok, err := replace(req.DraftID); err != nil {
+				return err
+			} else if !ok {
 				return errDraftClosed
 			}
 		}
-		same := tx.Where("file_id = ?", d.FileID).Or("is_new = ? AND parent_id = ? AND name = ?", true, d.ParentID, d.Name)
-		if err := mine.Model(&models.DriveNoteDraft{}).Where(same).Updates(replaced).Error; err != nil {
-			return err
+		var taken []string
+		for _, old := range waiting {
+			// Names are compared here: to MySQL "Giá" and "Gia" are one.
+			same := old.FileID == d.FileID || (old.IsNew && old.ParentID == d.ParentID && noteKey(old.Name) == noteKey(d.Name))
+			if !same {
+				taken = append(taken, old.Code)
+			} else if old.ID != req.DraftID {
+				if _, err := replace(old.ID); err != nil {
+					return err
+				}
+			}
 		}
 		if req.InZalo {
-			var taken []string
-			if err := mine.Model(&models.DriveNoteDraft{}).Pluck("code", &taken).Error; err != nil {
-				return err
-			}
 			if d.Code, err = newCode(taken); err != nil {
 				return err
 			}
