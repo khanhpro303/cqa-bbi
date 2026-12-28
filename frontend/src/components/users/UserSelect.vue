@@ -6,7 +6,7 @@
 <template>
   <v-autocomplete ref="field" :items="items" item-title="title" item-value="value" :custom-filter="matches" :multiple="multiple" :model-value="modelValue"
     :chips="multiple" :closable-chips="multiple" :clear-on-select="multiple" @update:model-value="pick">
-    <template v-if="chosen" #prepend-inner><IdentityAvatar :name="chosen.name" :src="chosen.avatar" size="24" class="mr-1" /></template>
+    <template v-if="chosen" #prepend-inner><v-icon v-if="chosen.icon" :icon="chosen.icon" size="20" class="mr-1" /><IdentityAvatar v-else :name="chosen.name" :src="chosen.avatar" size="24" class="mr-1" /></template>
     <template v-if="multiple" #chip="{ props: chip, item }">
       <v-chip v-bind="chip" size="small"><template #prepend><IdentityAvatar :name="item.name" :src="item.avatar" size="18" class="mr-1" /></template>{{ item.title || item }}</v-chip>
     </template>

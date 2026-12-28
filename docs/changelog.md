@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Giao diện mới cho tab Google Drive
+
+- **[Google Drive](/admin/drive-knowledge)** trong **Tài liệu chatbot**: thẻ thư mục ở trên cùng, quyền đọc và danh sách file bên trái, **Tìm thử nội dung** bên phải, đứng yên khi cuộn nếu màn hình đủ rộng.
+- **Lớp quyền Google** hiện từng nhân viên kèm ảnh đại diện và đã liên kết Google hay chưa. Ô chọn **Người hỏi** và **Xem như** cũng có ảnh đại diện.
+- Danh sách file lọc nhanh theo trạng thái, ngày sửa gọn trong một tờ lịch nhỏ. Quyền đọc và kết quả tìm không đổi.
+
 ## 28/12/2026 · Hiệu ứng ASCII cho câu trả lời của bot và thẻ số liệu
 
 - **Bot trả lời**: chữ hiện dần từ các ký tự ASCII ở [Hỏi CQA](/admin/app-chat), các khung chat thử, nhiệm vụ của Sales Agent, tin Chatbot AI trong **Tin nhắn**, kết quả việc giao cho agent và các đoạn AI tóm tắt, nhận xét. Trong lúc đợi có dải chấm sáng chạy.

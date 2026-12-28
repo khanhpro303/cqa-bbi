@@ -5,7 +5,7 @@
     <v-tabs v-model="section" color="primary" class="mb-5" data-testid="knowledge-sections">
       <v-tab value="documents" prepend-icon="mdi-file-document-multiple-outline">{{ $t('kb_section_documents') }}</v-tab>
       <v-tab value="products" prepend-icon="mdi-package-variant-closed">{{ $t('kb_section_products') }}</v-tab>
-      <v-tab v-if="isAdmin" value="drive" prepend-icon="mdi-google-drive" data-testid="tab-drive">{{ $t('kd_tab') }}</v-tab>
+      <v-tab v-if="isAdmin" value="drive" data-testid="tab-drive"><img src="/assets/brand/google-drive-logo.svg" width="18" height="16" alt="" class="me-2">{{ $t('kd_tab') }}</v-tab>
     </v-tabs>
 
     <ProductAdvisory v-if="section === 'products'" :tenant-id="tenantId" :can-edit="canEdit" />

@@ -4,6 +4,10 @@ Tab **Google Drive** trên trang Tài liệu chatbot giữ một bản sao tìm 
 của các ghi chú Markdown trong **một thư mục Drive** của công ty, kèm quyền đọc
 của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab này.
 
+Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đặt. Bên dưới, cột trái có
+**Ai được đọc**, **Lớp quyền Google** và **File trong thư mục**; cột phải là **Tìm thử nội
+dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
+
 > Chỉ [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) của nhân viên tìm được
 > trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và
 > agent của công ty **chưa** trả lời từ kho này: `search_knowledge`, prompt, playbook và index của
@@ -52,6 +56,9 @@ Admin khai mỗi tag một lần ở mục **Ai được đọc**:
 File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
 như** cho xem trước danh sách file của từng nhóm người đọc, hoặc của từng người.
 
+Bấm các ô số trên danh sách để lọc file theo trạng thái. Cột **Sửa trên Drive** là tờ lịch
+nhỏ kèm giờ, hoặc kèm năm nếu file sửa từ năm khác; rê chuột để xem đủ ngày giờ.
+
 ## Danh sách phòng ban
 
 Ô **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) lấy tên phòng từ file `MEMORY.md`
@@ -90,8 +97,8 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 | File có tag **Ngoại bộ** | Đúng tag, vì khách cũng đọc được |
 
 - Nhân viên liên kết Google trong Hồ sơ cá nhân. Tài khoản đó cũng dùng để
-  [đăng nhập](../reference/env-vars.md#đang-nhap-facebook-va-google). Trang này liệt kê
-  ai chưa liên kết. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
+  [đăng nhập](../reference/env-vars.md#đang-nhap-facebook-va-google). Mục này hiện
+  từng nhân viên kèm ảnh đại diện, ai chưa liên kết xếp trước. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
 - Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục, vì Google chỉ cho người có
   quyền chia sẻ xem danh sách này. Thư mục cũng phải cho phép người chỉnh sửa chia sẻ
   (mặc định của Google Drive). App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
