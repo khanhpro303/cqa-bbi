@@ -489,7 +489,7 @@ async function loadFiles() {
     files.value = response.data.items || []
     filesFailed.value = false
     total.value = response.data.total || 0
-    const perPage = response.data.per_page || 50
+    const perPage = response.data.per_page || 20
     loadedFrom.value = (wanted - 1) * perPage
     pages.value = Math.max(1, Math.ceil(total.value / perPage))
     // A sync can take the last page away.

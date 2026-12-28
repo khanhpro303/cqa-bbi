@@ -63,9 +63,7 @@
         <ul v-if="items.length" role="list" class="approval-list">
           <li v-for="item in items" :key="`${item.thread_type}:${item.thread_id}`" class="approval-row">
             <div class="approval-identity">
-              <div class="approval-avatar" aria-hidden="true">
-                <v-icon :icon="item.thread_type === 'group' ? 'mdi-account-group-outline' : 'mdi-account-outline'" size="20" />
-              </div>
+              <IdentityAvatar :name="item.display_name" :src="item.avatar" size="34" />
               <div class="approval-details">
                 <div class="text-body-2 font-weight-bold">{{ item.display_name || item.thread_id }}</div>
                 <div class="text-caption text-medium-emphasis">
@@ -131,6 +129,7 @@ import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
+import IdentityAvatar from './IdentityAvatar.vue'
 
 type Decision = 'approved' | 'rejected'
 type ApprovalStatus = 'pending' | Decision
@@ -138,6 +137,7 @@ interface Approval {
   thread_type: 'user' | 'group'
   thread_id: string
   display_name: string
+  avatar?: string
   status: ApprovalStatus
   first_seen_at: string
 }
@@ -266,16 +266,12 @@ onUnmounted(() => { latestRequest++ })
   border-bottom: 1px solid var(--approval-border);
 }
 
-.approval-emblem,
-.approval-avatar {
+.approval-emblem {
   display: grid;
   flex: none;
   place-items: center;
   color: rgb(var(--v-theme-primary));
   background: rgba(var(--v-theme-primary), 0.09);
-}
-
-.approval-emblem {
   width: 42px;
   height: 42px;
   border-radius: 12px;
@@ -328,12 +324,6 @@ onUnmounted(() => { latestRequest++ })
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-
-.approval-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
 }
 
 .approval-details {

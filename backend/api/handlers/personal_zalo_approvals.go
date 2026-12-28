@@ -65,7 +65,12 @@ func GetPersonalZaloApprovals(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_approvals_unavailable"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": total})
+	photos := personalZaloApprovalPhotos(c.Request.Context(), channel, items)
+	listed := make([]personalZaloApprovalItem, len(items))
+	for i, item := range items {
+		listed[i] = personalZaloApprovalItem{item, photos[personalZaloRosterEntryKey{item.ThreadType, item.ThreadID}]}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": listed, "total": total})
 }
 
 func GetPendingPersonalZaloApprovalChannels(c *gin.Context) {

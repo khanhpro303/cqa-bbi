@@ -194,3 +194,19 @@ it('ignores late results from the previous tab and refreshes the current page', 
   await refresh()
   expect(api.get).toHaveBeenLastCalledWith(endpoint, { params: { status: 'rejected', limit: 10, offset: 10 } })
 })
+
+it('shows the Zalo photo of a person or group, and initials when there is none', async () => {
+  const avatar = 'https://s120.zadn.vn/group.jpg'
+  api.get.mockResolvedValue({
+    data: { items: [{ ...group, avatar }, { ...group, thread_id: '5678', display_name: 'Anh Nam' }], total: 2 },
+  })
+  const wrapper = mountApprovals()
+  await flushPromises()
+  const photos = wrapper.findAll('.approval-identity img')
+  expect(photos.map((photo) => photo.attributes('src'))).toEqual([avatar])
+  expect(photos[0]!.attributes('referrerpolicy')).toBe('no-referrer')
+  expect(wrapper.findAll('.approval-identity .profile-avatar')[1]!.text()).toBe('AN')
+
+  await photos[0]!.trigger('error')
+  expect(wrapper.find('.approval-identity img').exists()).toBe(false)
+})
