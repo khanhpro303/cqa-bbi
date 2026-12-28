@@ -12,6 +12,10 @@ const route = reactive({ name: 'dashboard', path: '/c1', params: { tenantId: 'c1
 vi.mock('../api', () => ({ default: api }))
 vi.mock('../router', () => ({ clearTenantCache: vi.fn(), clearPermissionDeniedMsg: vi.fn(), permissionDeniedMsg: { value: '' } }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
+// The layout loads these two on demand. Nothing here waits for them, so a slow
+// machine could still be importing them after the last test and fail the run.
+vi.mock('../components/guide/GuideHost.vue', () => ({ __esModule: true, default: { name: 'GuideHost', template: '<div />' } }))
+vi.mock('../components/test-chat/TestChat.vue', () => ({ __esModule: true, default: { name: 'TestChat', template: '<div />' } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: { value: true } }),
