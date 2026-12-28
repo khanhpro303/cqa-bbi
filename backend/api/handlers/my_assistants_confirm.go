@@ -13,9 +13,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// Before a chat on Zalo runs someone's assistants, they say once on the app
-// that the Zalo account is theirs (models.AssistantChat): the bot sends the
-// chat a link, and the person opens it signed in as themselves.
+// Before a chat on Zalo runs someone's assistants, or trains the second brain
+// as them, they say once on the app that the Zalo account is theirs
+// (models.AssistantChat): the bot sends the chat a link, and the person opens
+// it signed in as themselves.
 
 // assistantChatUser is the member the company's staff list says a Zalo account
 // is, on the channel it writes to; "" when it is nobody's.

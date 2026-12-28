@@ -330,18 +330,39 @@ func (s Store) reported(ctx context.Context, chatID string, while time.Duration,
 	return tasks, err
 }
 
-// MyAssistantsLink opens the person's assistants on the app, at what query
-// names when value is set; "" while the app's address is not set.
-func MyAssistantsLink(tenantID, query, value string) string {
+// companyLink is the company's home page on the app; "" while the app's address
+// is not set.
+func companyLink(tenantID string) string {
 	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(tenantID)), "/")
 	if base == "" {
 		return ""
 	}
-	link := base + "/" + tenantpath.For(tenantID) + "/my-assistants"
+	return base + "/" + tenantpath.For(tenantID)
+}
+
+// MyAssistantsLink opens the person's assistants on the app, at what query
+// names when value is set; "" while the app's address is not set.
+func MyAssistantsLink(tenantID, query, value string) string {
+	link := companyLink(tenantID)
+	if link == "" {
+		return ""
+	}
+	link += "/my-assistants"
 	if value != "" {
 		link += "?" + query + "=" + url.QueryEscape(value)
 	}
 	return link
+}
+
+// ConfirmZaloLink asks the person on the app whether the Zalo account of the
+// chat chatID is theirs. It opens the home page, which every member has, also
+// one without assistants; "" while the app's address is not set.
+func ConfirmZaloLink(tenantID, chatID string) string {
+	link := companyLink(tenantID)
+	if link == "" {
+		return ""
+	}
+	return link + "?confirm_zalo=" + url.QueryEscape(chatID)
 }
 
 // What a notice shows; the rest is on the page. The units are UTF-16, as Zalo
