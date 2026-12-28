@@ -55,6 +55,7 @@ type personalZaloCRMMemberDetail struct {
 
 type personalZaloGatewayMemberSnapshot struct {
 	personalZaloCRMMemberSummary
+	Avatar        string `json:"avatar"` // the group's own photo
 	AccountAvatar string `json:"-"`
 	Members       []struct {
 		ID     string `json:"id"`
