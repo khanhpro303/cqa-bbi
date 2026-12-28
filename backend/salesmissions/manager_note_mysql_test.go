@@ -59,11 +59,12 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 		ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}
 	must(db.DB.Create(&draft).Error)
 
+	here := Chat{ChannelID: channel, SenderID: "10001"}
 	// say answers with text while the draft is in status, and puts all back.
 	say := func(status, text string) (reply ManagerReply, allowed bool) {
 		t.Helper()
 		must(db.DB.Model(&draft).Update("status", status).Error)
-		reply = HandleManagerReply(t.Context(), tenant, person, text)
+		reply = HandleManagerReply(t.Context(), tenant, person, text, here)
 		now := q
 		must(db.DB.Take(&now, "id = ?", q.ID).Error)
 		must(db.DB.Save(&q).Error)
@@ -79,9 +80,9 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 	}
 	// The "ok" after the note was saved does not either, and is told why.
 	must(db.DB.Model(&draft).Update("status", models.NoteDraft).Error)
-	HandleManagerReply(t.Context(), tenant, person, "LƯU 4821")
+	HandleManagerReply(t.Context(), tenant, person, "LƯU 4821", Chat{})
 	after := q
-	reply := HandleManagerReply(t.Context(), tenant, person, "ok cảm ơn em")
+	reply := HandleManagerReply(t.Context(), tenant, person, "ok cảm ơn em", Chat{})
 	must(db.DB.Take(&after, "id = ?", q.ID).Error)
 	if after.ApprovedPrice > 0 || !strings.Contains(reply.Ack, "Nhắn lại kèm mã") {
 		t.Errorf("a later ok: %v, %+v", after.ApprovedPrice, reply)
@@ -114,6 +115,7 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 		"sent":              {func(e *models.CustomerEmail) { e.Status = models.WorkNoticeSent }, "ok", true},
 		"expired":           {func(e *models.CustomerEmail) { e.ExpiresAt = at.Add(-time.Minute) }, "ok", true},
 		"of someone else's": {func(e *models.CustomerEmail) { e.ActorUserID = "someone" }, "ok", true},
+		"in another chat":   {func(e *models.CustomerEmail) { e.SenderZaloID = "10002" }, "ok", true},
 	} {
 		row := email
 		c.change(&row)
@@ -123,14 +125,34 @@ func TestAnswerToANoteDraftAllowsNoPriceMySQL(t *testing.T) {
 		}
 		must(db.DB.Delete(&row).Error)
 	}
-	if codes, err := AskedSince(t.Context(), tenant, person, at.Add(-time.Hour)); err != nil || len(codes) != 1 || codes[0] != q.Code {
-		t.Errorf("asked since then: %v, %v", codes, err)
+	if before, after, err := Asked(t.Context(), tenant, person, at.Add(-time.Hour)); err != nil || len(before) != 0 || len(after) != 1 || after[0] != q.Code {
+		t.Errorf("asked: %v before, %v after, %v", before, after, err)
 	}
-	if codes, _ := AskedSince(t.Context(), tenant, person, at.Add(time.Hour)); len(codes) != 0 {
-		t.Errorf("asked before: %v", codes)
+	if before, after, _ := Asked(t.Context(), tenant, person, at.Add(time.Hour)); len(before) != 1 || len(after) != 0 {
+		t.Errorf("asked: %v before, %v after", before, after)
 	}
-	// Asked while an email waits, a question says that it needs its code.
 	must(db.DB.Create(&email).Error)
+	// The "ok" that follows the one to the email does not allow a price either.
+	HandleManagerReply(t.Context(), tenant, person, "ok gửi đi", here)
+	must(db.DB.Model(&email).Update("status", models.WorkNoticeSent).Error)
+	reply = HandleManagerReply(t.Context(), tenant, person, "ok cảm ơn em", here)
+	must(db.DB.Take(&after, "id = ?", q.ID).Error)
+	if after.ApprovedPrice > 0 || !strings.Contains(reply.Ack, "Nhắn lại kèm mã") {
+		t.Errorf("an ok after the email went out: %v, %+v", after.ApprovedPrice, reply)
+	}
+	// Nor is the code of a question that is settled a yes to the email; any
+	// other word of that form is for the bot.
+	must(db.DB.Model(&email).Update("status", models.WorkNoticeDraft).Error)
+	must(db.DB.Model(&q).Update("status", QuestionAnswered).Error)
+	if reply := HandleManagerReply(t.Context(), tenant, person, q.Code+" ok", here); !strings.Contains(reply.Ack, "không còn chờ") {
+		t.Errorf("a settled question: %+v", reply)
+	}
+	if reply := HandleManagerReply(t.Context(), tenant, person, "ok gửi đi, NV0012 nhờ", here); reply.Handled {
+		t.Errorf("not a question: %+v", reply)
+	}
+	q.Status, q.NeedsCode = QuestionPending, false
+	must(db.DB.Save(&q).Error)
+	// Asked while an email waits, a question says that it needs its code.
 	second := mission
 	second.ID, second.SKU = pkg.NewUUID(), "FF900"
 	must(db.DB.Create(&second).Error)

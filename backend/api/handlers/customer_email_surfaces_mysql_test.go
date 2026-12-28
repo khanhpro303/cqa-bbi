@@ -135,6 +135,7 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			answers := "viet-mail"
 			label, route := "IN_SCOPE", "viet-mail" // what the classifier takes a message for, and whom the coordinator names
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"model": "openai/classifier",
@@ -158,7 +159,7 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			mcp := ERPMCPHandler()
 			agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 				runs++
-				if in.Agent.Key != "viet-mail" {
+				if in.Agent.Key != answers {
 					t.Errorf("%s answers", in.Agent.Key)
 				}
 				if p, err := engine.VerifyPermissionToken(in.PermissionToken, f.cfg.EncryptionKey); err != nil {
@@ -351,23 +352,26 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			// first. The yes to the note is none to the email, whatever the model
 			// makes of it.
 			label, route = "IN_SCOPE", "viet-mail"
-			script = func(call func(map[string]any) (map[string]any, bool)) string {
-				draft()(call)
-				if brain == nil {
-					t.Fatal("the turn does not train the second brain")
+			both := func(code string) func(func(map[string]any) (map[string]any, bool)) string {
+				return func(call func(map[string]any) (map[string]any, bool)) string {
+					draft()(call)
+					if brain == nil {
+						t.Fatal("the turn does not train the second brain")
+					}
+					none, now := models.KnowledgeTagList{}, time.Now()
+					if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: brain.UserID, Turn: brain.Turn, Code: code, Status: models.NoteDraft,
+						Preview: "BẢN GHI CHÚ\nNhắn LƯU " + code + " để lưu.", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+						t.Fatal(err)
+					}
+					return "Em đã soạn cả hai ạ."
 				}
-				none, now := models.KnowledgeTagList{}, time.Now()
-				if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: brain.UserID, Turn: brain.Turn, Code: "4821", Status: models.NoteDraft,
-					Preview: "BẢN GHI CHÚ\nNhắn LƯU 4821 để lưu.", TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}).Error; err != nil {
-					t.Fatal(err)
-				}
-				return "Em đã soạn cả hai ạ."
 			}
+			script = both("4821")
 			if reply = say("ghi nhớ quy định đổi trả, và soạn mail báo S701"); !strings.Contains(reply, "Nhắn LƯU 4821 để lưu.") || strings.Contains(reply, "MAIL CHỜ DUYỆT") {
 				t.Errorf("two questions at once, or no note:\n%s", reply)
 			}
 			script = func(call func(map[string]any) (map[string]any, bool)) string {
-				if body, failed := call(map[string]any{"action": "send", "email_id": id}); !failed || !strings.Contains(body["message"].(string), "chỉ đồng ý lưu ghi chú") {
+				if body, failed := call(map[string]any{"action": "send", "email_id": id}); !failed || !strings.Contains(body["message"].(string), "nói về lưu ghi chú") {
 					t.Errorf("the yes to a note may send an email: %v", body)
 				}
 				return "Em đã lưu ghi chú ạ."
@@ -394,6 +398,30 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			}
 			if err := db.DB.Take(&question, "id = ?", question.ID).Error; err != nil || question.Status != salesmissions.QuestionPending {
 				t.Errorf("the yes to an email answers a sales question: %+v, %v", question, err)
+			}
+			if err := db.DB.Delete(&question).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			// Another agent answers when the email is shown: the "ok" still goes
+			// to the one that wrote it.
+			script = both("4822")
+			say("ghi nhớ thêm giờ làm, và soạn mail báo S701")
+			script = func(func(map[string]any) (map[string]any, bool)) string { return "Em đã lưu ghi chú ạ." }
+			route, answers = "tra-hang", "tra-hang"
+			if reply = say("LƯU 4822"); !strings.Contains(reply, "📧 MAIL CHỜ DUYỆT") {
+				t.Errorf("the email is not shown:\n%s", reply)
+			}
+			time.Sleep(customerEmailReadTime + 200*time.Millisecond)
+			script = func(call func(map[string]any) (map[string]any, bool)) string {
+				if body, failed := call(map[string]any{"action": "send", "email_id": id}); failed || body["status"] != models.WorkNoticeSent {
+					t.Errorf("send = %v", body)
+				}
+				return "Em đã gửi mail ạ."
+			}
+			label, route, answers = "CASUAL", "", "viet-mail"
+			if reply = say("ok"); reply != "Em đã gửi mail ạ." || len(box.sent) != 3 {
+				t.Errorf("the yes did not reach the writer (%d sent): %q", len(box.sent), reply)
 			}
 		})
 	}

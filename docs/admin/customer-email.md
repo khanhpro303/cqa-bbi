@@ -31,7 +31,7 @@ Bước duyệt trong chat giống nhau ở mọi kênh:
 - Vừa nhờ lên đơn vừa nhờ soạn mail trong một tin: app hỏi xác nhận đơn trước, mail hiện sau khi nhân viên đã trả lời về đơn.
 - Muốn sửa thì nhắn điều cần sửa: bot soạn lại và app hiện bản mới. Không muốn gửi nữa thì nhắn bỏ, bot hủy bản nháp.
 - Vừa nhờ [ghi second brain](./drive-knowledge.md#train-bang-chat) vừa nhờ soạn mail: bản ghi hiện trước, mail hiện ở câu trả lời kế tiếp. Tin chỉ có `LƯU` kèm mã không phải là đồng ý gửi mail.
-- Đang chờ cả duyệt mail lẫn duyệt giá của nhiệm vụ bán hàng: “ok” không kèm mã câu hỏi (`NV...`) thì không duyệt giá.
+- Đang chờ cả duyệt mail lẫn duyệt giá của nhiệm vụ bán hàng: “ok” không kèm mã câu hỏi (`NV...`) thì không duyệt giá. Từ đó câu hỏi giá chỉ nhận câu trả lời có kèm mã.
 
 [Hỏi CQA](./app-chat.md) không có sẵn công cụ này: giao việc cho agent hoặc trợ lý đã được tick.
 

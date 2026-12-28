@@ -75,7 +75,7 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 		return nil, err
 	}
 	all := strings.Join(texts, "\n")
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyOrders(all), Turn: uuid.NewString()}, nil
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyNotes(all), Turn: uuid.NewString()}, nil
 }
 
 // AnswersNoteDraft reports whether text has the code of a draft that waits for
@@ -197,10 +197,16 @@ func ShowNoteDraft(ctx context.Context, tenantID string, grant *engine.SecondBra
 	return AddNoteDraft(reply, NoteDraftText(ctx, tenantID, grant))
 }
 
+// yesWord is what people say before what they agree to.
+const yesWord = `(?:ok|oke|okay|okie|oki|ừ|ừm|uh|um|à|dạ|vâng|vang|được|đồng ý|dong y|chốt|chot|em|bạn)`
+
+// bareYes is a line of nothing but such words.
+var bareYes = regexp.MustCompile(`^(?:` + yesWord + `[\s,.!:]*)+$`)
+
 // saveOrder is a line that asks to save drafts and says nothing else, so that
 // "đừng lưu 4821" and "lưu 4821 không?" never do. The words that may stand
 // around the codes change nothing about that.
-var saveOrder = regexp.MustCompile(`^(?:(?:ok|oke|okay|okie|oki|ừ|ừm|uh|um|à|dạ|vâng|vang|được|đồng ý|dong y|chốt|chot|em|bạn)[\s,.!:]+)*` +
+var saveOrder = regexp.MustCompile(`^(?:` + yesWord + `[\s,.!:]+)*` +
 	`(?:lưu|luu)(?:[\s:]+(?:giúp|giup|hộ|cho|anh|chị|em|mình|minh|tôi|toi|cả|hai|bản|ban|ghi|chú|mã|ma|số|so))*[\s:]*` +
 	`(\d{4}(?:(?:[\s,;&+]|và|va)+\d{4})*)` +
 	`(?:[\s,]+(?:nha|nhá|nhé|nhe|ạ|đi|di|luôn|luon|ngay|giúp|giup|hộ|cho|với|voi|anh|chị|em|mình|minh|tôi|toi|bạn|ban|cảm ơn|cám ơn|cam on))*` +
@@ -237,17 +243,17 @@ func ordersIn(text string) (codes []string) {
 	return codes
 }
 
-// onlyOrders reports whether text asks to save drafts and says nothing else.
-func onlyOrders(text string) bool {
+// onlyNotes reports whether text is about saving drafts and says nothing else,
+// a yes in a line of its own aside: that is no yes to anything but the drafts.
+func onlyNotes(text string) bool {
 	found := false
 	for line := range strings.Lines(text) {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if len(codesOf(line)) == 0 {
+		switch line = strings.ToLower(norm.NFC.String(strings.TrimSpace(line))); {
+		case len(savesNote(line)) > 0:
+			found = true
+		case line != "" && !bareYes.MatchString(line):
 			return false
 		}
-		found = true
 	}
 	return found
 }

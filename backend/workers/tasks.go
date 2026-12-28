@@ -1761,7 +1761,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
-			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText); reply.Handled {
+			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText,
+				salesmissions.Chat{ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID}); reply.Handled {
 				if activeSessionID == "" {
 					archiveClosedTurn()
 				}

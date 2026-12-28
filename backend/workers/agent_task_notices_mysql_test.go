@@ -320,7 +320,7 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 	}
 	leaves := func(waiting int) {
 		t.Helper()
-		if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "đếm cả hàng lỗi"); r.Handled {
+		if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "đếm cả hàng lỗi", salesmissions.Chat{}); r.Handled {
 			t.Errorf("with %d waiting, sales took the assistant's answer: %+v", waiting, r)
 		}
 	}
@@ -334,7 +334,7 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 	if err := f.db.Delete(&second).Error; err != nil {
 		t.Fatal(err)
 	}
-	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "NV4K7Q"); !r.Handled || !strings.Contains(r.Ack, "NV4K7Q") {
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "NV4K7Q", salesmissions.Chat{}); !r.Handled || !strings.Contains(r.Ack, "NV4K7Q") {
 		t.Errorf("an answer with the code = %+v", r)
 	}
 	if _, err := f.store.Answer(t.Context(), f.tenant, f.task.ID, f.staff, func(agenttask.Store, models.AgentTask, agenttask.Question) (string, any, error) {
@@ -343,7 +343,7 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What they write now may still be for the assistant.
-	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "ok"); !r.Handled || !strings.Contains(r.Ack, "Nhắn lại kèm mã") {
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "ok", salesmissions.Chat{}); !r.Handled || !strings.Contains(r.Ack, "Nhắn lại kèm mã") {
 		t.Errorf("an ok after the assistant had its answer = %+v", r)
 	}
 }

@@ -209,14 +209,26 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 		}
 		note += fmt.Sprintf("\n- email_id %s, gửi %s, tiêu đề \"%s\"", row.ID, engine.UntrustedText(row.CustomerName), engine.UntrustedText(row.Subject))
 	}
-	// A price that the bot asked them about after the email waits for an "ok" too.
-	codes, err := salesmissions.AskedSince(ctx, c.scope.channel.TenantID, c.userID, shown)
+	// What else their next words may be a yes to.
+	before, after, err := salesmissions.Asked(ctx, c.scope.channel.TenantID, c.userID, shown)
+	var notes int64
+	if err == nil {
+		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ?",
+			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown).Count(&notes).Error
+	}
 	if err != nil {
 		log.Printf("[customer-email] channel %s: read what else waits: %v", c.scope.channel.ID, err)
 	}
-	if len(codes) > 0 {
-		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời, hỏi sau mail này: " + strings.Join(codes, ", ") +
+	if len(before) > 0 {
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời từ trước mail này: " + strings.Join(before, ", ") +
+			". Tin nói về giá hay việc bán hàng là trả lời câu đó, không phải đồng ý gửi mail: nhờ họ nhắn lại kèm mã câu hỏi."
+	}
+	if len(after) > 0 {
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời, hỏi sau mail này: " + strings.Join(after, ", ") +
 			". Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào, trả lời câu hỏi kia thì nhắn kèm mã của nó."
+	}
+	if notes > 0 {
+		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số, soạn sau mail này. Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
 	return note
 }
@@ -254,7 +266,7 @@ func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p 
 			answer, err = draftCustomerEmail(ctx, caller, args.CustomerCode, args.Subject, args.Body, args.FileIDs)
 		case "send":
 			if p.SecondBrain != nil && p.SecondBrain.OnlyNote {
-				err = notDone("tin này chỉ đồng ý lưu ghi chú, chưa đồng ý gửi mail. Hỏi lại nhân viên về mail.")
+				err = notDone("tin này nói về lưu ghi chú, chưa phải đồng ý gửi mail. Hỏi lại nhân viên về mail.")
 				break
 			}
 			answer, err = sendDraftedCustomerEmail(ctx, caller, strings.TrimSpace(args.EmailID))
