@@ -297,6 +297,9 @@ func main() {
 			taskQueue.Close()
 		}
 	}()
+	replies := handlers.NewInbox(cfg)
+	handlers.SetInbox(replies)
+	go replies.Run(importCtx)
 	router := api.SetupRouter(cfg, browserAPI)
 	telegramCtx, stopTelegram := context.WithCancel(context.Background())
 	defer stopTelegram()

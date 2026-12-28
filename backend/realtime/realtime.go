@@ -35,6 +35,11 @@ const (
 	// re-sent an event (e.g. a SePay transfer notice), and when a new SePay
 	// transaction arrives.
 	EventJobEventsUpdated = "job_events_updated"
+	// EventInboxUpdated: a conversation has a new message, or one sent from
+	// the inbox changed state. EventInboxThreadsUpdated: so did a chat with
+	// the assistant that belongs to a conversation.
+	EventInboxUpdated        = "inbox_updated"
+	EventInboxThreadsUpdated = "inbox_threads_updated"
 )
 
 func channelName(tenantID string) string {

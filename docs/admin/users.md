@@ -26,7 +26,7 @@ Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trư�
 
 | Màn hình | Quyền cần xem lại |
 | --- | --- |
-| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại** |
+| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại**. Xem: đọc hội thoại. Sửa: [trả lời khách](/usage/messages#tra-loi-khach) từ CQA và xuất nhiều hội thoại. |
 | [Chất lượng CSKH](/usage/service-quality) | **Chất lượng CSKH**. Xem tin gốc cần thêm Hội thoại. |
 | [Tác vụ AI](/usage/jobs) và kết quả | **Công việc**. Một số tác vụ cần thêm quyền đối với nguồn dữ liệu. |
 | [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn và [Dropship](/usage/dropship) |

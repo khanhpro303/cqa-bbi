@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Trả lời khách ngay trong trang Tin nhắn
+
+- **[Tin nhắn](/usage/messages)** thành hộp chat chung của các kênh: tin mới tự hiện, có mục **Chưa đọc** và **Chờ trả lời**, và [trả lời khách](/usage/messages#tra-loi-khach) trên Zalo cá nhân và Zalo OA, cả nhóm, bằng chữ, ảnh hoặc file.
+- **[Luồng trợ lý](/usage/messages#luong-tro-ly)** mở từ một hội thoại hay một tin nhắn: nhờ Hỏi CQA hoặc tag agent làm song song trong lúc vẫn chat với khách. Trợ lý không tự nhắn khách, bạn luôn là người bấm gửi.
+- **Quyền**: ai có quyền Sửa **Hội thoại** thì trả lời được khách. Trước đây quyền này chỉ để xuất hội thoại, nên Owner và Admin hãy xem lại ai đang có. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** có sẵn quyền này.
+- Tin Zalo cá nhân vào CQA ngay khi có, không phải chờ lần đồng bộ kế tiếp. Vì vậy bot biết sớm hơn khi nhân viên đã trả lời, và không gửi thêm câu xin khách chờ.
+- Messenger vẫn chỉ đọc.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.

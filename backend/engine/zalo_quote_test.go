@@ -62,6 +62,10 @@ func TestZaloReplyReferenceOnImportAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing is written in a dry run: the row counts as new.
+	if err := database.Callback().Create().After("gorm:create").Register("test:created", func(tx *gorm.DB) { tx.RowsAffected = 1 }); err != nil {
+		t.Fatal(err)
+	}
 	var updateSQL string
 	var updateArgs []interface{}
 	if err := database.Callback().Update().After("gorm:update").Register("test:capture-quote-replay", func(tx *gorm.DB) {
