@@ -23,8 +23,11 @@ type CustomerEmail struct {
 	CustomerName string `gorm:"type:varchar(512);not null"`
 	Recipients   string `gorm:"type:text;not null"`
 	// Subject and Body are exactly what is sent, signature included.
-	Subject     string     `gorm:"type:varchar(255);not null"`
-	Body        string     `gorm:"type:text;not null"`
+	Subject string `gorm:"type:varchar(255);not null"`
+	Body    string `gorm:"type:text;not null"`
+	// Files (JSON, or empty) are the attached ones: what the person was told of
+	// them, where they are and what they held.
+	Files       string     `gorm:"type:text"`
 	Status      string     `gorm:"type:varchar(20);not null;index:idx_customer_email_open,priority:4"`
 	Reason      string     `gorm:"type:varchar(1000);not null;default:''"`
 	ExpiresAt   time.Time  `gorm:"precision:3;not null"`

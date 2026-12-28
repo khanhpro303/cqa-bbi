@@ -37,11 +37,12 @@ const (
 
 // customerEmail is an email as its approver reads it.
 type customerEmail struct {
-	CustomerMA string   `json:"customer_ma"`
-	Customer   string   `json:"customer"`
-	To         []string `json:"to"`
-	Subject    string   `json:"subject"`
-	Body       string   `json:"body"`
+	CustomerMA string              `json:"customer_ma"`
+	Customer   string              `json:"customer"`
+	To         []string            `json:"to"`
+	Subject    string              `json:"subject"`
+	Body       string              `json:"body"`
+	Files      []customerEmailFile `json:"files,omitempty"`
 }
 
 // customerEmailMailer sends through the company's email route.
@@ -151,14 +152,14 @@ func checkCustomerEmail(ctx context.Context, tenantID string, e customerEmail) e
 
 // sendCustomerEmail sends an agreed email once and says what became of it
 // (models.WorkNoticeSent, Failed or Unconfirmed) and why.
-func sendCustomerEmail(ctx context.Context, tenantID, userID string, e customerEmail) (status, reason string) {
+func sendCustomerEmail(ctx context.Context, tenantID, userID string, e customerEmail, files []models.AgentTaskFile) (status, reason string) {
 	// From here the outcome must be known and kept, also when the caller is
 	// gone meanwhile.
 	kept := context.WithoutCancel(ctx)
 	sendCtx, cancel := context.WithTimeout(kept, customerEmailSendTime)
 	defer cancel()
 	err := customerEmailMailer().Send(sendCtx, tenantID, agenttask.Mail{To: e.To, Subject: e.Subject,
-		HTML: `<div style="white-space:pre-wrap">` + html.EscapeString(e.Body) + "</div>"})
+		HTML: `<div style="white-space:pre-wrap">` + html.EscapeString(e.Body) + "</div>", Files: files})
 	switch {
 	case err == nil:
 		status = models.WorkNoticeSent
@@ -171,18 +172,27 @@ func sendCustomerEmail(ctx context.Context, tenantID, userID string, e customerE
 		log.Printf("[customer-email] tenant %s, customer %s: %s: %v", tenantID, e.CustomerMA, status, err)
 	}
 	did := map[string]string{models.WorkNoticeSent: "Đã gửi mail", models.WorkNoticeFailed: "Chưa gửi được mail", models.WorkNoticeUnconfirmed: "Chưa rõ đã gửi được mail"}[status]
+	detail := fmt.Sprintf("%s cho %s (%s): %s", did, e.Customer, strings.Join(e.To, ", "), e.Subject)
+	switch {
+	case len(e.Files) == 0:
+	case e.Files[0].ID != "": // not everyone who reads the log may see the task
+		detail += fmt.Sprintf(". Kèm %d file của việc giao", len(e.Files))
+	default:
+		detail += ". Kèm " + strings.Join(customerEmailLabels(e.Files), ", ")
+	}
 	var user models.User
 	_ = db.DB.WithContext(kept).Select("id", "email").Where("id = ?", userID).Take(&user).Error
 	db.LogActivity(tenantID, userID, user.Email, "customer_email.sent", "customer", leadingCustomerCode(e.CustomerMA),
-		fmt.Sprintf("%s cho %s (%s): %s", did, e.Customer, strings.Join(e.To, ", "), e.Subject), reason, "")
+		detail, reason, "")
 	return status, reason
 }
 
 func (a assistantProposals) proposeCustomerEmail(ctx context.Context, t models.AgentTask, data []byte) (agenttask.Proposal, error) {
 	var args struct {
-		CustomerCode string `json:"customer_code"`
-		Subject      string `json:"subject"`
-		Body         string `json:"body"`
+		CustomerCode string   `json:"customer_code"`
+		Subject      string   `json:"subject"`
+		Body         string   `json:"body"`
+		FileIDs      []string `json:"file_ids"`
 	}
 	if json.Unmarshal(data, &args) != nil {
 		return agenttask.Proposal{}, notDone("tham số không hợp lệ.")
@@ -195,12 +205,20 @@ func (a assistantProposals) proposeCustomerEmail(ctx context.Context, t models.A
 	if err != nil {
 		return agenttask.Proposal{}, err
 	}
+	if e.Files, err = customerEmailTaskFiles(ctx, t, args.FileIDs); err != nil {
+		return agenttask.Proposal{}, err
+	}
 	head := "Tới: " + strings.Join(e.To, ", ")
 	if from != "" {
 		head = "Từ: " + from + "\n" + head
 	}
-	return agenttask.Proposal{Args: e, Summary: fmt.Sprintf("Gửi mail \"%s\" cho %s", e.Subject, e.Customer),
-		Text: head + "\nTiêu đề: " + e.Subject + "\n\n" + e.Body}, nil
+	head += "\nTiêu đề: " + e.Subject
+	summary := fmt.Sprintf("Gửi mail \"%s\" cho %s", e.Subject, e.Customer)
+	if len(e.Files) > 0 {
+		head += "\nFile kèm: " + strings.Join(customerEmailLabels(e.Files), ", ")
+		summary += fmt.Sprintf(" kèm %d file", len(e.Files))
+	}
+	return agenttask.Proposal{Args: e, Summary: summary, Text: head + "\n\n" + e.Body}, nil
 }
 
 var errCustomerEmailUnsure = errors.New("chưa rõ mail đã gửi đi hay chưa. Kiểm tra hộp thư đã gửi hoặc hỏi khách trước khi gửi lại")
@@ -213,7 +231,11 @@ func (a assistantProposals) carryCustomerEmail(ctx context.Context, t models.Age
 	if err := checkCustomerEmail(ctx, t.TenantID, e); err != nil {
 		return "", notStarted(t, err)
 	}
-	switch status, reason := sendCustomerEmail(ctx, t.TenantID, t.CreatedBy, e); status {
+	files, err := openCustomerEmailTaskFiles(ctx, t, e.Files)
+	if err != nil {
+		return "", notStarted(t, err)
+	}
+	switch status, reason := sendCustomerEmail(ctx, t.TenantID, t.CreatedBy, e, files); status {
 	case models.WorkNoticeSent:
 		return fmt.Sprintf("Đã gửi mail cho %s tới %s.", e.Customer, strings.Join(e.To, ", ")), nil
 	case models.WorkNoticeFailed:

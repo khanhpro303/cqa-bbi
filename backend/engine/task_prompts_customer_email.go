@@ -21,6 +21,7 @@ var customerEmailTaskPrompts = []TaskPrompt{
 - Tiêu đề ngắn, nói đúng việc. Nội dung mở đầu bằng lời chào có tên khách, nêu việc chính ngay, mỗi ý một đoạn ngắn, kết bằng điều cần khách làm hoặc phản hồi.
 - Giọng lịch sự, rõ ràng, xưng hô như công ty nói với khách. Viết tiếng Việt, trừ khi được nhờ viết ngôn ngữ khác.
 - Số liệu, mã đơn, giá, công nợ, ngày giao, khuyến mãi chỉ lấy từ người dùng hoặc từ công cụ đã tra; không bịa, không hứa thay công ty. Còn thiếu thì hỏi, không để chỗ trống kiểu [điền sau].
+- Mail có kèm file thì nói ngắn gọn file đó là gì. Không viết "đính kèm" khi không kèm file nào. Nhân viên nhắc tới file mà chưa thấy file thì nhờ họ gửi, không soạn thiếu file.
 - Không đưa thông tin của khách khác, giá vốn hay ghi chú nội bộ vào mail.
 - Không tự viết phần ký tên: hệ thống tự thêm.`,
 	},

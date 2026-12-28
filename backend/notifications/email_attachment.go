@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-// maxEmailAttachmentBytes stays under common provider limits after base64.
-const maxEmailAttachmentBytes = 10 << 20
+// MaxEmailAttachmentBytes stays under common provider limits after base64.
+const MaxEmailAttachmentBytes = 10 << 20
 
 // EmailAttachment is one file sent with an email.
 type EmailAttachment struct {
@@ -89,8 +89,8 @@ func SendRouteEmailWithAttachment(ctx context.Context, tenantID, routeID string,
 	return SendRouteEmailFiles(ctx, tenantID, routeID, to, subject, html, []EmailAttachment{attachment})
 }
 
-// maxEmailAttachments bounds the files of one email.
-const maxEmailAttachments = 5
+// MaxEmailAttachments bounds the files of one email.
+const MaxEmailAttachments = 5
 
 // SendRouteEmailFiles sends one email with 0 to 5 files through a saved
 // SMTP or Resend route to the given addresses (see
@@ -112,14 +112,14 @@ func SendRouteEmailFiles(ctx context.Context, tenantID, routeID string, to []str
 			return errors.New("invalid email recipient")
 		}
 	}
-	if len(attachments) > maxEmailAttachments {
+	if len(attachments) > MaxEmailAttachments {
 		return errors.New("too many email attachments")
 	}
 	total := 0
 	for i := range attachments {
 		attachment := &attachments[i]
 		total += len(attachment.Data)
-		if len(attachment.Data) == 0 || total > maxEmailAttachmentBytes ||
+		if len(attachment.Data) == 0 || total > MaxEmailAttachmentBytes ||
 			attachment.Filename == "" || strings.ContainsAny(attachment.Filename, "\r\n\"/\\") {
 			return errors.New("invalid email attachment")
 		}

@@ -52,7 +52,7 @@ type SentMessage struct {
 }
 
 // NoteSentFiles remembers the files of the messages of the turn turnID, in the
-// order they were sent, when its person may run assistants. The caller has
+// order they were sent, when its person may use them (keepsSentFiles). The caller has
 // proven that they are from chat; a file sent before the company said that the
 // account is this person's (linkedSince) is not kept. Noting a turn again
 // changes nothing. A turn whose files could not be remembered must not be
@@ -61,8 +61,7 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messag
 	if db.RedisClient == nil {
 		return nil // no assistant runs either
 	}
-	grant, err := OwnAssistants(ctx, chat, turnID)
-	if err != nil || grant == nil {
+	if keep, err := chat.keepsSentFiles(ctx, turnID); err != nil || !keep {
 		return err
 	}
 	since, err := chat.linkedSince(ctx)
@@ -106,6 +105,28 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messag
 	pipe.Expire(ctx, key, sentFilesFor)
 	_, err = pipe.Exec(ctx)
 	return err
+}
+
+// keepsSentFiles reports whether the person of c may do something with a file
+// they send there: give it to an assistant of theirs, or have an agent of the
+// company that has the tool send it to a customer (ToolEmailCustomer).
+func (c PersonalChat) keepsSentFiles(ctx context.Context, turnID string) (bool, error) {
+	grant, err := OwnAssistants(ctx, c, turnID)
+	if err != nil || grant != nil {
+		return grant != nil, err
+	}
+	if c.UserID == "" || turnID == "" {
+		return false, nil
+	}
+	if on, err := Enabled(ctx, c.TenantID); err != nil || !on {
+		return false, err
+	}
+	company, err := ListAgents(ctx, c.TenantID)
+	if err != nil || !slices.ContainsFunc(company, func(a Agent) bool { return a.IsActive && a.HasTool(ToolEmailCustomer) }) {
+		return false, err
+	}
+	may, err := MemberRights(ctx, c.TenantID, c.UserID)
+	return err == nil && len(ToolsFor([]string{ToolEmailCustomer}, may)) == 1, err
 }
 
 // SentFiles lists what the person of c sent there lately, the last first.

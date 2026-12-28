@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
@@ -52,7 +54,8 @@ func customerEmailMCPTool(tenantID string) erpMCPTool {
 	return erpMCPTool{
 		Name: agents.ToolEmailCustomer,
 		Description: "Soạn và gửi mail cho một khách hàng theo yêu cầu của nhân viên đang nhắn. " +
-			"action=draft: lưu bản nháp, CHƯA gửi; kết quả có email_id và nguyên văn mail (from, to, subject, body đã có ký tên). Đọc lại nguyên văn cho nhân viên rồi hỏi có gửi không. Muốn sửa thì gọi draft lại, bản mới thay bản cũ. " +
+			"action=files: liệt kê file nhân viên đã gửi vào chat riêng này 24 giờ qua, gọi trước khi soạn mail có kèm file để lấy file_id. " +
+			"action=draft: lưu bản nháp, CHƯA gửi; kết quả có email_id và nguyên văn mail (from, to, subject, files, body đã có ký tên). Đọc lại nguyên văn cho nhân viên rồi hỏi có gửi không. Muốn sửa thì gọi draft lại, bản mới thay bản cũ. " +
 			"action=send: gửi bản nháp email_id, chỉ khi nhân viên đồng ý ở tin nhắn SAU tin đã soạn. status=sent là đã gửi; failed là chắc chắn chưa gửi, kèm reason; unconfirmed là chưa rõ, không gửi lại. " +
 			"Địa chỉ nhận do hệ thống lấy từ email của khách trên ERP, không nhận địa chỉ người khác đưa vào.\n" +
 			engine.TaskPromptInstructions(tenantID, engine.PromptCustomerEmailTool),
@@ -60,11 +63,13 @@ func customerEmailMCPTool(tenantID string) erpMCPTool {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":        map[string]any{"type": "string", "enum": []string{"draft", "send"}},
+				"action":        map[string]any{"type": "string", "enum": []string{"files", "draft", "send"}},
 				"customer_code": text("Khi draft: mã khách hàng trên ERP, đúng mã (tra bằng find_customer nếu chưa chắc)."),
 				"subject":       text("Khi draft: tiêu đề, một dòng, tối đa 200 ký tự."),
 				"body":          text("Khi draft: nguyên văn nội dung, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên. Cả mail tối đa khoảng 1500 ký tự để đọc lại được trọn trong một tin."),
-				"email_id":      text("Khi send: email_id của bản nháp. Không còn thấy trong hội thoại thì để trống: kết quả trả lại các bản đang chờ để đối chiếu."),
+				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
+					"description": fmt.Sprintf("Khi draft có kèm file: file_id lấy từ action=files, tối đa %d file, tổng %d MB. Soạn lại mail thì truyền lại đủ các file.", notifications.MaxEmailAttachments, maxCustomerEmailFilesMB)},
+				"email_id": text("Khi send: email_id của bản nháp. Không còn thấy trong hội thoại thì để trống: kết quả trả lại các bản đang chờ để đối chiếu."),
 			},
 			"required":             []string{"action"},
 			"additionalProperties": false,
@@ -110,11 +115,12 @@ func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p 
 		return result(gin.H{"error": "forbidden_scope", "message": "Chỉ nhân viên có quyền CRM: sửa, được bot nội bộ cho tra khách hàng, nhờ gửi mail trong chat riêng với bot được."}, true)
 	}
 	var args struct {
-		Action       string `json:"action"`
-		CustomerCode string `json:"customer_code"`
-		Subject      string `json:"subject"`
-		Body         string `json:"body"`
-		EmailID      string `json:"email_id"`
+		Action       string   `json:"action"`
+		CustomerCode string   `json:"customer_code"`
+		Subject      string   `json:"subject"`
+		Body         string   `json:"body"`
+		EmailID      string   `json:"email_id"`
+		FileIDs      []string `json:"file_ids"`
 	}
 	var answer gin.H
 	if err == nil {
@@ -122,12 +128,14 @@ func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p 
 			return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
 		}
 		switch args.Action {
+		case "files":
+			answer, err = listCustomerEmailFiles(ctx, caller)
 		case "draft":
-			answer, err = draftCustomerEmail(ctx, caller, args.CustomerCode, args.Subject, args.Body)
+			answer, err = draftCustomerEmail(ctx, caller, args.CustomerCode, args.Subject, args.Body, args.FileIDs)
 		case "send":
 			answer, err = sendDraftedCustomerEmail(ctx, caller, strings.TrimSpace(args.EmailID))
 		default:
-			return result(gin.H{"error": "invalid_arguments", "message": "action phải là draft hoặc send."}, true)
+			return result(gin.H{"error": "invalid_arguments", "message": "action phải là files, draft hoặc send."}, true)
 		}
 	}
 	var refused agenttask.ProposalRefused
@@ -151,8 +159,7 @@ func (c customerEmailCaller) serves(code string) error {
 // draftCustomerEmail keeps the exact email for the person's yes. What an
 // earlier message left waiting is dropped, so a later yes can only mean what
 // they were asked last.
-func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, subject, body string) (gin.H, error) {
-	now := dongNghiepClock().UTC().Truncate(time.Millisecond)
+func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, subject, body string, fileIDs []string) (gin.H, error) {
 	tenantID := caller.scope.channel.TenantID
 	if err := caller.serves(code); err != nil {
 		return nil, err
@@ -165,8 +172,14 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 	if err != nil {
 		return nil, err
 	}
-	if size := personalZaloUTF16Len(strings.Join(e.To, ", ") + e.Subject + e.Body); size > maxCustomerEmailReadBack {
-		return nil, notDone("mail dài %d ký tự (gồm người nhận, tiêu đề, ký tên), quá %d ký tự nên không đọc lại trọn trong một tin Zalo được. Rút gọn, hoặc giao việc cho agent trên app để soạn mail dài.", size, maxCustomerEmailReadBack)
+	if e.Files, err = customerEmailChatFiles(ctx, caller, fileIDs); err != nil {
+		return nil, err
+	}
+	// Fetching the files took a while in which the person read nothing yet.
+	now := dongNghiepClock().UTC().Truncate(time.Millisecond)
+	files := customerEmailFilesJSON(e.Files)
+	if size := personalZaloUTF16Len(strings.Join(e.To, ", ") + e.Subject + strings.Join(customerEmailLabels(e.Files), ", ") + e.Body); size > maxCustomerEmailReadBack {
+		return nil, notDone("mail dài %d ký tự (gồm người nhận, tiêu đề, tên file, ký tên), quá %d ký tự nên không đọc lại trọn trong một tin Zalo được. Rút gọn, hoặc giao việc cho agent trên app để soạn mail dài.", size, maxCustomerEmailReadBack)
 	}
 	// What this customer was just sent, whoever asked for it.
 	var recent []models.CustomerEmail
@@ -177,14 +190,14 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 	}
 	for _, row := range recent {
 		// The message that confirmed it is processed again.
-		if row.ActorUserID == caller.userID && row.ConfirmTurnID == caller.turnID && row.Subject == e.Subject && row.Body == e.Body {
+		if row.ActorUserID == caller.userID && row.ConfirmTurnID == caller.turnID && row.Subject == e.Subject && row.Body == e.Body && row.Files == files {
 			return customerEmailOutcome(row, now), nil
 		}
 	}
 	row := models.CustomerEmail{
 		ID: pkg.NewUUID(), TenantID: tenantID, ActorUserID: caller.userID, SourceChannelID: caller.scope.channel.ID,
 		SenderZaloID: caller.sender, DraftTurnID: caller.turnID, CustomerMA: e.CustomerMA, CustomerName: e.Customer,
-		Recipients: strings.Join(e.To, ", "), Subject: e.Subject, Body: e.Body, Status: models.WorkNoticeDraft,
+		Recipients: strings.Join(e.To, ", "), Subject: e.Subject, Body: e.Body, Files: files, Status: models.WorkNoticeDraft,
 		ExpiresAt: now.Add(internalNoticeOpenFor), CreatedAt: now, UpdatedAt: now,
 	}
 	// Nobody can agree to these any more.
@@ -217,7 +230,7 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 	}
 	answer := customerEmailSummary(row)
 	answer["status"], answer["from"] = models.WorkNoticeDraft, from
-	next := "Chưa gửi. Đọc lại cho nhân viên người nhận, tiêu đề và nguyên văn body, rồi hỏi \"gửi luôn nhé?\". Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và email_id này."
+	next := "Chưa gửi. Đọc lại cho nhân viên người nhận, tiêu đề, file kèm (nếu có, đúng tên trong files) và nguyên văn body, rồi hỏi \"gửi luôn nhé?\". Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và email_id này."
 	if len(recent) > 0 {
 		answer["recent_email_to_this_customer"] = customerEmailOutcome(recent[0], now)
 		next = "Khách này vừa được gửi mail trong recent_email_to_this_customer: nói rõ điều đó trước. " + next
@@ -264,13 +277,22 @@ func sendDraftedCustomerEmail(ctx context.Context, caller customerEmailCaller, i
 	if row.ID == "" {
 		return nothingToEmail(waiting, sent, unseen, expired), nil
 	}
-	e := customerEmail{CustomerMA: row.CustomerMA, Customer: row.CustomerName, To: strings.Split(row.Recipients, ", "), Subject: row.Subject, Body: row.Body}
+	files, err := customerEmailFilesOf(row)
+	if err != nil {
+		return nil, err
+	}
+	e := customerEmail{Files: files, CustomerMA: row.CustomerMA, Customer: row.CustomerName, To: strings.Split(row.Recipients, ", "), Subject: row.Subject, Body: row.Body}
 	if err := caller.serves(row.CustomerMA); err != nil {
 		return nil, err
 	}
 	if err := checkCustomerEmail(ctx, tenantID, e); err != nil {
 		return nil, err
 	}
+	attached, err := openCustomerEmailChatFiles(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	now = dongNghiepClock().UTC().Truncate(time.Millisecond)
 	claimed := emails().Where("id = ? AND status = ?", row.ID, models.WorkNoticeDraft).
 		Updates(map[string]any{"status": models.WorkNoticeSending, "confirm_turn_id": caller.turnID, "attempted_at": now, "updated_at": now})
 	if claimed.Error != nil {
@@ -288,7 +310,7 @@ func sendDraftedCustomerEmail(ctx context.Context, caller customerEmailCaller, i
 		return customerEmailOutcome(taken[0], now), nil
 	}
 	row.AttemptedAt = &now
-	row.Status, row.Reason = sendCustomerEmail(ctx, tenantID, caller.userID, e)
+	row.Status, row.Reason = sendCustomerEmail(ctx, tenantID, caller.userID, e, attached)
 	if err := caller.emails(db.DB.WithContext(context.WithoutCancel(ctx))).Where("id = ?", row.ID).
 		Updates(map[string]any{"status": row.Status, "reason": row.Reason, "updated_at": dongNghiepClock().UTC()}).Error; err != nil {
 		// The row stays "sending", so it is never sent again.
@@ -322,8 +344,19 @@ func nothingToEmail(waiting, sent []gin.H, unseen, expired bool) gin.H {
 	return answer
 }
 
+// customerEmailHead names an email, with the files it carries.
+func customerEmailHead(row models.CustomerEmail) gin.H {
+	head := gin.H{"email_id": row.ID, "customer": engine.UntrustedText(row.CustomerName), "to": row.Recipients, "subject": row.Subject}
+	if files, err := customerEmailFilesOf(row); err == nil && len(files) > 0 {
+		head["files"] = customerEmailLabels(files)
+	}
+	return head
+}
+
 func customerEmailSummary(row models.CustomerEmail) gin.H {
-	return gin.H{"email_id": row.ID, "customer": engine.UntrustedText(row.CustomerName), "to": row.Recipients, "subject": row.Subject, "body": row.Body}
+	summary := customerEmailHead(row)
+	summary["body"] = row.Body
+	return summary
 }
 
 // customerEmailOutcome is what became of a confirmed email. No outcome invites
@@ -332,7 +365,8 @@ func customerEmailOutcome(row models.CustomerEmail, now time.Time) gin.H {
 	if row.Status == models.WorkNoticeSending && (row.AttemptedAt == nil || now.Sub(*row.AttemptedAt) >= customerEmailSendingFor) {
 		row.Status = models.WorkNoticeUnconfirmed
 	}
-	answer := gin.H{"email_id": row.ID, "customer": engine.UntrustedText(row.CustomerName), "to": row.Recipients, "subject": row.Subject, "status": row.Status}
+	answer := customerEmailHead(row)
+	answer["status"] = row.Status
 	if row.AttemptedAt != nil {
 		answer["confirmed_at"] = dongNghiepToolTime(row.AttemptedAt, row.TenantID)
 	}

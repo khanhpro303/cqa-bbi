@@ -193,7 +193,7 @@ export default {
   ag_tool_propose_customer_message: 'Draft customer messages (needs approval)',
   ag_tool_help_propose_customer_message: 'A personal assistant drafts a message to a customer’s Zalo group. It goes out only after you approve it on the page. On an Internbot channel it goes to the supervisor group for staff to pass on.',
   ag_tool_email_customer: 'Write and send customer emails',
-  ag_tool_help_email_customer: 'AI writes an email to the customer’s address in Cloudify. Always a draft: it goes out only after staff agree in their own Zalo chat or approve it on the task page. Needs CRM edit rights.',
+  ag_tool_help_email_customer: 'AI writes an email, with files if needed, to the customer’s address in Cloudify. Always a draft: sent only after staff agree in their own Zalo chat or approve it on the task page. Needs CRM edit rights.',
   ag_tool_search_drive: 'Search the Google Drive library',
   ag_tool_help_search_drive: 'Personal assistants and Ask CQA find and read internal notes in the company’s Google Drive library, only those you may read. On the tasks page, only you and the workspace owner can read the result. It is built into Ask CQA, so there is nothing to select there.',
   ag_tool_search_web: 'Search the web',

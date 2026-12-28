@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -245,6 +246,185 @@ func TestCustomerEmailChatMySQL(t *testing.T) {
 	}
 }
 
+// The files a staff member sent the bot in their own chat go with the email:
+// the ones they were told of, unchanged, and nobody else's.
+func TestCustomerEmailChatFilesMySQL(t *testing.T) {
+	for _, channel := range []string{"zalo_oa", "personal_zalo_import"} {
+		t.Run(channel, func(t *testing.T) {
+			testRedis(t)
+			setDongNghiepFixtureEnv(t)
+			f := newDongNghiepFixture(t, channel)
+			call := f.internalGroupCalls(t)
+			later := moveDongNghiepClock(t)
+			box := &customerMailbox{}
+			SetAgentTasks(agenttask.Toolbox{Mailer: box}, nil)
+			old := readSentFile
+			t.Cleanup(func() {
+				readSentFile = old
+				SetAgentTasks(agenttask.Toolbox{}, nil)
+				for _, m := range []any{&models.CustomerEmail{}, &models.CachedCustomer{}, &models.AIAgent{}} {
+					db.DB.Where("tenant_id = ?", f.tenant).Delete(m)
+				}
+			})
+			const host = "https://f1-zpc.zdn.vn/"
+			contents := map[string][]byte{host + "gia": []byte("báo giá"), host + "anh": knowledgeTestPNG(t), host + "la": []byte("MZ"),
+				host + "to1": make([]byte, 6<<20), host + "to2": make([]byte, 6<<20)}
+			readSentFile = func(_ context.Context, url string, most int64) ([]byte, error) {
+				if data, ok := contents[url]; ok && int64(len(data)) <= most {
+					return data, nil
+				}
+				return nil, errors.New("gone")
+			}
+			if err := db.DB.Create(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: f.tenant, ERP_ID: 1, MA: "S001 - Huy", HO_VA_TEN: "Huy", EMAIL: "huy@shop.vn"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			chat := agents.PersonalChat{TenantID: f.tenant, ChannelID: f.channel.ID, SenderID: dongNghiepFixtureManager, UserID: f.manager}
+			mia := agents.PersonalChat{TenantID: f.tenant, ChannelID: f.channel.ID, SenderID: dongNghiepFixtureMia, UserID: f.mia}
+			sentCount := 0
+			note := func(chat agents.PersonalChat, files ...models.WorkAttachmentSource) {
+				t.Helper()
+				sentCount++
+				id := fmt.Sprint("m", sentCount)
+				if err := agents.NoteSentFiles(t.Context(), chat, id, []agents.SentMessage{{ID: id, SentAt: time.Now().Add(time.Second), Files: files}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			price := models.WorkAttachmentSource{Type: "file", Name: "Báo giá \"T1\".pdf", URL: host + "gia"}
+
+			// Kept only where an agent has the tool and the person may use it.
+			// The owner may run assistants: theirs are kept anyway.
+			kept := func(chat agents.PersonalChat) int {
+				t.Helper()
+				files, err := chat.SentFiles(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(files)
+			}
+			if err := agents.SetEnabled(t.Context(), f.tenant, "admin", true); err != nil {
+				t.Fatal(err)
+			}
+			rights := func(permissions string) {
+				t.Helper()
+				if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, f.mia).Update("permissions", permissions).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			rights(`{"crm":"rw"}`)
+			note(mia, price)
+			if kept(mia) != 0 {
+				t.Error("kept though no agent emails customers")
+			}
+			agent := models.AIAgent{ID: pkg.NewUUID(), TenantID: f.tenant, Key: "viet-mail", Name: "Viết mail", Audience: agents.AudienceStaff, IsActive: true, Tools: `["email_customer"]`, KnowledgeTags: "[]", Options: "{}"}
+			if err := db.DB.Create(&agent).Error; err != nil {
+				t.Fatal(err)
+			}
+			rights(`{"crm":"r"}`)
+			note(mia, price)
+			if kept(mia) != 0 {
+				t.Error("kept for a member who may not email customers")
+			}
+			rights(`{"crm":"rw"}`)
+			note(mia, price)
+			if kept(mia) != 1 {
+				t.Error("not kept for a member who may email customers")
+			}
+			note(chat, price)
+			note(chat, models.WorkAttachmentSource{Type: "image", URL: host + "anh1"}, models.WorkAttachmentSource{Type: "image", URL: host + "anh"})
+			note(chat, models.WorkAttachmentSource{Type: "file", Name: "setup.exe", URL: host + "la"})
+			note(chat, models.WorkAttachmentSource{Type: "file", Name: "to1.pdf", URL: host + "to1"}, models.WorkAttachmentSource{Type: "file", Name: "to2.pdf", URL: host + "to2"})
+			note(chat, models.WorkAttachmentSource{Type: "file", Name: "mat.pdf", URL: host + "mat"})
+
+			owner := func() *engine.GroupPermissionContext {
+				p := f.chat(dongNghiepFixtureManager)
+				p.AgentTools = append(p.AgentTools, agents.ToolEmailCustomer)
+				p.Groups = []engine.GroupPermission{{GroupID: "private_bot", Resources: []engine.ResourcePermission{{Resource: "customers", IsEnabled: true, ScopeType: "all"}}}}
+				return p
+			}
+			body, failed := call(owner(), agents.ToolEmailCustomer, map[string]any{"action": "files"})
+			ids := map[string]string{}
+			listed, _ := body["files"].([]any)
+			for _, row := range listed {
+				file := row.(map[string]any)
+				ids[file["name"].(string)] = file["file_id"].(string)
+			}
+			quote := ids["Báo giá T1.pdf"]
+			if failed || len(ids) != 7 || quote == "" || ids["Ảnh 1"] == "" || ids["Ảnh 2"] == "" {
+				t.Fatalf("files = %v", body)
+			}
+			draft := func(files ...string) map[string]any {
+				return map[string]any{"action": "draft", "customer_code": "S001", "subject": "Báo giá", "body": "Kính gửi anh Huy.", "file_ids": files}
+			}
+			theirs, err := mia.SentFiles(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for reason, files := range map[string][]string{
+				"24 giờ qua":       {theirs[0].ID},
+				"chỉ gửi được PDF": {ids["setup.exe"]},
+				"quá 10 MB":        {ids["to1.pdf"], ids["to2.pdf"]},
+				"chưa tải được":    {quote, ids["mat.pdf"]},
+				"tối đa 5 file":    {"1", "2", "3", "4", "5", "6"},
+			} {
+				if body, failed := call(owner(), agents.ToolEmailCustomer, draft(files...)); !failed || !strings.Contains(body["message"].(string), reason) {
+					t.Errorf("%v = %v, want %q", files, body, reason)
+				}
+			}
+
+			// Zalo is slow: what the person types meanwhile is not their yes.
+			fast := readSentFile
+			readSentFile = func(ctx context.Context, url string, most int64) ([]byte, error) {
+				later(15 * time.Second)
+				return fast(ctx, url, most)
+			}
+			body, failed = call(owner(), agents.ToolEmailCustomer, draft(quote))
+			if failed {
+				t.Fatalf("draft = %v", body)
+			}
+			if body, _ := call(owner(), agents.ToolEmailCustomer, map[string]any{"action": "send", "email_id": body["email_id"]}); body["status"] != "nothing_sent" {
+				t.Errorf("sent before the person could read it: %v", body)
+			}
+			readSentFile = fast
+
+			// A turn that has no time left to send and tell does not begin to.
+			short, cancel := context.WithTimeout(t.Context(), customerEmailSendReserve-time.Second)
+			defer cancel()
+			if _, err := downloadCustomerEmailFiles(short, []customerEmailFile{{Name: "gia.pdf", URL: host + "gia"}}, customerEmailSendReserve); err == nil {
+				t.Error("files are fetched with no time left to send them")
+			}
+
+			body, failed = call(owner(), agents.ToolEmailCustomer, draft(quote, ids["Ảnh 2"], quote))
+			labels, _ := body["files"].([]any)
+			if failed || len(labels) != 2 || !strings.HasPrefix(labels[0].(string), "Báo giá T1.pdf (1 KB, gửi lúc ") || !strings.HasPrefix(labels[1].(string), "Ảnh 2.png (") {
+				t.Fatalf("draft = %v", body)
+			}
+			send := map[string]any{"action": "send", "email_id": body["email_id"]}
+			later(time.Minute)
+			original := contents[host+"gia"]
+			for reason, now := range map[string][]byte{"không còn như lúc soạn": []byte("giá khác"), "chưa tải được": nil} {
+				if contents[host+"gia"] = now; now == nil {
+					delete(contents, host+"gia")
+				}
+				if body, failed := call(owner(), agents.ToolEmailCustomer, send); !failed || !strings.Contains(body["message"].(string), reason) || len(box.sent) != 0 {
+					t.Errorf("a file that changed: %v, %d sent", body, len(box.sent))
+				}
+			}
+			contents[host+"gia"] = original
+			body, failed = call(owner(), agents.ToolEmailCustomer, send)
+			if failed || body["status"] != models.WorkNoticeSent || len(box.sent) != 1 {
+				t.Fatalf("send = %v", body)
+			}
+			got := box.sent[0].Files
+			if len(got) != 2 || got[0].Name != "Báo giá T1.pdf" || got[0].ContentType != "application/pdf" || string(got[0].Data) != "báo giá" || got[1].Name != "Ảnh 2.png" || got[1].ContentType != "image/png" {
+				t.Errorf("sent files = %+v", got)
+			}
+			if f.count(t, &models.ActivityLog{}, "action = 'customer_email.sent' AND detail LIKE '%Kèm Báo giá%'") != 1 {
+				t.Error("the log does not name the files")
+			}
+		})
+	}
+}
+
 // In given work the email waits on the page, for a personal assistant and for
 // a company agent alike, and only where the tool is ticked.
 func TestCustomerEmailTaskMySQL(t *testing.T) {
@@ -313,6 +493,44 @@ func TestCustomerEmailTaskMySQL(t *testing.T) {
 					t.Errorf("%v: %q", fail, text)
 				}
 				box.fail = nil
+			}
+
+			// The files of the task go with it, another task's do not.
+			other, id := give(), give()
+			file := func(task, name string) models.AgentTaskFile {
+				t.Helper()
+				saved := models.AgentTaskFile{ID: pkg.NewUUID(), TenantID: f.tenant, TaskID: task, Name: name, ContentType: "application/pdf", Size: 4, Data: []byte("%PDF"), CreatedAt: time.Now()}
+				if err := db.DB.Create(&saved).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { db.DB.Delete(&saved) })
+				return saved
+			}
+			theirs := file(other, "khac.pdf")
+			with := func(ids ...string) map[string]any {
+				return map[string]any{"customer_code": "S001", "subject": "Báo giá", "body": "Gửi anh báo giá.", "file_ids": ids}
+			}
+			if text, failed := f.try(t, id, agents.ToolEmailCustomer, with(theirs.ID)); !failed || !strings.Contains(text, "không có file") {
+				t.Errorf("another task's file: %s", text)
+			}
+			id = give()
+			quote := file(id, "Báo giá.pdf")
+			f.propose(t, id, agents.ToolEmailCustomer, with(quote.ID))
+			if q := f.held(t, id); !strings.Contains(q.Text, "File kèm: Báo giá.pdf (1 KB, agent tạo lúc ") {
+				t.Errorf("the approver does not read of the file: %s", q.Text)
+			}
+			before := len(box.sent)
+			if text := f.approve(t, id); !strings.Contains(text, "Đã gửi mail") || len(box.sent) != before+1 || len(box.sent[before].Files) != 1 || string(box.sent[before].Files[0].Data) != "%PDF" {
+				t.Errorf("approved: %q", text)
+			}
+			id = give()
+			quote = file(id, "Báo giá.pdf")
+			f.propose(t, id, agents.ToolEmailCustomer, with(quote.ID))
+			if err := db.DB.Model(&quote).Update("data", []byte("khác")).Error; err != nil {
+				t.Fatal(err)
+			}
+			if text := f.approve(t, id); !strings.Contains(text, "không còn như lúc soạn") || len(box.sent) != before+1 {
+				t.Errorf("a file that changed after the approver read of it: %q", text)
 			}
 
 			if text, failed := f.try(t, give(), agents.ToolEmailCustomer, map[string]any{"customer_code": "S002 - An", "subject": "x", "body": "y"}); !failed || !strings.Contains(text, "chưa có email") {

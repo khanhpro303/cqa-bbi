@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/notifications"
 )
 
 // A proposal is a change outside the task that an agent only prepares: an
@@ -153,6 +155,8 @@ func proposalSpecs() []ToolSpec {
 				"customer_code": customer,
 				"subject":       field("string", "Tiêu đề email, một dòng, tối đa 200 ký tự."),
 				"body":          field("string", "Nguyên văn nội dung email, tối đa 5000 ký tự, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên."),
+				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
+					"description": fmt.Sprintf("File kèm: file_id của các file trong việc này (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
 			})},
 	}
 }
