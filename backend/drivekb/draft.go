@@ -1,6 +1,7 @@
 package drivekb
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -99,12 +100,12 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 		return Draft{}, err
 	}
 	if _, ok := files[vaultRules]; !ok || req.RulesVersion != rulesVersion(files) {
-		return Draft{}, refuseNote("read_rules_first", "Nguyên tắc của kho chưa được đọc hoặc vừa thay đổi. Gọi second_brain_read không tham số, làm theo bản mới rồi soạn lại với rules_version mới.")
+		return Draft{}, refuseNote("read_rules_first", "Nguyên tắc của kho chưa được đọc hoặc vừa thay đổi. Gọi second_brain_read không tham số, làm theo bản mới rồi soạn lại với rules_version mới. rules còn phần sau thì đọc tiếp file=AGENTS tới trang cuối để có rules_version.")
 	}
 
 	d := models.DriveNoteDraft{TenantID: tenantID, UserID: req.UserID, FolderID: v.src.FolderID, IsNew: req.NoteID == ""}
 	if req.DraftID != "" {
-		if d, err = openDraft(ctx, v.src, req.UserID, req.DraftID); err != nil {
+		if d, err = openDraft(ctx, v.src, req.Trainer, req.DraftID); err != nil {
 			return Draft{}, err
 		}
 	}
@@ -127,6 +128,9 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 
 	if req.Work != "" {
 		d.Work = oneLine(req.Work)
+		if err := refuseUnseen("work", "", d.Work); err != nil {
+			return Draft{}, err
+		}
 	}
 	if d.Work == "" || utf8.RuneCountInString(d.Work) > maxWorkChars || strings.Contains(d.Work, "[[") {
 		return Draft{}, refuseNote("work_invalid", "work phải nói việc đã làm trong một câu ngắn, tối đa %d ký tự, không có liên kết [[...]].", maxWorkChars)
@@ -159,28 +163,41 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	d.ID, d.Status, d.ExpiresAt, d.CreatedAt, d.UpdatedAt = pkg.NewUUID(), models.NoteDraft, now.Add(DraftTTL), now, now
 	d.Code, d.Turn, d.Done, d.Skipped = "", "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		mine := tx.Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Session(&gorm.Session{})
-		replaced := map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now}
+		// Drafts are found first and then changed by their ID. A change by
+		// anything else locks the room for new rows as well, and two drafts made
+		// at once would wait for each other.
+		var waiting []models.DriveNoteDraft
+		if err := tx.Select("id", "code", "is_new", "file_id", "parent_id", "name").
+			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, req.UserID, models.NoteDraft).Order("id").Find(&waiting).Error; err != nil {
+			return err
+		}
+		replace := func(id string) (bool, error) {
+			old := tx.Model(&models.DriveNoteDraft{}).Where("id = ? AND status = ?", id, models.NoteDraft).
+				Updates(map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now})
+			return old.RowsAffected == 1, old.Error
+		}
 		if req.DraftID != "" {
 			// It may have been agreed to since it was read. This draft would
 			// then take its file for its own.
-			old := mine.Model(&models.DriveNoteDraft{}).Where("id = ?", req.DraftID).Updates(replaced)
-			if old.Error != nil {
-				return old.Error
-			}
-			if old.RowsAffected != 1 {
+			if ok, err := replace(req.DraftID); err != nil {
+				return err
+			} else if !ok {
 				return errDraftClosed
 			}
 		}
-		same := tx.Where("file_id = ?", d.FileID).Or("is_new = ? AND parent_id = ? AND name = ?", true, d.ParentID, d.Name)
-		if err := mine.Model(&models.DriveNoteDraft{}).Where(same).Updates(replaced).Error; err != nil {
-			return err
+		var taken []string
+		for _, old := range waiting {
+			// Names are compared here: to MySQL "Giá" and "Gia" are one.
+			same := old.FileID == d.FileID || (old.IsNew && old.ParentID == d.ParentID && noteKey(old.Name) == noteKey(d.Name))
+			if !same {
+				taken = append(taken, old.Code)
+			} else if old.ID != req.DraftID {
+				if _, err := replace(old.ID); err != nil {
+					return err
+				}
+			}
 		}
 		if req.InZalo {
-			var taken []string
-			if err := mine.Model(&models.DriveNoteDraft{}).Pluck("code", &taken).Error; err != nil {
-				return err
-			}
 			if d.Code, err = newCode(taken); err != nil {
 				return err
 			}
@@ -202,9 +219,11 @@ var (
 	errSecret      = refuseNote("secret", "Nội dung có khoá bí mật (API key, token hoặc private key). Bỏ phần đó đi, kho không lưu loại này.")
 )
 
-func openDraft(ctx context.Context, src models.DriveKnowledgeSource, userID, id string) (models.DriveNoteDraft, error) {
-	d, err := GetDraft(ctx, src.TenantID, userID, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (d.Status != models.NoteDraft || d.FolderID != src.FolderID)) {
+// openDraft returns a draft that still waits. One made in the app, which has no
+// code, may hold what Zalo must not show.
+func openDraft(ctx context.Context, src models.DriveKnowledgeSource, who Trainer, id string) (models.DriveNoteDraft, error) {
+	d, err := GetDraft(ctx, src.TenantID, who.UserID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (d.Status != models.NoteDraft || d.FolderID != src.FolderID || (who.InZalo && d.Code == ""))) {
 		return d, errDraftClosed
 	}
 	return d, err
@@ -267,6 +286,9 @@ func (s *Service) draftNew(v vaultView, d *models.DriveNoteDraft, req DraftReque
 		if name == "" || strings.HasPrefix(name, ".") || badNoteName.MatchString(name) || utf8.RuneCountInString(name) > maxNoteName {
 			return refuseNote("name_invalid", "Tên ghi chú tối đa %d ký tự, không bắt đầu bằng dấu chấm và không chứa các ký tự \\ / : * ? \" < > | # ^ [ ] %%.", maxNoteName)
 		}
+		if err := refuseUnseen("name", "", name); err != nil {
+			return err
+		}
 		d.Name = name + ".md"
 	}
 	if req.Folder != "" {
@@ -275,7 +297,11 @@ func (s *Service) draftNew(v vaultView, d *models.DriveNoteDraft, req DraftReque
 			return refuseNote("folder_not_found", "Kho không có thư mục %q để đặt ghi chú mới. Chọn đúng một đường dẫn trong folders.", req.Folder)
 		}
 		d.ParentID, d.Path = folder.FileID, folder.Path
-	} else if folder, ok := v.folders[d.ParentID]; ok {
+	} else if d.ParentID != "" {
+		folder, ok := v.folders[d.ParentID]
+		if !ok || archived(folder) {
+			return refuseNote("folder_not_found", "Thư mục của bản này không còn trong kho. Chọn lại folder, đúng một đường dẫn trong folders.")
+		}
 		d.Path = folder
 	}
 	if d.Name == "" || d.ParentID == "" {
@@ -286,11 +312,19 @@ func (s *Service) draftNew(v vaultView, d *models.DriveNoteDraft, req DraftReque
 		if v.canRead(same) {
 			return refuseNote("name_taken", "Đã có ghi chú tên này: %s (note_id %s). Bổ sung vào đó, hoặc đặt tên khác.", same.Path, same.FileID)
 		}
-		return refuseNote("name_taken", "Tên này không dùng được, đặt tên khác.")
+		// The bot would go round a note that this person may not know of by
+		// making another, open to more people.
+		if v.trainer.InZalo {
+			return refuseNote("name_taken", "Tên này không dùng được. Đừng tự đặt tên khác: kho có thể đã có ghi chú về việc này mà không xem được ở đây. Hỏi người dùng, hoặc mời họ làm ở Hỏi CQA.")
+		}
+		return refuseNote("name_taken", "Tên này không dùng được. Đừng tự đặt tên khác: kho có thể đã có ghi chú về việc này mà người dùng không xem được. Hỏi người dùng, hoặc mời họ hỏi người quản lý kho.")
 	}
 	switch {
 	case req.Content != "":
 		d.Content = strings.TrimSpace(plainText(req.Content)) + "\n"
+		if err := refuseUnseen("content", "", d.Content); err != nil {
+			return err
+		}
 	case d.Content == "":
 		return refuseNote("invalid_arguments", "Ghi chú mới cần folder, name và content.")
 	}
@@ -302,8 +336,8 @@ func (s *Service) draftNew(v vaultView, d *models.DriveNoteDraft, req DraftReque
 // draftEdit fills in d for a change to a note, and returns the text it is on
 // Google Drive now.
 func (s *Service) draftEdit(ctx context.Context, client *driveClient, v vaultView, d *models.DriveNoteDraft, req DraftRequest) (string, error) {
-	if len(req.Edits) == 0 {
-		return "", refuseNote("invalid_arguments", "Sửa ghi chú có sẵn cần edits: mỗi chỗ gồm find (chép nguyên văn) và replace.")
+	if len(req.Edits) == 0 && (req.DraftID == "" || req.Content+req.Folder+req.Name != "" || (req.Work == "" && req.Index == nil && req.Map == nil)) {
+		return "", refuseNote("invalid_arguments", "Sửa ghi chú có sẵn cần edits: mỗi chỗ gồm find (chép nguyên văn) và replace. Chỉ bản đang soạn mới đổi riêng được work, index hoặc moc.")
 	}
 	id := d.FileID
 	if id == "" {
@@ -311,7 +345,11 @@ func (s *Service) draftEdit(ctx context.Context, client *driveClient, v vaultVie
 	}
 	note, err := s.readLive(ctx, client, v, id)
 	if errors.Is(err, ErrNoNote) {
-		return "", refuseNote("not_found", "Không có ghi chú này trong phần bạn được xem.")
+		why := "Không có ghi chú này trong phần bạn được xem."
+		if req.InZalo {
+			why += " Ghi chú chỉ dành cho một số người thì không hiện trên Zalo: mời họ nhắn ở Hỏi CQA, đừng tạo ghi chú mới thay thế."
+		}
+		return "", refuseNote("not_found", "%s", why)
 	}
 	if err != nil {
 		return "", err
@@ -335,7 +373,7 @@ func (s *Service) draftEdit(ctx context.Context, client *driveClient, v vaultVie
 	if d.Content, err = editText(d.Content, req.Edits); err != nil {
 		return "", err
 	}
-	if d.Content == string(note.data) {
+	if plainText(d.Content) == note.Text {
 		return "", refuseNote("nothing_changed", "Các chỗ sửa không làm ghi chú khác đi.")
 	}
 	return string(note.data), nil
@@ -399,7 +437,7 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 		}
 	}
 	if size := utf8.RuneCountInString(d.Preview); size > maxDraftChars {
-		return Draft{}, refuseNote("too_long", "Mỗi lần xác nhận tối đa %d ký tự để người dùng còn đọc lại được, bản này %d. Tách thành nhiều ghi chú hoặc nhiều lần sửa.", maxDraftChars, size)
+		return Draft{}, refuseNote("too_long", "Mỗi lần xác nhận tối đa %d ký tự để người dùng còn đọc lại được, bản này %d. Tách thành nhiều ghi chú, hoặc soạn một phần, chờ người dùng lưu xong rồi mới soạn phần tiếp.", maxDraftChars, size)
 	}
 	return out, nil
 }
@@ -407,15 +445,24 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 // checkTags holds the rights of a note to the rights table of the app and to
 // the way the vault combines them.
 func (v vaultView) checkTags(n note) error {
-	declared := func() string {
-		tags := make([]string, len(v.rules.Tags))
-		for i, right := range v.rules.Tags {
-			tags[i] = AccessTagPrefix + right.Tag
+	var usable []string
+	for _, right := range v.rules.Tags {
+		if !v.trainer.InZalo || (right.Audience == models.AccessInternal && right.Tag != PendingTag) {
+			usable = append(usable, AccessTagPrefix+right.Tag)
 		}
-		return strings.Join(tags, ", ")
+	}
+	// refuse says which tags there are to choose from, here.
+	refuse := func(code, why, choose string) error {
+		switch {
+		case !v.trainer.InZalo:
+			return refuseNote(code, "%s %s", why, fmt.Sprintf(choose, strings.Join(usable, ", ")))
+		case len(usable) == 0:
+			return needsApp("Kho chưa có thẻ quyền nào mở riêng cho mọi nhân viên nên chưa ghi được trên Zalo.")
+		}
+		return refuseNote(code, "%s Trên Zalo chỉ dùng được thẻ mở cho mọi nhân viên: %s. Người dùng muốn quyền khác thì mời họ nhắn ở Hỏi CQA trong app hoặc Telegram.", why, strings.Join(usable, ", "))
 	}
 	if n.Err != "" || len(n.Access) == 0 {
-		return refuseNote("tag_missing", "Ghi chú phải có thẻ quyền trong tags. Hỏi người dùng chọn một trong: %s. Chưa chốt được thì dùng %s%s.", declared(), AccessTagPrefix, PendingTag)
+		return refuse("tag_missing", "Ghi chú phải có thẻ quyền trong tags.", "Hỏi người dùng chọn một trong: %s. Chưa chốt được thì dùng "+AccessTagPrefix+PendingTag+".")
 	}
 	if slices.Equal(n.Access, []string{PendingTag}) {
 		return nil
@@ -425,7 +472,7 @@ func (v vaultView) checkTags(n note) error {
 			return refuseNote("tag_conflict", "%s%s phải đứng một mình, không đi cùng thẻ quyền khác.", AccessTagPrefix, PendingTag)
 		}
 		if !slices.Contains(RightTags(v.rules.Tags), tag) {
-			return refuseNote("tag_unknown", "Thẻ %s%s chưa khai trong app nên không mở cho ai. Dùng một trong: %s.", AccessTagPrefix, tag, declared())
+			return refuse("tag_unknown", "Thẻ "+AccessTagPrefix+tag+" chưa khai trong app nên không mở cho ai.", "Dùng một trong: %s.")
 		}
 	}
 	if len(n.Access) > 1 && slices.ContainsFunc(v.rightsOf(n.Access), func(right models.KnowledgeAccessTag) bool { return right.Audience != models.AccessDepartment }) {
@@ -482,7 +529,8 @@ func wider(before, after []models.KnowledgeAccessTag) bool {
 }
 
 // draftLines checks the lines for the tables of contents against the files as
-// they are now, so that saving finds their place.
+// they are now, so that saving finds their place. A line without a heading is
+// one that has no place: the person is told before and after to add it by hand.
 func (s *Service) draftLines(ctx context.Context, client *driveClient, v vaultView, files map[string]driveFile, d *models.DriveNoteDraft, req DraftRequest) error {
 	name := linkName(d.Name)
 	for _, table := range []struct {
@@ -493,43 +541,64 @@ func (s *Service) draftLines(ctx context.Context, client *driveClient, v vaultVi
 		{VaultIndex, "index", req.Index, &d.IndexHeading, &d.IndexLine},
 		{VaultMap, "moc", req.Map, &d.MapHeading, &d.MapLine},
 	} {
-		if table.asked != nil && (table.asked.Heading != "" || table.asked.Line != "") {
-			*table.heading, *table.line = oneLine(strings.TrimLeft(table.asked.Heading, "# ")), oneLine(table.asked.Line)
+		if table.asked != nil {
+			heading, line := oneLine(strings.TrimLeft(table.asked.Heading, "# ")), oneLine(table.asked.Line)
+			if heading+line == "" {
+				*table.heading, *table.line = "", "" // not wanted any more
+			} else {
+				*table.heading, *table.line = cmp.Or(heading, *table.heading), cmp.Or(line, *table.line)
+			}
+			if err := refuseUnseen(table.arg+".line", name, line); err != nil {
+				return err
+			}
 		}
 		f, exists := files[table.file]
-		if *table.line == "" {
-			if table.file == VaultIndex && d.IsNew && exists {
-				return refuseNote("index_missing", "Ghi chú mới cần index: heading (một mục có sẵn trong INDEX) và line dạng \"- [[%s]] — mô tả ngắn\".", name)
-			}
-			continue
-		}
-		links := linkedNotes(*table.line)
+		given := *table.heading+*table.line != ""
 		switch {
+		case !given && (table.file != VaultIndex || !d.IsNew || !exists):
+			continue
 		case !exists:
 			return refuseNote("not_found", "Thư mục gốc của kho không có file %s, bỏ %s đi.", table.file, table.arg)
-		case !strings.HasPrefix(*table.line, "- "), utf8.RuneCountInString(*table.line) > maxVaultLine, *table.heading == "",
-			len(links) == 0, noteKey(links[0]) != noteKey(name):
-			return refuseNote("line_invalid", "%s cần heading có sẵn trong %s và line một dòng dạng \"- [[%s]] — mô tả ngắn\", tối đa %d ký tự.", table.arg, table.file, name, maxVaultLine)
 		}
-		for _, target := range links[1:] {
-			if !v.knows(target) {
-				return refuseNote("link_not_found", "Không có ghi chú [[%s]] trong phần bạn được xem.", target)
+		if given {
+			links := linkedNotes(*table.line)
+			if !strings.HasPrefix(*table.line, "- ") || utf8.RuneCountInString(*table.line) > maxVaultLine || len(links) == 0 || noteKey(links[0]) != noteKey(name) {
+				return lineInvalid(table.arg, table.file, name)
+			}
+			for _, target := range links[1:] {
+				if !v.knows(target) {
+					return refuseNote("link_not_found", "Không có ghi chú [[%s]] trong phần bạn được xem.", target)
+				}
 			}
 		}
 		data, err := exactly(ctx, client, f)
 		if err != nil {
 			return err
 		}
-		text, err := addUnder(string(data), *table.heading, *table.line, name)
+		text := string(data)
+		if !given {
+			*table.line = "- [[" + name + "]]"
+		}
+		added, err := addUnder(text, *table.heading, *table.line, name)
+		if err == nil && added != text {
+			continue
+		}
 		if err != nil {
 			var r *Refusal
-			if errors.As(err, &r) {
+			switch {
+			case !takesLines(text): // nowhere to put it, whatever the bot says
+			case !given:
+				return refuseNote("index_missing", "Ghi chú mới cần index: heading (một mục có sẵn trong INDEX) và line dạng \"- [[%s]] — mô tả ngắn\".", name)
+			case *table.heading == "":
+				return lineInvalid(table.arg, table.file, name)
+			case errors.As(err, &r):
 				r.Message = table.file + ": " + r.Message + " Chọn đúng một mục có sẵn."
+				return r
 			}
-			return err
-		}
-		if text != string(data) {
-			continue
+			if !slices.ContainsFunc(noteLinks(text), func(target string) bool { return noteKey(target) == noteKey(name) }) {
+				*table.heading = ""
+				continue
+			}
 		}
 		if table.asked != nil && !d.IsNew {
 			return refuseNote("already_listed", "%s đã có dòng về ghi chú này ở mục đó, bỏ %s đi. Bot chỉ thêm dòng mới, không sửa dòng có sẵn.", table.file, table.arg)
@@ -537,6 +606,10 @@ func (s *Service) draftLines(ctx context.Context, client *driveClient, v vaultVi
 		*table.heading, *table.line = "", "" // there is nothing to add
 	}
 	return nil
+}
+
+func lineInvalid(arg, file, name string) error {
+	return refuseNote("line_invalid", "%s cần heading có sẵn trong %s và line một dòng dạng \"- [[%s]] — mô tả ngắn\", tối đa %d ký tự.", arg, file, name, maxVaultLine)
 }
 
 // newNoteID asks for the ID of a note to create, which also tells early that

@@ -127,7 +127,11 @@ func (b secondBrain) zaloNoteText(d drivekb.Draft) string {
 	for _, table := range []struct{ file, heading, line string }{
 		{drivekb.VaultIndex, d.IndexHeading, d.IndexLine}, {drivekb.VaultMap, d.MapHeading, d.MapLine},
 	} {
-		if table.line != "" {
+		switch {
+		case table.line == "":
+		case table.heading == "":
+			parts = append(parts, fmt.Sprintf("%s không có mục dạng danh sách nên app không tự thêm được. Sau khi lưu, cần thêm tay dòng:\n%s", table.file, table.line))
+		default:
 			parts = append(parts, fmt.Sprintf("Thêm vào %s, mục %s:\n%s", table.file, table.heading, table.line))
 		}
 	}
