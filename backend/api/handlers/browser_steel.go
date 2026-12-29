@@ -42,10 +42,10 @@ func steelError(c *gin.Context, err error) {
 	case errors.As(err, &setup):
 		status, code = http.StatusBadRequest, string(setup)
 		message = map[string]string{
-			"steel_not_configured":    "Chưa có API key Steel. Thêm trong Thiết lập dùng chung của Browser MCP.",
+			"steel_not_configured":    "Chưa có API key Steel. Thêm ở AI Engines › Trình duyệt MCP.",
 			"steel_key_invalid":       "Steel không nhận API key này. Kiểm tra lại key.",
 			"steel_no_credit":         "Tài khoản Steel đã hết tiền. Nạp thêm tại app.steel.dev.",
-			"browser_login_required":  "Website này cần đăng nhập lại. Vào Thiết lập dùng chung của Browser MCP để đăng nhập.",
+			"browser_login_required":  "Website này cần đăng nhập lại. Đăng nhập ở AI Engines › Trình duyệt MCP.",
 			"browser_runner_outdated": "Runner chưa hỗ trợ Steel. Hãy cập nhật browser-mcp-runner.",
 		}[code]
 	case errors.Is(err, steel.ErrKey):

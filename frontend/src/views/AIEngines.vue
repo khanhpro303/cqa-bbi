@@ -100,7 +100,7 @@
       <template v-if="isManager">
         <KiotVietSettingsCard v-if="visited.has('kiotviet')" v-show="section === 'kiotviet'" :tenant-id="tenantId" :readonly="!canEdit" />
         <SePayConnectionCard v-show="section === 'sepay'" :key="tenantId" :tenant-id="tenantId" :readonly="!canEdit" />
-        <BrowserSettingsCard v-if="showBrowserFallback && visited.has('browser')" v-show="section === 'browser'"
+        <BrowserSettingsCard v-if="visited.has('browser')" v-show="section === 'browser'"
           :tenant-id="tenantId" :readonly="!canEdit" @notify="showSnack" />
       </template>
     </div>
@@ -165,12 +165,11 @@ const canEdit = computed(() => authStore.canEdit('ai_engines'))
 const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const canOpenAgents = computed(() => authStore.canView('ai_agent_management'))
-const showBrowserFallback = computed(() => isManager.value && authStore.canView('ai_engines') && !authStore.canEdit('ai_agent_management'))
 const navigation = computed<SectionGroup[]>(() => [
   { title: t('engine_operations'), items: [
     { key: 'langflow', title: t('engine_langflow'), icon: 'mdi-transit-connection-variant' },
     { key: 'prompts', title: t('engine_prompts'), icon: 'mdi-script-text-outline' },
-    ...(showBrowserFallback.value ? [{ key: 'browser', title: t('engine_browser'), icon: 'mdi-application-outline' }] : []),
+    ...(isManager.value ? [{ key: 'browser', title: t('engine_browser'), icon: 'mdi-application-outline' }] : []),
   ] },
   { title: t('engine_data'), items: [
     { key: 'memory', title: t('engine_memory'), icon: 'mdi-database-outline' },
