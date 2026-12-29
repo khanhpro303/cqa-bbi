@@ -14,7 +14,7 @@
  * And small pieces: .cqa-pill a state in words, .cqa-glow light that follows
  * the pointer (utils/glow.ts), .cqa-state a state in small colored words,
  * .cqa-ask what an AI waits for from a person, .cqa-fold a setting folded to
- * one line
+ * one line, .cqa-range-bar the date range of a page
  */
 :root {
   /* The one font of the app (declared in public/assets/fonts). Vuetify reads
@@ -75,6 +75,26 @@
   .cqa-date-range .date-separator { display: none; }
   .cqa-date-range > .v-text-field { width: 100%; }
 }
+
+/* The range of a whole page, on top of its first card: the ready-made ranges
+   (ViewModeToggle), then .cqa-date-range. Sized by the page's container. */
+.cqa-range-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--cqa-line);
+}
+.cqa-range-bar > p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; }
+/* The ranges no longer fit: the fade says that there are more to the side. */
+@container (max-width: 490px) {
+  .cqa-range-bar > .view-mode-toggle { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  /* Room at the end, so the last choice slides clear of the fade. */
+  .cqa-range-bar > .view-mode-toggle::after { content: ''; flex: 0 0 20px; }
+}
+@container (max-width: 600px) { .cqa-range-bar { padding: 14px; } }
 
 /* ---------- Floating card ---------- */
 .cqa-floating {

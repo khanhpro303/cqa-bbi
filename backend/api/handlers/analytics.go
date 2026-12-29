@@ -1,15 +1,22 @@
 package handlers
 
 import (
+	"cmp"
+	"context"
+	"errors"
+	"log"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 )
@@ -29,211 +36,466 @@ func unknownSenderLabel(senderExternalID string) string {
 	return "Unknown (" + id + ")"
 }
 
-// aiCostRow is one bar/point in an AI-cost breakdown.
-type aiCostRow struct {
-	Label        string  `json:"label"`
-	TotalCost    float64 `json:"total_cost"`
+// aiCostDimensions are the ways to split AI spend, by the name the API uses.
+// Every call has a value on each of them, so the parts always add up to the
+// total, whichever way it is split. When the page does not say how, a slice
+// is split by the first one with more than one part.
+var aiCostDimensions = []string{"area", "task", "employee", "agent", "channel", "model"}
+
+// aiCostFilter is a slice of the spend. The chart and the log below it read
+// the same one from the address, so they always tell of the same calls.
+type aiCostFilter struct {
+	tenantID, provider, source, segment string
+	by                                  map[string]string
+}
+
+// aiCostFilterOf reads the slice from the query. A filter is there as soon as
+// it is named: an empty value is the calls of no channel, no agent...
+func aiCostFilterOf(c *gin.Context) (aiCostFilter, error) {
+	f := aiCostFilter{tenantID: middleware.GetTenantID(c), provider: c.Query("provider"),
+		source: c.DefaultQuery("source", "all"), segment: c.DefaultQuery("segment", "all"), by: map[string]string{}}
+	if !slices.Contains([]string{"all", "job", "chatbot"}, f.source) {
+		return f, errors.New("invalid source (job|chatbot|all)")
+	}
+	if !slices.Contains([]string{"all", "public", "private"}, f.segment) {
+		return f, errors.New("invalid segment (public|private|all)")
+	}
+	for _, name := range aiCostDimensions {
+		if value, ok := c.GetQuery(name); ok {
+			f.by[name] = value
+		}
+	}
+	return f, nil
+}
+
+// rows is every call of the slice, for any day.
+func (f aiCostFilter) rows(database *gorm.DB) *gorm.DB {
+	q := database.Model(&models.AIUsageLog{}).Where("tenant_id = ?", f.tenantID)
+	if f.provider != "" {
+		q = q.Where("provider = ?", f.provider)
+	}
+	if f.source != "all" && f.source != "" {
+		q = q.Where("source = ?", f.source)
+	}
+	if f.segment != "all" && f.segment != "" {
+		q = q.Where("agent_type = ?", f.segment)
+	}
+	for name, value := range f.by {
+		switch column := map[string]string{"employee": "sender_external_id", "agent": "agent_key", "channel": "channel_id", "model": "model"}[name]; {
+		case name == "area":
+			q = whereAICostArea(q, value)
+		case name == "task":
+			q = q.Where(aiCostPurposeSQL([]string{value}), []string{value})
+		case value == "":
+			q = q.Where("COALESCE(" + column + ", '') = ''")
+		case name == "employee":
+			q = q.Where("(sender_external_id = ? OR sender_external_id IN (SELECT zalo_user_id FROM zalo_whitelist"+
+				" WHERE tenant_id = ? AND user_id <> '' AND zalo_user_id <> '' GROUP BY zalo_user_id HAVING MAX(user_id) = ?))", value, f.tenantID, value)
+		default:
+			q = q.Where(column+" = ?", value)
+		}
+	}
+	return q
+}
+
+// aiCostStaff is the app account behind each Zalo ID of the staff: a member
+// has one ID per Zalo they chat with and one in the app, and is one person.
+func aiCostStaff(database *gorm.DB, tenantID string) (map[string]string, error) {
+	var list []models.ZaloWhitelist
+	err := database.Select("zalo_user_id", "MAX(user_id) AS user_id").Where("tenant_id = ? AND user_id <> '' AND zalo_user_id <> ''", tenantID).
+		Group("zalo_user_id").Find(&list).Error
+	staff := make(map[string]string, len(list))
+	for _, person := range list {
+		staff[person.ZaloUserID] = person.UserID
+	}
+	return staff, err
+}
+
+// aiCostSum is what a group of calls came to.
+type aiCostSum struct {
+	TotalCost float64 `json:"total_cost"`
+	// PreviousCost is the same slice in the days right before, up to the same
+	// hour when the period is still running.
+	PreviousCost float64 `json:"previous_cost"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
 	CallCount    int64   `json:"call_count"`
 }
 
-// legacyAgentCostLabel names the chatbot spend of the retired AI Engine bot in
-// the per-agent cost chart.
-const legacyAgentCostLabel = "Bot AI Engine (cũ)"
+func (s *aiCostSum) add(other aiCostSum) {
+	s.TotalCost += other.TotalCost
+	s.PreviousCost += other.PreviousCost
+	s.InputTokens += other.InputTokens
+	s.OutputTokens += other.OutputTokens
+	s.CallCount += other.CallCount
+}
 
-// GetAICostAnalytics returns AI spend grouped by day, OA channel, employee or
-// answering agent,
-// with optional source (job|chatbot|all) and segment (public|private|all)
-// filters. It powers the multi-chart carousel on the dashboard home page.
+// aiCostRow is one part of the spend.
+type aiCostRow struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// Hint picks the icon: the area of a task, the type of a channel, the
+	// provider of a model.
+	Hint string `json:"hint,omitempty"`
+	aiCostSum
+	columns []float64 // its spend in each column of the chart
+}
+
+// aiCostOthers is every part that is not listed, as one.
+type aiCostOthers struct {
+	Count int `json:"count"`
+	aiCostSum
+}
+
+// aiCostPoint is one column of the chart: a day, or the days up to end_date.
+type aiCostPoint struct {
+	Date    string    `json:"date"`
+	EndDate string    `json:"end_date"`
+	Values  []float64 `json:"values"` // the first parts, in their order
+	Others  float64   `json:"others"`
+}
+
+// aiCostPeriod is a period and the one it is held against.
+type aiCostPeriod struct{ from, to, previousFrom, previousTo time.Time }
+
+func newAICostPeriod(from, to, now time.Time, loc *time.Location) aiCostPeriod {
+	days := 0
+	for day := from.In(loc); day.Before(to); day = day.AddDate(0, 0, 1) {
+		days++
+	}
+	end := to
+	if now.Before(to) && now.After(from) {
+		end = now
+	}
+	return aiCostPeriod{from, to, from.In(loc).AddDate(0, 0, -days).UTC(), end.In(loc).AddDate(0, 0, -days).UTC()}
+}
+
+// aiCostReading is the spend of a slice, split every way at once.
+type aiCostReading struct {
+	total aiCostSum
+	parts map[string]map[string]*aiCostRow // by dimension and key
+}
+
+// aiCostQuery reads only what readAICost adds up. The hint keeps a very long
+// period from holding the database.
+const aiCostQuery = "/*+ MAX_EXECUTION_TIME(20000) */ created_at, COALESCE(source, ''), COALESCE(agent_type, ''), COALESCE(task, '')," +
+	" COALESCE(sender_external_id, ''), COALESCE(sender_name, ''), COALESCE(agent_key, ''), COALESCE(channel_id, ''), COALESCE(provider, ''), COALESCE(model, '')," +
+	" COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cost_usd, 0)"
+
+// readAICost adds the calls of a slice up in one pass over the log. Finding
+// the calls is what takes time, so one query per split would cost a multiple.
+func readAICost(database *gorm.DB, f aiCostFilter, p aiCostPeriod, buckets []sepayCashflowBucket) (*aiCostReading, error) {
+	staff, err := aiCostStaff(database, f.tenantID)
+	if err != nil {
+		return nil, err
+	}
+	calls, err := f.rows(database).Where("created_at >= ? AND created_at < ?", p.previousFrom, p.to).Select(aiCostQuery).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer calls.Close()
+
+	reading := &aiCostReading{parts: map[string]map[string]*aiCostRow{}}
+	for _, name := range aiCostDimensions {
+		reading.parts[name] = map[string]*aiCostRow{}
+	}
+	for calls.Next() {
+		var at time.Time
+		var source, agentType, task, sender, senderName, agent, channel, provider, model string
+		call := aiCostSum{CallCount: 1}
+		if err := calls.Scan(&at, &source, &agentType, &task, &sender, &senderName, &agent, &channel, &provider, &model,
+			&call.InputTokens, &call.OutputTokens, &call.TotalCost); err != nil {
+			return nil, err
+		}
+		if at.Before(p.from) {
+			if !at.Before(p.previousTo) {
+				continue
+			}
+			call = aiCostSum{PreviousCost: call.TotalCost}
+		}
+		column := sort.Search(len(buckets), func(i int) bool { return at.Before(buckets[i].End) })
+		reading.total.add(call)
+		purpose := aiCostPurposeOf(aiCostPurposeKey(source, agentType, task))
+		// Its key on each of aiCostDimensions, and what else names or draws it.
+		for i, part := range [...][2]string{{purpose.Area}, {purpose.Key}, {cmp.Or(staff[sender], sender), senderName}, {agent}, {channel}, {model, provider}} {
+			parts := reading.parts[aiCostDimensions[i]]
+			row := parts[part[0]]
+			if row == nil {
+				row = &aiCostRow{Key: part[0], columns: make([]float64, len(buckets))}
+				parts[part[0]] = row
+			}
+			row.Hint = max(row.Hint, part[1])
+			row.add(call)
+			if call.CallCount > 0 && column < len(buckets) {
+				row.columns[column] += call.TotalCost
+			}
+		}
+	}
+	return reading, calls.Err()
+}
+
+// rows are the parts of the period on one dimension, the most expensive
+// first. Names come later (nameAICostRows), for the parts that are shown.
+func (r *aiCostReading) rows(by string) []aiCostRow {
+	rows := make([]aiCostRow, 0, len(r.parts[by]))
+	for _, part := range r.parts[by] {
+		if part.CallCount > 0 { // else only in the days before
+			rows = append(rows, *part)
+		}
+	}
+	slices.SortFunc(rows, func(a, b aiCostRow) int {
+		return cmp.Or(cmp.Compare(b.TotalCost, a.TotalCost), cmp.Compare(b.CallCount, a.CallCount), cmp.Compare(a.Key, b.Key))
+	})
+	return rows
+}
+
+// aiCostBuckets cuts the period into columns wide enough to read: days for a
+// month or so, weeks from Monday for half a year, then months.
+func aiCostBuckets(from, to time.Time, loc *time.Location) []sepayCashflowBucket {
+	var days []time.Time
+	for day := from.In(loc); day.Before(to); day = day.AddDate(0, 0, 1) {
+		days = append(days, day)
+	}
+	var buckets []sepayCashflowBucket
+	for i, day := range days {
+		opens := i == 0 || len(days) <= 45 || (len(days) <= 190 && day.Weekday() == time.Monday) || (len(days) > 190 && day.Day() == 1)
+		if opens {
+			buckets = append(buckets, sepayCashflowBucket{Start: day.UTC(), Date: day.Format(time.DateOnly)})
+		}
+		last := &buckets[len(buckets)-1]
+		last.End, last.EndDate = day.AddDate(0, 0, 1).UTC(), day.Format(time.DateOnly)
+	}
+	return buckets
+}
+
+// aiCostTrend is the spend over time: the first parts on their own, the rest
+// as one.
+func aiCostTrend(rows []aiCostRow, buckets []sepayCashflowBucket) []aiCostPoint {
+	top := min(len(rows), aiCostTrendParts)
+	points := make([]aiCostPoint, len(buckets))
+	for i, bucket := range buckets {
+		points[i] = aiCostPoint{Date: bucket.Date, EndDate: bucket.EndDate, Values: make([]float64, top)}
+		for j, row := range rows {
+			if j < top {
+				points[i].Values[j] = row.columns[i]
+			} else {
+				points[i].Others += row.columns[i]
+			}
+		}
+	}
+	return points
+}
+
+// nameAICostRows gives the parts the names people know them by.
+func nameAICostRows(ctx context.Context, database *gorm.DB, tenantID, by string, rows []aiCostRow) error {
+	keys := make([]string, len(rows))
+	for i, row := range rows {
+		keys[i] = row.Key
+	}
+	switch by {
+	case "area":
+		for i := range rows {
+			rows[i].Label, rows[i].Hint = cmp.Or(aiCostAreas[rows[i].Key], rows[i].Key), rows[i].Key
+		}
+	case "task":
+		for i := range rows {
+			purpose := aiCostPurposeOf(rows[i].Key)
+			rows[i].Label, rows[i].Hint = purpose.Label, purpose.Area
+		}
+	case "model":
+		for i := range rows {
+			rows[i].Label = cmp.Or(rows[i].Key, "Không rõ model")
+		}
+	case "channel":
+		var channels []models.Channel
+		if err := database.Select("id", "name", "channel_type").Where("tenant_id = ? AND id IN ?", tenantID, keys).Find(&channels).Error; err != nil {
+			return err
+		}
+		for i := range rows {
+			rows[i].Label = "Kênh đã xóa"
+			if rows[i].Key == "" {
+				rows[i].Label = noChannelCostLabel
+			}
+			for _, channel := range channels {
+				if channel.ID == rows[i].Key {
+					rows[i].Label, rows[i].Hint = cmp.Or(channel.Name, "Kênh chưa đặt tên"), channel.ChannelType
+				}
+			}
+		}
+	case "agent":
+		var list []models.AIAgent
+		if err := database.Select("`key`", "name", "kind", "owner_user_id").Where("tenant_id = ? AND `key` IN ?", tenantID, keys).Find(&list).Error; err != nil {
+			return err
+		}
+		var owners []string
+		for _, agent := range list {
+			if agent.Kind == agents.KindPersonal {
+				owners = append(owners, agent.OwnerUserID)
+			}
+		}
+		people := loadAgentTaskUserNames(ctx, owners)
+		for i := range rows {
+			switch rows[i].Key {
+			case "":
+				rows[i].Label = "Không qua agent"
+				continue
+			case agents.AppChatAgentKey:
+				rows[i].Label = "Hỏi CQA (chat trong app)"
+				continue
+			}
+			rows[i].Label = rows[i].Key // a deleted agent
+			for _, agent := range list {
+				if !strings.EqualFold(agent.Key, rows[i].Key) {
+					continue
+				}
+				rows[i].Label = cmp.Or(agent.Name, agent.Key)
+				if agent.Kind == agents.KindPersonal {
+					// What a member calls their own assistant stays theirs.
+					rows[i].Label = "Trợ lý riêng của " + cmp.Or(people[agent.OwnerUserID], "một nhân viên")
+				}
+			}
+		}
+	case "employee":
+		accounts := loadAgentTaskUserNames(ctx, keys)
+		var unnamed []string
+		for i := range rows {
+			// The name of the account, else the one in the log, which came as
+			// the hint.
+			rows[i].Label, rows[i].Hint = cmp.Or(accounts[rows[i].Key], rows[i].Hint), ""
+			switch {
+			case rows[i].Key == "":
+				rows[i].Label = "Hệ thống tự chạy"
+			case rows[i].Label == "":
+				unnamed = append(unnamed, rows[i].Key)
+			}
+		}
+		found := resolveEmployeeNames(tenantID, unnamed)
+		for i := range rows {
+			rows[i].Label = cmp.Or(rows[i].Label, found[rows[i].Key])
+			// Old logs still carry Zalo's placeholder for a person it did not name.
+			if rows[i].Label == "" || pkg.IsUnverifiedPlaceholder(rows[i].Label) {
+				rows[i].Label = unknownSenderLabel(rows[i].Key)
+			}
+		}
+	}
+	return nil
+}
+
+// noChannelCostLabel names spend no channel caused.
+const noChannelCostLabel = "Hệ thống / Job"
+
+const (
+	// aiCostTrendParts is how many parts the chart tells apart. More colors
+	// than that cannot be told from each other.
+	aiCostTrendParts = 5
+	aiCostMaxRows    = 500
+	aiCostMaxDays    = 5 * 366
+)
+
+// GetAICostAnalytics returns the AI spend of a period split one way, the same
+// spend over time, and how else it can be split. A part the page opens comes
+// back as a filter of the next call.
 //
 // GET /tenants/:tenantId/analytics/ai-cost
 //
-//	?group_by=day|channel|employee|agent|task  (default day)
-//	&source=job|chatbot|all         (default all)
-//	&segment=public|private|all     (default all)
-//	&from=YYYY-MM-DD&to=YYYY-MM-DD
+//	?group_by=area|task|employee|agent|channel|model  (default: the first that has more than one part)
+//	&area= &task= &employee= &agent= &channel= &model=  (only the calls with this value)
+//	&source=job|chatbot|all &segment=public|private|all &provider=
+//	&from=YYYY-MM-DD&to=YYYY-MM-DD  (days of the company; default the last 28)
+//	&limit=5  (rows; the rest are summed in "others") &trend=0 (leaves "points" out)
 func GetAICostAnalytics(c *gin.Context) {
-	tenantID := middleware.GetTenantID(c)
+	filter, err := aiCostFilterOf(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	by := c.Query("group_by")
+	if by != "" && !slices.Contains(aiCostDimensions, by) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_by (" + strings.Join(aiCostDimensions, "|") + ")"})
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", strconv.Itoa(aiCostTrendParts)))
+	if err != nil || limit < 1 {
+		limit = aiCostTrendParts
+	}
+	limit = min(limit, aiCostMaxRows)
 
-	groupBy := c.DefaultQuery("group_by", "day")
-	switch groupBy {
-	case "day", "channel", "employee", "agent", "task":
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_by (day|channel|employee|agent|task)"})
+	database, now := db.DB.WithContext(c.Request.Context()), time.Now()
+	loc := dashboardLocation(database, filter.tenantID)
+	fromDate, toDate := c.Query("from"), c.Query("to")
+	if fromDate == "" && toDate == "" {
+		fromDate = now.In(loc).AddDate(0, 0, -27).Format(time.DateOnly)
+	}
+	from, to, err := dashboardDateRange(now, fromDate, toDate, loc)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_date_range"})
+		return
+	}
+	if to.Sub(from) > aiCostMaxDays*24*time.Hour {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "date_range_too_long"})
+		return
+	}
+	period := newAICostPeriod(from, to, now, loc)
+	failed := func(err error) {
+		log.Printf("[ai-cost] tenant=%s: %v", filter.tenantID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_cost_query_failed"})
+	}
+
+	var buckets []sepayCashflowBucket
+	if c.Query("trend") != "0" {
+		buckets = aiCostBuckets(from, to, loc)
+	}
+	reading, err := readAICost(database, filter, period, buckets)
+	if err != nil {
+		failed(err)
+		return
+	}
+	splits, first := map[string]int{}, ""
+	for _, name := range aiCostDimensions {
+		splits[name] = len(reading.rows(name))
+		if first == "" && splits[name] > 1 {
+			first = name
+		}
+	}
+	by = cmp.Or(by, first, aiCostDimensions[0])
+	rows, others := reading.rows(by), aiCostOthers{}
+	points := aiCostTrend(rows, buckets)
+	for _, part := range rows[min(len(rows), limit):] {
+		others.Count++
+		others.add(part.aiCostSum)
+	}
+	rows = rows[:min(len(rows), limit)]
+	if err := nameAICostRows(c.Request.Context(), database, filter.tenantID, by, rows); err != nil {
+		failed(err)
 		return
 	}
 
-	source := c.DefaultQuery("source", "all")
-	switch source {
-	case "all", "job", "chatbot":
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid source (job|chatbot|all)"})
+	filters := []gin.H{}
+	for _, name := range aiCostDimensions {
+		value, ok := filter.by[name]
+		if !ok {
+			continue
+		}
+		chosen := []aiCostRow{{Key: value}}
+		if part := reading.parts[name][value]; part != nil {
+			chosen[0].Hint = part.Hint // a customer may have a name nowhere else
+		}
+		if err := nameAICostRows(c.Request.Context(), database, filter.tenantID, name, chosen); err != nil {
+			failed(err)
+			return
+		}
+		filters = append(filters, gin.H{"by": name, "key": value, "label": chosen[0].Label, "hint": chosen[0].Hint})
+	}
+	rate, err := appExchangeRate(database, filter.tenantID)
+	if err != nil {
+		failed(err)
 		return
 	}
-
-	segment := c.DefaultQuery("segment", "all")
-	switch segment {
-	case "all", "public", "private":
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid segment (public|private|all)"})
-		return
-	}
-
-	// Date window (default: last 30 days). from/to are inclusive day boundaries.
-	now := time.Now()
-	from := now.Add(-30 * 24 * time.Hour).Truncate(24 * time.Hour)
-	to := now
-	if f := c.Query("from"); f != "" {
-		if t, err := time.Parse("2006-01-02", f); err == nil {
-			from = t
-		}
-	}
-	if t := c.Query("to"); t != "" {
-		if parsed, err := time.Parse("2006-01-02", t); err == nil {
-			to = parsed.Add(24*time.Hour - time.Second)
-		}
-	}
-
-	// base applies the filters shared by every grouping. Always tenant-scoped.
-	base := func() *gorm.DB {
-		q := db.DB.Model(&models.AIUsageLog{}).
-			Where("ai_usage_logs.tenant_id = ? AND ai_usage_logs.created_at BETWEEN ? AND ?", tenantID, from, to)
-		if source != "all" {
-			q = q.Where("ai_usage_logs.source = ?", source)
-		}
-		if segment != "all" {
-			q = q.Where("ai_usage_logs.agent_type = ?", segment)
-		}
-		return q
-	}
-
-	const aggCols = "SUM(ai_usage_logs.cost_usd) as total_cost, " +
-		"SUM(ai_usage_logs.input_tokens) as input_tokens, " +
-		"SUM(ai_usage_logs.output_tokens) as output_tokens, " +
-		"COUNT(*) as call_count"
-
-	var rows []aiCostRow
-	switch groupBy {
-	case "day":
-		base().
-			Select("DATE(ai_usage_logs.created_at) as label, " + aggCols).
-			Group("DATE(ai_usage_logs.created_at)").
-			Order("label ASC").
-			Scan(&rows)
-	case "channel":
-		base().
-			Joins("LEFT JOIN channels ON channels.id = ai_usage_logs.channel_id").
-			Select("COALESCE(NULLIF(channels.name, ''), 'Hệ thống / Job') as label, " + aggCols).
-			Group("label").
-			Order("total_cost DESC").
-			Scan(&rows)
-	case "agent":
-		// Chatbot spend by the specialist agent that answered. Turns of the
-		// AI Engine bot, logged before agents answered every chat, share one bar;
-		// a deleted agent keeps its key as the label.
-		base().
-			Where("ai_usage_logs.source = ?", "chatbot").
-			Joins("LEFT JOIN ai_agents ON ai_agents.tenant_id = ai_usage_logs.tenant_id AND ai_agents.`key` = ai_usage_logs.agent_key").
-			Select("COALESCE(MAX(NULLIF(ai_agents.name, '')), NULLIF(ai_usage_logs.agent_key, ''), ?) as label, "+aggCols, legacyAgentCostLabel).
-			Group("ai_usage_logs.agent_key").
-			Order("total_cost DESC").
-			Scan(&rows)
-	case "task":
-		// Spend by AI task (classifiers, summaries, ...). Bot reply turns and
-		// rows logged before tasks were recorded share one bar.
-		type taskRow struct {
-			Task         string  `gorm:"column:task"`
-			TotalCost    float64 `gorm:"column:total_cost"`
-			InputTokens  int64   `gorm:"column:input_tokens"`
-			OutputTokens int64   `gorm:"column:output_tokens"`
-			CallCount    int64   `gorm:"column:call_count"`
-		}
-		var taskRows []taskRow
-		base().
-			Select("COALESCE(ai_usage_logs.task, '') as task, " + aggCols).
-			Group("COALESCE(ai_usage_logs.task, '')").
-			Order("total_cost DESC").
-			Scan(&taskRows)
-		rows = make([]aiCostRow, 0, len(taskRows))
-		for _, tr := range taskRows {
-			rows = append(rows, aiCostRow{
-				Label: aiTaskCostLabel(tr.Task), TotalCost: tr.TotalCost,
-				InputTokens: tr.InputTokens, OutputTokens: tr.OutputTokens, CallCount: tr.CallCount,
-			})
-		}
-	case "employee":
-		// Employee breakdown only applies to chatbot spend (jobs have no sender).
-		// Group by the stable sender_external_id (not the display name) so that
-		// turns whose name wasn't cached at log time still collapse into one bar,
-		// then resolve a friendly name afterwards from zalo_customers / whitelist.
-		type empRow struct {
-			SenderExternalID string  `gorm:"column:sender_external_id"`
-			SenderName       string  `gorm:"column:sender_name"`
-			TotalCost        float64 `gorm:"column:total_cost"`
-			InputTokens      int64   `gorm:"column:input_tokens"`
-			OutputTokens     int64   `gorm:"column:output_tokens"`
-			CallCount        int64   `gorm:"column:call_count"`
-		}
-		var empRows []empRow
-		base().
-			Where("ai_usage_logs.source = ?", "chatbot").
-			Select("ai_usage_logs.sender_external_id as sender_external_id, " +
-				"MAX(NULLIF(ai_usage_logs.sender_name, '')) as sender_name, " + aggCols).
-			Group("ai_usage_logs.sender_external_id").
-			Order("total_cost DESC").
-			Limit(20).
-			Scan(&empRows)
-
-		ids := make([]string, 0, len(empRows))
-		for _, er := range empRows {
-			if er.SenderName == "" && er.SenderExternalID != "" {
-				ids = append(ids, er.SenderExternalID)
-			}
-		}
-		nameByID := resolveEmployeeNames(tenantID, ids)
-		rows = make([]aiCostRow, 0, len(empRows))
-		for _, er := range empRows {
-			label := er.SenderName
-			if label == "" {
-				label = nameByID[er.SenderExternalID]
-			}
-			// Unnamed senders — and historical rows still carrying Zalo's
-			// unverified-user placeholder (no longer written, but old logs keep
-			// it) — collapse to "Unknown (<last 4 of id>)" rather than a raw
-			// Zalo ID or garbled Vietnamese.
-			if label == "" || pkg.IsUnverifiedPlaceholder(label) {
-				label = unknownSenderLabel(er.SenderExternalID)
-			}
-			rows = append(rows, aiCostRow{
-				Label:        label,
-				TotalCost:    er.TotalCost,
-				InputTokens:  er.InputTokens,
-				OutputTokens: er.OutputTokens,
-				CallCount:    er.CallCount,
-			})
-		}
-	}
-
-	if rows == nil {
-		rows = []aiCostRow{}
-	}
-
-	// Exchange rate for USD -> VND display, mirroring GetDashboard.
-	exchangeRate := 26000.0
-	var rateSetting models.AppSetting
-	if db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "exchange_rate_vnd").First(&rateSetting).Error == nil && rateSetting.ValuePlain != "" {
-		if r, err := strconv.ParseFloat(rateSetting.ValuePlain, 64); err == nil && r > 0 {
-			exchangeRate = r
-		}
-	}
-
 	c.JSON(http.StatusOK, gin.H{
-		"group_by":      groupBy,
-		"source":        source,
-		"segment":       segment,
-		"rows":          rows,
-		"exchange_rate": exchangeRate,
+		"group_by": by, "source": filter.source, "segment": filter.segment,
+		"from": from.In(loc).Format(time.DateOnly), "to": to.In(loc).AddDate(0, 0, -1).Format(time.DateOnly),
+		"splits": splits, "filters": filters, "total": reading.total, "rows": rows, "others": others, "points": points,
+		"exchange_rate": rate,
 	})
 }
 
@@ -302,28 +564,4 @@ func resolveEmployeeNames(tenantID string, ids []string) map[string]string {
 	}
 
 	return out
-}
-
-// botTurnCostLabel names spend with no task: the bot's own reply turns
-// (Langflow or a native agent) and rows logged before tasks were recorded.
-const botTurnCostLabel = "Bot trả lời khách (và dữ liệu cũ)"
-
-// aiTaskCostLabel names a task the way the Model tác vụ tab does, else the
-// AI Engine prompt title, else the key itself.
-func aiTaskCostLabel(task string) string {
-	switch task {
-	case "":
-		return botTurnCostLabel
-	case agentTaskCostTask:
-		return "Việc giao cho agent"
-	}
-	for _, option := range engine.AITaskModelOptions() {
-		if option.Key == task {
-			return option.Label
-		}
-	}
-	if p, ok := engine.LookupTaskPrompt(task); ok && p.Title != "" {
-		return p.Title
-	}
-	return task
 }

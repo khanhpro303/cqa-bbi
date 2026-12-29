@@ -1,5 +1,16 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Chi phí AI: biết tiền đi vào việc gì
+
+- **[Nhật ký chi phí](/usage/cost-logs)** có thêm cột **Dùng cho**: mỗi lượt gọi AI ghi rõ tác vụ và nhóm việc.
+- Biểu đồ **Chi phí AI theo ngày** ở Trang chủ chỉ tách 5 khoản lớn nhất và **Khác**, nên vẫn gọn khi có hàng trăm nhân viên hay tác vụ. Bấm một khoản hoặc một cột để xem sâu dần, bấm **✕** để trở ra.
+- Trang Nhật ký chi phí có cùng biểu đồ ở dạng đầy đủ, kèm danh sách tìm được mọi mục. Bảng bên dưới liệt kê đúng các lượt gọi của phần đang xem.
+- Hỏi CQA trả lời thêm chi phí theo nhóm việc.
+- Khác ngay khi cập nhật:
+  - Biểu đồ ở Trang chủ theo khoảng ngày đang chọn và không còn tự chuyển khung. Bộ lọc nguồn chatbot, tác vụ chạy nền nằm ở trang Nhật ký chi phí.
+  - Nhật ký chi phí mở ra với 28 ngày gần nhất thay vì toàn bộ. Chọn khoảng ngày để xem cũ hơn.
+- Quyền xem vẫn là **Nhật ký**. Cách ghi chi phí và chatbot không đổi.
+
 ## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
 
 - Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.

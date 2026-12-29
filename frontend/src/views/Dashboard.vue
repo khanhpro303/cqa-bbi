@@ -66,7 +66,7 @@
     <!-- The range and the numbers. Messages (30 days), jobs and channels do not follow the range. -->
     <v-card class="cqa-floating home-overview">
       <v-progress-linear v-if="isRefreshing" class="home-refresh" indeterminate color="primary" height="2" aria-hidden="true" />
-      <div class="home-range">
+      <div class="cqa-range-bar">
         <ViewModeToggle :model-value="datePreset ?? ''" :label="$t('dash_range')" :options="datePresets" @update:model-value="choosePreset" />
         <div class="cqa-date-range">
           <span class="date-label" aria-hidden="true">{{ $t('date_from') }}</span>
@@ -231,7 +231,7 @@
           <span>{{ $t('no_data') }}</span>
         </div>
       </v-card>
-      <AiCostCarousel v-if="authStore.canView('logs')" :tenant-id="tenantId" :exchange-rate="exchangeRate" />
+      <AiCostCard v-if="authStore.canView('logs') && dashboardRange" :key="tenantId" :tenant-id="tenantId" :range="dashboardRange" />
     </div>
 
     <SePayCashflowCard
@@ -252,7 +252,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useChatbotStore } from '../stores/chatbot'
 import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
-import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
+import AiCostCard from '../components/dashboard/AiCostCard.vue'
 import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import type { TenantBanner } from '../components/dashboard/banners'
@@ -274,6 +274,7 @@ import {
 } from '../components/dashboard/dashboardCache'
 import { formatDashboardDate } from '../components/dashboard/chartDate'
 import { evidencePreview } from '../utils/evidence-transcript'
+import { DATE_PRESETS, presetDays, type DatePreset } from '../utils/datePresets'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import '../components/dashboard/dashboard-charts.css'
@@ -389,63 +390,24 @@ function onBannerImagesUpdated(images: TenantBanner[]) {
 }
 
 // Date filter + presets
-const now = new Date()
-const dateFrom = ref(formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 27)))
-const dateTo = ref(formatDate(now))
-const datePreset = ref<string | null>('28days')
+const { from: firstDay, to: lastDay } = presetDays('28days')
+const dateFrom = ref(firstDay)
+const dateTo = ref(lastDay)
+const datePreset = ref<DatePreset | null>('28days')
 const dashboardRange = ref<{ from?: string; to?: string } | null>(null)
 const dateRangeInvalid = computed(() => !!dateFrom.value && !!dateTo.value && dateFrom.value > dateTo.value)
 
-const datePresets = [
-  { label: 'Hôm nay', value: 'today' },
-  { label: '7 ngày', value: '7days' },
-  { label: '28 ngày', value: '28days' },
-  { label: 'Tháng này', value: 'month' },
-  { label: 'Quý này', value: 'quarter' },
-  { label: 'Năm này', value: 'year' },
-]
+const datePresets = computed(() => DATE_PRESETS.map(value => ({ value, label: t(`dash_range_${value}`) })))
 
-function formatDate(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-function applyPreset(preset: string) {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = d.getMonth()
-  dateTo.value = formatDate(d)
-
-  switch (preset) {
-    case 'today':
-      dateFrom.value = formatDate(new Date(y, m, d.getDate()))
-      break
-    case '7days':
-      dateFrom.value = formatDate(new Date(y, m, d.getDate() - 6))
-      break
-    case '28days':
-      dateFrom.value = formatDate(new Date(y, m, d.getDate() - 27))
-      break
-    case 'week': {
-      const day = d.getDay() || 7
-      dateFrom.value = formatDate(new Date(y, m, d.getDate() - day + 1))
-      break
-    }
-    case 'month':
-      dateFrom.value = formatDate(new Date(y, m, 1))
-      break
-    case 'quarter': {
-      const qm = Math.floor(m / 3) * 3
-      dateFrom.value = formatDate(new Date(y, qm, 1))
-      break
-    }
-    case 'year':
-      dateFrom.value = formatDate(new Date(y, 0, 1))
-      break
-  }
+function applyPreset(preset: DatePreset) {
+  const days = presetDays(preset)
+  dateFrom.value = days.from
+  dateTo.value = days.to
   loadDashboard()
 }
 
-function choosePreset(preset: string) {
+function choosePreset(preset: DatePreset | '') {
+  if (!preset) return
   datePreset.value = preset
   applyPreset(preset)
 }
@@ -679,16 +641,6 @@ function goToConversation(convId: string, tab?: string) {
 
 /* ---------- Range ---------- */
 .home-refresh { position: absolute; inset: 0 0 auto; z-index: 1; }
-.home-range {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--cqa-line);
-}
-.home-range > p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; }
 
 /* ---------- Recent activity ---------- */
 .home-activity.v-card { --chart-accent: rgb(var(--v-theme-primary)); --chart-tint: rgba(var(--v-theme-primary), 0.1); }
@@ -775,15 +727,6 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
   .home-work { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .home-charts--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* The ranges no longer fit: the fade says that there are more to the side. */
-@container home (max-width: 490px) {
-  .home-range > .view-mode-toggle { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-  /* Room at the end, so the last choice slides clear of the fade. */
-  .home-range > .view-mode-toggle::after { content: ''; flex: 0 0 20px; }
-}
 @container home (max-width: 340px) { .home-cost__days :is(th, td) { padding-inline: 8px !important; } }
-@container home (max-width: 600px) {
-  .home-range { padding: 14px; }
-}
 @media (max-width: 599.98px) { .home { --home-gap: 16px; } }
 </style>

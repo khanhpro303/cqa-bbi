@@ -63,7 +63,7 @@ Chấm câu trả lời theo tiêu chí đạt trước khi so chi phí trên l�
 
 ### Chi phí theo agent
 
-Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ có thêm khung **Theo agent**: chi phí chatbot gộp theo agent (tên agent, agent đã xoá hiện bằng mã), lượt của bot AI Engine cũ (trước khi mọi bot là agent) gộp vào một cột riêng. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
+Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ và trang [Nhật ký chi phí](/usage/cost-logs) chia được **Theo agent**: tên agent, agent đã xoá hiện bằng mã, trợ lý riêng hiện là của ai. Lượt của bot AI Engine cũ (trước khi mọi bot là agent) và việc không do agent làm gộp vào **Không qua agent**. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
 
 ## Agent thay đổi gì trong một lượt chat
 
@@ -246,7 +246,7 @@ Menu **Agents AI** (quyền settings) có công tắc ở đầu trang và ba ta
 | PUT/DELETE | `/ai-teams/:teamId` | settings:w | lưu (thay toàn bộ thành viên) / xoá (không xoá được Bộ điều phối mặc định hay đang có kênh dùng) |
 | POST | `/ai-teams/:teamId/default` | settings:w | đặt Bộ điều phối (đang bật) làm mặc định, đưa kênh đang gán vào bộ cũ hoặc bộ mới về chế độ theo mặc định |
 | PUT | `/channels/:channelId/ai-team` | settings:w | `{team_id}`, rỗng hoặc ID của bộ mặc định hiện tại là theo mặc định |
-| GET | `/analytics/ai-cost?group_by=agent` | như trang chủ | chi phí chatbot theo agent |
+| GET | `/analytics/ai-cost?group_by=agent` | logs:r | chi phí AI theo agent; `group_by` còn nhận `area`, `task`, `employee`, `channel`, `model` |
 
 Lỗi kiểm tra trả `400 {"error":"invalid_agent","field":...,"message":...}` để giao diện hiện cạnh ô nhập. Mọi thao tác ghi vào nhật ký hoạt động (prompt chỉ ghi mã băm, không ghi nội dung).
 

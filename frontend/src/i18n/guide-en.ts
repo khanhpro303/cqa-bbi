@@ -45,6 +45,7 @@ export default {
   guide_about_sales_missions: 'Have the bot sell a lot to a customer',
   guide_about_my_assistants: 'AI assistants of your own',
   guide_about_agent_memory: 'What you asked the AI to remember',
+  guide_about_cost_logs: 'What the AI money goes to',
 
   guide_menu_title: 'This is your menu',
   guide_menu_text: 'It only shows the parts you can use. Click a line to open it.',
@@ -109,6 +110,8 @@ export default {
   guide_assistants_text: 'Create an assistant, tell it how to work, then give it a task. You can send PDF, Word, Excel or CSV files for it to read. It remembers past tasks and what you answered.',
   guide_memory_title: 'Tell the AI what to remember',
   guide_memory_text: 'Write what the AI should remember when it works with you, such as that you like short reports.',
+  guide_costs_title: 'See what the AI money goes to',
+  guide_costs_text: 'Pick an item or a column to look closer: kind of work, task, person, agent, channel, model. The table below lists each AI call of the part you are looking at.',
   guide_chat_title: 'Ask CQA – AI assistant',
   guide_chat_about: 'Ask about the page you’re on and see what the assistant can do for you.',
   guide_chat_open_title: 'Open Ask CQA',
