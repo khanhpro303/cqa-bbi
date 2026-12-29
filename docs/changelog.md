@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Gọn giao diện điện thoại, avatar và thanh cuộn
+
+- Trên điện thoại, hai dải báo chờ duyệt (khách Zalo OA và bạn bè, nhóm Zalo cá nhân) gom thành một biểu tượng có số trên thanh đầu. Máy tính vẫn giữ hai dải.
+- Mục **Ai được train** ở tab Google Drive hiện ảnh đại diện từng người.
+- Các khung cuộn còn dùng thanh cuộn của trình duyệt đã chuyển sang thanh cuộn của app.
+- Chỉ đổi giao diện. Quyền và chatbot không đổi.
+
 ## 29/12/2026 · Zalo OA báo sớm khi AI lỗi
 
 - Khách nhắn nhiều tin liền nhau (hệ thống gộp thành một lượt) mà AI lỗi kéo dài: bot thử lại 3 lần, khoảng 1 đến 4 phút cộng thời gian AI chạy, rồi xin lỗi khách và chuyển nhân viên nếu kênh có bật. Trước đây lượt gộp thử lại tới 25 lần nên khách có thể không nhận được phản hồi nào.

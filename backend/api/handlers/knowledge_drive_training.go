@@ -65,6 +65,7 @@ func (h *DriveKnowledge) Training(c *gin.Context) {
 type noteTrainer struct {
 	UserID string `json:"user_id"`
 	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // noteTrainers are the members who may train the vault.
@@ -72,11 +73,20 @@ func noteTrainers(ctx context.Context, tenantID string) ([]noteTrainer, error) {
 	var members []struct{ UserID, Name, Role, Permissions string }
 	err := db.DB.WithContext(ctx).Table("user_tenants AS m").Select("u.id AS user_id, u.name, m.role, m.permissions").
 		Joins("JOIN users AS u ON u.id = m.user_id").Where("m.tenant_id = ?", tenantID).Order("u.name").Scan(&members).Error
-	out := []noteTrainer{}
+	out, ids := []noteTrainer{}, []string{}
 	for _, m := range members {
 		if models.HasMemberPermission(m.Role, m.Permissions, models.PermSecondBrain, "w") {
-			out = append(out, noteTrainer{m.UserID, m.Name})
+			out = append(out, noteTrainer{UserID: m.UserID, Name: m.Name})
+			ids = append(ids, m.UserID)
 		}
+	}
+	// Best effort: the list is still useful with initials.
+	avatars, avatarErr := db.UserAvatars(db.DB.WithContext(ctx), tenantID, ids...)
+	if avatarErr != nil {
+		log.Printf("[drivekb] tenant=%s trainer avatars: %v", tenantID, avatarErr)
+	}
+	for i := range out {
+		out[i].Avatar = avatars[out[i].UserID]
 	}
 	return out, err
 }

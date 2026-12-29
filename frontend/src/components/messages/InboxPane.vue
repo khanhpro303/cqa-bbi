@@ -218,7 +218,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-filters { display: grid; gap: 10px; padding: 4px 14px 14px; }
 .inbox-filters > * { min-inline-size: 0; }
 
-.inbox-list { position: relative; flex: 1 1 0; inline-size: var(--inbox-wide); max-inline-size: 100%; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.inbox-list { position: relative; flex: 1 1 0; inline-size: var(--inbox-wide); max-inline-size: 100%; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; }
 .is-folded .inbox-list { scrollbar-width: none; }
 .is-folded .inbox-list::-webkit-scrollbar { display: none; }
 .inbox-progress.v-progress-linear { position: sticky; inset-block-start: 0; z-index: 2; margin-block-end: -2px; }
