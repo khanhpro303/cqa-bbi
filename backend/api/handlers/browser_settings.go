@@ -70,11 +70,11 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 			return
 		}
 		if next.Enabled && healthErr != nil {
-			configError(c, 503, "Chưa kết nối được với runner. Kiểm tra dịch vụ và token nội bộ.")
+			configError(c, 503, "Dịch vụ trình duyệt trên máy chủ chưa phản hồi. Thử lại sau, hoặc tắt Trình duyệt MCP rồi lưu.")
 			return
 		}
 		if next.Enabled && status.RemoteOnly && !steelKey {
-			configError(c, 400, "Hãy lưu API key Steel trước khi bật Browser MCP.")
+			configError(c, 400, "Hãy lưu API key Steel trước khi bật Trình duyệt MCP.")
 			return
 		}
 		origins := status.Origins

@@ -171,7 +171,7 @@ describe('Messenger insights prompt settings', () => {
     view.unmount()
   })
 
-  it('offers the shared browser settings only as a fallback and respects view-only access', async () => {
+  it('respects view-only access', async () => {
     mocks.editable = false
     mocks.agents = false
     const view = await mountSettings()
@@ -190,7 +190,8 @@ describe('Messenger insights prompt settings', () => {
     mocks.get.mockRejectedValueOnce(new Error('offline'))
     const view = await mountSettings()
     expect(view.getComponent(SectionPage).props('active')).toBe('sepay')
-    expect(sectionKeys(view)).not.toContain('browser')
+    // The shared browser settings have one place, whatever else the manager may edit.
+    expect(sectionKeys(view)).toContain('browser')
     expect(view.find('[data-testid="langflow-config"]').exists()).toBe(false)
     await (view.vm as any).save()
     expect(mocks.patch).not.toHaveBeenCalled()

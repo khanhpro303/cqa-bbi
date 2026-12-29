@@ -7,7 +7,7 @@ Trang **AI Engines** gom các kết nối và hướng dẫn mà chatbot, agent 
 - Cần quyền **AI Engines — Xem** để mở trang.
 - Cần quyền **AI Engines — Sửa** để lưu prompt và các cấu hình được phép.
 - Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser, Firecrawl và Steel, đồng thời chạy kiểm tra kết nối Langflow.
-- **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Browser MCP.
+- **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Trình duyệt MCP (Steel).
 
 Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công ty đang mở](../admin/users.md) trước khi yêu cầu thay đổi.
 
@@ -19,7 +19,7 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 | --- | --- | --- |
 | **Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ trạng thái phía trên cho biết chatbot đang sẵn sàng hay thiếu cấu hình. | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
 | **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ. Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
-| **Browser MCP** | Cấu hình trình duyệt dùng chung, API key Steel và đăng nhập website đã lưu, khi người quản lý chỉ có quyền AI Engines. Nếu có quyền sửa AI Agents, cấu hình và cấp quyền cho từng agent nằm ở **Agents AI**. | Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
+| **Trình duyệt MCP (Steel)** | API key Steel, website agent được mở, đăng nhập website đã lưu, công tắc bật và giới hạn mỗi tác vụ. Dùng chung cho mọi agent. Quyền của từng agent nằm ở **Agents AI**. | Trang ghi **Đã thiết lập xong** khi đủ bước. Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 
 Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent Native nằm ở [Agents AI](../admin/agents.md).
 
@@ -55,7 +55,7 @@ Tài liệu chatbot, Google Drive và quyền đọc tài liệu được quản
 
 - Kiểm tra đang ở đúng công ty.
 - Kiểm tra quyền **AI Engines** và vai trò Owner/Admin trong **Người dùng**.
-- **Browser MCP** có thể chuyển sang trang **Agents AI** khi người dùng có quyền sửa AI Agents.
+- **Trình duyệt MCP (Steel)** chỉ hiện cho Owner và Admin có quyền xem AI Engines.
 - KiotViet và SePay không hiện cho thành viên thường.
 - Nút mở **Agents AI** chỉ hiện khi người dùng có quyền xem AI Agents.
 

@@ -4,7 +4,6 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AIAgents from '../views/AIAgents.vue'
 import BrowserAgentSettings from '../components/ai-agents/BrowserAgentSettings.vue'
-import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
@@ -498,7 +497,7 @@ describe('Agent editor', () => {
     vm.toolQuery = 'sepay'
     await flushPromises()
     expect(vm.visibleGroups.map((g: any) => g.group)).toEqual(['internal_finance'])
-    vm.toolQuery = 'trinh duyet'
+    vm.toolQuery = 'Trình duyệt MCP'
     await flushPromises()
     expect(vm.panelsModel).toEqual(['browser_mcp'])
     expect(wrapper.find('[data-testid="tool-search-empty"]').exists()).toBe(false)
@@ -687,40 +686,100 @@ describe('Agent editor', () => {
     expect(vm.selectedRevision).toBeNull()
   })
 
-  it.each([false, true])('preserves MCP drafts on revisions and protects closing (agent readonly %s)', async readonly => {
-    mocks.get.mockImplementation(routeGet({
-      '/tenants/tenant-1/browser-tasks/settings': { version: 'v1', enabled: false, sites: [] },
-      '/tenants/tenant-1/browser-tasks/agents/a3': { version: 'v1', runtime: 'langflow', enabled: false },
-    }))
-    const wrapper = shallowMount(AgentEditorDialog, {
-      props: { ...base, modelValue: true, agentId: 'a3', readonly },
-      global: { ...stubs.global, stubs: { BrowserAgentSettings: false, BrowserSettingsCard: false } },
+  describe('browser access', () => {
+    const grantURL = '/tenants/tenant-1/browser-tasks/agents/a3'
+    const openEditor = async () => {
+      mocks.get.mockImplementation(routeGet({
+        [grantURL]: { version: 'v1', runtime: 'langflow', enabled: false, entries: [], tools: [], flow_id: '', sites: [], tenant_enabled: true, open_sites: true },
+      }))
+      const wrapper = shallowMount(AgentEditorDialog, {
+        props: { ...base, modelValue: true, agentId: 'a3' },
+        global: { ...stubs.global, stubs: { BrowserAgentSettings: false } },
+      })
+      await flushPromises()
+      return { wrapper, vm: wrapper.vm as any, access: wrapper.getComponent(BrowserAgentSettings).vm as any }
+    }
+
+    it('keeps the edits across tabs and protects closing', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      access.grant.tools = ['browser_click']
+      vm.tab = 'revisions'
+      await flushPromises()
+      vm.tab = 'config'
+      await flushPromises()
+      expect(wrapper.getComponent(BrowserAgentSettings).vm.grant.tools).toEqual(['browser_click'])
+      vm.requestClose()
+      expect(vm.confirmDiscard).toBe(true)
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      wrapper.unmount()
     })
-    await flushPromises()
-    const vm = wrapper.vm as any
-    const shared = wrapper.getComponent(BrowserSettingsCard).vm
-    shared.settings.max_seconds = 180
-    vm.tab = 'revisions'
-    await flushPromises()
-    vm.tab = 'config'
-    await flushPromises()
-    expect(wrapper.getComponent(BrowserSettingsCard).vm.settings.max_seconds).toBe(180)
-    vm.requestClose()
-    expect(vm.confirmDiscard).toBe(true)
-    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-    vm.confirmDiscard = false
-    if (!readonly) {
-      shared.settings.max_seconds = 600
-      wrapper.getComponent(BrowserAgentSettings).vm.grant.flow_id = 'edited-flow'
+
+    it('is saved by the Save button of the agent, without a new version of an unchanged agent', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      mocks.put.mockResolvedValue({ data: { version: 'v2' } })
+      access.grant.tools = ['browser_click']
+      await vm.save()
+      expect(mocks.put).toHaveBeenCalledExactlyOnceWith(grantURL, expect.objectContaining({ version: 'v1', tools: ['browser_click'] }))
+      expect(wrapper.emitted('grant-saved')).toHaveLength(1)
+      expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+      wrapper.unmount()
+    })
+
+    it('saves the agent first and stays open when only the access fails', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      mocks.put.mockImplementation(async (url: string) => {
+        if (url === grantURL) throw { response: { status: 409, data: { message: 'Cấu hình đã thay đổi.' } } }
+        return { data: { id: 'a3', name: 'Bot nợ' } }
+      })
+      vm.draft.system_prompt = 'sửa'
+      access.grant.tools = ['browser_click']
+      await vm.save()
+      expect(mocks.put.mock.calls.map(call => call[0])).toEqual(['/tenants/tenant-1/ai-agents/a3', grantURL])
+      expect(wrapper.emitted('saved')).toHaveLength(1)
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(wrapper.emitted('notify')?.at(-1)?.[1]).toBe('error')
+      expect(vm.dirty).toBe(false)
+      expect(access.grantDirty).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('checks the access before it saves anything', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      vm.draft.system_prompt = 'sửa'
+      access.grant.enabled = true
+      await vm.save()
+      expect(access.errors.flow_id).toBeTruthy()
+      expect(vm.panelsModel).toContain('browser_mcp')
+      expect(mocks.put).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('can be closed while a connection test runs, but not saved', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      access.testing = true
+      vm.draft.system_prompt = 'sửa'
+      await vm.save()
+      expect(mocks.put).not.toHaveBeenCalled()
+      vm.requestClose()
+      expect(vm.confirmDiscard).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('asks before a new runtime drops the edited access', async () => {
+      const { wrapper, vm, access } = await openEditor()
+      mocks.put.mockResolvedValue({ data: { id: 'a3', name: 'Bot nợ' } })
+      access.grant.tools = ['browser_click']
+      vm.draft.runtime = 'native'
+      await flushPromises()
+      expect(access.runtimeChanged).toBe(true)
       await vm.save()
       expect(vm.confirmDiscard).toBe(true)
       expect(mocks.put).not.toHaveBeenCalled()
-      expect(wrapper.emitted('saved')).toBeUndefined()
       await wrapper.get('[data-testid="agent-discard"]').trigger('click')
       await flushPromises()
       expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/ai-agents/a3', expect.anything())
-    }
-    wrapper.unmount()
+      wrapper.unmount()
+    })
   })
 
   it('asks before discarding unsaved edits', async () => {
