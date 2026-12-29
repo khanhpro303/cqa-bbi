@@ -302,22 +302,34 @@ it('makes a Zalo the own one of a person, and never of nobody', async () => {
   expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [{ account_external_id: '999', user_id: 'u2' }], staff_account: true })
 })
 
-it('says why a Zalo with a bot cannot be the own one of a person', async () => {
+it.each([
+  ['staff_account_runs_bot', en.channel_staff_account_runs_bot],
+  ['staff_account_runs_sales', en.channel_staff_account_runs_sales],
+  ['staff_account_alerts', en.channel_staff_account_alerts],
+  ['something_new', 'Từ máy chủ'],
+])('says what a Zalo still does for the company: %s', async (error, words) => {
   answerPeople([{ account_external_id: '999', user_id: 'u1' }])
-  api.put.mockRejectedValue({ response: { data: { error: 'staff_account_runs_bot' } } })
+  api.put.mockRejectedValue({ response: { data: { error, details: 'Từ máy chủ' } } })
   const { wrapper } = await mountPage(true, true, undefined, 'owner')
   const people = wrapper.get('#channel-panel-people')
   await people.get(staffUse).trigger('change')
   await saveButton(people)!.trigger('click')
   await flushPromises()
-  expect(wrapper.text()).toContain(en.channel_account_runs_bot)
+  expect(wrapper.text()).toContain(words)
 })
 
 it('shows whose Zalo it is in the list of channels, and no switch for a bot', async () => {
-  storedChannel = { ...personal, auto_reply_enabled: false, metadata: JSON.stringify({ staff_account: true, account_owners: [{ account_external_id: '999', user_id: 'u1', user_name: 'Vy' }] }) }
+  storedChannel = { ...personal, auto_reply_enabled: false, supports_auto_reply: false, staff_account: true, staff_owner: 'Vy' }
   const { wrapper } = await mountPage(false, true, undefined, 'admin')
   expect(wrapper.get('[data-testid=channel-staff-zalo]').text()).toBe('Vy’s Zalo')
   expect(wrapper.find('.bot-mode-row--personal').exists()).toBe(false)
+  unmount?.()
+
+  // Its settings say why instead of offering one.
+  const detail = (await mountPage(true, true, undefined, 'admin')).wrapper
+  await detail.get(editButton).trigger('click')
+  await flushPromises()
+  expect(detail.get('[data-testid=edit-staff-zalo]').text()).toBe(en.channel_staff_no_bot)
 })
 
 it.each(['/users', '/account-owners'])('prevents empty saves after %s fails and keeps gateway status available', async endpoint => {

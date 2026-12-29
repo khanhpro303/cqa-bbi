@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"gorm.io/gorm"
 )
 
@@ -52,7 +52,6 @@ func GetPersonalZaloAccountOwners(c *gin.Context) {
 
 // PutPersonalZaloAccountOwners is for the Owner and admins (router): whoever
 // names the owner of an account decides who writes to customers with it.
-
 func PutPersonalZaloAccountOwners(c *gin.Context) {
 	channel, ok := getPersonalZaloImportChannel(c)
 	if !ok {
@@ -77,12 +76,13 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 		return
 	}
 
-	var latest models.Channel
+	var before, latest models.Channel
 	if err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if latest, err = lockPersonalZaloRosterChannel(tx, channel.TenantID, channel.ID); err != nil {
 			return err
 		}
+		before = latest
 		owners = bindPersonalZaloAccountOwner(owners, latest.ExternalID)
 		staff := latest.StaffZalo()
 		if req.StaffAccount != nil {
@@ -92,8 +92,8 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 			return errStaffZaloNeedsOwner
 		}
 		if staff && !latest.StaffZalo() {
-			if bot, err := personalZaloBotRuns(latest); err != nil || bot {
-				return cmp.Or(err, errStaffZaloRunsBot)
+			if err := personalZaloWorksForCompany(latest); err != nil {
+				return err
 			}
 		}
 		if latest.Metadata, err = encodePersonalZaloAccountOwners(latest.Metadata, owners); err != nil {
@@ -104,11 +104,12 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 		}
 		return tx.Model(&latest).Update("metadata", latest.Metadata).Error
 	}); err != nil {
+		var refused staffZaloRefusal
 		switch {
 		case errors.Is(err, errStaffZaloNeedsOwner):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "staff_account_needs_owner", "details": "Chọn nhân viên là chủ của Zalo này."})
-		case errors.Is(err, errStaffZaloRunsBot):
-			c.JSON(http.StatusConflict, gin.H{"error": "staff_account_runs_bot", "details": staffZaloRunsBot})
+		case errors.As(err, &refused):
+			c.JSON(http.StatusConflict, gin.H{"error": string(refused), "details": staffZaloRefusals[refused]})
 		default:
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "update_channel_failed"})
 		}
@@ -116,8 +117,10 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 	}
 
 	detail := fmt.Sprintf("Updated personal Zalo account owners for channel: %s", channel.Name)
-	if latest.StaffZalo() != channel.StaffZalo() {
-		detail += fmt.Sprintf(" (staff_account %v→%v)", channel.StaffZalo(), latest.StaffZalo())
+	// Who could write as whom, and since when, is read here later.
+	if previous, _ := decodePersonalZaloAccountOwners(before.Metadata); before.StaffZalo() || latest.StaffZalo() {
+		detail += fmt.Sprintf(" (staff_account %v→%v, owner %q→%q)", before.StaffZalo(), latest.StaffZalo(),
+			personalZaloAccountOwnerID(previous, latest.ExternalID), personalZaloAccountOwnerID(owners, latest.ExternalID))
 	}
 	db.LogActivity(
 		channel.TenantID,
@@ -139,28 +142,68 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 	})
 }
 
-const staffZaloRunsBot = "Zalo này đang là bot của công ty. Tắt bot trước khi chuyển thành Zalo riêng của nhân viên."
+// staffZaloRefusal is what an account still does for the company, and why it
+// cannot become a staff member's own Zalo yet. It is the error the page gets.
+type staffZaloRefusal string
+
+const (
+	staffZaloRunsBot   staffZaloRefusal = "staff_account_runs_bot"
+	staffZaloRunsSales staffZaloRefusal = "staff_account_runs_sales"
+	staffZaloAlerts    staffZaloRefusal = "staff_account_alerts"
+)
+
+func (r staffZaloRefusal) Error() string { return string(r) }
+
+var staffZaloRefusals = map[staffZaloRefusal]string{
+	staffZaloRunsBot:   "Zalo này đang là bot của công ty. Chuyển về chế độ Chatbot và tắt bot trước.",
+	staffZaloRunsSales: "Zalo này đang nhận giao việc Sales. Tắt phần đó trước.",
+	staffZaloAlerts:    "Zalo này đang gửi thông báo của công ty vào nhóm nội bộ. Bỏ chọn các nhóm đó trong cài đặt kênh trước.",
+}
 
 var (
 	errStaffZaloNeedsOwner = errors.New("a staff member's own Zalo needs its owner")
-	errStaffZaloRunsBot    = errors.New("a bot runs on this Zalo account")
 	// errStaffZaloNoBot refuses to start a bot on a staff member's own Zalo.
 	errStaffZaloNoBot = errors.New("no bot runs on a staff member's own Zalo")
 )
 
-// personalZaloBotRuns reports whether the account answers by itself, or is set
-// to be an Internbot.
-func personalZaloBotRuns(channel models.Channel) (bool, error) {
-	config, err := decodePersonalZaloInternbotConfig(channel.Metadata)
-	return channel.PersonalZaloAutoReplyEnabled || config.Enabled || config.Mode == personalZaloInternbotMode, err
+// personalZaloWorksForCompany returns the staffZaloRefusal of an account that
+// still answers or sends by itself. After the change none of these can be turned
+// on again: see updatePersonalZaloAutoReply, resolvePersonalZaloSalesAssignment
+// and personalzaloalerts.ValidateGroupTx.
+func personalZaloWorksForCompany(channel models.Channel) error {
+	bot, err := decodePersonalZaloInternbotConfig(channel.Metadata)
+	if err != nil {
+		return err
+	}
+	sales, err := parsePersonalZaloSalesAssignmentConfig(channel)
+	if err != nil {
+		return err
+	}
+	metadata, err := decodeMetadataObject(channel.Metadata)
+	if err != nil {
+		return err
+	}
+	groups, err := personalzaloalerts.ConfirmedGroups(metadata[personalzaloalerts.ConfirmedGroupsKey])
+	switch {
+	case err != nil:
+		return err
+	case channel.PersonalZaloAutoReplyEnabled || bot.Enabled || bot.Mode == personalZaloInternbotMode:
+		return staffZaloRunsBot
+	case sales.Enabled:
+		return staffZaloRunsSales
+	case len(groups) > 0:
+		return staffZaloAlerts
+	}
+	return nil
 }
 
 // refuseAccountOwnersMetadata answers the request, and reports true, when it
 // writes with the channel's other settings whose Zalo the account is: that has
-// its own route, for the Owner and admins.
+// its own route, for the Owner and admins. Other spellings of the keys are
+// refused too, as decoding JSON into a struct takes them for the same.
 func refuseAccountOwnersMetadata(c *gin.Context, incoming map[string]any) bool {
-	for _, key := range []string{personalZaloAccountOwnersKey, models.StaffZaloKey} {
-		if _, exists := incoming[key]; exists {
+	for key := range incoming {
+		if strings.EqualFold(key, personalZaloAccountOwnersKey) || strings.EqualFold(key, models.StaffZaloKey) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "reserved_metadata_key"})
 			return true
 		}
@@ -191,10 +234,14 @@ func presentPersonalZaloAccountOwners(owners []contracts.PersonalZaloAccountOwne
 }
 
 // bindPersonalZaloAccountOwner gives an owner named before the account was
-// known the account the channel has by now.
+// known the account the channel has by now. Next to the account's owner, such a
+// row would wait to take their place.
 func bindPersonalZaloAccountOwner(owners []contracts.PersonalZaloAccountOwner, accountID string) []contracts.PersonalZaloAccountOwner {
-	if accountID == "" || slices.ContainsFunc(owners, func(owner contracts.PersonalZaloAccountOwner) bool { return owner.AccountExternalID == accountID }) {
+	if accountID == "" {
 		return owners
+	}
+	if ownsPersonalZaloAccount(owners, accountID) {
+		return slices.DeleteFunc(owners, func(owner contracts.PersonalZaloAccountOwner) bool { return owner.AccountExternalID == "" })
 	}
 	for i := range owners {
 		if owners[i].AccountExternalID == "" {
@@ -206,6 +253,15 @@ func bindPersonalZaloAccountOwner(owners []contracts.PersonalZaloAccountOwner, a
 
 func ownsPersonalZaloAccount(owners []contracts.PersonalZaloAccountOwner, accountID string) bool {
 	return slices.ContainsFunc(owners, func(owner contracts.PersonalZaloAccountOwner) bool { return owner.AccountExternalID == accountID })
+}
+
+func personalZaloAccountOwnerID(owners []contracts.PersonalZaloAccountOwner, accountID string) string {
+	for _, owner := range owners {
+		if strings.TrimSpace(owner.AccountExternalID) == accountID {
+			return owner.UserID
+		}
+	}
+	return ""
 }
 
 func getPersonalZaloImportChannel(c *gin.Context) (models.Channel, bool) {
@@ -303,12 +359,14 @@ func resolvePersonalZaloAccountOwner(tenantID string, channel *models.Channel, a
 		return nil, "", err
 	}
 
+	accountExternalID = strings.TrimSpace(accountExternalID)
+	// An account whose owner has left is not free for the next one in line.
+	named := personalZaloAccountOwnerID(owners, accountExternalID) != ""
 	owners, err = normalizePersonalZaloAccountOwners(presentPersonalZaloAccountOwners(owners, usersByID), usersByID)
 	if err != nil {
 		return nil, "", err
 	}
 
-	accountExternalID = strings.TrimSpace(accountExternalID)
 	exactIdx := -1
 	bootstrapIdx := -1
 	for i, owner := range owners {
@@ -324,7 +382,7 @@ func resolvePersonalZaloAccountOwner(tenantID string, channel *models.Channel, a
 		resolved := owners[exactIdx]
 		return &resolved, "", nil
 	}
-	if bootstrapIdx < 0 || accountExternalID == "" {
+	if bootstrapIdx < 0 || accountExternalID == "" || named {
 		return nil, "", nil
 	}
 

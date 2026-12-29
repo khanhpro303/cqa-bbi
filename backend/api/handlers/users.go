@@ -146,7 +146,6 @@ func normalizeMemberPermissions(raw, current string) (string, bool) {
 	}
 	expanded, _ := models.ExpandLegacyMemberPermissions(raw)
 	expanded, _ = models.ExpandServiceQualityPermission(expanded)
-	expanded, _ = models.ExpandCompanyZaloPermission(expanded)
 	return expanded, true
 }
 

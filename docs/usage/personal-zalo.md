@@ -56,11 +56,13 @@ Thẻ **Zalo này của ai?** trong tab **Nhân viên và khách** quyết đị
 2. Mở tab **Nhân viên và khách**, chọn **Zalo riêng của nhân viên**, chọn tên họ rồi bấm **Lưu**.
 3. Kiểm tra họ có quyền Sửa **Hội thoại**.
 
-- Kênh đang bật bot thì tắt bot trước rồi mới chọn được **Zalo riêng của nhân viên**.
+- Zalo đang làm việc cho công ty thì dừng việc đó trước rồi mới chọn được **Zalo riêng của nhân viên**: tắt Chatbot hoặc Internbot, tắt nhận giao việc Sales, bỏ chọn các nhóm nhận thông báo trong cài đặt kênh. Sau khi chọn, bot, giao việc Sales và nhóm nhận thông báo không bật lại được trên kênh đó.
 - Người đó rời workspace hoặc kênh nối sang tài khoản Zalo khác thì không ai nhắn được bằng Zalo này cho tới khi chọn lại chủ. Kênh không tự trở thành Zalo công ty.
-- Nhóm trên Zalo riêng của nhân viên không hiện trong danh sách chọn nhóm cho chiến dịch, nhiệm vụ bán hàng, và không vào báo cáo vận hành khi báo cáo để mặc định lấy mọi kênh. Chọn đích danh kênh đó thì báo cáo vẫn lấy.
+- Zalo riêng của nhân viên không có trong danh sách chọn kênh của chiến dịch, nhiệm vụ bán hàng và lịch bật bot, không nhận thêm nhóm khách trong CRM. Báo cáo vận hành để mặc định lấy mọi kênh cũng bỏ qua; chọn đích danh kênh đó thì báo cáo vẫn lấy.
+- Lịch bật bot đã chọn đích danh kênh này từ trước sẽ báo lỗi ở lần chạy kế tiếp, để bạn mở lịch và bỏ chọn kênh đó.
+- Tin báo nội bộ gửi riêng cho một nhân viên được liên kết trên kênh này vẫn đi từ Zalo đó. Muốn đổi, chọn người nhận trên kênh khác.
 - Người có quyền Xem **Hội thoại** đọc được các chat đã đồng bộ. Nếu chỉ cần chat công việc, chọn phạm vi đồng bộ **Nhóm** khi tạo kênh.
-- Mọi tài khoản Zalo dùng chung một dịch vụ gateway với bot. Nên thử với vài người trước rồi mới thêm nhiều.
+- **Mỗi lần chỉ nên thêm vài Zalo.** Mọi tài khoản dùng chung một dịch vụ gateway với bot, và gateway chậm dần theo tổng số tin đã lưu của tất cả tài khoản. Thêm xong, theo dõi vài ngày xem bot còn trả lời nhanh không rồi mới thêm tiếp.
 
 ## Liên kết nhân viên và khách
 

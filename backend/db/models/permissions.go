@@ -19,9 +19,11 @@ const (
 	PermAIAgents  = "ai_agents" // Legacy key for product recommendation operations
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
-	// PermCompanyZalo: write to customers as the company's Zalo, that is a Zalo OA
-	// or a personal account that is not a staff member's own (w). It adds to
-	// messages:w, which is enough for one's own Zalo and the other channels.
+	// PermCompanyZalo: type messages to customers as the company's Zalo, that is
+	// a Zalo OA or a personal account that is not a staff member's own (w), on the
+	// Messages page and through the app's own chat. It adds to messages:w, which
+	// is enough for one's own Zalo and the other channels. Campaigns and sales
+	// missions, which also reach customers from there, have rights of their own.
 	PermCompanyZalo = "company_zalo"
 	// PermServiceQuality: báo cáo, đánh giá và hàng chờ Messenger.
 	PermServiceQuality = "service_quality"

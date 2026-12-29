@@ -195,11 +195,15 @@ describe('the other accounts of the person in the same group', () => {
 
     const slow = later<unknown>()
     api.get.mockReturnValueOnce(slow.promise)
-    const late = store.fetchOtherAccounts('t1', 'c1')
+    const late = store.fetchOtherAccounts('t1', 'c1', true)
     api.get.mockResolvedValueOnce(group('c3'))
-    await store.openConversation('t1', 'c3')
-    api.get.mockResolvedValueOnce({ data: { accounts: null } })
-    await store.fetchOtherAccounts('t1', 'c3')
+    const opening = store.openConversation('t1', 'c3')
+    // Not even while the next one is on its way, or when its own cannot be read.
+    expect(store.otherAccounts).toEqual([])
+    await opening
+    api.get.mockRejectedValueOnce(refused(500, {}))
+    await expect(store.fetchOtherAccounts('t1', 'c3')).rejects.toThrow()
+    expect(store.otherAccounts).toEqual([])
     slow.give({ data: { accounts: [other] } })
     await late
     expect(store.otherAccounts).toEqual([])
@@ -212,6 +216,9 @@ describe('the other accounts of the person in the same group', () => {
     store.moveDraft('c1', 'c2')
     expect(store.drafts.c2).toMatchObject({ text: 'Chào anh\nDạ còn hàng', files: [picture], thread: '', internal: false })
     expect(store.drafts.c1).toBeUndefined()
+
+    store.moveDraft('c2', 'c2')
+    expect(store.drafts.c2).toMatchObject({ text: 'Chào anh\nDạ còn hàng', files: [picture] })
 
     store.writeDraft('c1', { text: 'Xem nợ khách này', internal: true })
     store.moveDraft('c1', 'c2')

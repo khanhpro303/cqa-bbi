@@ -90,7 +90,7 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/channels` | `channels:r` |
 | `POST` | `/tenants/:tenantId/channels` | `channels:w` |
 | `GET` | `/tenants/:tenantId/channels/:channelId` | `channels:r` |
-| `PUT` | `/tenants/:tenantId/channels/:channelId` | `channels:w` |
+| `PUT` | `/tenants/:tenantId/channels/:channelId` | `channels:w`. Từ chối `account_owners` và `staff_account` trong `metadata`; dùng route `account-owners` |
 | `DELETE` | `/tenants/:tenantId/channels/:channelId` | `channels:d` |
 | `GET` | `/tenants/:tenantId/channels/:channelId/account-owners` | `channels:r` |
 | `PUT` | `/tenants/:tenantId/channels/:channelId/account-owners` | Owner hoặc Admin |

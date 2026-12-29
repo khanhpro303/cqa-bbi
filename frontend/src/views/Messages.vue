@@ -311,12 +311,12 @@ async function openConversation(id: string, { workId: from, around = '' }: { wor
     if (mine.signal.aborted) return
     loadingMessages.value = false
     if (from) workIds.value = [...ids].reverse()
-    if (other) void store.fetchOtherAccounts(tenantId.value, id).catch(() => { /* It goes on with this one. */ })
   } catch {
     if (mine.signal.aborted) return
     loadingMessages.value = false
     messagesFailed.value = !store.messages.length
   }
+  void store.fetchOtherAccounts(tenantId.value, id, other).catch(() => { /* It goes on with this one. */ })
 }
 /** `keys`: it was chosen with the keyboard, which goes on in the conversation. */
 async function openFromList(id: string, keys: boolean) {
@@ -335,7 +335,9 @@ async function openFromList(id: string, keys: boolean) {
 async function changeAccount(id: string) {
   store.moveDraft(openId.value, id)
   await openFromList(id, false)
-  if (openId.value === id) pane.value?.focus()
+  if (openId.value !== id) return
+  pane.value?.moved()
+  pane.value?.focus()
 }
 function close() {
   const id = openId.value, inside = desk.value?.contains(document.activeElement)
@@ -489,7 +491,12 @@ watch(() => [route.query.conv, route.query.tab, route.query.work, route.query.th
 // ---------- What comes in while the page is open ----------
 const refresh = {
   list: useQueuedRefresh(async () => { await Promise.all([store.refreshConversations(tenantId.value, query(), openId.value).catch(() => {}), findRow()]) }),
-  open: useQueuedRefresh(async () => { if (openId.value) await store.refreshMessages(tenantId.value).catch(() => {}) }),
+  open: useQueuedRefresh(async () => {
+    if (!openId.value) return
+    await store.refreshMessages(tenantId.value).catch(() => {})
+    // Only when they could not be read before.
+    await store.fetchOtherAccounts(tenantId.value, openId.value).catch(() => {})
+  }),
   threads: useQueuedRefresh(async () => { await Promise.all([work.refresh(), work.news()]) }),
 }
 type Part = keyof typeof refresh

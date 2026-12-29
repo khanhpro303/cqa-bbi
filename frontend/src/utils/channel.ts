@@ -109,14 +109,6 @@ export function channelTypeIcon(type: string): string {
   return ICON_BY_TYPE[type] ?? 'mdi-chat'
 }
 
-/** The owner's name when the channel is a staff member's own Zalo ('' when it has none), or null for the company's. */
-export function readStaffZalo(channel: { external_id: string; metadata?: string }): { owner: string } | null {
-  try {
-    const { staff_account: staff, account_owners: owners } = JSON.parse(channel.metadata || '{}') as { staff_account?: boolean; account_owners?: { account_external_id?: string; user_name?: string }[] }
-    return staff === true ? { owner: owners?.find(owner => (owner.account_external_id ?? '') === channel.external_id)?.user_name ?? '' } : null
-  } catch { return null }
-}
-
 /** Whose Zalo a chat is on, for the person who looks at it: their own, a colleague's or the company's; '' on other channels. */
 export type ZaloAccount = 'mine' | 'staff' | 'company' | ''
 

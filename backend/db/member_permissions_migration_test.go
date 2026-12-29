@@ -92,14 +92,18 @@ func TestMigrateMemberPermissionGroupsRunsOnce(t *testing.T) {
 	}
 
 	// Whoever answers customers goes on writing as the company's Zalo, until the
-	// Owner says otherwise; starting again does not give it back.
+	// Owner says otherwise; starting again does not give it back. An admin's is
+	// kept for the day they are a member again.
+	if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).Update("role", "admin").Error; err != nil {
+		t.Fatal(err)
+	}
 	const answers = `{"messages":"rw","service_quality":""}`
 	set := func(permissions string) {
 		t.Helper()
 		if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).Update("permissions", permissions).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := migrateMemberPermissionGroups(companyZaloPermissionMigrationKey, models.ExpandCompanyZaloPermission); err != nil {
+		if err := migrateMemberPermissionGroups(companyZaloPermissionMigrationKey, models.ExpandCompanyZaloPermission, "owner", "admin"); err != nil {
 			t.Fatal(err)
 		}
 		if err := database.Where("user_id = ?", member.UserID).First(&got).Error; err != nil {

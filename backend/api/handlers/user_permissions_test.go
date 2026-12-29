@@ -63,8 +63,7 @@ func TestNormalizeMemberPermissionsKeepsServiceQualitySeparate(t *testing.T) {
 // nobody gets it without being given it.
 func TestNormalizeMemberPermissionsKeepsCompanyZalo(t *testing.T) {
 	for _, tc := range []struct{ input, previous, want string }{
-		{`{"messages":"rw"}`, "", "rw"},
-		{`{"messages":"r"}`, "", ""},
+		{`{"messages":"rw"}`, "", ""},
 		// A page from before the group does not give it back, or take it away.
 		{`{"messages":"rw"}`, `{"messages":"rw","company_zalo":""}`, ""},
 		{`{"messages":"r"}`, `{"messages":"rw","company_zalo":"rw"}`, "rw"},
@@ -75,7 +74,7 @@ func TestNormalizeMemberPermissionsKeepsCompanyZalo(t *testing.T) {
 		if !ok || json.Unmarshal([]byte(normalized), &permissions) != nil {
 			t.Fatalf("invalid normalized permissions: %q", normalized)
 		}
-		if grant, present := permissions[models.PermCompanyZalo]; !present || grant != tc.want {
+		if grant := permissions[models.PermCompanyZalo]; grant != tc.want {
 			t.Errorf("input %s, previous %s: company_zalo = %q, want %q", tc.input, tc.previous, grant, tc.want)
 		}
 	}

@@ -61,7 +61,8 @@ const { channels } = storeToRefs(channelStore)
 
 // The backend is the source of truth for chatbot auto-reply support.
 const oaChannels = computed(() =>
-  channels.value.filter((c) => c.supports_auto_reply && c.is_active &&
+  // One that was chosen before it became a staff member's own stays, to be taken off.
+  channels.value.filter((c) => (c.supports_auto_reply || (c.staff_account && isChecked(selectionKey(c)))) && c.is_active &&
     (c.channel_type === 'zalo_oa' || (canManagePersonal.value && c.channel_type === 'personal_zalo_import')))
 )
 

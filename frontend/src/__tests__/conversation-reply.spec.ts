@@ -30,7 +30,7 @@ async function box(rules: Partial<SendRules> = {}, tools = ['my_assistant_work']
   chat.enter('t1', 'u1', false)
   chat.abilities = { ready: true, problem: '', max_text: 4000, tools: tools.map(name => ({ name, writes: true })) }
   chat.agents = [agent]
-  api.get.mockResolvedValueOnce({ data: { conversation: null, messages: [], outgoing: [], send: { ...allowed, ...rules }, has_before: false, has_after: false } })
+  api.get.mockResolvedValueOnce({ data: { conversation: rules.account ? { id: 'c1', customer_name: 'Nhóm', message_count: 1, thread_type: 'group' } : null, messages: [], outgoing: [], send: { ...allowed, ...rules }, has_before: false, has_after: false } })
   await store.openConversation('t1', 'c1')
   const wrapper = mount(ReplyBox, {
     props: { conversationId: 'c1', customer: 'Chị Hạnh', app: 'Zalo' }, attachTo: document.body,
@@ -99,6 +99,11 @@ describe('where the customer is answered', () => {
 
 describe('whose Zalo it goes out with', () => {
   const other = (id: string, over: Partial<OtherAccount> = {}): OtherAccount => ({ conversation_id: id, channel_id: `ch-${id}`, sender_name: `Zalo ${id}`, account: 'company', ...over })
+  async function reads(store: ReturnType<typeof useConversationStore>, ...accounts: OtherAccount[]) {
+    api.get.mockResolvedValueOnce({ data: { accounts } })
+    await store.fetchOtherAccounts('t1', 'c1', true)
+    await flushPromises()
+  }
   // Shows the menu as if it stood open.
   const open = { VMenu: { template: '<div><slot name="activator" :props="{}" /><slot /></div>' }, VList: { template: '<div><slot /></div>' }, VListItem: { props: ['title', 'subtitle'], template: '<button><slot name="prepend" />{{ title }} {{ subtitle }}</button>' } }
 
@@ -116,12 +121,20 @@ describe('whose Zalo it goes out with', () => {
 
   it('leads to the conversation another account has with the same group', async () => {
     const { wrapper, store } = await box({ account: 'mine' }, undefined, open)
-    store.otherAccounts = [other('c2'), other('c3')]
-    await flushPromises()
+    await reads(store, other('c2'), other('c3'))
     expect(wrapper.get(find('account-switch')).text()).toBe('Zalo của tôi')
     expect(wrapper.findAll(find('account-option')).map(o => o.text())).toEqual(['Zalo công ty Zalo c2', 'Zalo công ty Zalo c3'])
     await wrapper.findAll(find('account-option'))[1]!.trigger('click')
     expect(wrapper.emitted('account')).toEqual([['c3']])
+  })
+
+  it('takes no more files along than fit into one message', async () => {
+    const { wrapper, store } = await box({ account: 'company' })
+    store.writeDraft('c1', { text: 'Mẫu này ạ', files: [file('a.jpg'), file('b.jpg'), file('c.jpg')] })
+    ;(wrapper.vm as unknown as { moved: () => void }).moved()
+    await flushPromises()
+    expect(store.drafts.c1).toMatchObject({ text: 'Mẫu này ạ', files: [{ name: 'a.jpg' }, { name: 'b.jpg' }] })
+    expect(wrapper.get('[role=alert]').text()).toContain('2')
   })
 
   it('says whose it is where the person cannot write, and shows the way out in one press', async () => {
@@ -134,8 +147,8 @@ describe('whose Zalo it goes out with', () => {
       const line = wrapper.get(find('reply-shut'))
       expect(line.text()).toContain(words)
       expect(line.text()).not.toMatch(/msg_|\{/)
-      store.otherAccounts = [other('c2', { account: 'mine' })]
-      await flushPromises()
+      expect(line.get('img').attributes('src')).toMatch(/zalo/i)
+      await reads(store, other('c2', { account: 'mine' }))
       await wrapper.get(find('account-switch')).trigger('click')
       expect(wrapper.emitted('account')).toEqual([['c2']])
       wrapper.unmount()

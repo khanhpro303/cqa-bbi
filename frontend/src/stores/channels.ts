@@ -23,6 +23,9 @@ export interface Channel {
   import_secret?: string
   import_secret_masked?: string
   account_owners?: PersonalZaloAccountOwner[]
+  /** The account is a staff member's own Zalo: that of `staff_owner` in the list, '' while it has no owner. */
+  staff_account?: boolean
+  staff_owner?: string
   created_at: string
 }
 
@@ -211,6 +214,7 @@ export const useChannelStore = defineStore('channels', () => {
     const channel = currentChannel.value
     if (channel?.id === channelId && channel.tenant_id === tenantId) {
       channel.account_owners = accountOwners.value
+      channel.staff_account = data.staff_account === true
     }
     return accountOwners.value
   }

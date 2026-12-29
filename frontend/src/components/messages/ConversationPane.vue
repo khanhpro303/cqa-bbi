@@ -15,7 +15,7 @@
       <div class="messages-detail-identity">
         <div class="messages-detail-name text-truncate" :title="customer">{{ customer }}</div>
         <div class="messages-detail-meta">
-          <span v-if="channel.type" class="messages-detail-platform">{{ chatSourceLabel({ channel_type: channel.type, account: channel.account, account_owner: channel.accountOwner }, t) }}</span>
+          <span v-if="channel.type" class="messages-detail-platform" :title="source">{{ source }}</span>
           <span v-if="channel.name" class="text-truncate" :title="channel.name">{{ channel.name }}</span>
         </div>
       </div>
@@ -166,6 +166,8 @@ const thread = useTemplateRef('thread')
 const reply = useTemplateRef('reply')
 const doorBar = useTemplateRef('doorBar')
 
+/** Where it comes from, or whose Zalo it is on. */
+const source = computed(() => chatSourceLabel({ channel_type: props.channel.type, account: props.channel.account, account_owner: props.channel.accountOwner }, t))
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: channelTypeLabel(props.channel.type, t) })[props.platform])
 
 // ---------- What is shown ----------
@@ -278,6 +280,7 @@ defineExpose({
   toLatest: () => thread.value?.toLatest(),
   focus: () => reply.value?.focus(),
   taken: () => reply.value?.taken(),
+  moved: () => reply.value?.moved(),
   /** Back to the door of the lane that was closed. */
   focusDoor: (tab: string) => doorBar.value?.querySelector<HTMLElement>(`[data-testid="lane-${tab}"]`)?.focus({ preventScroll: true }),
   /** Where words that come from the lane land. */
@@ -304,7 +307,8 @@ defineExpose({
 .messages-detail-identity { flex: 1; min-inline-size: 0; }
 .messages-detail-name { font-size: 1.0313rem; font-weight: 700; line-height: 1.35; }
 .messages-detail-meta { display: flex; align-items: center; gap: 6px; margin-block-start: 2px; color: var(--head-muted); font-size: 0.75rem; line-height: 1.4; }
-.messages-detail-platform { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
+.messages-detail-meta > .text-truncate { flex: 0 1000 auto; min-inline-size: 0; }
+.messages-detail-platform { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
 .messages-detail-header :deep(.v-btn:focus-visible) { outline: 2px solid currentcolor; outline-offset: -1px; }
 .messages-detail-actions { display: flex; flex: none; align-items: center; color: var(--head-tools, var(--cqa-muted)); }
 

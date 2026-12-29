@@ -78,6 +78,10 @@ func applyChatbotToggle(ctx context.Context, database *gorm.DB, tenantID, raw st
 			return affected, err
 		}
 		for _, ch := range accounts {
+			if enabled && !scope.AllZalo && ch.StaffZalo() {
+				failures = append(failures, fmt.Errorf("%s: đây là Zalo riêng của nhân viên nên không bật bot được", ch.Name))
+				continue
+			}
 			changed, err := TogglePersonalChatbot(ctx, ch, enabled)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", ch.Name, err))

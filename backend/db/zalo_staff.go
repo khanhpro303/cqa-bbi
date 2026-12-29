@@ -2,6 +2,8 @@ package db
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -61,20 +63,45 @@ func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 					AND own.zalo_user_id = l.sender_id AND own.status = 'active')`+lock+`)`, args...)
 }
 
-// StaffZaloOwner is the member whose own Zalo the channel's account is
-// (models.StaffZaloKey), "" while it has no owner in the workspace: then it is
-// nobody's to write with, and still not the company's.
-func StaffZaloOwner(tx *gorm.DB, ch models.Channel) (string, error) {
-	if ch.ExternalID == "" || !ch.StaffZalo() {
-		return "", nil
+// StaffZaloOwners maps the channels whose account is a staff member's own Zalo
+// (models.StaffZaloKey) to that member. A channel with the mark that is missing
+// here has no owner in the workspace: it is nobody's to write with, and still
+// not the company's. The channels are of one tenant.
+func StaffZaloOwners(tx *gorm.DB, channels ...models.Channel) (map[string]string, error) {
+	named := map[string]string{}
+	var users []string
+	for _, ch := range channels {
+		if ch.ExternalID == "" || !ch.StaffZalo() {
+			continue
+		}
+		// Who writes as whom is decided here, so only the exact keys count, and
+		// a list that cannot be read names nobody.
+		var metadata map[string]json.RawMessage
+		var owners []map[string]any
+		_ = json.Unmarshal([]byte(ch.Metadata), &metadata)
+		_ = json.Unmarshal(metadata["account_owners"], &owners)
+		for _, owner := range owners {
+			if userID, _ := owner["user_id"].(string); userID != "" && owner["account_external_id"] == ch.ExternalID {
+				named[ch.ID] = userID
+				users = append(users, userID)
+				break
+			}
+		}
 	}
-	owners, err := ZaloAccountOwners(tx, ch, ch.ExternalID)
-	return owners[ch.ExternalID], err
+	if len(named) == 0 {
+		return named, nil
+	}
+	var present []string
+	if err := tx.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id IN ?", channels[0].TenantID, users).Pluck("user_id", &present).Error; err != nil {
+		return nil, err
+	}
+	maps.DeleteFunc(named, func(_, userID string) bool { return !slices.Contains(present, userID) })
+	return named, nil
 }
 
 // OwnZaloChannels are the channels whose account is userID's own Zalo, as
-// StaffZaloOwner says of one channel, as a query on channels. userID is a
-// member of the workspace.
+// StaffZaloOwners says, as a query on channels. userID is a member of the
+// workspace.
 func OwnZaloChannels(tx *gorm.DB, tenantID, userID string) *gorm.DB {
 	return tx.Model(&models.Channel{}).
 		Where("tenant_id = ? AND channel_type = ? AND external_id <> ''", tenantID, "personal_zalo_import").

@@ -420,7 +420,7 @@ import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const channelStore = useChannelStore()
 const authStore = useAuthStore()
 const userStore = useUserStore()
@@ -825,8 +825,8 @@ async function saveAccountOwners() {
       ownersStatus.value = 'error'
     }
   } catch (err: any) {
-    const code = err.response?.data?.error
-    syncResult.value = { type: 'error', message: code === 'staff_account_runs_bot' ? t('channel_account_runs_bot') : err.response?.data?.details || code || t('save_assignments_failed') }
+    const code = err.response?.data?.error, key = `channel_${code}`
+    syncResult.value = { type: 'error', message: te(key) ? t(key) : err.response?.data?.details || code || t('save_assignments_failed') }
   } finally {
     savingAccountOwners.value = false
   }

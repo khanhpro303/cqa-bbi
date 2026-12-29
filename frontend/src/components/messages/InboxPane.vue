@@ -40,7 +40,7 @@
         <v-expand-transition>
           <div v-show="showFilters" id="messages-filters">
             <div class="inbox-filters">
-              <ChannelSelect :model-value="filters.channel || null" :items="channels" :label="t('msg_channel')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ channel: $event || '' })" />
+              <ChannelSelect :model-value="filters.channel || null" :items="channels" :label="t('msg_channel')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ channel: $event || '', own: filters.own && !$event })" />
               <v-select :model-value="filters.verdict || null" :items="verdicts" :label="t('evaluate')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ verdict: $event || '' })" />
             </div>
           </div>

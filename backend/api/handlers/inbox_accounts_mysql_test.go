@@ -182,7 +182,9 @@ func TestStaffZaloAccountMySQL(t *testing.T) {
 	}
 
 	keeper.page(http.MethodPut, path+"/account-owners", gin.H{"account_owners": []gin.H{row}}, 403)
-	for _, patch := range []string{`{"account_owners":[{"user_id":"x"}]}`, `{"staff_account":true}`, `{"staff_account":false}`} {
+	// Decoding JSON into a struct takes other spellings of a key for the same one.
+	for _, patch := range []string{`{"account_owners":[{"user_id":"x"}]}`, `{"staff_account":true}`, `{"staff_account":false}`,
+		`{"Staff_Account":true}`, `{"ſtaff_account":true,"sync_interval":5}`, `{"account_ownerſ":[{"user_id":"x"}]}`} {
 		if got := keeper.page(http.MethodPut, path, gin.H{"metadata": patch}, 403); got["error"] != "reserved_metadata_key" {
 			t.Errorf("%s = %v", patch, got)
 		}
@@ -193,10 +195,20 @@ func TestStaffZaloAccountMySQL(t *testing.T) {
 			t.Errorf("%v = %v", body, got)
 		}
 	}
-	for column, value := range map[string]any{"personal_zalo_auto_reply_enabled": true, "metadata": `{"chatbot_mode":"internbot"}`} {
-		db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Update(column, value)
-		if got := owner.page(http.MethodPut, path+"/account-owners", gin.H{"account_owners": []gin.H{row}, "staff_account": true}, 409); got["error"] != "staff_account_runs_bot" {
-			t.Errorf("%s: %v", column, got)
+	// What works for the company stops first.
+	for _, still := range []struct {
+		column string
+		value  any
+		want   string
+	}{
+		{"personal_zalo_auto_reply_enabled", true, "staff_account_runs_bot"},
+		{"metadata", `{"chatbot_mode":"internbot"}`, "staff_account_runs_bot"},
+		{"metadata", `{"sales_assignment_session":{"enabled":true,"trigger_phrase":"giao việc","session_timeout_minutes":10}}`, "staff_account_runs_sales"},
+		{"metadata", `{"personal_zalo_alert_confirmed_groups":["123"]}`, "staff_account_alerts"},
+	} {
+		db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Update(still.column, still.value)
+		if got := owner.page(http.MethodPut, path+"/account-owners", gin.H{"account_owners": []gin.H{row}, "staff_account": true}, 409); got["error"] != still.want || got["details"] == "" {
+			t.Errorf("%v: %v", still.value, got)
 		}
 		db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(map[string]any{"personal_zalo_auto_reply_enabled": false, "metadata": channel.Metadata})
 	}
@@ -227,11 +239,38 @@ func TestStaffZaloAccountMySQL(t *testing.T) {
 	if changed, err := togglePersonalChatbot(t.Context(), now, true); changed || err != nil {
 		t.Errorf("the schedule: %v %v", changed, err)
 	}
+	if view := channelToResponse(now); view.SupportsAutoReply || !view.StaffAccount {
+		t.Errorf("offers a bot: %+v", view)
+	}
+	now.Metadata = strings.Replace(now.Metadata, "{", `{"sales_assignment_session":{"enabled":true,"trigger_phrase":"giao việc","session_timeout_minutes":10},`, 1)
+	if _, _, available, err := resolvePersonalZaloSalesAssignment(t.Context(), f.tenant, now); available || err != nil {
+		t.Errorf("a Sales agent works on it: %v %v", available, err)
+	}
+	if session, err := personalZaloSalesAssignmentResponseFor(t.Context(), now); session.Available || err != nil {
+		t.Errorf("a Sales agent is offered: %+v %v", session, err)
+	}
 	if accounts, err := loadPersonalZaloAccounts(db.DB, f.tenant, nil); err != nil || len(accounts) != 0 {
 		t.Errorf("offered to serve CRM groups: %d %v", len(accounts), err)
 	}
 
-	// Its owner leaves: what customers write still comes in, and it is nobody's.
+	list := func(want string) {
+		t.Helper()
+		answer, err := owner.f.api.pages.do(t.Context(), workspacePerson{tenantID: f.tenant, userID: owner.id}, http.MethodGet, "/channels", nil, nil)
+		var listed []ChannelResponse
+		if err != nil || json.Unmarshal(answer.body, &listed) != nil {
+			t.Fatalf("list the channels: %v %s", err, answer.body)
+		}
+		at := slices.IndexFunc(listed, func(row ChannelResponse) bool { return row.ID == channel.ID })
+		if at < 0 || !listed[at].StaffAccount || listed[at].StaffOwner != want {
+			t.Errorf("listed = %+v, want the owner %q", listed, want)
+		}
+	}
+	list("Lan")
+
+	// Its owner leaves: what customers write still comes in, and it is nobody's,
+	// not even that of someone who was named without an account.
+	db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Update("metadata",
+		fmt.Sprintf(`{"staff_account":true,"account_owners":[{"account_external_id":%q,"user_id":%q},{"account_external_id":"","user_id":%q}]}`, channel.ExternalID, lan.id, keeper.id))
 	if err := db.DB.Where("tenant_id = ? AND user_id = ?", f.tenant, lan.id).Delete(&models.UserTenant{}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -246,13 +285,17 @@ func TestStaffZaloAccountMySQL(t *testing.T) {
 	if router.ServeHTTP(w, r); w.Code != http.StatusAccepted {
 		t.Errorf("import after they left = %d %s", w.Code, w.Body)
 	}
-	if got := owner.page(http.MethodGet, path+"/account-owners", nil, 200); got["staff_account"] != true || got["account_owners"] != nil {
+	if got := owner.page(http.MethodGet, path+"/account-owners", nil, 200); got["staff_account"] != true || strings.Contains(fmt.Sprint(got["account_owners"]), channel.ExternalID) {
 		t.Errorf("after they left = %v", got)
 	}
+	now = models.Channel{}
 	db.DB.Take(&now, "id = ?", channel.ID)
-	if account, ownerID, err := inbox.AccountFor(db.DB, now, owner.id); account != inbox.AccountStaff || ownerID != "" || err != nil {
-		t.Errorf("after they left it is %s of %q, %v", account, ownerID, err)
+	for _, person := range []string{owner.id, keeper.id} {
+		if accounts, err := inbox.AccountsFor(db.DB, person, now); err != nil || accounts[now.ID] != (inbox.ZaloAccount{Kind: inbox.AccountStaff}) {
+			t.Errorf("after they left it is %+v, %v", accounts, err)
+		}
 	}
+	list("")
 	// Somebody says whose it is from then on.
 	owner.page(http.MethodPut, path+"/account-owners", gin.H{"account_owners": []gin.H{}, "staff_account": false}, 200)
 	if now := metadata(); now["staff_account"] != nil || now["account_owners"] != nil {

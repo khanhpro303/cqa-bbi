@@ -64,21 +64,31 @@ func (s *Service) Ability(ctx context.Context, userID string, conversation model
 	return s.ability(ctx, s.DB, userID, channel, conversation)
 }
 
-// AccountFor says whose Zalo a channel's account is for the member: the one
-// answer for what they may send and the label they see. ownerID is the member
-// a staff account belongs to.
-func AccountFor(conn *gorm.DB, channel models.Channel, userID string) (account, ownerID string, err error) {
-	switch {
-	case channel.StaffZalo():
-		ownerID, err = db.StaffZaloOwner(conn, channel)
-		if err == nil && ownerID != "" && ownerID == userID {
-			return AccountMine, ownerID, nil
-		}
-		return AccountStaff, ownerID, err
-	case channel.ChannelType == "personal_zalo_import", channel.ChannelType == "zalo_oa":
-		return AccountCompany, "", nil
+// ZaloAccount is whose Zalo a channel's account is, for one member.
+type ZaloAccount struct {
+	Kind    string // AccountMine, AccountStaff, AccountCompany, "" for a channel that is no Zalo
+	OwnerID string // the member a staff account belongs to
+}
+
+// AccountsFor says whose Zalo the channels of a workspace are for the member,
+// by channel: the one answer for what they may send and the label they see.
+func AccountsFor(conn *gorm.DB, userID string, channels ...models.Channel) (map[string]ZaloAccount, error) {
+	owners, err := db.StaffZaloOwners(conn, channels...)
+	if err != nil {
+		return nil, err
 	}
-	return "", "", nil
+	accounts := make(map[string]ZaloAccount, len(channels))
+	for _, channel := range channels {
+		switch owner := owners[channel.ID]; {
+		case channel.StaffZalo() && owner != "" && owner == userID:
+			accounts[channel.ID] = ZaloAccount{Kind: AccountMine, OwnerID: owner}
+		case channel.StaffZalo():
+			accounts[channel.ID] = ZaloAccount{Kind: AccountStaff, OwnerID: owner}
+		case channel.ChannelType == "personal_zalo_import", channel.ChannelType == "zalo_oa":
+			accounts[channel.ID] = ZaloAccount{Kind: AccountCompany}
+		}
+	}
+	return accounts, nil
 }
 
 // refuses is why the member may not write with an account, "" when they may.
@@ -102,16 +112,17 @@ func refuses(ctx context.Context, tenantID, userID, account string) (string, err
 // ability is asked when a message is written and again when its turn comes: in
 // between, the member, the account or the channel can have changed.
 func (s *Service) ability(ctx context.Context, conn *gorm.DB, userID string, channel models.Channel, conversation models.Conversation) (Ability, error) {
-	account, ownerID, err := AccountFor(conn.WithContext(ctx), channel, userID)
+	accounts, err := AccountsFor(conn.WithContext(ctx), userID, channel)
 	if err != nil {
 		return Ability{}, err
 	}
-	refused, err := refuses(ctx, channel.TenantID, userID, account)
+	account := accounts[channel.ID]
+	refused, err := refuses(ctx, channel.TenantID, userID, account.Kind)
 	if err != nil {
 		return Ability{}, err
 	}
 	able, err := s.takes(ctx, conn, channel, conversation)
-	able.Account, able.OwnerID = account, ownerID
+	able.Account, able.OwnerID = account.Kind, account.OwnerID
 	if refused != "" {
 		able.Allowed, able.Reason = false, refused
 	}

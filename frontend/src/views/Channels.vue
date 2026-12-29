@@ -85,9 +85,9 @@
             </div>
           </div>
 
-          <div v-if="staffZalo[ch.id]" class="channel-bot d-flex align-center ga-2" data-testid="channel-staff-zalo">
+          <div v-if="ch.staff_account" class="channel-bot d-flex align-center ga-2" data-testid="channel-staff-zalo">
             <img :src="ZALO_LOGO_URL" alt="" width="16" height="16" />
-            <span class="text-caption font-weight-medium">{{ zaloAccountLabel('staff', staffZalo[ch.id]!.owner, $t) }}</span>
+            <span class="text-caption font-weight-medium">{{ ch.external_id ? zaloAccountLabel('staff', ch.staff_owner, $t) : $t('channel_account_staff') }}</span>
           </div>
           <div v-else-if="ch.supports_auto_reply || personalZaloBots[ch.id]" class="channel-bot" :class="{ 'channel-bot--internbot': personalZaloBots[ch.id]?.chatbot_mode === 'internbot' }">
             <div class="d-flex align-center bot-mode-row" :class="{ 'bot-mode-row--personal': personalZaloBots[ch.id] }">
@@ -419,7 +419,7 @@ import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
-import { PANCAKE_ERRORS, PANCAKE_TYPES, ZALO_LOGO_URL, channelTypeBareColor, channelTypeLabel, pancakePagePrefix, readStaffZalo, zaloAccountLabel } from '../utils/channel'
+import { PANCAKE_ERRORS, PANCAKE_TYPES, ZALO_LOGO_URL, channelTypeBareColor, channelTypeLabel, pancakePagePrefix, zaloAccountLabel } from '../utils/channel'
 import { readLocalStorage, writeLocalStorage } from '../utils/storage'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import { vAsciiReveal } from '../utils/asciiReveal'
@@ -474,12 +474,6 @@ const canCreateInternbot = computed(() => ['owner', 'admin'].includes(authStore.
 const personalZaloBots = computed(() => Object.fromEntries(tenantChannels.value
   .filter(channel => channel.channel_type === 'personal_zalo_import')
   .map(channel => [channel.id, readPersonalZaloBotSettings(channel.metadata)])))
-
-/** The channels whose Zalo is a staff member's own: no bot runs on them. */
-const staffZalo = computed(() => Object.fromEntries(tenantChannels.value.flatMap(channel => {
-  const staff = readStaffZalo(channel)
-  return staff ? [[channel.id, staff]] : []
-})))
 
 function canToggleAutoReply(ch: any) {
   if (!authStore.canEdit('channels')) return false

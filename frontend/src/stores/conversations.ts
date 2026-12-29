@@ -357,16 +357,20 @@ export const useConversationStore = defineStore('conversations', () => {
   }
   function closeConversation() { open.value = null }
 
-  /** The same group on the person's other accounts, for the conversation `accountsOf`. */
-  const otherAccounts = ref<OtherAccount[]>([])
-  let accountsOf = ''
-  async function fetchOtherAccounts(tenantId: string, id: string) {
-    if (accountsOf !== id) { accountsOf = id; otherAccounts.value = [] }
+  /** The same group on the person's other accounts, as read for the conversation `of`. */
+  const accounts = ref<{ of: string; list: OtherAccount[] }>({ of: '', list: [] })
+  /** Those of the open conversation: a list that belongs to another one would lead to another customer. */
+  const otherAccounts = computed(() => (accounts.value.of === open.value?.id ? accounts.value.list : []))
+  let accountsAsk = 0
+  /** `again`: although they were read for this conversation before. */
+  async function fetchOtherAccounts(tenantId: string, id: string, again = false) {
+    if (accounts.value.of === id && !again) return
+    const ask = ++accountsAsk
     // Only a linked Zalo in a group has them.
     const { conversation, send } = known(id) ?? {}
     if (!send?.account || conversation?.thread_type !== 'group') return
     const { data } = await api.get<{ accounts?: OtherAccount[] | null }>(`${path(tenantId, id)}/accounts`)
-    if (accountsOf === id) otherAccounts.value = data.accounts ?? []
+    if (ask === accountsAsk) accounts.value = { of: id, list: data.accounts ?? [] }
   }
 
   /** Seen up to its last message. */
@@ -397,7 +401,7 @@ export const useConversationStore = defineStore('conversations', () => {
   /** The person goes on with another account: what they wrote for the customer goes along, behind what stands there. Words for an agent stay on both sides, as does the thread some came from: they are about the conversation they stand in. */
   function moveDraft(from: string, to: string) {
     const mine = drafts.value[from], there = drafts.value[to] ?? NO_REPLY
-    if (!mine || mine.internal || there.internal) return
+    if (from === to || !mine || mine.internal || there.internal) return
     writeDraft(to, { text: [there.text.trimEnd(), mine.text].filter(Boolean).join('\n'), files: [...there.files, ...mine.files] })
     writeDraft(from, NO_REPLY)
   }
@@ -503,8 +507,8 @@ export const useConversationStore = defineStore('conversations', () => {
     total.value = 0
     counts.value = { unread: 0, waiting: 0 }
     ownZalo.value = false
-    otherAccounts.value = []
-    accountsOf = ''
+    accounts.value = { of: '', list: [] }
+    accountsAsk++
     cursor.value = ''
     linked.value = null
     open.value = null

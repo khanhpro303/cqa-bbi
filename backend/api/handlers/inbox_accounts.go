@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,23 +26,23 @@ type inboxAccount struct {
 }
 
 func inboxAccounts(ctx context.Context, userID string, channels map[string]models.Channel) (map[string]inboxAccount, error) {
-	accounts, owners := map[string]inboxAccount{}, map[string]string{}
-	for id, channel := range channels {
-		account, ownerID, err := inbox.AccountFor(db.DB.WithContext(ctx), channel, userID)
-		if err != nil {
-			return nil, err
-		}
-		if accounts[id] = (inboxAccount{Account: account}); account == inbox.AccountStaff && ownerID != "" {
-			owners[id] = ownerID
+	zalos, err := inbox.AccountsFor(db.DB.WithContext(ctx), userID, slices.Collect(maps.Values(channels))...)
+	if err != nil {
+		return nil, err
+	}
+	var owners []string
+	for _, zalo := range zalos {
+		if zalo.Kind == inbox.AccountStaff && zalo.OwnerID != "" {
+			owners = append(owners, zalo.OwnerID)
 		}
 	}
-	var ids []string
-	for _, ownerID := range owners {
-		ids = append(ids, ownerID)
-	}
-	names := loadAgentTaskUserNames(ctx, ids)
-	for id, ownerID := range owners {
-		accounts[id] = inboxAccount{Account: accounts[id].Account, AccountOwner: names[ownerID]}
+	names := loadAgentTaskUserNames(ctx, owners)
+	accounts := make(map[string]inboxAccount, len(zalos))
+	for id, zalo := range zalos {
+		accounts[id] = inboxAccount{Account: zalo.Kind}
+		if zalo.Kind == inbox.AccountStaff {
+			accounts[id] = inboxAccount{Account: zalo.Kind, AccountOwner: names[zalo.OwnerID]}
+		}
 	}
 	return accounts, nil
 }
@@ -121,13 +122,12 @@ func conversationAccounts(ctx context.Context, conn *gorm.DB, person workspacePe
 	if here.GlobalID == "" {
 		return accounts, nil
 	}
+	whose, err := inbox.AccountsFor(conn, person.userID, channels...)
+	if err != nil {
+		return nil, err
+	}
 	for i, channel := range channels {
-		if i == at || !channel.IsActive {
-			continue
-		}
-		if account, _, err := inbox.AccountFor(conn, channel, person.userID); err != nil {
-			return nil, err
-		} else if account == inbox.AccountStaff {
+		if i == at || !channel.IsActive || whose[channel.ID].Kind == inbox.AccountStaff {
 			continue
 		}
 		roster, err := loadPersonalZaloInternbotRoster(conn, channel)

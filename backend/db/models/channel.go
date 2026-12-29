@@ -55,11 +55,10 @@ func (c Channel) StaffZalo() bool {
 	if !strings.Contains(c.Metadata, StaffZaloKey) {
 		return false
 	}
-	var metadata struct {
-		Staff bool `json:"staff_account"`
-	}
+	// By the exact key: a struct field also takes its case-folded spellings.
+	var metadata map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(c.Metadata), &metadata)
-	return metadata.Staff
+	return string(metadata[StaffZaloKey]) == "true"
 }
 
 // Unique constraint: tenant + type + external_id
