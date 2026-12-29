@@ -143,16 +143,15 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if engine.IsZaloQuietReply(reply) {
 		reply = ""
 	}
-	emailDrafts := personalZaloCustomerEmails(req).Drafted(ctx, dongNghiepTurnID(req))
-	reply = clipPersonalZaloInternbotText(emailDrafts.Under(reply), personalZaloTextLimit)
 	noteDraft := agents.NoteDraftText(ctx, req.TenantID, result.grant.secondBrain)
-	if !emailDrafts.None() && noteDraft != "" {
-		noteDraft = agents.NoteDraftWaits
+	var emailDrafts workers.CustomerEmailDrafts
+	if noteDraft == "" { // else the email is shown under the next answer
+		emailDrafts = personalZaloCustomerEmails(req).Drafted(ctx, dongNghiepTurnID(req))
 	}
-	reply = agents.AddNoteDraft(reply, noteDraft)
-	if reply == "" {
+	if reply == "" && noteDraft == "" && emailDrafts.None() {
 		return http.StatusNoContent
 	}
+	reply = agents.AddNoteDraft(clipPersonalZaloInternbotText(emailDrafts.Under(reply), personalZaloTextLimit), noteDraft)
 
 	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
 		return status

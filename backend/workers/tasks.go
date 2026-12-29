@@ -3773,7 +3773,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil // an email written beside is shown under the next answer: one question at a time
 		}
-		emailDrafts := customerEmails.Drafted(ctx, permCtx.InternalWorkTurnID)
+		var emailDrafts CustomerEmailDrafts
+		if noteDraft == "" { // else, as beside an order, under the next answer
+			emailDrafts = customerEmails.Drafted(ctx, permCtx.InternalWorkTurnID)
+		}
 		if caseState.Recorded && (!caseState.Notified || strings.TrimSpace(replyText) == "" || engine.IsZaloScopeWaitReply(replyText)) {
 			replyText = caseRecordedReply
 			adviceImage = models.ProductAdvisoryImage{}
