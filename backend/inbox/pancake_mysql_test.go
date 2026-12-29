@@ -187,8 +187,12 @@ func TestAnotherPictureStaysMySQL(t *testing.T) {
 			return channels.SyncedMessage{ExternalID: id, SenderType: "agent", SenderName: "Fanpage", ContentType: "attachment", SentAt: at,
 				Attachments: []channels.Attachment{{Type: "image/png", URL: "https://x/" + id}}, RawData: map[string]any{"id": id}}
 		}
+		later := []channels.SyncedMessage{picture("m_y", at.Add(20*time.Second)), picture("m_x", at)}
+		if id != "" { // one just before it does not matter either when the ID is known
+			later[0] = picture("m_y", at.Add(-3*time.Second))
+		}
 		// Newest first, as Facebook lists them.
-		if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, []channels.SyncedMessage{picture("m_y", at.Add(20*time.Second)), picture("m_x", at)}); err != nil {
+		if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, later); err != nil {
 			t.Fatal(err)
 		}
 		names := map[string]string{}

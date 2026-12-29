@@ -3,6 +3,7 @@ package fileread
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image/jpeg"
 	"math/rand/v2"
 	"testing"
@@ -36,6 +37,26 @@ func TestPhoto(t *testing.T) {
 	}
 	if size := drawn.Bounds(); size.Dy() <= size.Dx() || !isRed(drawn, size.Dx()/2, 20) || isRed(drawn, size.Dx()/2, size.Dy()-20) {
 		t.Errorf("not upright: %v", size)
+	}
+	// A long screenshot stays wide enough to read, or is refused.
+	long := func(w, h int) []byte {
+		p := halves(w, h)
+		for i := range p.Pix {
+			if i%4 != 3 {
+				p.Pix[i] = p.Pix[i]/2 + byte(random.UintN(60))
+			}
+		}
+		return asJPEG(t, p)
+	}
+	got, err = Photo(long(1080, 4000), limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size, err := jpeg.DecodeConfig(bytes.NewReader(got)); err != nil || size.Width < minPhotoSide {
+		t.Errorf("a long one is %d wide, %v", size.Width, err)
+	}
+	if _, err := Photo(long(500, 20000), limit); !errors.Is(err, ErrPicture) {
+		t.Errorf("one that cannot be read = %v", err)
 	}
 	if _, err := Photo([]byte("no picture"), limit); err == nil {
 		t.Error("no picture was taken for one")

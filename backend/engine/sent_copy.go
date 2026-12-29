@@ -12,7 +12,7 @@ import (
 )
 
 // AwaitsCopy marks, in raw_data, a message sent from CQA of which the channel's
-// own ID is not known for certain: the copy the sync brings later is the same
+// own ID is not known: the copy the sync brings later is the same
 // message. Its value is when it was handed to the channel, in milliseconds. One
 // copy settles one message, so what a colleague writes on the channel itself at
 // the same moment stays a message of its own.
@@ -31,7 +31,7 @@ func SameSentMessage(contentType, content string, msg channels.SyncedMessage) bo
 	if words := strings.Fields(msg.Content); len(words) > 0 {
 		return contentType == "text" && strings.Join(words, " ") == strings.Join(strings.Fields(content), " ")
 	}
-	if contentType == "text" || len(msg.Attachments) == 0 {
+	if contentType == "text" || msg.ContentType == "sticker" || len(msg.Attachments) == 0 {
 		return false
 	}
 	picture := strings.HasPrefix(msg.Attachments[0].Type, "image")
@@ -87,14 +87,4 @@ func adoptSentMessage(tx *gorm.DB, tenantID, conversationID string, msg channels
 	done := tx.Model(&models.Message{}).Where("id = ? AND external_message_id = ?", mine.ID, mine.ExternalMessageID).
 		Updates(map[string]any{"external_message_id": msg.ExternalID, "raw_data": string(rawJSON)})
 	return done.RowsAffected > 0, done.Error
-}
-
-// settleSentMessage: the sync knows the message by its ID, so no other copy is
-// it.
-func settleSentMessage(tx *gorm.DB, message models.Message) error {
-	if !strings.Contains(message.RawData, `"`+AwaitsCopy+`"`) {
-		return nil
-	}
-	return tx.Model(&models.Message{}).Where("id = ?", message.ID).
-		Update("raw_data", gorm.Expr("JSON_REMOVE(raw_data, ?)", "$."+AwaitsCopy)).Error
 }

@@ -67,6 +67,7 @@ func TestSendInbox(t *testing.T) {
 		{502, `<html>`, false, "transport"},
 		{302, ``, false, "transport"},
 		{200, `<html>`, false, "invalid_response"},
+		{200, `{"error_code":102,"message":"no"}`, false, "invalid_response"},
 	} {
 		status, answer = c.status, c.answer
 		_, err := client.SendInbox(t.Context(), "100_200", "a", nil, "")

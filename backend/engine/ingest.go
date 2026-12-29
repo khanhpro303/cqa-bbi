@@ -196,9 +196,6 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	result := tx.Where("tenant_id = ? AND conversation_id = ? AND external_message_id = ?",
 		tenantID, conversationID, msg.ExternalID).First(&existing)
 	if result.Error == nil {
-		if err := settleSentMessage(tx, existing); err != nil {
-			return false, err
-		}
 		hasLocalPath := false
 		for _, att := range msg.Attachments {
 			if att.LocalPath != "" {

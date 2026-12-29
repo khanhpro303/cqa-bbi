@@ -102,8 +102,9 @@ func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Dur
 			}()
 			// Nobody else looks while this does, on no server.
 			now := time.Now().UTC()
+			claim := now.Add(intakeTime).Truncate(time.Millisecond) // as the database keeps it
 			taken := p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).Where("channel_id = ?", state.ChannelID).
-				Where("(inbox_checked_at IS NULL OR inbox_checked_at <= ?)", now.Add(-gap)).UpdateColumn("inbox_checked_at", now.Add(intakeTime))
+				Where("(inbox_checked_at IS NULL OR inbox_checked_at <= ?)", now.Add(-gap)).UpdateColumn("inbox_checked_at", claim)
 			if taken.Error != nil || taken.RowsAffected == 0 {
 				return
 			}
@@ -117,8 +118,8 @@ func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Dur
 			}
 			save, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancelSave()
-			// Not over a new token, which clears it.
-			if err := p.DB.WithContext(save).Model(&models.PancakeLabelState{}).Where("channel_id = ? AND inbox_checked_at IS NOT NULL", state.ChannelID).
+			// Not over a new token, which clears it, nor over another look.
+			if err := p.DB.WithContext(save).Model(&models.PancakeLabelState{}).Where("channel_id = ? AND inbox_checked_at = ?", state.ChannelID, claim).
 				UpdateColumn("inbox_checked_at", next).Error; err != nil {
 				log.Printf("[pancake-intake] channel %s: %v", state.ChannelID, err)
 			}

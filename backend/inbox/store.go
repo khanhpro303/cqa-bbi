@@ -272,6 +272,9 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 	raw["cqa_client_id"] = row.ClientID
 	if _, awaits := raw[engine.AwaitsCopy]; awaits {
 		raw[engine.AwaitsCopy] = began.UnixMilli()
+		if messageID != "" { // the copy is known by it
+			delete(raw, engine.AwaitsCopy)
+		}
 	}
 	content, attachments := row.Text, []channels.Attachment{}
 	if row.Kind != Text {
@@ -352,7 +355,7 @@ func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, content string, began, at 
 		return "", err
 	}
 	mine := engine.NearestSent(copies, func(m models.Message) bool {
-		found := channels.SyncedMessage{Content: m.Content}
+		found := channels.SyncedMessage{Content: m.Content, ContentType: m.ContentType}
 		_ = json.Unmarshal([]byte(m.Attachments), &found.Attachments)
 		return engine.SameSentMessage(row.Kind, content, found)
 	}, at)

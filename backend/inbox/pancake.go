@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -60,8 +62,8 @@ func (Pancake) Once() bool { return false }
 // Folder: a Page's files are in the conversation's own folder.
 func (Pancake) Folder() string { return "" }
 
-// Raw has the copy that the sync brings from Facebook settle with this one;
-// record puts in when it was sent.
+// Raw has the copy that the sync brings from Facebook settle with this one,
+// when Pancake did not give Facebook's ID; record puts in when it was sent.
 func (Pancake) Raw(models.Channel, models.Conversation) map[string]any {
 	return map[string]any{engine.AwaitsCopy: 0, "cqa_via": "pancake"}
 }
@@ -84,6 +86,9 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 		name, data := out.FileName, out.Data
 		if out.Kind == Image {
 			picture, err := fileread.Photo(data, pancake.MaxImageBytes)
+			if errors.Is(err, fileread.ErrPicture) {
+				return "", Refused{CodeFileLarge}
+			}
 			if err != nil {
 				return "", Refused{CodeFile}
 			}
@@ -91,8 +96,8 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 				name = "image.jpg"
 			}
 			data = picture
-		} else {
-			fileName = name
+		} else if kind := mime.TypeByExtension(strings.ToLower(path.Ext(name))); !strings.HasPrefix(kind, "video/") && !strings.HasPrefix(kind, "audio/") {
+			fileName = name // Pancake takes it for documents only
 		}
 		content, err := client.Upload(ctx, name, data)
 		if err != nil {

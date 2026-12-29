@@ -152,9 +152,14 @@ func (c *Client) SendInbox(ctx context.Context, conversationID, text string, con
 		return "", ErrUnreachable
 	}
 	var out struct {
-		ID givenID `json:"id"`
+		Success bool    `json:"success"`
+		ID      givenID `json:"id"`
 	}
 	err = c.post(ctx, "/conversations/"+url.PathEscape(conversationID)+"/messages", "application/json", body, &out)
+	if err == nil && !out.Success {
+		// Neither yes nor no.
+		err = &APIError{Kind: "invalid_response"}
+	}
 	return string(out.ID), err
 }
 
