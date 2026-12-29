@@ -157,7 +157,7 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
 | Nhắn ở đâu | Xác nhận bằng cách |
 | --- | --- |
 | [Hỏi CQA](./app-chat.md#train-second-brain) trong app hoặc Telegram | Bấm **Lưu vào second brain** trên thẻ |
-| Chat riêng với agent Nhân viên trên Zalo OA hoặc Zalo cá nhân | Nhắn `LƯU` kèm mã 4 số ở cuối bản soạn |
+| Chat riêng với agent Nhân viên trên Zalo OA hoặc Zalo cá nhân | Nhắn `LƯU` kèm mã 4 số ở cuối bản soạn, hoặc mở [liên kết](#train-lien-ket) bot gửi rồi bấm **Lưu vào second brain** |
 
 **Bot làm gì**
 
@@ -177,8 +177,18 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
 
 - Mỗi tin trả lời kèm một bản soạn; không còn thấy mã thì nhờ bot gửi lại bản đó. Nhắn mã khi phiên chat đã đóng vẫn được, miễn
   là còn trong giờ ghi ở cuối bản soạn.
-- Nhắn `LƯU` và mã số, có thể thêm “ok”, “nhé”, “giúp mình”, hoặc nhiều mã: “Lưu 4821 và 5932”. Nhắn tiếp “khoan”, “đừng”, “chờ”,
-  “thôi”, “huỷ”, “sửa”, “đổi”, “nhầm”, “không” hay “chưa” ngay sau đó, khi bot chưa xử lý, thì app không lưu.
+- Tin chỉ có `LƯU` kèm mã được làm ngay. Bot đang chờ bạn nhắn tiếp thì nhắn đúng như dòng cuối bản soạn, thêm “ok”, “nhé” cũng được. Tin khác thì bot chờ khoảng 20 giây xem bạn còn nhắn tiếp không; tin dừng ở
+  dấu hai chấm, dấu ba chấm, hoặc đang nhắn dở nhiều tin liền nhau thì chờ tới 3 phút rưỡi.
+- Đổi ý thì nói “bỏ bản đó đi” hoặc “không lưu nữa”: bot bỏ bản đang chờ, kho không thay đổi.
+- Gửi nội dung dài trước rồi mới trả lời câu bot hỏi (ai được đọc, đặt ở đâu) vẫn được: app giữ nguyên văn các tin dài bạn nhắn trong 2 giờ gần
+  nhất để bot soạn đủ. Chỉ chính người đó, trong chính cuộc chat đó, dùng được phần này.
+- Mỗi tin trên Zalo cá nhân tối đa 2.000 ký tự. Dài hơn thì bot nhắc chia ra. Nội dung nhiều tin thì gửi hết rồi nhắn “soạn giúp em”,
+  bot lấy đủ các tin dài vừa gửi.
+- Bot chạy quá giờ hoặc AI lỗi thì bot báo để bạn nhắn lại thay vì im lặng, còn bản đã soạn kịp thì vẫn gửi. Nội dung bạn dạy không chuyển cho người nhận
+  bàn giao của kênh.
+- Nhắn `LƯU` và mã số, có thể thêm “ok”, “nhé”, “giúp mình”, hoặc nhiều mã: “Lưu 4821 và 5932”. Trong cùng tin mà dòng sau có “khoan”, “đừng”,
+  “chờ”, “thôi”, “huỷ”, “sửa”, “đổi”, “nhầm”, “không” hay “chưa” thì app không lưu. Nhắn ở tin sau thì thường không kịp nữa, vì
+  `LƯU` được làm ngay: nhờ bot sửa lại ghi chú.
 - Bot đang chờ người nhắn duyệt giá một nhiệm vụ bán hàng thì tin có `LƯU` kèm mã số không tính là duyệt. Muốn duyệt trong cùng tin thì
   ghi mã câu hỏi (`NV...`) ở dòng khác, rồi nhắn riêng dòng `LƯU` để lưu ghi chú.
 - Tin vừa lên đơn vừa ghi chú: Zalo cá nhân gửi bản xác nhận đơn trước và báo bản ghi chú đang chờ, nhắn “xem bản ghi chú” để xem.
@@ -197,15 +207,25 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
   thì app bỏ bản soạn và báo lại. Soạn lại để xem đúng ai đọc được.
 - Không ghi khoá bí mật (API key, token, private key).
 - Không ghi ký tự ẩn mà người xem không thấy được (ký tự rỗng, ký tự đảo chiều chữ). Ký tự ẩn đã có sẵn trong ghi chú thì giữ nguyên.
-- Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên. Ghi chú cho riêng bộ phận, cho khách đọc hoặc chưa chốt quyền, đổi quyền
-  đọc, và bản ghi dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG) thì nhắn ở Hỏi CQA, mỗi lần xác nhận tối đa 8.000 ký tự.
+- Trên Zalo chỉ ghi được ghi chú mà mọi nhân viên đọc được. Ghi chú cho riêng bộ phận hoặc chưa chốt quyền thì nhắn ở Hỏi CQA. Mỗi lần xác
+  nhận tối đa 8.000 ký tự ở mọi nơi.
+
+**Xem và lưu bằng liên kết** {#train-lien-ket}
+
+Trên Zalo, bot gửi liên kết thay cho mã khi bản soạn dài hơn khoảng 1.500 ký tự (tính cả dòng thêm vào INDEX, MOC, LOG), khi ghi chú cho khách
+đọc, hoặc khi đổi quyền đọc. Mở liên kết, đăng nhập bằng tài khoản của mình, xem trọn nội dung, ai đọc được và các lưu ý, rồi bấm
+**Lưu vào second brain** hoặc **Bỏ qua**.
+
+- Chỉ người nhờ soạn mở được, và phải còn quyền **Train second brain**. Mở liên kết không lưu gì, chỉ nút bấm mới lưu.
+- Muốn sửa thì nhắn lại cho bot trên Zalo, bot gửi liên kết mới cho bản mới. Bản soạn này không lưu bằng tin `LƯU` được.
+- Cần đặt **URL ứng dụng** trong Cài đặt. Chưa đặt thì bot mời nhắn ở Hỏi CQA như trước.
 
 **Ai được train:** người có quyền **Train second brain** (mức Sửa), mặc định tắt, trừ Owner. Chỉ Owner cấp được, ở trang
 [Người dùng](./users.md). Họ đọc được `AGENTS.md`, `MEMORY.md`, tên mọi thư mục (để chọn chỗ đặt), tên các mục và chỉ những dòng
 `INDEX.md` trỏ tới ghi chú mình được đọc. Bản ghi chỉ dùng được các ghi chú người đó đọc được; trên Zalo chỉ dùng ghi chú mở cho mọi nhân viên.
 
 **Trên Zalo còn cần:** **Agents AI** đang bật, và Zalo của người nhắn đã gắn với tài khoản app trên đúng kênh đó (xem
-[điều kiện](./my-assistants.md#dung-qua-zalo)). Với Zalo OA còn phải đặt mã ERP nội bộ. Thiếu một điều thì bot không có công cụ này.
+[điều kiện](./my-assistants.md#dung-qua-zalo)). Không cần mã ERP. Thiếu một điều thì bot không có công cụ này.
 
 **Xác nhận Zalo một lần:** Whitelist do quản trị viên gắn, nên gắn Zalo của mình vào tài khoản người khác vẫn chưa dùng được second brain bằng
 quyền của người đó. Lần đầu dùng từ một Zalo, bot gửi một liên kết. Người nhắn mở, đăng nhập bằng tài khoản của chính mình, bấm

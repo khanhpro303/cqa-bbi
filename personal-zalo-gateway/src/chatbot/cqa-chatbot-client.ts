@@ -6,6 +6,7 @@ import type {
   GatewayAccountRecord, GatewayAttachment, IncomingGatewayMessage, PersonalReconciliationDelivery,
   PersonalReconciliationReplyDelivery,
 } from '../types.js';
+import { isOversizedChatbotText, maxChatbotTextChars } from './internbot-turn.js';
 import { fileAttachmentsFromContent, imageAttachmentsFromContent, imageCaptionFromContent, videoAttachmentsFromContent } from '../zalo/helpers.js';
 
 const chatbotTimeoutMs = 55_000;
@@ -119,7 +120,7 @@ export function isChatbotEligibleMessage(message: IncomingGatewayMessage, now = 
     zaloUID.test(message.senderUid) &&
     zaloUID.test(message.threadId) &&
     zaloMessageID.test(message.msgId) &&
-    message.content.length <= 2_000 &&
+    (message.content.length <= maxChatbotTextChars || isOversizedChatbotText(message)) &&
     ageMs <= 120_000 &&
     ageMs >= -30_000;
 }
@@ -265,7 +266,13 @@ export function buildChatbotRequest(
   const url = chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
   if (!url || deployment.secret.length < 32 || !zaloUID.test(accountExternalId)) return null;
-  const mentionTurn = groupMentionTurn(message, accountExternalId);
+  const oversized = isOversizedChatbotText(message);
+  if (oversized && grouped) return null;
+  const mentionTurn = groupMentionTurn(oversized
+    // Over the limit still, so that a CQA which does not know the mark below
+    // turns it down as it always did.
+    ? { ...message, content: message.content.trim().slice(0, maxChatbotTextChars).replace(/[\uD800-\uDBFF]$/, '').padEnd(maxChatbotTextChars + 1, '…') }
+    : message, accountExternalId);
   const botMentioned = mentionTurn.botMentioned;
   const text = mentionTurn.text.trim();
   const wakeText = mentionTurn.wakeText?.trim();
@@ -296,6 +303,7 @@ export function buildChatbotRequest(
     message_id: message.msgId,
     sent_at: new Date(message.timestamp).toISOString(),
     text,
+    ...(oversized ? { text_too_long: true } : {}),
   };
   if (message.threadType === 'group' && message.senderChannelId) payload.sender_channel_id = message.senderChannelId;
   if (anchorImages.length && !deliveryRequest) payload.image_attachments = anchorImages;

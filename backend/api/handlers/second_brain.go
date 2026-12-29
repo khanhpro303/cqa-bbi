@@ -31,7 +31,7 @@ import (
 // gets those rules, and how to work with such notes, from the first call of
 // second_brain_read, and cannot draft without it. In the app the person agrees
 // on a card (second_brain_app.go), on Zalo by typing a code
-// (second_brain_mcp.go).
+// (second_brain_mcp.go) or on the same card behind a link (second_brain_page.go).
 
 // noteVault is the vault, a *drivekb.Service.
 type noteVault interface {
@@ -42,6 +42,7 @@ type noteVault interface {
 	DraftNote(ctx context.Context, tenantID string, req drivekb.DraftRequest) (drivekb.Draft, error)
 	RecentDrafts(ctx context.Context, tenantID, userID string, inZalo bool, limit int) ([]models.DriveNoteDraft, error)
 	DraftsByCode(ctx context.Context, tenantID, userID string, codes []string) ([]models.DriveNoteDraft, error)
+	DraftOnPage(ctx context.Context, tenantID string, who drivekb.Trainer, id string) (drivekb.Draft, error)
 	ShowAgain(ctx context.Context, tenantID, userID, id, turn string) error
 	SaveDraft(ctx context.Context, tenantID, userID, draftID string, wait time.Duration) (models.DriveNoteDraft, error)
 }
@@ -62,6 +63,7 @@ const (
 	maxRulesPart   = 16000
 	maxMemoryPart  = 8000
 	maxIndexPart   = 8000
+	maxToldPart    = 6000
 	minVaultPart   = 500
 	// maxVaultNext is the room for what the first answer says to do next.
 	maxVaultNext = 1500
@@ -84,10 +86,14 @@ type secondBrain struct {
 	inZalo bool
 	codes  []string
 	turn   string
+	// page: a draft that Zalo must not show, or cannot, gets a link to the app.
+	page bool
+	// told is what the person wrote there before this turn (agents.Told).
+	told func(context.Context) string
 }
 
 func (b secondBrain) trainer(ctx context.Context) drivekb.Trainer {
-	return drivekb.Trainer{UserID: b.person.userID, InZalo: b.inZalo, Asker: func(tx *gorm.DB) (drivekb.Reader, error) {
+	return drivekb.Trainer{UserID: b.person.userID, InZalo: b.inZalo, Page: b.page, Asker: func(tx *gorm.DB) (drivekb.Reader, error) {
 		return drivekb.MemberReader(ctx, tx, b.person.tenantID, b.person.userID)
 	}}
 }
@@ -108,12 +114,15 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 		"draft_id": text("Xem lại một bản đang soạn trong recent_drafts."),
 		"from":     gin.H{"type": "integer", "minimum": 0, "description": "Đọc tiếp file, note_id hoặc draft_id từ next_from của lần trước."},
 	}
+	saved := ""
 	ask, agree := "Người dùng chỉ hỏi để biết, không nhờ ghi, thì dùng search_drive.", "Người dùng xem trên thẻ rồi mới bấm lưu."
 	if inZalo {
 		read["query"] = text("Tìm ghi chú theo ý, chỉ trong các ghi chú mở cho mọi nhân viên.")
 		read["exact"] = text("Mã hoặc tên phải có nguyên văn trong ghi chú, đi kèm hoặc thay cho query.")
 		ask = "Người dùng chỉ hỏi để biết, không nhờ ghi, thì gọi thẳng với query."
-		agree = "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu."
+		agree = "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu. Bản dài, bản cho khách hàng đọc hoặc đổi quyền đọc thì app gửi liên kết để họ xem và bấm Lưu trên trình duyệt; công ty chưa đặt URL ứng dụng thì công cụ từ chối và nói mời họ sang Hỏi CQA."
+		saved = "Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. "
+		read["file"] = gin.H{"type": "string", "enum": []string{"AGENTS", "MEMORY", "INDEX", "MOC", "MESSAGES"}, "description": "Đọc tiếp một file nguyên tắc hoặc mục lục của kho. MESSAGES là các tin dài người dùng đã nhắn trước lượt này, nguyên văn."}
 	}
 	tools := []erpMCPTool{
 		{
@@ -121,7 +130,7 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 			Description: "Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN và không tham số. " +
 				"Người dùng nhờ \"ghi nhớ\", \"nhớ giúp\", \"lưu lại\" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. " +
 				"remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. " +
-				"Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. " +
+				"Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. " + saved +
 				"Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa. " + ask,
 			InputSchema: gin.H{"type": "object", "properties": read, "additionalProperties": false},
 		},
@@ -151,9 +160,12 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 	if inZalo {
 		tools = append(tools, erpMCPTool{
 			Name: agents.ToolSecondBrainSave,
-			Description: "Lưu vào second brain các bản mà người dùng vừa đồng ý bằng cách nhắn LƯU kèm mã số. Không có tham số, mã lấy từ chính tin nhắn của họ. " +
-				"Tin có LƯU và mã số thì gọi ngay rồi báo đúng kết quả nhận được. Tin không có mã thì công cụ không lưu gì.",
-			InputSchema: gin.H{"type": "object", "properties": gin.H{}, "additionalProperties": false},
+			Description: "Lưu vào second brain các bản mà người dùng vừa đồng ý bằng cách nhắn LƯU kèm mã số. Để lưu thì gọi không tham số, mã lấy từ chính tin nhắn của họ. " +
+				"Tin có LƯU và mã số thì gọi ngay rồi báo đúng kết quả nhận được. Tin không có mã thì công cụ không lưu gì. " +
+				"Người dùng nói bỏ, huỷ hay không lưu một bản đang chờ thì gọi với discard để bỏ bản đó, kho không thay đổi. Chỉ muốn sửa thì không bỏ, dùng second_brain_draft với draft_id.",
+			InputSchema: gin.H{"type": "object", "properties": gin.H{
+				"discard": text("draft_id của bản đang chờ mà người dùng vừa nói bỏ, có trong recent_drafts của second_brain_read."),
+			}, "additionalProperties": false},
 		})
 	}
 	return tools
@@ -205,6 +217,8 @@ type vaultOpening struct {
 	CanCreate    bool       `json:"can_create"`
 	Drafts       []gin.H    `json:"recent_drafts,omitempty"`
 	Next         string     `json:"next"`
+	Told         string     `json:"recent_messages,omitempty"`
+	ToldNext     int        `json:"recent_messages_next_from,omitempty"`
 	Rules        string     `json:"rules"`
 	RulesNext    int        `json:"rules_next_from,omitempty"`
 	Memory       string     `json:"memory,omitempty"`
@@ -262,8 +276,8 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 		out.Folders = vault.Folders[:maxVaultFolders]
 	}
 	for _, tag := range vault.Tags {
-		// The only right that a note written on Zalo may have (drivekb.DraftNote).
-		if b.inZalo && (tag.Audience != models.AccessInternal || tag.Tag == drivekb.PendingTag) {
+		// The only rights that a note written on Zalo may have (drivekb.DraftNote).
+		if b.inZalo && !who.MayGive(tag) {
 			continue
 		}
 		out.AccessTags = append(out.AccessTags, vaultTag{drivekb.AccessTagPrefix + tag.Tag, noteReaders([]models.KnowledgeAccessTag{tag})})
@@ -277,6 +291,9 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 	// The texts take what room the rest leaves, the most needed first.
 	room := func(most int) int { return max(minVaultPart, min(most, maxVaultAnswer-maxVaultNext-jsonLetters(out))) }
 	out.Rules, out.RulesNext = partOf(vault.Rules, 0, room(maxRulesPart))
+	if b.told != nil {
+		out.Told, out.ToldNext = partOf(b.told(ctx), 0, room(maxToldPart))
+	}
 	out.Memory, out.MemoryNext = partOf(vault.Memory, 0, room(maxMemoryPart))
 	out.Index, out.IndexNext = partOf(index.Text, 0, room(maxIndexPart))
 
@@ -289,7 +306,14 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 	if out.MemoryNext > 0 {
 		next = append(next, fmt.Sprintf("memory còn phần sau: file=MEMORY, from=%d.", out.MemoryNext))
 	}
-	if len(next) == 0 {
+	if out.Told != "" {
+		text := "recent_messages là các tin dài người dùng đã nhắn trong cuộc chat này trước lượt này, nguyên văn, mới nhất ở trên. Lượt này nói tiếp việc nào thì lấy đủ nội dung của việc đó ở đây."
+		if out.ToldNext > 0 {
+			text += fmt.Sprintf(" Còn phần sau: file=MESSAGES, from=%d.", out.ToldNext)
+		}
+		next = append(next, text)
+	}
+	if out.RulesNext == 0 && out.MemoryNext == 0 {
 		next = append(next, "Bạn đã có đủ kỹ năng và nguyên tắc để làm việc với kho.")
 	}
 	if vault.CanEdit {
@@ -301,6 +325,8 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 	case !vault.CanEdit:
 	case b.inZalo && len(out.AccessTags) == 0:
 		next = append(next, "Kho chưa có thẻ quyền nào mở cho mọi nhân viên nên chưa ghi được gì trên Zalo: mời người dùng nhắn ở Hỏi CQA trong app hoặc Telegram.")
+	case b.inZalo && b.page:
+		next = append(next, "Trên Zalo chỉ ghi được ghi chú mà mọi nhân viên đọc được, kể cả ghi chú cho khách hàng. Ghi chú riêng của bộ phận hoặc chưa chốt quyền thì mời người dùng nhắn ở Hỏi CQA trong app hoặc Telegram.")
 	case b.inZalo:
 		next = append(next, "Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên đọc và không đổi được quyền đọc. Người dùng cần quyền khác thì mời họ nhắn ở Hỏi CQA trong app hoặc Telegram.")
 	}
@@ -353,6 +379,12 @@ func (b secondBrain) file(ctx context.Context, name string, from int) (any, erro
 			return nil, err
 		}
 		text, out.Hidden = contents.Text, contents.Hidden
+	case "MESSAGES":
+		if b.told == nil {
+			return nil, errSecondBrainArguments
+		}
+		out.File, text = name, b.told(ctx)
+		out.Note = "Tin người dùng đã nhắn trước lượt này, nguyên văn, mới nhất ở trên."
 	default:
 		return nil, errSecondBrainArguments
 	}
@@ -474,7 +506,7 @@ func (b secondBrain) reviewDraft(ctx context.Context, id string, from int) (any,
 		if err := b.vault.ShowAgain(ctx, b.person.tenantID, b.person.userID, d.ID, b.turn); err != nil {
 			return nil, err
 		}
-		out["next"] = out["next"].(string) + " " + zaloShowsDraft
+		out["next"] = out["next"].(string) + " " + zaloShows(d)
 	}
 	return out, nil
 }
@@ -484,6 +516,9 @@ func (b secondBrain) draftState(d models.DriveNoteDraft) gin.H {
 	out := gin.H{"draft_id": d.ID, "path": d.Path, "new": d.IsNew, "work": d.Work}
 	state := noteState(d, time.Now())
 	out["status"], out["result"] = state.name, state.text
+	if state.name == noteWaiting && d.Code == models.NoteOnPage {
+		out["result"] = state.text + " Bản này lưu bằng nút Lưu trên trang ở liên kết app đã gửi, không có mã để nhắn."
+	}
 	return out
 }
 
@@ -505,7 +540,7 @@ func (b secondBrain) draft(ctx context.Context, args map[string]json.RawMessage)
 	}
 	ctx, cancel := context.WithTimeout(ctx, secondBrainDrafts)
 	defer cancel()
-	return b.vault.DraftNote(ctx, b.person.tenantID, drivekb.DraftRequest{Trainer: b.trainer(ctx), By: b.name(ctx), RulesVersion: strings.TrimSpace(in.RulesVersion), Turn: b.turn, Show: b.zaloNoteText,
+	return b.vault.DraftNote(ctx, b.person.tenantID, drivekb.DraftRequest{Trainer: b.trainer(ctx), By: b.name(ctx), RulesVersion: strings.TrimSpace(in.RulesVersion), Turn: b.turn, Show: b.zaloNoteText, ShowLink: b.zaloNoteLink,
 		NoteID: in.NoteID, DraftID: in.DraftID, Folder: in.Folder, Name: in.Name, Content: in.Content, Edits: in.Edits, Work: in.Work, Index: in.Index, Map: in.Map})
 }
 

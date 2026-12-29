@@ -23,8 +23,9 @@ export function internalWorkReturnTarget(fullPath: string): string {
 }
 
 // What the bot links staff to: on "Trợ lý của tôi" a Zalo account to confirm or
-// a task, and on the home page the account of someone who has no such page.
-const botLink = new RegExp(`^/[a-z0-9](?:[a-z0-9-]*[a-z0-9])(?:/my-assistants\\?(?:zalo|task)|\\?confirm_zalo)=${uuidPathPart}$`, 'i')
+// a task, and on the home page the account of someone who has no such page or a
+// note to save in the second brain.
+const botLink = new RegExp(`^/[a-z0-9](?:[a-z0-9-]*[a-z0-9])(?:/my-assistants\\?(?:zalo|task)|\\?(?:confirm_zalo|note_draft))=${uuidPathPart}$`, 'i')
 
 // The links staff open from a message, kept over the sign-in.
 function returnTarget(fullPath: string): string {

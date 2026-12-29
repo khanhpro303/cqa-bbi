@@ -63,6 +63,9 @@ type Trainer struct {
 	// InZalo is a chat whose text others in the company may read, so it shows
 	// only notes that are open to everyone who works here.
 	InZalo bool
+	// Page says that a draft made there can be shown on a page of the app: one
+	// too long for Zalo, for customers, or that changes who reads the note.
+	Page bool
 }
 
 // vaultView is what one trainer may know of the vault now.

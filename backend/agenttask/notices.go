@@ -365,6 +365,17 @@ func ConfirmZaloLink(tenantID, chatID string) string {
 	return link + "?confirm_zalo=" + url.QueryEscape(chatID)
 }
 
+// NoteDraftLink shows the person a note that they had drafted on Zalo, to read
+// it whole and save it. Like ConfirmZaloLink it opens the home page; "" while the
+// app's address is not set.
+func NoteDraftLink(tenantID, draftID string) string {
+	link := companyLink(tenantID)
+	if link == "" {
+		return ""
+	}
+	return link + "?note_draft=" + url.QueryEscape(draftID)
+}
+
 // What a notice shows; the rest is on the page. The units are UTF-16, as Zalo
 // counts; the OA adapter splits a message of more than 1,800.
 const (

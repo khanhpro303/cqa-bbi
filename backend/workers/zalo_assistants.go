@@ -2,10 +2,14 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hibiken/asynq"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -49,6 +53,35 @@ func zaloOASecondBrain(ctx context.Context, payload ZaloWebhookPayload, channel 
 		log.Printf("[second-brain] channel %s: read the sender's rights: %v", channel.ID, err)
 	}
 	return grant
+}
+
+// noteZaloOATold keeps what a person who trains the vault wrote in this turn
+// (agents.NoteTold).
+func noteZaloOATold(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, grant *engine.SecondBrainGrant) {
+	agents.NoteTold(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: payload.Sender.ID}, grant,
+		engine.RedactPersonalZaloSecrets(payload.Message.Text))
+}
+
+// savesZaloOANoteNow reports whether the message only agrees to a note draft
+// that waits for its sender (agents.SavesNoteNow).
+func savesZaloOANoteNow(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, credentials channels.ZaloOACredentials,
+	activeSessionID, staffUser string) bool {
+	return agents.SavesNoteNow(ctx, channel.TenantID, payload.Message.Text, func() *engine.SecondBrainGrant {
+		return zaloOASecondBrain(ctx, payload, channel, credentials, activeSessionID, staffUser)
+	})
+}
+
+// noteTurnOver reports whether a person who trains the vault is told now that
+// the agent failed with err, in place of another try: they wait with a text in
+// hand, and another try after a timeout takes as long again. A short fault is
+// tried again as for anyone else, but not for minutes in silence.
+func noteTurnOver(ctx context.Context, err error, grant *engine.SecondBrainGrant) bool {
+	if grant == nil {
+		return false
+	}
+	var network net.Error
+	tries, _ := asynq.GetRetryCount(ctx)
+	return grant.Answered || tries >= 2 || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &network) && network.Timeout())
 }
 
 // answersZaloOANoteDraft reports whether the message answers a note draft that

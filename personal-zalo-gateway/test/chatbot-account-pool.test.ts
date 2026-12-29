@@ -1030,6 +1030,35 @@ test('Chatbot collects direct fragments and sends a configured command as its ow
   assert.ok(calls.some((call) => call.text === 'dừng tư vấn' && !call.turn_messages));
 });
 
+test('a direct text that is too long is a turn of its own and leaves the collected one alone', async (t) => {
+  configureTestChatbot(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date() });
+  const calls: Array<{ message_id: string; text_too_long?: boolean; turn_messages?: Array<{ message_id: string }> }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
+    const payload = JSON.parse(String(request.body));
+    calls.push(payload);
+    if (payload.turn_messages || payload.text_too_long) return new Response(null, { status: 204 });
+    return Response.json({ conversation_defer: {
+      mode: 'chatbot', idle_ms: 20_000, max_wait_ms: 420_000, immediate_keywords: ['xong'],
+    } }, { status: 202 });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001' });
+  const send = (id: string, content: string) => {
+    const event = directMessage(id);
+    event.data.content = content;
+    return listener.message(event);
+  };
+  await send('601', 'Ghi giúp anh quy định đổi trả');
+  t.mock.timers.tick(2_000);
+  await send('602', 'x'.repeat(2_500));
+  assert.deepEqual(calls.map((call) => [call.message_id, Boolean(call.text_too_long), Boolean(call.turn_messages)]), [
+    ['601', false, false], ['602', true, false],
+  ]);
+  await send('603', 'xong');
+  assert.deepEqual(calls.find((call) => call.turn_messages)?.turn_messages?.map((member) => member.message_id), ['601']);
+});
+
 test('direct order confirmation records successful delivery after the signed send check', async (t) => {
   configureTestChatbot(t);
   const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';

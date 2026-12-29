@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
@@ -23,7 +24,9 @@ import (
 
 // Training the second brain from a staff member's own Zalo chat with the bot.
 // Zalo has no cards: the app puts the draft under the bot's reply and the
-// person types the code at its end, "LƯU 4821". That code reaches
+// person types the code at its end, "LƯU 4821". A draft that Zalo has no room
+// for, or that needs a closer look, gets a link to the same card as in the app.
+// The code reaches
 // second_brain_save signed with the turn (agents.TurnSecondBrain), never as an
 // argument, so the bot cannot agree in their place.
 
@@ -96,14 +99,17 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 	}
 	var body any
 	if err == nil {
-		b := secondBrain{vault: vault, person: person, inZalo: true, codes: p.SecondBrain.Codes, turn: p.SecondBrain.Turn}
+		chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
+		b := secondBrain{vault: vault, person: person, inZalo: true, codes: p.SecondBrain.Codes, turn: p.SecondBrain.Turn,
+			page: agenttask.NoteDraftLink(p.TenantID, "") != "",
+			told: func(ctx context.Context) string { return agents.Told(ctx, chat, p.SecondBrain) }}
 		switch name {
 		case agents.ToolSecondBrainRead:
 			body, err = b.read(ctx, args)
 		case agents.ToolSecondBrainDraft:
 			body, err = b.draftOnZalo(ctx, args)
 		case agents.ToolSecondBrainSave:
-			body, err = b.save(ctx)
+			body, err = b.saveOrDiscard(ctx, args)
 		default:
 			err = errSecondBrainArguments
 		}
@@ -135,13 +141,24 @@ type zaloNoteDraft struct {
 const zaloShowsDraft = "App tự gửi nguyên văn bản soạn này kèm mã để lưu ngay dưới câu trả lời của bạn. " +
 	"Bạn chỉ viết một câu ngắn mời người dùng xem: không chép lại nội dung, không nhắc tới mã, không nói là đã lưu. Mỗi câu trả lời chỉ kèm được một bản, là bản sau cùng."
 
+// zaloShowsLink is the same for a draft that is agreed to on a page.
+const zaloShowsLink = "App tự gửi ngay dưới câu trả lời của bạn một liên kết để người dùng xem toàn bộ bản soạn và bấm Lưu trên trình duyệt. " +
+	"Bạn chỉ viết một câu ngắn mời họ mở liên kết: không tự viết ra liên kết, không bảo họ nhắn LƯU, không nói là đã lưu. Mỗi câu trả lời chỉ kèm được một bản, là bản sau cùng."
+
+func zaloShows(d models.DriveNoteDraft) string {
+	if d.Code == models.NoteOnPage {
+		return zaloShowsLink
+	}
+	return zaloShowsDraft
+}
+
 func (b secondBrain) draftOnZalo(ctx context.Context, args map[string]json.RawMessage) (any, error) {
 	d, err := b.draft(ctx, args)
 	if err != nil {
 		return nil, err
 	}
 	return zaloNoteDraft{Status: noteWaiting, DraftID: d.ID, Path: d.Path, Readers: noteReaders(d.After),
-		Next: "Chưa ghi gì vào kho. " + zaloShowsDraft + " Người dùng muốn đổi thì gọi lại với draft_id."}, nil
+		Next: "Chưa ghi gì vào kho. " + zaloShows(d.DriveNoteDraft) + " Người dùng muốn đổi thì gọi lại với draft_id."}, nil
 }
 
 // zaloNoteText shows all that saving d will do, as the card in the app does.
@@ -166,6 +183,60 @@ func (b secondBrain) zaloNoteText(d drivekb.Draft) string {
 	until := d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID)).Format("15:04")
 	return strings.Join(append(parts, "Ghi vào LOG.md:\n"+d.LogLine,
 		fmt.Sprintf("Nhắn LƯU %s trước %s để lưu, hoặc nói chỗ cần đổi.", d.Code, until)), "\n\n")
+}
+
+// zaloNoteLink leads to the page that shows all that saving d will do.
+func (b secondBrain) zaloNoteLink(d drivekb.Draft) string {
+	head := "Sửa ghi chú: "
+	if d.IsNew {
+		head = "Ghi chú mới: "
+	}
+	head += d.Path + "\nAi đọc được: " + noteReaders(d.After)
+	if !d.IsNew && !slices.Equal(d.TagsBefore, d.Tags) {
+		head += "\nTrước đây: " + noteReaders(d.Before)
+	}
+	until := d.ExpiresAt.In(agenttask.ScheduleZone(b.person.tenantID)).Format("15:04")
+	return head + "\n\n" + fmt.Sprintf("Bản này cần xem trên trình duyệt. Mở liên kết, đăng nhập bằng tài khoản của bạn, xem lại rồi bấm Lưu trước %s, hoặc nói chỗ cần đổi:\n%s",
+		until, agenttask.NoteDraftLink(b.person.tenantID, d.ID))
+}
+
+// saveOrDiscard saves what the person typed the codes of, or drops the draft
+// that they said they do not want.
+func (b secondBrain) saveOrDiscard(ctx context.Context, args map[string]json.RawMessage) (any, error) {
+	var in struct {
+		Discard string `json:"discard"`
+	}
+	if !decodeToolArgs(args, &in) {
+		return nil, errSecondBrainArguments
+	}
+	if in.Discard = strings.TrimSpace(in.Discard); in.Discard == "" {
+		return b.save(ctx)
+	}
+	d, err := drivekb.GetDraft(ctx, b.person.tenantID, b.person.userID, in.Discard)
+	// One made in the app is turned down there, on its card.
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && d.Code == "") {
+		return nil, appChatRefusal{"not_found", "Không có bản soạn này. Lấy draft_id trong recent_drafts của second_brain_read."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(b.codes, d.Code) {
+		return nil, appChatRefusal{"asked_to_save", "Chính tin này nhắn LƯU kèm mã của bản đó nên chưa bỏ. Hỏi lại người dùng muốn lưu hay bỏ."}
+	}
+	if d.Status == models.NoteDraft {
+		dropped, err := drivekb.DropDraft(ctx, b.person.tenantID, b.person.userID, d.ID)
+		if err != nil {
+			return nil, err
+		}
+		if dropped {
+			return gin.H{"status": "discarded", "path": d.Path, "result": "Đã bỏ bản soạn này, kho không thay đổi."}, nil
+		}
+		if d, err = drivekb.GetDraft(ctx, b.person.tenantID, b.person.userID, d.ID); err != nil {
+			return nil, err
+		}
+	}
+	// It was saved, replaced or out of time before: that is the answer.
+	return b.draftState(d), nil
 }
 
 // save saves the drafts whose codes the person typed, and only those.
@@ -219,7 +290,7 @@ func (b secondBrain) save(ctx context.Context) (any, error) {
 		return out, nil
 	}
 	return gin.H{"status": "nothing_saved", "waiting": waiting, "next": "Chưa lưu gì: app chỉ nhận dòng ghi đúng LƯU và mã số, không kèm chữ khác, và bỏ qua nó khi ngay trước đó là một câu không hoặc dòng sau có lời rút lại (khoan, đừng, sửa, nhầm, sai...). " +
-		"Người dùng muốn lưu thì nhờ họ nhắn riêng một tin như vậy, với mã ghi ở cuối bản đó. Họ không còn thấy mã thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
+		"Người dùng muốn lưu thì nhờ họ nhắn riêng một tin như vậy, với mã ghi ở cuối bản đó. Họ không còn thấy mã hoặc liên kết thì gọi second_brain_read với draft_id, app sẽ gửi lại. Chưa có bản nào đang chờ thì soạn bằng second_brain_draft trước."}, nil
 }
 
 // draftOfCode finds the draft a code stands for: one that waits before one
