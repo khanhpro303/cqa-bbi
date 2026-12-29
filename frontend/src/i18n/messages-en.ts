@@ -153,6 +153,7 @@ export default {
   msg_sticker_note: '[Sticker]',
   msg_image_note: '[Image]',
   msg_file_note: '[Attached file]',
+  msg_recalled_note: 'This message was taken back',
 
   // Export
   msg_export: 'Export messages',

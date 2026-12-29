@@ -6,11 +6,11 @@
   in-app chat; on a phone one pane shows at a time.
 -->
 <template>
-  <div>
+  <div class="messages-page" :class="{ 'is-screen': phone && openId }">
     <!-- An open conversation gets the height of the title too. -->
     <div class="messages-top" :class="{ 'is-folded': openId }" :inert="!!openId">
       <div>
-        <ModuleHero scene="messages" :title="t('nav_messages')" :description="t('msg_page_desc')">
+        <ModuleHero compact scene="messages" :title="t('nav_messages')" :description="t('msg_page_desc')">
           <template #beside>
             <span v-if="store.total" class="cqa-pill is-quiet messages-total">{{ t('msg_total', { count: store.total.toLocaleString(locale) }) }}</span>
           </template>
@@ -18,7 +18,7 @@
       </div>
     </div>
 
-    <div ref="desk" class="cqa-floating messages-desk" :class="{ 'is-reading': openId, 'is-phone': phone, 'is-measured': deskWidth > 0 }" :style="[room.vars, phone && openId ? keyboardRoom : undefined]">
+    <div ref="desk" class="cqa-floating messages-desk" :class="{ 'is-reading': openId, 'is-phone': phone }" :style="[room.vars, phone && openId ? keyboardRoom : undefined]">
       <InboxPane
         v-show="!phone || !openId"
         v-model:filters="filters"
@@ -186,7 +186,7 @@ const TALK = 440
 const room = computed(() => {
   const width = deskWidth.value || 1280
   const beside = !!lane.value && !!openId.value
-  const list = width >= 1000 ? 336 : 300
+  const list = width >= 900 ? 336 : 312
   const laneWidth = Math.min(width >= 1480 ? 440 : 400, width - RAIL)
   const folds = width < 1240
   const folded = !phone.value && !!openId.value && (beside ? folds : width < 760)
@@ -318,7 +318,12 @@ async function openConversation(id: string, { workId: from, around = '' }: { wor
   }
   void store.fetchOtherAccounts(tenantId.value, id, other).catch(() => { /* It goes on with this one. */ })
 }
-/** `keys`: it was chosen with the keyboard, which goes on in the conversation. */
+/**
+ * The person goes on in the reply box: there is nothing to click first. Not on a touch
+ * screen, where that would bring up the keyboard over the messages they came to read.
+ * `keys`: it was chosen with the keyboard, which goes on in the conversation anywhere.
+ */
+const touch = window.matchMedia?.('(pointer: coarse)').matches
 async function openFromList(id: string, keys: boolean) {
   if (id === openId.value) { pane.value?.focus(); return }
   work.leave()
@@ -329,7 +334,7 @@ async function openFromList(id: string, keys: boolean) {
   const chosen = document.activeElement
   await opening
   await nextTick()
-  if (keys && openId.value === id && document.activeElement === chosen) pane.value?.focus()
+  if ((keys || (!touch && pane.value?.writable())) && openId.value === id && document.activeElement === chosen) pane.value?.focus()
 }
 /** Goes on with another Zalo of theirs, in the conversation that one has with the same group. */
 async function changeAccount(id: string) {
@@ -603,21 +608,24 @@ async function download() {
 
 <style scoped>
 .messages-total { font-variant-numeric: tabular-nums; }
-.messages-top { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.44s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease, visibility 0s; }
+.messages-page { display: flex; flex: 1 1 0; flex-direction: column; min-block-size: 0; }
+/* Over the padding of the page (DefaultLayout): from edge to edge, from the top bar to the bottom. */
+.messages-page.is-screen { margin: -16px; }
+.messages-top { display: grid; flex: none; grid-template-rows: 1fr; transition: grid-template-rows 0.44s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease, visibility 0s; }
 .messages-top > div { min-block-size: 0; overflow: hidden; }
 .messages-top.is-folded { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 0.44s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease, visibility 0s 0.44s; }
 
-/* It takes the height the window has left, and each pane scrolls on its own. */
+/* It takes the height the window has left (`fill` of the route), and each pane scrolls on its own. */
 .messages-desk {
   position: relative;
   display: flex;
-  block-size: max(560px, 100dvh - var(--v-layout-top, 0px) - 248px);
+  flex: 1 1 0;
+  /* In a window too low for the list, the page scrolls after all. */
+  min-block-size: 280px;
   margin-block-end: 0;
   overflow: hidden;
   isolation: isolate;
 }
-.messages-desk.is-reading { block-size: max(520px, 100dvh - var(--v-layout-top, 0px) - 48px); }
-.messages-desk.is-measured { transition: block-size 0.44s cubic-bezier(0.2, 0.8, 0.2, 1); }
 
 /* The red of the buttons in the lane, to be read on dark too. */
 .messages-desk :deep(.v-btn.text-primary) { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))) !important; }
@@ -649,8 +657,11 @@ async function download() {
 .messages-blank__line:last-child { inline-size: 62%; background: rgba(var(--v-theme-on-surface), 0.07); }
 
 /* ---------- A phone or a small tablet: one pane at a time ---------- */
-.messages-desk.is-phone { block-size: max(420px, 100dvh - var(--v-layout-top, 48px) - 108px); }
-.messages-desk.is-phone.is-reading { block-size: max(320px, 100dvh - var(--v-layout-top, 48px)); margin: -16px; border-width: 0 !important; border-radius: 0 !important; transition: none; }
+/* The reply box is at its foot: with a conversation open it never reaches below the window. */
+.messages-desk.is-reading { min-block-size: 0; }
+.messages-desk.is-phone:not(.is-reading) { min-block-size: 240px; }
+.messages-desk.is-phone.is-reading { border-width: 0 !important; border-radius: 0 !important; }
+.is-screen .messages-top { transition: none; }
 .is-phone .messages-pane { inline-size: 100%; }
 /* On a phone Zalo wears its blue. */
 .is-phone .messages-pane[data-platform='zalo'] {
@@ -661,6 +672,7 @@ async function download() {
   --head-accent: #fff;
   --head-pill: rgba(0, 0, 0, 0.18);
   --head-tools: #fff;
+  --head-door: rgba(255, 255, 255, 0.16);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -674,6 +686,6 @@ async function download() {
 @keyframes pane-over { from { opacity: 0.4; transform: translateX(56px); } }
 @keyframes blank-in { from { opacity: 0; transform: scale(0.8); } }
 @media (prefers-reduced-motion: reduce) {
-  .messages-top, .messages-desk, .lane-enter-active, .lane-leave-active, .lane-over-enter-active, .lane-over-leave-active, .scrim-enter-active, .scrim-leave-active { transition: none !important; }
+  .messages-top, .lane-enter-active, .lane-leave-active, .lane-over-enter-active, .lane-over-leave-active, .scrim-enter-active, .scrim-leave-active { transition: none !important; }
 }
 </style>

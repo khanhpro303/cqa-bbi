@@ -3,6 +3,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import NoteDraftDialog from '../components/app-chat/NoteDraftDialog.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import DefaultLayout from '../layouts/DefaultLayout.vue'
 import { useAuthStore } from '../stores/auth'
@@ -70,6 +71,22 @@ describe('the link that asks whose a Zalo account is', () => {
     const wrapper = open({ confirm_zalo: 'chat-1' })
     await flushPromises()
     expect(wrapper.findComponent(ConfirmZaloDialog).exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('the link to a note that was drafted on Zalo', () => {
+  it('opens over the home page, before the guide of a new user, and leaves the address on close', async () => {
+    const wrapper = open({ note_draft: 'note-1', tab: 'x' }, false)
+    await flushPromises()
+    expect(useGuideStore().view).toBe('closed')
+    const dialog = wrapper.findComponent(NoteDraftDialog)
+    expect(dialog.props()).toMatchObject({ tenantId: 'c1', draftId: 'note-1' })
+    dialog.vm.$emit('close')
+    expect(replace).toHaveBeenCalledWith({ query: { tab: 'x', note_draft: undefined } })
+    route.query = { tab: 'x' }
+    await flushPromises()
+    expect(wrapper.findComponent(NoteDraftDialog).exists()).toBe(false)
     wrapper.unmount()
   })
 })

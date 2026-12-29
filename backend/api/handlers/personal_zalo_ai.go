@@ -132,13 +132,15 @@ func personalZaloIdentityCodes(req personalZaloChatbotRequest, identity personal
 // for the sender, leaning towards the agent already in the chat. The
 // coordinator sees the message and its native reply context. A turn without
 // text stays with the current agent.
-func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, plan agents.Plan, sessionMinutes int) agents.Plan {
+func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, tier string, plan agents.Plan, sessionMinutes int) agents.Plan {
 	if !plan.NeedsRouting() {
 		return plan
 	}
 	chatKey := personalZaloSessionKey(req)
 	plan.Stick(ctx, chatKey)
-	personalZaloCustomerEmails(req).Keep(ctx, &plan)
+	if tier == agents.TierPrivate { // no email waits for anyone else's yes
+		personalZaloCustomerEmails(req).Keep(ctx, &plan)
+	}
 	if text := strings.TrimSpace(req.Text); text != "" {
 		from := plan.Selection.Agent.Key
 		reason := plan.Route(ctx, req.TenantID, agentRouterAsk(cfg, req.TenantID), agents.RouterInput(text)+personalZaloQuotedContext(req))
@@ -152,7 +154,7 @@ func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req persona
 // routeDraftAgent is routePersonalZaloAgent for an Internbot turn: the
 // coordinator picks the agent of a draft by the same rule and stickiness as
 // for a Chatbot reply, with the channel's session timeout.
-func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, plan agents.Plan) agents.Plan {
+func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, tier string, plan agents.Plan) agents.Plan {
 	if !plan.NeedsRouting() {
 		return plan
 	}
@@ -162,7 +164,7 @@ func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Cha
 			minutes = session.SessionTimeoutMinutes
 		}
 	}
-	return routePersonalZaloAgent(ctx, ai.cfg, req, plan, minutes)
+	return routePersonalZaloAgent(ctx, ai.cfg, req, tier, plan, minutes)
 }
 
 // personalZaloDocumentGrant is the selected specialist's document grant for

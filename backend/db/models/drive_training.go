@@ -19,6 +19,11 @@ const (
 	NoteFailed   = "failed" // nothing was written
 )
 
+// NoteOnPage is the Code of a draft made on Zalo that is shown and agreed to on
+// a page of the app, behind the link that the reply on Zalo gives. Nobody can
+// agree to it by typing: it is no number.
+const NoteOnPage = "page"
+
 // DriveNoteDraft is one note a member asked the bot to write into the vault:
 // the exact text they were shown, and how far saving it got. Content and
 // Preview are dropped once it is on Google Drive or given up.
@@ -27,7 +32,8 @@ type DriveNoteDraft struct {
 	TenantID string `gorm:"type:char(36);not null;index:idx_drive_draft_open,priority:1;index:idx_drive_draft_file,priority:1"`
 	UserID   string `gorm:"type:char(36);not null;index:idx_drive_draft_open,priority:2"`
 	Status   string `gorm:"type:varchar(20);not null;index:idx_drive_draft_open,priority:3;index:idx_drive_draft_due,priority:1"`
-	// Code is what the person types on Zalo to agree; empty for a card.
+	// Code is what the person types on Zalo to agree, or NoteOnPage; empty for
+	// a card.
 	Code string `gorm:"type:varchar(8);not null;default:''"`
 	// Turn is the turn on Zalo whose reply shows the draft (engine.SecondBrainGrant).
 	Turn string `gorm:"type:varchar(36);not null;default:''"`
@@ -47,6 +53,9 @@ type DriveNoteDraft struct {
 	// Preview is what changes, as the person is shown it: on Zalo the whole
 	// text with the code at its end.
 	Preview string `gorm:"type:mediumtext"`
+
+	// Notice is what the reply on Zalo shows in place of Preview (NoteOnPage).
+	Notice string `gorm:"type:text"`
 
 	// The access tags of the note before and after, without the prefix.
 	TagsBefore KnowledgeTagList `gorm:"type:json"`

@@ -214,12 +214,12 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	key := zaloTurnCollectionKey("tenant-test", "channel-test", "group-test", first.Sender.ID, "session-1")
 	t.Cleanup(func() { redisClient.Del(ctx, key) })
 	classifierCalls := 0
-	initialWait := conversationturn.ShortWait
+	initialWait, last := conversationturn.ShortWait, false
 	collect := func(payload ZaloWebhookPayload) (bool, error) {
 		return collectZaloTextTurn(ctx, asynqClient, payload, "tenant-test", "channel-test", "group-test", "session-1", func() time.Duration {
 			classifierCalls++
 			return initialWait
-		})
+		}, func() bool { return last })
 	}
 	assertDelay := func(state zaloTurnState, want time.Duration) {
 		t.Helper()
@@ -232,6 +232,12 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	if collected, err := collect(human); err != nil || collected || classifierCalls != 0 {
 		t.Fatalf("explicit staff request collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
 	}
+	// Nothing to wait for: it is answered now and starts no batch.
+	last = true
+	if collected, err := collect(first); err != nil || collected || classifierCalls != 0 || redisClient.Exists(ctx, key).Val() != 0 {
+		t.Fatalf("without a wait collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
+	}
+	last = false
 	collected, err := collect(first)
 	if err != nil || !collected {
 		t.Fatalf("first collect = %v, %v", collected, err)

@@ -503,7 +503,7 @@ const props = defineProps<{
   enginePrompts?: EnginePrompt[]
 }>()
 const emit = defineEmits<{ 'open-engine-prompt': [key: EnginePrompt['key']] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const prompts = ref<TaskPrompt[]>([])
 const rules = ref<CustomPromptRule[]>([])
@@ -960,8 +960,9 @@ function fillRuleDraft(rule: CustomPromptRule) {
 }
 
 function formatRevisionTime(value: string) {
+  // With seconds: a version is chosen by its time.
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 
 function ruleErrorMessage(error: any, fallback: string) {

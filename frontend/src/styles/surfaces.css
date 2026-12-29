@@ -440,3 +440,47 @@ td.cqa-actions-cell { width: 1%; white-space: nowrap; text-align: end; }
 
 /* Room below a page that scrolls, for the round button in the corner (AppChat.vue). */
 .v-main::after { content: ''; display: block; height: var(--cqa-foot, 0); }
+
+/* ---------- What waits for a person, over every page (NoticeBar.vue) ---------- */
+.cqa-notice { container: cqa-notice / inline-size; margin-block-end: 12px; font-family: var(--cqa-font); }
+.cqa-notice__row {
+  --tone: var(--v-theme-warning);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 46px;
+  padding: 5px 6px 5px 14px;
+  border: 1px solid rgba(var(--tone), 0.36);
+  border-radius: var(--cqa-radius-inner);
+  background: color-mix(in srgb, rgb(var(--tone)) 10%, rgb(var(--v-theme-surface)));
+}
+.cqa-notice__bell { flex: none; color: color-mix(in srgb, rgb(var(--tone)) 82%, rgb(var(--v-theme-on-surface))); transform-origin: top center; }
+.cqa-notice__words { flex: 1 1 auto; min-width: 0; color: rgb(var(--v-theme-on-surface)); font-size: 0.875rem; font-weight: 600; line-height: 1.35; }
+.cqa-notice__ways { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
+.cqa-notice__way.v-btn { min-width: 0; max-width: 100%; height: 34px; padding-inline: 12px; font-size: 0.8125rem; font-weight: 600; letter-spacing: normal; }
+/* A long name of a channel ends in dots, not over the next button. */
+.cqa-notice__way .v-btn__content { min-width: 0; }
+.cqa-notice-short { display: none; }
+@container cqa-notice (max-width: 620px) {
+  .cqa-notice__row { padding-inline-start: 12px; }
+  .cqa-notice__words { font-size: 0.8125rem; }
+  .cqa-notice__ways { flex: none; }
+  .cqa-notice-long { display: none; }
+  .cqa-notice-short { display: inline; }
+  .has-many .cqa-notice__row { flex-wrap: wrap; row-gap: 6px; padding-inline-end: 12px; }
+  .has-many .cqa-notice__words { flex-basis: calc(100% - 34px); }
+  .has-many .cqa-notice__ways { flex: 1 1 100%; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .has-many .cqa-notice__way.v-btn { flex: none; }
+}
+@media (pointer: coarse) { .cqa-notice__way.v-btn { height: 40px; } }
+@media (prefers-reduced-motion: no-preference) { .cqa-notice__bell { animation: cqa-bell 1.4s ease-in-out 3; } }
+@keyframes cqa-bell { 0%, 60%, 100% { rotate: 0deg; } 10% { rotate: 14deg; } 20% { rotate: -11deg; } 30% { rotate: 9deg; } 40% { rotate: -6deg; } 50% { rotate: 3deg; } }
+
+/* ---------- Vuetify pieces that are hard to read as they come ---------- */
+/* A tonal alert writes in its own light color on a tint of it: orange on beige, light blue on
+   light blue. The icon keeps the color, the words get the contrast. */
+:where(.v-alert--variant-tonal) > .v-alert__content { color: color-mix(in srgb, currentcolor 36%, rgb(var(--v-theme-on-surface))); }
+/* An outlined card without a color draws a black frame and lets the page show through. */
+:where(.v-card--variant-outlined:not([class*='text-'], [class*='bg-'], [class*='border-'])) { border-color: rgba(var(--v-theme-on-surface), 0.14); background-color: rgb(var(--v-theme-surface)); }
+/* An outlined button or chip without a color draws a black line; with one, a hard line in it. */
+:where(.v-btn--variant-outlined:not(.v-btn-group > *), .v-chip--variant-outlined) { border-color: color-mix(in srgb, currentcolor 30%, transparent); }

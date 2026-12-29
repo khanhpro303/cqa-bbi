@@ -142,6 +142,16 @@ export function archivedMediaCaption(content: string, contentType: string, attac
   return parseHttpUrl(caption) ? '' : caption
 }
 
+/**
+ * A message taken back on Zalo. The channel then holds what Zalo tells about it, the ids of
+ * the message and nothing a person wrote (personal-zalo-gateway, listener `undo`).
+ */
+export function isRecalledMessage(content: string): boolean {
+  if (!content.includes('"deleteMsg"')) return false
+  const root = parseJsonObject(content)
+  return !!root && 'globalMsgId' in root && 'cliMsgId' in root && 'deleteMsg' in root
+}
+
 export function parseImageMessagePayload(content: string): ImageMessageView | null {
   const root = parseJsonObject(content)
   if (!root) return null

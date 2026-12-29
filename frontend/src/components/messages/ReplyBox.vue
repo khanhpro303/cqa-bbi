@@ -33,7 +33,7 @@
     <template v-if="!shut || draft.internal">
       <p v-if="problem" class="reply-problem" role="alert"><v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ problem }}</p>
       <ChatTagger ref="tagger" :mentions="draft.mentions" @pick="tag" />
-      <form ref="box" class="reply-box" @submit.prevent="submit">
+      <form ref="box" class="reply-box" @submit.prevent="submit" @click="onBox">
         <textarea
           ref="field"
           :value="draft.text"
@@ -59,7 +59,7 @@
           <button v-if="canTag" type="button" :aria-label="t('msg_reply_tag')" :title="t('msg_reply_tag')" data-testid="reply-tag" @mousedown.prevent @click="startTag"><v-icon size="20">mdi-at</v-icon></button>
           <small v-if="tooLong" role="alert">{{ t('msg_reply_long', { count: length.toLocaleString(locale), max: max.toLocaleString(locale) }) }}</small>
           <v-spacer />
-          <button type="submit" class="reply-send" :disabled="!canSend" data-testid="reply-send">
+          <button type="submit" class="reply-send" :disabled="!canSend" :title="t(draft.internal ? 'msg_reply_open_thread' : 'msg_reply_send')" data-testid="reply-send">
             <span>{{ t(draft.internal ? 'msg_reply_open_thread' : 'msg_reply_send') }}</span>
             <v-icon size="19" aria-hidden="true">{{ draft.internal ? 'mdi-source-branch' : 'mdi-send' }}</v-icon>
           </button>
@@ -246,6 +246,10 @@ function tag(agent: ChatAgent, { from, query }: Tag) {
 }
 
 // ---------- Writing ----------
+/** The whole box is the field: a press beside the words, between the buttons, writes too. */
+function onBox(event: MouseEvent) {
+  if (!(event.target as HTMLElement).closest('textarea, button, a, input')) field.value?.focus({ preventScroll: true })
+}
 function onKey(event: KeyboardEvent) {
   if (tagger.value?.onKey(event)) return
   // The caret moves once the key is done.
@@ -339,7 +343,7 @@ defineExpose({ focus, attach, taken, moved, box, shut })
 .reply-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-problem { display: flex; align-items: center; gap: 6px; margin: 0 6px 8px; color: color-mix(in srgb, rgb(var(--v-theme-error)) 80%, rgb(var(--v-theme-on-surface))); font-size: 0.8125rem; }
 
-.reply-box { padding: 6px; border: 1px solid rgba(var(--v-theme-on-surface), 0.16); border-radius: 18px; background: rgb(var(--v-theme-surface)); transition: border-color 0.25s ease, box-shadow 0.25s ease; }
+.reply-box { padding: 6px; cursor: text; border: 1px solid rgba(var(--v-theme-on-surface), 0.16); border-radius: 18px; background: rgb(var(--v-theme-surface)); transition: border-color 0.25s ease, box-shadow 0.25s ease; }
 .reply-box:focus-within { border-color: color-mix(in srgb, var(--reply-tone) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--reply-tone) 13%, transparent); }
 textarea { display: block; inline-size: 100%; max-block-size: 200px; padding: 6px 8px 4px; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 0.9375rem; line-height: 1.5; resize: none; transition: height 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
 textarea::placeholder { overflow: hidden; color: var(--cqa-muted); opacity: 1; text-overflow: ellipsis; white-space: nowrap; }
@@ -365,6 +369,21 @@ textarea::placeholder { overflow: hidden; color: var(--cqa-muted); opacity: 1; t
 @container conversation (max-width: 480px) {
   .reply-line.is-why { flex-wrap: wrap; row-gap: 0; padding-block-end: 8px; }
   .reply-line.is-why > span { flex: 1 1 calc(100% - 24px); padding-block-end: 2px; }
+}
+/* On a phone all of it is one row, as in the chat apps: the room goes to the messages. */
+@container conversation (max-width: 600px) {
+  .reply { padding: 0 8px 8px; }
+  .reply-box { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: end; padding: 4px; border-radius: 26px; }
+  .reply-bar { display: contents; }
+  .reply-bar > .v-spacer { display: none; }
+  .reply-files { grid-area: 1 / 1 / auto / -1; margin: 4px 6px 6px; }
+  [data-testid='reply-attach'] { grid-area: 2 / 1; }
+  [data-testid='reply-tag'] { grid-area: 2 / 2; }
+  /* Over the keyboard a longer text scrolls in itself, or it would push the send button out. */
+  textarea { grid-area: 2 / 3; align-self: center; max-block-size: 112px; }
+  .reply-bar .reply-send { grid-area: 2 / 4; justify-content: center; inline-size: 42px; block-size: 42px; padding: 0; border-radius: 50%; }
+  .reply-send span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .reply-bar small { grid-area: 3 / 1 / auto / -1; padding-block-end: 4px; }
 }
 @media (pointer: coarse) {
   /* Smaller than 16px and a phone zooms into the field. */

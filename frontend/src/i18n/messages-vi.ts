@@ -153,6 +153,7 @@ export default {
   msg_sticker_note: '[Sticker]',
   msg_image_note: '[Ảnh]',
   msg_file_note: '[File đính kèm]',
+  msg_recalled_note: 'Tin nhắn đã được thu hồi',
 
   // Export
   msg_export: 'Xuất tin nhắn',

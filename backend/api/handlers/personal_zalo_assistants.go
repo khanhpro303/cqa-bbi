@@ -62,6 +62,18 @@ func personalZaloSecondBrain(ctx context.Context, req personalZaloChatbotRequest
 	return grant
 }
 
+// notePersonalZaloTold keeps what a person who trains the vault wrote in this
+// turn (agents.NoteTold).
+func notePersonalZaloTold(ctx context.Context, req personalZaloChatbotRequest, grant *engine.SecondBrainGrant) {
+	agents.NoteTold(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID}, grant, redactPersonalZaloInternbotSecrets(req.Text))
+}
+
+// personalZaloSavesNoteNow reports whether the message only agrees to a note
+// draft that waits for its sender (agents.SavesNoteNow).
+func personalZaloSavesNoteNow(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) bool {
+	return agents.SavesNoteNow(ctx, req.TenantID, req.Text, func() *engine.SecondBrainGrant { return personalZaloSecondBrain(ctx, req, identity) })
+}
+
 // personalZaloAssistantsUser is the member the sender of a 1:1 message is now.
 func personalZaloAssistantsUser(ctx context.Context, req personalZaloChatbotRequest) (string, error) {
 	channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ChannelType: "personal_zalo_import", ExternalID: req.AccountExternalID}

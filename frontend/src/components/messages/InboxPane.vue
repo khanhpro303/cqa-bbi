@@ -208,7 +208,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-views { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-inline: 14px; padding: 3px; border-radius: 12px; background: var(--cqa-tint); }
 .inbox-views::before { content: ''; position: absolute; inset: 3px auto 3px 3px; inline-size: calc((100% - 6px) / 3); border-radius: 9px; background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.13); transform: translateX(calc(var(--at) * 100%)); transition: transform 0.32s var(--inbox-ease); }
 .v-theme--dark .inbox-views::before { background: rgba(var(--v-theme-on-surface), 0.12); }
-.inbox-views button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-inline-size: 0; block-size: 32px; padding: 0 4px; border: 0; border-radius: 9px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
+.inbox-views button { position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; min-inline-size: 0; block-size: 32px; padding: 0 2px; border: 0; border-radius: 9px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
 .inbox-views button[aria-pressed='true'] { color: rgb(var(--v-theme-on-surface)); }
 .inbox-views button:focus-visible, .inbox-kind:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
 .inbox-views__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgba(var(--v-theme-on-surface), 0.09); color: rgb(var(--v-theme-on-surface)); font-size: 0.6875rem; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
@@ -247,7 +247,11 @@ onBeforeUnmount(() => clearTimeout(timer))
 .row-enter-from { opacity: 0; transform: translateY(-14px); }
 .row-leave-active { position: absolute; inset-inline: 4px; opacity: 0; }
 @media (pointer: coarse) {
+  .inbox-tool.v-btn { inline-size: 44px; block-size: 44px; }
   .inbox-views button { block-size: 40px; }
+  /* One line, however many channels there are: the rest is a swipe away. */
+  .inbox-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .inbox-kinds::-webkit-scrollbar { display: none; }
   .inbox-kind { block-size: 38px; border-radius: 19px; padding-inline: 9px 13px; }
 }
 @media (prefers-reduced-motion: no-preference) {

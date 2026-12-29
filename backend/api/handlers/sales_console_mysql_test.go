@@ -206,7 +206,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	if !q.Sandbox || q.SentVia != salesmissions.ViaConsole || q.OwnerUserID != tester {
 		t.Fatalf("console question: %+v", q)
 	}
-	if r := salesmissions.HandleManagerReply(ctx, tenant, tester, "ok bán"); r.Handled {
+	if r := salesmissions.HandleManagerReply(ctx, tenant, tester, "ok bán", salesmissions.Chat{}); r.Handled {
 		t.Fatal("a real Zalo reply answered the console question")
 	}
 	// The tester answers as the person in charge: 1,450k approved.

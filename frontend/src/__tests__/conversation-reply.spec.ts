@@ -53,6 +53,15 @@ describe('where the customer is answered', () => {
     expect(store.drafts).toEqual({})
   })
 
+  it('writes from a press anywhere in the box, but not from one on a button', async () => {
+    const { wrapper, field } = await box()
+    await wrapper.get('.reply-box').trigger('click')
+    expect(document.activeElement).toBe(field().element)
+    field().element.blur()
+    await wrapper.get(find('reply-attach')).trigger('click')
+    expect(document.activeElement).not.toBe(field().element)
+  })
+
   it('holds back what is too long or empty', async () => {
     const { wrapper, type, enter } = await box()
     await type('   ')
@@ -272,5 +281,7 @@ describe('the words of an answer', () => {
     expect(lastWords({ text: '{"href":"https://a.vn/x.jpg","thumb":"https://a.v', content_type: 'image' }, t)).toBe('msg_image_note')
     expect(lastWords({ text: '[sticker]' }, t)).toBe('msg_sticker_note')
     expect(lastWords({ text: '[gấp] gọi lại' }, t)).toBe('[gấp] gọi lại')
+    // A message taken back in Zalo comes as its ids alone, here cut short.
+    expect(lastWords({ text: '{"globalMsgId":7512345,"cliMsgId":17' }, t)).toBe('msg_recalled_note')
   })
 })

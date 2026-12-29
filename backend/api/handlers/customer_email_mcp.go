@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -193,7 +194,7 @@ func visibleCustomerEmailMCPTools(ctx context.Context, tenantID, agentType strin
 // in a new session, which holds nothing of the draft.
 func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 	var rows []models.CustomerEmail
-	if err := c.emails(db.DB.WithContext(ctx)).Select("id", "customer_name", "subject").Where("status = ? AND expires_at > ?", models.WorkNoticeDraft, dongNghiepClock()).
+	if err := c.emails(db.DB.WithContext(ctx)).Select("id", "customer_name", "subject", "shown_at").Where("status = ? AND expires_at > ?", models.WorkNoticeDraft, dongNghiepClock()).
 		Order("created_at, id").Limit(5).Find(&rows).Error; err != nil {
 		log.Printf("[customer-email] channel %s: read what waits: %v", c.scope.channel.ID, err)
 	}
@@ -201,8 +202,33 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 		return ""
 	}
 	note := "\nBản nháp đang chờ chính nhân viên này duyệt trong chat:"
+	var shown time.Time
 	for _, row := range rows {
+		if row.ShownAt != nil && row.ShownAt.After(shown) {
+			shown = *row.ShownAt
+		}
 		note += fmt.Sprintf("\n- email_id %s, gửi %s, tiêu đề \"%s\"", row.ID, engine.UntrustedText(row.CustomerName), engine.UntrustedText(row.Subject))
+	}
+	// What else their next words may be a yes to.
+	before, after, err := salesmissions.Asked(ctx, c.scope.channel.TenantID, c.userID, shown)
+	var notes int64
+	if err == nil {
+		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ? AND expires_at > ?",
+			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown, time.Now()).Count(&notes).Error
+	}
+	if err != nil {
+		log.Printf("[customer-email] channel %s: read what else waits: %v", c.scope.channel.ID, err)
+	}
+	if len(before) > 0 {
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời từ trước mail này: " + strings.Join(before, ", ") +
+			". Tin nói về giá hay việc bán hàng là trả lời câu đó, không phải đồng ý gửi mail: nhờ họ nhắn lại kèm mã câu hỏi."
+	}
+	if len(after) > 0 {
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời, hỏi sau mail này: " + strings.Join(after, ", ") +
+			". Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào, trả lời câu hỏi kia thì nhắn kèm mã của nó."
+	}
+	if notes > 0 {
+		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số hoặc bằng nút Lưu trên liên kết đã gửi, soạn sau mail này. Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
 	return note
 }
@@ -239,6 +265,10 @@ func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p 
 		case "draft":
 			answer, err = draftCustomerEmail(ctx, caller, args.CustomerCode, args.Subject, args.Body, args.FileIDs)
 		case "send":
+			if p.SecondBrain != nil && p.SecondBrain.OnlyNote {
+				err = notDone("tin này nói về lưu ghi chú, chưa phải đồng ý gửi mail. Hỏi lại nhân viên về mail.")
+				break
+			}
 			answer, err = sendDraftedCustomerEmail(ctx, caller, strings.TrimSpace(args.EmailID))
 		case "cancel":
 			answer, err = cancelDraftedCustomerEmail(ctx, caller, strings.TrimSpace(args.EmailID))

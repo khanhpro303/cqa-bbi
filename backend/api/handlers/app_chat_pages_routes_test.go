@@ -37,6 +37,7 @@ var appPageNotHere = []struct {
 	{"the chat has a tool of its own for it", []string{
 		"* /internal-work/:caseId", "* /managed-internal-work*", "* /agent-memories*", "POST /agent-tasks", "POST /agent-tasks/:taskId/*",
 		"POST /my-assistants", "PUT /my-assistants/:assistantId", "PUT /dropship/shipments/:id/identity", "PATCH /dropship/shipments/:id/identity"}},
+	{"a note drafted on Zalo is agreed to by whoever reads it on its own card", []string{"POST /second-brain/drafts/:draftId/*"}},
 	{"it is the chat itself", []string{"* /app-chat/*"}},
 	{"keys, passwords, sign-ins and connections: a secret never goes through a model", []string{
 		"* /ai-agents/sepay*", "* /facebook/connect*", "POST /channels", "POST /channels/:channelId/reauth", "* /channels/:channelId/personal-zalo-gateway/*",

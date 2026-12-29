@@ -376,6 +376,7 @@ onUnmounted(() => { disposed = true; requestSequence++; controller?.abort(); cle
   .source-table :deep(tr) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto !important; }
   .source-table :deep(tr + tr) { border-top: 1px solid rgb(var(--v-theme-on-surface), .12); }
   .source-table :deep(td:nth-child(n)) { display: block; width: auto; height: auto !important; padding: 12px; border-bottom: 0 !important; }
+  .source-table :deep(td > *) { max-width: 100% !important; }
   .source-table :deep(td)::before { content: attr(data-label); display: block; margin-bottom: 8px; font-size: 12px; font-weight: 600; color: rgb(var(--v-theme-on-surface), .65); }
 }
 @media (max-width: 480px) { .source-table :deep(tr) { grid-template-columns: minmax(0, 1fr); } }

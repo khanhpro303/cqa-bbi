@@ -18,7 +18,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 | Chat | Lượt chat Zalo OA / Zalo cá nhân do agent Native hoặc Langflow trả lời |
 | Console thử | Lượt thử trên console agent, xem thử tài liệu và console Sales (handler gắn nhãn `agentsession.WithSource`) |
 | Việc giao | Lượt chạy của agent khi xử lý [việc được giao](./agent-tasks.md) trong app |
-| Trình duyệt | Tác vụ Browser MCP: kế hoạch, từng thao tác, bước chờ duyệt |
+| Trình duyệt | Tác vụ Trình duyệt MCP: kế hoạch, từng thao tác, bước chờ duyệt |
 
 ## Cách ghi (một mô hình chung)
 
