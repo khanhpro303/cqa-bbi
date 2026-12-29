@@ -1540,3 +1540,24 @@ func (z *ZaloOAAdapter) RejectGMFGroupPendingInvites(ctx context.Context, groupI
 	_, err := z.doRequestJSON(ctx, "POST", "https://openapi.zalo.me/v3.0/oa/group/rejectpendinginvite", payload)
 	return err
 }
+
+// FetchGMFGroupAvatar reads the photo of one GMF group, "" when it has none.
+// It goes through doRequest, whose refusals are a *ZaloAPIError, so a caller
+// can tell "out of quota" from "Zalo did not answer".
+func (z *ZaloOAAdapter) FetchGMFGroupAvatar(ctx context.Context, groupID string) (string, error) {
+	result, err := z.doRequest(ctx, "GET", "https://openapi.zalo.me/v3.0/oa/group/getgroup?"+url.Values{"group_id": {groupID}}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	data, _ := result["data"].(map[string]interface{})
+	info, ok := data["group_info"].(map[string]interface{})
+	if !ok {
+		info = data
+	}
+	for _, field := range []string{"avatar", "group_avatar"} {
+		if avatar, _ := info[field].(string); avatar != "" {
+			return avatar, nil
+		}
+	}
+	return "", nil
+}

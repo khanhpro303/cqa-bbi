@@ -17,6 +17,12 @@ Trên điện thoại, mỗi lần hiện một phần: chọn một hội tho�
 
 Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất, số tin bạn chưa đọc và luồng nào đang chạy hay đang chờ bạn. Tin mới tự hiện, không phải tải lại trang.
 
+Ảnh đại diện trên mỗi dòng và đầu hội thoại là ảnh của khách hoặc của nhóm, lấy từ kênh nguồn (Messenger, Zalo OA, Zalo cá nhân); góc dưới là biểu tượng hoặc ảnh của kênh. Ảnh hiện sau danh sách một chút. Khi kênh không cho ảnh, dòng hiện chữ cái đầu của tên:
+
+- **Messenger**: Page đã lưu token Pancake lấy ảnh khách từ Pancake. Page khác lấy từ Meta, và Meta chỉ cho khi ứng dụng Facebook được duyệt quyền **Business Asset User Profile Access** (Advanced Access).
+- **Zalo OA**: khách chưa quan tâm OA hoặc gói OA không cho đọc hồ sơ thì không có ảnh. Khi OA hết hạn mức API, CQA ngừng hỏi ảnh một giờ.
+- **Zalo cá nhân**: cần tài khoản đang đăng nhập ở gateway.
+
 - **Chưa đọc** là của riêng từng người: bạn đọc rồi thì đồng nghiệp vẫn thấy chưa đọc. Lần đầu bạn mở trang, mọi tin cũ được coi là đã đọc.
 - **Chờ trả lời** là hội thoại mà tin cuối cùng là của khách.
 - Hai mục này chỉ tính hội thoại có tin trong 30 ngày gần nhất.

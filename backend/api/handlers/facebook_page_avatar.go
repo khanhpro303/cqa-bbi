@@ -113,38 +113,18 @@ func (lookup *facebookAvatarLookup) store(key facebookAvatarKey, avatarURL strin
 }
 
 func (lookup *facebookAvatarLookup) fetch(ctx context.Context, cfg *config.Config, record models.Channel) string {
-	data, err := pkg.Decrypt(record.CredentialsEncrypted, cfg.EncryptionKey)
+	page, ok := facebookPageAccess(cfg, record)
+	if !ok {
+		return ""
+	}
+	query := page.query()
+	query.Set("redirect", "0")
+	query.Set("width", "96")
+	query.Set("height", "96")
+	req, err := page.get(ctx, cfg, page.pageID+"/picture", query)
 	if err != nil {
 		return ""
 	}
-	var credentials struct {
-		channels.FacebookCredentials
-		AppSecret string `json:"app_secret"`
-	}
-	if err := json.Unmarshal(data, &credentials); err != nil {
-		return ""
-	}
-	token := strings.TrimSpace(credentials.AccessToken)
-	pageID := strings.TrimSpace(record.ExternalID)
-	if pageID == "" {
-		pageID = strings.TrimSpace(credentials.PageID)
-	}
-	if _, err := strconv.ParseUint(pageID, 10, 64); err != nil || token == "" {
-		return ""
-	}
-
-	endpoint := facebookGraphBaseURL + "/" + url.PathEscape(facebookAPIVersion(cfg)) + "/" + pageID + "/picture"
-	query := url.Values{"redirect": {"0"}, "width": {"96"}, "height": {"96"}}
-	if secret := strings.TrimSpace(credentials.AppSecret); secret != "" {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(token))
-		query.Set("appsecret_proof", hex.EncodeToString(mac.Sum(nil)))
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := lookup.client.Do(req)
 	if err != nil {
 		return ""
@@ -162,7 +142,65 @@ func (lookup *facebookAvatarLookup) fetch(ctx context.Context, cfg *config.Confi
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&picture); err != nil || picture.Data.IsSilhouette {
 		return ""
 	}
-	avatar, err := url.Parse(picture.Data.URL)
+	return facebookPhotoURL(picture.Data.URL)
+}
+
+// facebookPage is what a Graph read about a Page's picture or people needs.
+type facebookPage struct {
+	pageID, token, appSecret string
+}
+
+func facebookPageAccess(cfg *config.Config, record models.Channel) (facebookPage, bool) {
+	data, err := pkg.Decrypt(record.CredentialsEncrypted, cfg.EncryptionKey)
+	if err != nil {
+		return facebookPage{}, false
+	}
+	var credentials struct {
+		channels.FacebookCredentials
+		AppSecret string `json:"app_secret"`
+	}
+	if err := json.Unmarshal(data, &credentials); err != nil {
+		return facebookPage{}, false
+	}
+	page := facebookPage{
+		token:     strings.TrimSpace(credentials.AccessToken),
+		pageID:    strings.TrimSpace(record.ExternalID),
+		appSecret: strings.TrimSpace(credentials.AppSecret),
+	}
+	if page.pageID == "" {
+		page.pageID = strings.TrimSpace(credentials.PageID)
+	}
+	if _, err := strconv.ParseUint(page.pageID, 10, 64); err != nil || page.token == "" {
+		return facebookPage{}, false
+	}
+	return page, true
+}
+
+// query carries the proof that the token is used by its app.
+func (page facebookPage) query() url.Values {
+	query := url.Values{}
+	if page.appSecret != "" {
+		mac := hmac.New(sha256.New, []byte(page.appSecret))
+		mac.Write([]byte(page.token))
+		query.Set("appsecret_proof", hex.EncodeToString(mac.Sum(nil)))
+	}
+	return query
+}
+
+func (page facebookPage) get(ctx context.Context, cfg *config.Config, path string, query url.Values) (*http.Request, error) {
+	endpoint := facebookGraphBaseURL + "/" + url.PathEscape(facebookAPIVersion(cfg)) + "/" + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+page.token)
+	return req, nil
+}
+
+// facebookPhotoURL keeps a picture address only when it is Facebook's own and
+// carries no credentials, "" otherwise.
+func facebookPhotoURL(raw string) string {
+	avatar, err := url.Parse(raw)
 	if err != nil || avatar.Scheme != "https" || avatar.User != nil {
 		return ""
 	}
