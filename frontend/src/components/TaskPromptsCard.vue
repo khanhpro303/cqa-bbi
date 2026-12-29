@@ -121,13 +121,14 @@
           </div>
           <div v-if="group.key === TOOL_TEXTS" class="text-body-2 text-medium-emphasis mb-2">{{ $t('task_prompt_tools_note') }}</div>
           <template v-for="section in group.sections" :key="section.key">
-          <button v-if="section.label" type="button" class="tool-head" :aria-expanded="sectionOpen(section.key)" :data-testid="`task-prompt-tools-${section.key}`" @click="toggleSection(section.key)">
-            <v-icon size="18" class="text-medium-emphasis">{{ section.icon }}</v-icon>
+          <button v-if="section.label" type="button" class="tool-head" :class="{ 'is-fixed': filtering }" :aria-expanded="sectionOpen(section.key)" :data-testid="`task-prompt-tools-${section.key}`" @click="toggleSection(section.key)">
+            <img v-if="providerLogo(section.label)" :src="providerLogo(section.label)" alt="" class="provider-logo">
+            <v-icon v-else size="18" class="text-medium-emphasis">{{ section.icon }}</v-icon>
             <span class="tool-head-name">{{ section.label }}</span>
             <v-chip size="x-small" variant="tonal">{{ section.tasks.length }}</v-chip>
             <v-chip v-if="section.customized" size="x-small" color="primary" variant="tonal">{{ t('engine_custom_count', { count: section.customized }) }}</v-chip>
             <v-chip v-if="section.changed" size="x-small" color="warning" variant="tonal">{{ t('task_prompt_new_default_count', { count: section.changed }) }}</v-chip>
-            <v-icon size="18" class="tool-head-arrow">{{ sectionOpen(section.key) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+            <v-icon v-if="!filtering" size="18" class="tool-head-arrow">{{ sectionOpen(section.key) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </button>
           <v-list v-if="!section.label || sectionOpen(section.key)" density="compact" class="py-0 task-prompt-list" :class="{ 'tool-list': section.label }">
             <template v-for="task in section.tasks" :key="task.prompt.key">
@@ -187,19 +188,22 @@
     <v-dialog v-model="editorOpen" max-width="900px" persistent scrollable>
       <v-card v-if="editing">
         <v-card-title class="d-flex align-center text-wrap">
-          <img v-if="isTool && providerLogo(editing.title)" :src="providerLogo(editing.title)" alt="" class="provider-logo mr-2">
+          <img v-if="providerLogo(editing.title)" :src="providerLogo(editing.title)" alt="" class="provider-logo mr-2">
           <v-icon v-else start>mdi-script-text-outline</v-icon>
           {{ editing.title }}
           <v-spacer />
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" :disabled="saving" @click="editorOpen = false" />
         </v-card-title>
         <v-card-text>
-          <div v-if="!editing.run_when" class="text-body-2 text-medium-emphasis mb-3">{{ editing.description }}</div>
-          <v-alert v-if="editing.run_when" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('task_prompt_run_when', { condition: editing.run_when }) }}</v-alert>
+          <div v-if="isTool || !editing.run_when" class="text-body-2 text-medium-emphasis mb-3" data-testid="task-prompt-editor-about">
+            {{ editing.description }}
+            <div v-if="isTool" class="tool-codes mt-1"><code v-for="name in toolCodes(editing)" :key="name">{{ name }}</code></div>
+          </div>
+          <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">{{ $t('task_prompt_run_when', { condition: editing.run_when }) }}</v-alert>
           <ChangedDefault
             v-if="editing.changed_base" :before="editing.changed_base" :after="editing.default"
-            :can-write="canWrite" :saving="saving" :keep-disabled="!draft.trim() || missingRequired.length > 0"
-            @keep="saveDraft" @take="takeDefault"
+            :can-write="canWrite" :saving="saving" :draft="draftState" :added="addedParts"
+            @keep="keepMine" @take="takeDefault" @back="draft = editing.value"
           />
           <div v-if="editing.required?.length && !isTool" class="mb-3" data-testid="task-prompt-required">
             <span class="text-caption font-weight-medium mr-1">{{ $t('task_prompt_required') }}</span>
@@ -228,12 +232,16 @@
           <div v-if="isTool && editing.placeholders?.length" class="mb-3" data-testid="task-prompt-tool-parts">
             <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_tool_parts') }}</div>
             <div v-for="ph in editing.placeholders" :key="ph.name" class="tool-part mb-1">
-              <v-chip size="small" variant="tonal" :color="draft.includes(`{${ph.name}}`) ? 'success' : 'error'" class="placeholder-chip" :disabled="!canWrite" @click="insertPlaceholder(ph.name)">
+              <v-chip size="small" variant="tonal" :color="lacks(ph.name) ? 'error' : 'success'" class="placeholder-chip" :data-testid="`task-prompt-part-${ph.name}`" v-on="canWrite ? { click: () => insertPlaceholder(ph.name) } : {}">
+                <v-icon v-if="lacks(ph.name)" start size="14">mdi-alert-circle-outline</v-icon>
                 <code>{{ '{' + ph.name + '}' }}</code>
               </v-chip>
-              <span class="text-caption">{{ ph.description }}</span>
+              <span class="text-caption">
+                <strong v-if="lacks(ph.name)" class="text-error">{{ $t('task_prompt_tool_part_missing') }}</strong>
+                {{ ph.description }}
+              </span>
             </div>
-            <div class="text-caption text-medium-emphasis">{{ $t('task_prompt_tool_parts_hint') }}</div>
+            <div class="text-caption text-medium-emphasis">{{ $t(canWrite ? 'task_prompt_tool_parts_hint' : 'task_prompt_tool_parts_hint_read') }}</div>
           </div>
           <v-textarea
             ref="textareaRef"
@@ -265,6 +273,10 @@
               />
             </div>
             <pre class="message-preview pa-3 rounded" data-testid="task-prompt-preview">{{ preview }}</pre>
+            <div v-if="isTool" class="text-caption text-medium-emphasis mt-1">{{ $t('task_prompt_tool_preview_hint') }}</div>
+            <div v-if="tooLong" class="text-caption text-warning mt-1" data-testid="task-prompt-too-long">
+              {{ $t('task_prompt_tool_too_long', { count: [...preview].length.toLocaleString(locale), max: TOOL_DESCRIPTION_MAX.toLocaleString(locale) }) }}
+            </div>
           </template>
           <template v-if="editing.format">
             <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_fixed_format') }}</div>
@@ -276,7 +288,7 @@
           <v-btn v-if="canWrite" variant="text" :disabled="draft === editing.default" @click="draft = editing.default">
             {{ $t('task_prompt_reset') }}
           </v-btn>
-          <v-btn variant="text" prepend-icon="mdi-eye-outline" data-testid="task-prompt-preview-open" @click="openFullPreview(editing.key)">
+          <v-btn v-if="!isTool" variant="text" prepend-icon="mdi-eye-outline" data-testid="task-prompt-preview-open" @click="openFullPreview(editing.key)">
             {{ $t('task_prompt_full_preview') }}
           </v-btn>
           <v-spacer />
@@ -637,7 +649,21 @@ const groupIcons: Record<string, string> = {
 const search = ref<string | null>('')
 const openGroups = ref<string[]>([])
 
+// The name of the tool texts' own group is in every one of them, so only a
+// search for that name brings them all up.
+function namesToolTexts(q: string) {
+  return q.length > 8 && foldText(t(groupLabels[TOOL_TEXTS])).startsWith(q)
+}
+
+function matchesToolText(p: TaskPrompt, q: string) {
+  const tools = p.describes_tools || []
+  return [p.title, p.description, p.key, t(p.tool_group ? `ag_group_${p.tool_group}` : 'task_prompt_tools_general'), p.value,
+    ...(p.placeholders || []).map(ph => ph.example), ...tools, ...tools.map(toolLabel)]
+    .some(text => text && foldText(text).includes(q))
+}
+
 function matches(p: TaskPrompt | CustomPromptRule | EnginePrompt, q: string) {
+  if ('kind' in p && p.kind === 'tool') return namesToolTexts(q) || matchesToolText(p, q)
   const description = 'description' in p ? p.description : ''
   const key = 'key' in p ? p.key : p.task_key
   const group = groupLabels[p.group]
@@ -683,7 +709,7 @@ const changedCount = computed(() => prompts.value.filter(p => p.changed_base).le
 function toolSections(rows: PromptRow[], q: string) {
   const order = ['', ...TOOL_GROUP_ORDER]
   const linked = prompts.value
-    .filter(p => p.group !== TOOL_TEXTS && p.describes_tools?.length && (!q || matches(p, q)) && (!onlyChanged.value || p.changed_base))
+    .filter(p => p.group !== TOOL_TEXTS && p.describes_tools?.length && (!q || namesToolTexts(q) || matchesToolText(p, q)) && (!onlyChanged.value || p.changed_base))
     .map(prompt => ({ prompt, rules: [], elsewhere: t(groupLabels[prompt.group] || prompt.group) }))
   const byTools = new Map<string, PromptRow[]>()
   for (const row of [...rows, ...linked]) {
@@ -739,25 +765,34 @@ const groups = computed(() => {
   }
   // The chatbot's rules come first, then the group of the engine prompts.
   const listed = order.includes('chatbot') ? ['chatbot', ...order.filter(key => key !== 'chatbot')] : order
-  return listed.map(key => ({
-    engine: engineByGroup[key] || [],
-    key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
-    sections: key === TOOL_TEXTS ? toolSections(byGroup[key], q)
-      : [{ key, label: '', icon: '', tasks: byGroup[key], customized: 0, changed: 0 }],
-    changed: byGroup[key].filter(row => row.prompt.changed_base).length,
-    total: byGroup[key].reduce((count, task) => count + 1 + task.rules.length, 0)
-      + (sectionByGroup[key]?.length || 0) + (engineByGroup[key]?.length || 0),
-    customized: byGroup[key].reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0)
-      + (sectionByGroup[key]?.length || 0)
-      + (engineByGroup[key]?.filter(item => item.customized).length || 0),
-  }))
+  return listed.map(key => {
+    const sections = key === TOOL_TEXTS ? toolSections(byGroup[key], q)
+      : [{ key, label: '', icon: '', tasks: byGroup[key], customized: 0, changed: 0 }]
+    // Every row the group shows, the ones leading to another group included.
+    const rows = sections.flatMap(section => section.tasks)
+    return {
+      engine: engineByGroup[key] || [],
+      key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
+      sections,
+      changed: rows.filter(row => row.prompt.changed_base).length,
+      total: rows.reduce((count, task) => count + 1 + task.rules.length, 0)
+        + (sectionByGroup[key]?.length || 0) + (engineByGroup[key]?.length || 0),
+      customized: rows.reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0)
+        + (sectionByGroup[key]?.length || 0)
+        + (engineByGroup[key]?.filter(item => item.customized).length || 0),
+    }
+  })
 })
 
+// A search and the changed-default filter show every row they leave.
+const filtering = computed(() => Boolean((search.value || '').trim()) || onlyChanged.value)
+
 function sectionOpen(key: string) {
-  return Boolean(search.value) || onlyChanged.value || openSections.value.includes(key)
+  return filtering.value || openSections.value.includes(key)
 }
 
 function toggleSection(key: string) {
+  if (filtering.value) return
   openSections.value = openSections.value.includes(key) ? openSections.value.filter(k => k !== key) : [...openSections.value, key]
 }
 
@@ -899,19 +934,17 @@ watch(previewOpen, (open) => {
   }
 })
 
-// Searching opens every group that has a match.
-watch([search, groups], ([q], [prev]) => {
-  if ((q || '').trim()) openGroups.value = groups.value.map(g => g.key)
-  else if (prev) openGroups.value = []
+// Searching or filtering opens every group that has a match.
+watch([filtering, groups], ([on], [was]) => {
+  if (on) openGroups.value = groups.value.map(g => g.key)
+  else if (was) openGroups.value = []
 })
-
-watch(onlyChanged, on => { openGroups.value = on ? groups.value.map(g => g.key) : [] })
 watch(changedCount, count => { if (!count) onlyChanged.value = false })
 
 const isMessage = computed(() => editing.value?.kind === 'message')
 const isTool = computed(() => editing.value?.kind === 'tool')
 // Both have placeholders, so the editor shows the text with them filled in.
-const hasPreview = computed(() => isMessage.value || isTool.value)
+const hasPreview = computed(() => isMessage.value || (isTool.value && Boolean(editing.value?.placeholders?.length)))
 const textareaRef = ref<any>(null)
 const previewConditions = ref(false)
 const lineConditions = computed(() => (editing.value?.placeholders || []).filter(p => p.line).map(p => p.name))
@@ -941,7 +974,24 @@ const preview = computed(() => {
     if (p.line) show[p.name] = previewConditions.value
     else vars[p.name] = p.example || ''
   }
-  return fillMessageTemplate(draft.value, vars, show)
+  const text = fillMessageTemplate(draft.value, vars, show)
+  if (!isTool.value) return text
+  // A bot still reads a part the text does not hold, after it (engine.fillToolText).
+  const missing = (editing.value?.placeholders || []).filter(p => p.example && lacks(p.name)).map(p => `${p.description}: ${p.example}`)
+  return [text, ...missing].join('\n')
+})
+
+function lacks(name: string) {
+  return !draft.value.includes(`{${name}}`)
+}
+
+// OpenAI refuses a request whose tool has a longer description. The rules that
+// stand in a prompt have no such limit.
+const TOOL_DESCRIPTION_MAX = 1024
+const tooLong = computed(() => {
+  const p = editing.value
+  if (!p || p.kind !== 'tool' || p.key.startsWith('tool_rules_') || draft.value === p.default) return false
+  return [...preview.value].length > TOOL_DESCRIPTION_MAX
 })
 
 const unknownPlaceholders = computed(() => {
@@ -1187,12 +1237,31 @@ async function openFullPreview(taskKey: string) {
   }
 }
 
-async function saveDraft() {
+// Whether the editor holds the company's text, the new default, or something
+// typed since.
+const draftState = computed(() => draft.value === editing.value?.value ? 'mine' : draft.value === editing.value?.default ? 'default' : 'typed')
+
+// The parts of the new default that the company's text does not hold yet.
+const addedParts = computed(() => isTool.value
+  ? (editing.value?.placeholders || []).filter(p => !editing.value!.value.includes(`{${p.name}}`)).map(p => p.description) : [])
+
+// Keeping the company's text saves the text in use, never what the editor
+// holds: after "take the new default" that is the default, and saving it would
+// remove the edit.
+function keepMine() {
+  if (editing.value) return save(editing.value.value)
+}
+
+function saveDraft() {
+  return save(draft.value)
+}
+
+async function save(value: string) {
   if (!editing.value || saving.value) return
   const revision = tenantRevision
   saving.value = true
   try {
-    const { data } = await api.put(`/tenants/${props.tenantId}/settings/ai-prompts/${editing.value.key}`, { value: draft.value })
+    const { data } = await api.put(`/tenants/${props.tenantId}/settings/ai-prompts/${editing.value.key}`, { value })
     if (revision !== tenantRevision) return
     const i = prompts.value.findIndex(p => p.key === data.key)
     if (i >= 0) prompts.value[i] = data
@@ -1250,7 +1319,8 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   white-space: normal;
   -webkit-line-clamp: unset;
 }
-.changed-notice { flex: 1 1 240px; }
+.changed-notice { flex: 1 1 240px; color: rgb(var(--v-theme-on-surface)); }
+.changed-notice + .v-btn { color: rgb(var(--v-theme-on-surface)); }
 .tool-head {
   display: flex;
   align-items: center;
@@ -1262,7 +1332,8 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   border-top: 1px solid rgba(var(--v-border-color), .1);
   text-align: start;
 }
-.tool-head:hover { background: rgba(var(--v-theme-on-surface), .035); }
+.tool-head.is-fixed { cursor: default; }
+.tool-head:not(.is-fixed):hover { background: rgba(var(--v-theme-on-surface), .035); }
 .tool-head:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .tool-head-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .tool-head-arrow { margin-left: auto; }

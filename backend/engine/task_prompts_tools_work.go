@@ -107,7 +107,7 @@ const (
 
 const (
 	toolForTasks = "Khi làm việc được giao trên app: "
-	toolForApp   = "Trong Hỏi CQA và Telegram: "
+	toolForApp   = "Trong Hỏi CQA: "
 )
 
 var workToolPrompts = []TaskPrompt{

@@ -39,7 +39,7 @@ const (
 )
 
 var toolRulePrompts = []TaskPrompt{
-	toolText(PromptToolProductRules, toolProductLookups, "Quy tắc chung khi tra giá, mã SKU và tồn kho",
+	toolText(PromptToolProductRules, toolProductLookups, "Quy tắc chung khi tra sản phẩm",
 		"Áp dụng cho mọi câu hỏi về sản phẩm, với khách và nhân viên: giữ đúng dòng đã chọn, hỏi lại khi còn nhiều mẫu, trả lời phần đã có căn cứ."+toolRuleFirst,
 		`- Với luồng đặt hàng chưa chốt được mã hàng, dùng kết quả danh mục để chuẩn bị lời mời tự đặt hoặc câu hỏi xác nhận. Luồng đặt hàng quy định thời điểm kiểm tồn và cách hỏi xác nhận. Quy tắc về phạm vi tra cứu và căn cứ vẫn áp dụng ở mọi bước.
 - Phần cố định này ưu tiên hơn các hướng dẫn cũ hoặc mâu thuẫn về giá, mã SKU và tồn kho. Hỏi giá, hỏi mã và hỏi tồn là các yêu cầu riêng. Giữ các yêu cầu gốc qua lượt chọn dòng, màu hoặc size. Câu trả lời màu/size sau luồng chọn SKU để tra tồn vẫn là yêu cầu tồn. Nếu hỏi cả giá và tồn, chỉ trả từng phần có dữ liệu xác nhận.

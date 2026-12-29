@@ -93,7 +93,7 @@ func TestToolTextsNameRealPrompts(t *testing.T) {
 	for _, p := range TaskPrompts() {
 		titles = append(titles, p.Title)
 	}
-	named := regexp.MustCompile(`prompt ([^.,]+)[.,]`)
+	named := regexp.MustCompile(`(?:prompt|theo mục) ([^.,]+)[.,]`)
 	for _, p := range toolTextPrompts() {
 		for _, m := range named.FindAllStringSubmatch(p.Description, -1) {
 			if m[1][:1] == strings.ToUpper(m[1][:1]) && !slices.Contains(titles, m[1]) {

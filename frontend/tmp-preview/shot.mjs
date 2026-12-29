@@ -8,6 +8,9 @@ d.customized = true
 const lines = d.default.split('\n'); lines[1] = 'Mỗi dòng kết quả là một phiếu xuất (câu của bản gốc cũ, dữ liệu mẫu).'
 d.changed_base = lines.join('\n')
 const o = edited.data.find(p => p.key === 'tool_lookup_order'); o.value = o.value + ' Trả lời ngắn, nêu mã đơn trước.'; o.customized = true
+const g = edited.data.find(p => p.key === 'tool_rules_debt'); g.value = 'Khi chưa rõ công nợ hay tiền của một đơn thì hỏi lại một câu.'; g.customized = true
+g.changed_base = g.default.replace('hỏi đúng một câu', 'hỏi lại').replace('- {he_thong_hoi}\n', '')
+const reader = structuredClone(edited); reader.can_write = false
 mkdirSync('shots', { recursive: true })
 const browser = await chromium.launch()
 const problems = []
@@ -55,5 +58,14 @@ await tour('dien-thoai', 390, 844, '')
 const s = await open('tim', 390, 844, base)
 await s.locator('[data-testid="task-prompt-search"] input').fill('sepay'); await s.waitForTimeout(600)
 await s.screenshot({ path: 'shots/dien-thoai-6-tim-sepay.png', fullPage: true })
+for (const [tag, w, h, data] of [['may-tinh', 1280, 900, edited], ['dien-thoai', 390, 844, edited], ['chi-xem', 390, 844, reader]]) {
+  const r = await open(tag, w, h, data)
+  await r.click('[data-testid="task-prompt-changed-only"]'); await r.waitForTimeout(500)
+  await r.screenshot({ path: `shots/${tag}-7-loc.png`, fullPage: true })
+  await r.click('[data-testid="task-prompt-tool_rules_debt"]'); await r.waitForSelector('[data-testid="changed-default"]'); await r.waitForTimeout(500)
+  await r.screenshot({ path: `shots/${tag}-8-them-phan-moi.png` })
+  if (tag !== 'chi-xem') { await r.click('[data-testid="changed-default-take"]'); await r.waitForTimeout(400); await r.screenshot({ path: `shots/${tag}-9-dung-ban-moi.png` }) }
+  await r.close()
+}
 await browser.close()
 console.log(JSON.stringify(problems, null, 1))

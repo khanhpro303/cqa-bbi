@@ -48,9 +48,10 @@ describe('texts of the bot tools', () => {
     const vm = wrapper.vm as any
     const tools = vm.groups.find((g: any) => g.key === 'bot_tools')
     expect(tools.sections.map((s: any) => [s.key, s.tasks.length])).toEqual([['general', 1], ['orders', 2], ['internal_finance', 1]])
-    // The row that leads elsewhere is not counted twice.
-    expect(tools.total).toBe(3)
-    expect(tools.customized).toBe(0)
+    // The header counts what its sections show, the row that leads elsewhere too.
+    expect(tools.total).toBe(4)
+    expect(tools.customized).toBe(1)
+    expect(tools.sections.reduce((n: number, s: any) => n + s.customized, 0)).toBe(1)
 
     expect(wrapper.find('[data-testid="task-prompt-tool_lookup_order"]').exists()).toBe(false)
     await wrapper.get('[data-testid="task-prompt-tools-orders"]').trigger('click')
@@ -73,6 +74,37 @@ describe('texts of the bot tools', () => {
     expect(wrapper.find('[data-testid="task-prompt-tool_lookup_order"]').exists()).toBe(false)
   })
 
+  it('searches the names of the sections and the parts of the system, not the name of the group', async () => {
+    const wrapper = await mountCard([order, sepay])
+    const vm = wrapper.vm as any
+    const found = async (q: string) => { vm.search = q; await flushPromises(); return vm.groups.flatMap((g: any) => g.tasks.map((row: any) => row.prompt.key)) }
+    expect(await found('group_bot')).toEqual([])
+    expect(await found('31 ngày')).toEqual(['tool_lookup_order', 'tool_sepay_list_transactions'])
+    expect(await found('ag_group_orders')).toEqual(['tool_lookup_order'])
+    expect(await found('task_prompt_group_bot')).toEqual(['tool_lookup_order', 'tool_sepay_list_transactions'])
+  })
+
+  it('keeps the sections open while searching or filtering, and the groups open until both end', async () => {
+    const wrapper = await mountCard([delivery, order])
+    const vm = wrapper.vm as any
+    vm.search = 'lookup'
+    await flushPromises()
+    const head = () => wrapper.get('[data-testid="task-prompt-tools-orders"]')
+    await head().trigger('click')
+    expect(head().attributes('aria-expanded')).toBe('true')
+    expect(head().find('.tool-head-arrow').exists()).toBe(false)
+    await wrapper.get('[data-testid="task-prompt-changed-only"]').trigger('click')
+    vm.search = ''
+    await flushPromises()
+    expect(vm.openGroups).toEqual(['chatbot'])
+    await wrapper.get('[data-testid="task-prompt-changed-only"]').trigger('click')
+    expect(vm.openGroups).toEqual([])
+    vm.openGroups = ['bot_tools']
+    await flushPromises()
+    // The click made while searching opened nothing for later.
+    expect(head().attributes('aria-expanded')).toBe('false')
+  })
+
   it('shows what the bot will read and does not save without a part of the system', async () => {
     const wrapper = await mountCard([order])
     const vm = wrapper.vm as any
@@ -83,10 +115,47 @@ describe('texts of the bot tools', () => {
     expect(wrapper.find('[data-testid="task-prompt-required"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="task-prompt-preview"]').text()).toBe('Tra đơn của khách. tối đa 31 ngày mỗi lần')
     vm.draft = 'Tra đơn khi khách hỏi.'
+    await flushPromises()
     expect(vm.missingRequired).toEqual(['{gioi_han}'])
+    expect(wrapper.get('[data-testid="task-prompt-tool-parts"]').text()).toContain('task_prompt_tool_part_missing')
+    // As engine.fillToolText adds it.
+    expect(wrapper.get('[data-testid="task-prompt-preview"]').text()).toBe('Tra đơn khi khách hỏi.\nGiới hạn khoảng ngày: tối đa 31 ngày mỗi lần')
     vm.draft = 'Tra đơn khi khách hỏi. {gioi_han}'
     await vm.saveDraft()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts/tool_lookup_order', { value: 'Tra đơn khi khách hỏi. {gioi_han}' })
+  })
+})
+
+describe('the editor of a tool text', () => {
+  it('says what it is about and which tools, not a condition to run', async () => {
+    const wrapper = await mountCard([{ ...order, run_when: 'mô tả' }])
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    expect(wrapper.get('[data-testid="task-prompt-editor-about"]').text()).toContain('lookup_order')
+    expect(wrapper.text()).not.toContain('task_prompt_run_when')
+    expect(wrapper.find('[data-testid="task-prompt-preview-open"]').exists()).toBe(false)
+  })
+
+  it('warns when an edit makes a description too long for some providers', async () => {
+    const wrapper = await mountCard([order, { ...order, key: 'tool_rules_orders' }])
+    const vm = wrapper.vm as any
+    for (const [index, warned] of [[0, true], [1, false]] as const) {
+      vm.openEditor(vm.prompts[index])
+      vm.draft = 'a'.repeat(1100) + ' {gioi_han}'
+      await flushPromises()
+      expect(wrapper.find('[data-testid="task-prompt-too-long"]').exists(), String(index)).toBe(warned)
+    }
+  })
+
+  it('lets a reader see the parts and neither insert nor save', async () => {
+    const wrapper = await mountCard([order], false)
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    await wrapper.get('[data-testid="task-prompt-part-gioi_han"]').trigger('click')
+    expect(vm.draft).toBe(order.value)
+    expect(wrapper.get('[data-testid="task-prompt-tool-parts"]').text()).toContain('task_prompt_tool_parts_hint_read')
   })
 })
 
@@ -100,7 +169,7 @@ describe('a default that changed after an edit', () => {
     vm.openEditor(vm.prompts[0])
     await flushPromises()
     const panel = wrapper.getComponent(ChangedDefault)
-    expect(panel.props()).toMatchObject({ before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite: true, keepDisabled: false })
+    expect(panel.props()).toMatchObject({ before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite: true, draft: 'mine', added: [] })
     panel.vm.$emit('keep')
     await flushPromises()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts/chatbot_delivery_tool', { value: 'Bản của công ty.' })
@@ -115,21 +184,61 @@ describe('a default that changed after an edit', () => {
     vm.openEditor(vm.prompts[0])
     await flushPromises()
     wrapper.getComponent(ChangedDefault).vm.$emit('take')
+    await flushPromises()
     expect(vm.draft).toBe('Tra bảng kê.\nBản mới.')
+    expect(wrapper.getComponent(ChangedDefault).props('draft')).toBe('default')
     expect(mocks.put).not.toHaveBeenCalled()
     await vm.saveDraft()
     expect(vm.prompts[0].customized).toBe(false)
   })
 
+  it('never saves over the text of the company when it is kept', async () => {
+    const wrapper = await mountCard([delivery])
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    const panel = wrapper.getComponent(ChangedDefault)
+    panel.vm.$emit('take')
+    await flushPromises()
+    panel.vm.$emit('back')
+    expect(vm.draft).toBe('Bản của công ty.')
+    panel.vm.$emit('take')
+    panel.vm.$emit('keep')
+    await flushPromises()
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/settings/ai-prompts/chatbot_delivery_tool', { value: 'Bản của công ty.' })
+  })
+
+  it('says which parts the new default adds, and can still keep the text', async () => {
+    const wrapper = await mountCard([{ ...order, value: 'Tra đơn.', customized: true, changed_base: 'Tra đơn của khách.' }])
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    const panel = wrapper.getComponent(ChangedDefault)
+    expect(panel.props('added')).toEqual(['Giới hạn khoảng ngày'])
+    panel.vm.$emit('keep')
+    await flushPromises()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts/tool_lookup_order', { value: 'Tra đơn.' })
+  })
+
+  it('compares one long paragraph by sentence', () => {
+    const wrapper = shallowMount(ChangedDefault, {
+      props: { before: 'Câu một. Câu hai? Câu ba.', after: 'Câu một. Câu hai rưỡi? Câu ba.', canWrite: true, saving: false, draft: 'mine', added: [] },
+      global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
+    })
+    expect(wrapper.findAll('.is-del').map(line => line.text())).toEqual(['− Câu hai?'])
+    expect(wrapper.findAll('.is-add').map(line => line.text())).toEqual(['+ Câu hai rưỡi?'])
+  })
+
   it('shows the changed lines, without buttons to who may only read', () => {
     const show = (canWrite: boolean) => shallowMount(ChangedDefault, {
-      props: { before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite, saving: false, keepDisabled: false },
+      props: { before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite, saving: false, draft: 'mine', added: [] },
       global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
     })
     const reader = show(false)
     expect(reader.get('.is-del').text()).toContain('Bản cũ.')
     expect(reader.get('.is-add').text()).toContain('Bản mới.')
     expect(reader.find('[data-testid="changed-default-keep"]').exists()).toBe(false)
+    expect(reader.text()).toContain('task_prompt_new_default_reader')
     expect(show(true).find('[data-testid="changed-default-take"]').exists()).toBe(true)
   })
 

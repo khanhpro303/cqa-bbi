@@ -3,6 +3,7 @@
 const LOGOS: Array<[RegExp, string]> = [
   [/\bSePay\b/, '/assets/sepay-blue.svg'],
   [/\bGoogle Drive\b/, '/assets/brand/google-drive-logo.svg'],
+  [/\bTelegram\b/, '/assets/brand/telegram-logo.svg'],
   [/\bZalo\b/, '/assets/brand/zalo-logo.svg'],
 ]
 

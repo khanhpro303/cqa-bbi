@@ -67,6 +67,12 @@ const (
 const (
 	toolForStaff    = "Khi trả lời nhân viên: "
 	toolForCustomer = "Khi trả lời khách hàng: "
+
+	// Which text wins when a tool's own words and the rules of its lookup
+	// (task_prompts_tools_rules.go) disagree.
+	toolProductsFirst = " Khi trái nhau, bot theo mục Quy tắc chung khi tra sản phẩm."
+	toolOrdersFirst   = " Khi trái nhau, bot theo mục Quy tắc chung khi tra đơn."
+	toolDebtFirst     = " Khi trái nhau, bot theo mục Quy tắc chung khi tra công nợ."
 )
 
 var erpToolPrompts = []TaskPrompt{
@@ -77,7 +83,7 @@ var erpToolPrompts = []TaskPrompt{
 		DescribesTools: []string{"lookup_order", "lookup_debt", "lookup_customer_debt", "search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku"},
 	},
 	toolText(PromptToolSearchProducts, "search_products", "Tìm sản phẩm",
-		"Tìm sản phẩm theo tên hoặc mã, và bước tiếp theo khi cần tồn kho.",
+		"Tìm sản phẩm theo tên hoặc mã, và bước tiếp theo khi cần tồn kho."+toolProductsFirst,
 		`Tìm dòng, mã cha và giá. {tham_so} Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants {kem_ton}.`,
 		fixedText("tham_so", "Cách truyền từ khóa và mục đích tra", "search là tên hoặc mã khách hỏi. Chọn intent=price (giá), stock (tồn), sku (mã SKU) hoặc price_stock (cả giá và tồn). Tool này không trả tồn kho."),
 		fixedText("kem_ton", "Tham số lấy kèm tồn kho", "với include_stock=true"),
@@ -89,7 +95,7 @@ var erpToolPrompts = []TaskPrompt{
 		fixedText("loi_nhan_san", "Lời nhắn hệ thống soạn sẵn trong kết quả", "dùng customer_message theo nội dung khách hỏi"),
 	),
 	toolText(PromptToolProductVariants, "search_product_variants", "Tìm mẫu, biến thể (màu, size)",
-		"Xem các biến thể của một dòng và cách tìm phụ kiện. Phần tồn kho hệ thống tự ghép: nhân viên thấy số tồn, khách chỉ thấy còn hay hết.",
+		"Xem các biến thể của một dòng và cách tìm phụ kiện. Phần tồn kho hệ thống tự ghép: nhân viên thấy số tồn, khách chỉ thấy còn hay hết."+toolProductsFirst,
 		`Tra các biến thể trong một dòng {ma_cha}. Với phụ kiện trong mã cha dùng chung nhiều mẫu, {tim_phu_kien}, ví dụ mái che MX436. {loc_ten} Khi tra theo đúng tên dòng web, {dung_ten_dong}. {ton_kho}`,
 		fixedText("ma_cha", "Cách chỉ định dòng", "đã xác định bằng parent_code"),
 		fixedText("tim_phu_kien", "Cách truyền tên phụ kiện", "dùng search là tên phụ kiện và mã mẫu"),
@@ -98,14 +104,14 @@ var erpToolPrompts = []TaskPrompt{
 		fixedText("ton_kho", "Tham số tồn, màu, size và số tồn mà người hỏi được thấy", ToolVariantStockStaff),
 	),
 	toolText(PromptToolInventorySKU, "inventory_by_sku", "Tồn kho theo mã (nhân viên)",
-		toolForStaff+"tra tồn của một biến thể.",
+		toolForStaff+"tra tồn của một biến thể."+toolProductsFirst,
 		`Tra tồn khả dụng {kho} của MỘT biến thể. Khi khách đã cho biết số lượng cần mua, {kiem_so_luong}; không suy ra hay nêu số tồn thực tế. Khi chỉ có tên dòng và thuộc tính màu/size, {tim_theo_dong}. Hỏi tồn của cả dòng thì dùng inventory_by_line.`,
 		fixedText("kho", "Kho hệ thống đang đọc", toolStockWarehouse),
 		fixedText("kiem_so_luong", "Cách kiểm tra đủ số lượng", "truyền requested_quantity để chỉ nhận trạng thái sufficient, insufficient hoặc unconfirmed"),
 		fixedText("tim_theo_dong", "Cách tra bằng tên dòng", "dùng search cùng exact_web_name=true và color/size/brand để phân giải đúng một SKU"),
 	),
 	toolText(PromptToolInventorySKUPublic, "inventory_by_sku", "Tồn kho theo mã (khách hàng)",
-		toolForCustomer+"kiểm tra còn hàng và đủ số lượng. Khách không được biết số tồn, nên phần đó hệ thống giữ cố định.",
+		toolForCustomer+"kiểm tra còn hàng và đủ số lượng. Khách không được biết số tồn, nên phần đó hệ thống giữ cố định."+toolProductsFirst,
 		`Kiểm tra tồn tại {kho} của MỘT biến thể {khong_neu_so}. Nếu khách hỏi còn bao nhiêu, hỏi họ cần mấy cái. Khi khách trả lời số lượng, gọi lại đúng mẫu/màu/size {kiem_so_luong}. {tham_so}`,
 		fixedText("kho", "Kho hệ thống đang đọc", toolStockWarehouse),
 		fixedText("khong_neu_so", "Quy tắc không cho khách biết số tồn", "mà không nêu số tồn"),
@@ -113,19 +119,19 @@ var erpToolPrompts = []TaskPrompt{
 		fixedText("tham_so", "Cách tra bằng mã hoặc tên dòng", "Dùng sku khi đã biết chính xác SKU; nếu dùng tên dòng, bắt buộc exact_web_name=true và truyền color/size/brand đã xác nhận để phân giải đúng một SKU."),
 	),
 	toolText(PromptToolInventoryLine, "inventory_by_line", "Tồn kho theo dòng hàng (nhân viên)",
-		toolForStaff+"tra tồn của cả một dòng.",
+		toolForStaff+"tra tồn của cả một dòng."+toolProductsFirst,
 		`Cộng tồn khả dụng {kho} của các SKU được phép xem thuộc dòng đã xác nhận {ten_dong}. Nếu tên còn mơ hồ, dùng search_products trước.`,
 		fixedText("kho", "Kho hệ thống đang đọc", toolStockWarehouse),
 		fixedText("ten_dong", "Cách truyền tên dòng", "(line_name là web_name chính xác, ví dụ LS2 FF818)"),
 	),
 	toolText(PromptToolInventoryLinePublic, "inventory_by_line", "Tồn kho theo dòng hàng (khách hàng)",
-		toolForCustomer+"kiểm tra cả dòng còn hàng hay hết. Khách không được biết số tồn, nên phần đó hệ thống giữ cố định.",
+		toolForCustomer+"kiểm tra cả dòng còn hàng hay hết. Khách không được biết số tồn, nên phần đó hệ thống giữ cố định."+toolProductsFirst,
 		`Kiểm tra tình trạng còn hàng hay hết hàng tại {kho} của các SKU được phép xem thuộc dòng đã xác nhận {ten_dong}. Nếu tên còn mơ hồ, dùng search_products trước.`,
 		fixedText("kho", "Kho hệ thống đang đọc", toolStockWarehouse),
 		fixedText("ten_dong", "Cách truyền tên dòng và điều khách được biết", "(line_name là web_name chính xác, ví dụ LS2 FF818; trả in_stock, stock_status; không nêu số lượng tồn)"),
 	),
 	toolText(PromptToolIncomingStock, ToolLookupIncomingStock, "Tra hàng mới về và sắp về",
-		"Tra hàng mới về, hàng sắp về, và trả lời ra sao. Dùng trong mô tả công cụ và trong prompt của lượt được tra hàng về.",
+		"Tra hàng mới về, hàng sắp về, và trả lời ra sao. Hệ thống tự thêm một câu về tham số ở đầu.",
 		`Khi khách hỏi hàng mới về, vừa nhập hoặc xin ảnh nhiều mẫu mới về, bắt buộc gọi {tra_moi_ve} trước khi trả lời hoặc bàn giao nếu được cấp quyền. Ví dụ "cho chị xin ảnh mấy sản phẩm túi mới về" {vi_du_loai}, không đòi SKU. {tham_so} Khiếu nại, giao sai, thiếu hàng, đổi trả hoặc yêu cầu gặp người thật vẫn theo quy tắc riêng. Nếu hỏi cả hàng đã về và sắp về {tra_ca_hai}. Chỉ giới thiệu mẫu {mau_da_ve}, ưu tiên {con_hang} Phiếu nhập có thể là nhập lại, không khẳng định mẫu mới ra mắt. Khi khách xin ảnh và {gui_anh} Không tự chọn mã ảnh, không báo đã gửi, không hứa đủ ảnh mọi mẫu. Nếu khách xin ảnh {khong_co_anh}, dùng đúng định dạng bàn giao của phiên để nhờ nhân viên kiểm tra ảnh. Thiếu ảnh không phải thiếu sản phẩm. Không dùng dòng Nhu cầu hàng hóa khi chỉ thiếu ảnh. Khi không xin ảnh thì bỏ dòng này. Khi danh sách trống, nói chưa xác nhận được trong khoảng đã tra, không suy ra hết hàng. {con_nua}, chỉ nêu các mẫu tiêu biểu.
 Khi khách hỏi hàng sắp về, gọi trực tiếp {tra_sap_ve}. Nếu chưa rõ mẫu, hỏi tên mẫu hoặc SKU. Bỏ qua công cụ tra giá, danh mục và tồn kho khi tra kế hoạch nhập. Trả lời một câu tự nhiên về trạng thái kế hoạch của đúng mẫu, màu và size, không đọc tên trường hay mã trạng thái của công cụ. Ví dụ {co_ke_hoach}: "Dạ, mẫu này đang có kế hoạch nhập hàng ạ." {bao_mat} Bỏ qua các chi tiết này khi khách hỏi kèm và chỉ trả trạng thái kế hoạch, không giải thích chính sách. Nếu khách chỉ hỏi ngày về, nói hiện chưa có ngày dự kiến được xác nhận.`,
 		fixedText("tra_moi_ve", "Lệnh tra hàng mới về", `lookup_incoming_stock mode="recently_received"`),
@@ -171,7 +177,7 @@ Chỉ hỏi mã khách khi yêu cầu là kiểm tra ưu đãi của một đạ
 		"Tìm thông tin khách hàng.",
 		`Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.`),
 	toolText(PromptToolLookupOrder, "lookup_order", "Tra đơn hàng",
-		"Tra đơn, tra đơn chưa đi và lọc theo ngày. Cách trình bày kết quả nằm ở prompt Tra đơn hàng và trạng thái giao hàng.",
+		"Tra đơn, tra đơn chưa đi và lọc theo ngày. Cách trình bày kết quả nằm ở prompt Tra đơn hàng và trạng thái giao hàng."+toolOrdersFirst,
 		`Tra đơn trong phạm vi được phép. Khi khách hỏi còn đơn nào chưa đi/chưa gửi/chưa xuất phát hoặc chờ giao, {loc_chua_di} {ma_khach}, dùng khi khách chỉ rõ chi nhánh hoặc nhân viên tra đơn chưa đi theo khách. Chỉ {loc_ngay} khi người nhắn yêu cầu lọc ngày tạo đơn {gioi_han_ngay}. {tim_kiem} Câu hỏi chung về đơn phát sinh không có ngày hoặc mã đơn {don_hom_nay}. {ket_qua}`,
 		fixedText("loc_chua_di", "Bộ lọc đơn chưa đi", "truyền status_filter=not_dispatched, để trống search và partner_id. Chế độ này tra cả đơn cũ đang chờ xử lý hoặc chờ giao, bao gồm đơn chưa duyệt, và loại đơn đang giao, hoàn thành, đã hủy."),
 		fixedText("ma_khach", "Tham số mã khách", "customer_code là mã tài khoản cụ thể đã được cấp quyền"),
@@ -182,15 +188,15 @@ Chỉ hỏi mã khách khi yêu cầu là kiểm tra ưu đãi của một đạ
 		fixedText("ket_qua", "Kết quả có thêm gì", "Kết quả có ngày hẹn giao khi ERP có dữ liệu."),
 	),
 	toolText(PromptToolLookupDebt, "lookup_debt", "Tra công nợ theo kỳ",
-		"Tra công nợ theo kỳ. Cách trả lời nằm ở prompt Tra cứu công nợ.",
+		"Tra công nợ theo kỳ. Cách trả lời nằm ở prompt Tra cứu công nợ."+toolDebtFirst,
 		`Tra công nợ theo kỳ và khách hàng trong phạm vi được phép.`),
 	toolText(PromptToolCustomerDebt, "lookup_customer_debt", "Tra công nợ đến hạn (nhân viên)",
-		toolForStaff+"tra khoản đến hạn của một khách. Cách trả lời nằm ở prompt Tra cứu công nợ.",
+		toolForStaff+"tra khoản đến hạn của một khách. Cách trả lời nằm ở prompt Tra cứu công nợ."+toolDebtFirst,
 		`Tra {ket_qua} của đúng một tài khoản. Truyền mã khách Cloudify chính xác từ ngữ cảnh hoặc find_customer. Chỉ báo số theo mốc ngày trong kết quả.`,
 		fixedText("ket_qua", "Các số trong kết quả", "công nợ cuối kỳ hiện tại (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), số đã đến hạn hôm nay, quá hạn và chưa rõ hạn"),
 	),
 	toolText(PromptToolCustomerDebtPublic, "lookup_customer_debt", "Tra công nợ đến hạn (khách hàng)",
-		toolForCustomer+"tra khoản đến hạn của chính họ. Cách trả lời nằm ở prompt Tra cứu công nợ.",
+		toolForCustomer+"tra khoản đến hạn của chính họ. Cách trả lời nằm ở prompt Tra cứu công nợ."+toolDebtFirst,
 		`Tra công nợ hiện tại của các mã khách đã xác thực trong phiên: {ket_qua}. {tham_so} Chỉ báo số theo mốc ngày trong kết quả. Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ.`,
 		fixedText("ket_qua", "Các số trong kết quả", "công nợ cuối kỳ (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), đến hạn hôm nay và quá hạn"),
 		fixedText("tham_so", "Cách gọi", "Gọi không tham số."),
