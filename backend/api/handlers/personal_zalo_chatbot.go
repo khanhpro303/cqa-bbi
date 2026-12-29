@@ -667,8 +667,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
+		identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
+		// Who trains the second brain may be telling how customers are handed to
+		// staff: there the agent tells, not the words.
 		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||
-			(personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
+			(identity.SecondBrain == nil && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
 		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
@@ -687,8 +690,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
 				// So does a staff member's answer to what their assistant wrote
-				// here, or to an email that waits for their yes.
-				return negotiating || (identity.AgentType == agents.TierPrivate && personalZaloCustomerEmails(req).Asked(ctx)) || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
+				// So does an answer to an email waiting for approval or a note draft.
+				return negotiating || (identity.AgentType == agents.TierPrivate && personalZaloCustomerEmails(req).Asked(ctx)) ||
+					agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL()) ||
+					personalZaloAnswersNoteDraft(ctx, req, identity)
 			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
@@ -847,6 +852,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		reply, imageSelection, directGrant := generation.reply, generation.images, generation.grant
+		// "" unless a staff member who may train the vault had a note drafted.
+		noteDraft := agents.NoteDraftText(ctx, req.TenantID, directGrant.secondBrain)
 		inferredComplaint = inferredComplaint || smallTalk.Label == "HANDOVER"
 		arrivalAnswered := !inferredComplaint && !requestedHandover && !generation.handover && !permissionFollowUp &&
 			!scopeWaitRequested && generation.orderSummary == "" && workers.ArrivalAnswered(ctx, directGrant.erpPermissions, reply)
@@ -863,7 +870,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// under the next answer: one question at a time.
 			emailDrafts = personalZaloCustomerEmails(req).Drafted(ctx, dongNghiepTurnID(req))
 		}
-		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" && emailDrafts.None() && !(staffRequest && turn.RunFlow) {
+		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" && emailDrafts.None() && noteDraft == "" && !(staffRequest && turn.RunFlow) {
 			if _, err := personalZaloTrackInternalWork(ctx, cfg, channel, req, "personal_zalo",
 				personalZaloHandoverScope(channel, req).InternalWorkReference(),
 				personalZaloHandoverHistory(ctx, channel, req), staffAction, personalZaloInternalWorkOptions{handover: staffAction != ""}); err != nil && staffRequest {
@@ -1100,7 +1107,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
 		reply = emailDrafts.Under(reply)
-		if reply == "" {
+		if reply == "" && noteDraft == "" {
 			if flowErr != nil {
 				c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
 				return
@@ -1109,6 +1116,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 
+		if generation.orderSummary == "" {
+			if !emailDrafts.None() && noteDraft != "" {
+				noteDraft = agents.NoteDraftWaits
+			}
+			reply = agents.AddNoteDraft(reply, noteDraft)
+		}
 		if personalZaloTextBoundary(reply, personalZaloTextLimit) < len(reply) {
 			reply = strings.TrimSpace(reply[:personalZaloTextBoundary(reply, personalZaloTextLimit-1)]) + "…"
 		}
@@ -1134,6 +1147,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				response["delivery_receipt"] = receipt
 			} else {
 				response["reply"] = personalZaloOrderDeliveryUnavailable
+			}
+			// An order can only be confirmed as it was staged, alone. The note
+			// draft waits, and this line fits: personalZaloOrderReplyLimit.
+			if noteDraft != "" {
+				response["reply"] = response["reply"].(string) + "\n\n" + agents.NoteDraftWaits
 			}
 		} else if receipt := stageCustomerEmails(ctx, req, emailDrafts); receipt != "" {
 			response["delivery_receipt"] = receipt

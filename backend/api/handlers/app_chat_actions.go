@@ -130,6 +130,9 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 		return draft, nil, err
 	case agents.ToolAssignShipment:
 		return prepareAppChatShipment(ctx, person, scope, args)
+	case agents.ToolSecondBrainDraft:
+		draft, err = prepareAppChatNote(ctx, person, args)
+		return draft, nil, err
 	}
 	return draft, nil, appChatRefusal{"tool_not_allowed", "Công cụ này chưa dùng được trong chat của ứng dụng."}
 }
@@ -157,6 +160,8 @@ func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolSe
 		return pages.runAppPageAction(ctx, person, action)
 	case agents.ToolSaveMyAssistant, agents.ToolMyAssistantWork:
 		return runAppChatAssistant(ctx, person, action)
+	case agents.ToolSecondBrainDraft:
+		return runAppChatNote(ctx, person, action)
 	}
 	return appChatRefused("Thao tác này không còn được hỗ trợ.")
 }
@@ -562,6 +567,7 @@ var appChatActionNames = map[string]string{
 	agents.ToolRemember: "lưu ghi nhớ", agents.ToolForgetMemory: "bỏ ghi nhớ",
 	agents.ToolSaveMyAssistant: "lưu trợ lý riêng", agents.ToolMyAssistantWork: "việc của trợ lý riêng",
 	agents.ToolGiveAgentWork: "giao việc cho agent của công ty", agents.ToolAppDo: "thao tác trong ứng dụng",
+	agents.ToolSecondBrainDraft: "ghi vào second brain",
 }
 
 func appChatActionTitle(action models.AppChatAction) string {

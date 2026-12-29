@@ -84,6 +84,8 @@ func AutoMigrate() error {
 		&models.DriveKnowledgeSource{},
 		&models.DriveKnowledgeFile{},
 		&models.DriveKnowledgeChunk{},
+		&models.DriveNoteDraft{},
+		&models.DriveNoteAuthor{},
 		&models.ServiceResolution{},
 		&models.MessengerLabelState{},
 		&models.MessengerLabelSnapshot{},

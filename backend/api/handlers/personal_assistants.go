@@ -39,12 +39,14 @@ func RegisterPersonalAssistantRoutes(tenant *gin.RouterGroup, cfg *config.Config
 	group.PUT("/:assistantId", write, a.save)
 	group.DELETE("/:assistantId", write, a.remove)
 	group.GET("/chats", a.chats)
-	group.GET("/chats/:chatId", a.chat)
-	group.POST("/chats/:chatId/confirm", write, a.confirmChat)
 	group.GET("/schedules", a.schedules)
 	group.POST("/schedules", write, a.saveSchedule)
 	group.PUT("/schedules/:scheduleId", write, a.saveSchedule)
 	group.DELETE("/schedules/:scheduleId", write, a.removeSchedule)
+
+	// Training the second brain waits for the same confirmation (secondBrainPerson).
+	tenant.GET("/my-assistants/chats/:chatId", middleware.RequireAnyPermission(models.PermPersonalAssistants+":r", models.PermSecondBrain+":w"), a.chat)
+	tenant.POST("/my-assistants/chats/:chatId/confirm", middleware.RequireAnyPermission(models.PermPersonalAssistants+":w", models.PermSecondBrain+":w"), a.confirmChat)
 }
 
 // personalAssistant is what a person sets on their assistant. The rest of an

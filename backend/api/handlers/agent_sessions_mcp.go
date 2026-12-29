@@ -75,10 +75,10 @@ func (s *mcpSessionCall) failed(message string) {
 
 func (s *mcpSessionCall) record(status, name, output string) {
 	var input any
-	if len(s.args) > 0 {
-		input = s.args
+	if args := agents.LoggedToolArgs(s.tool, s.args); len(args) > 0 {
+		input = args
 	}
-	if status == agentsession.StatusOK && !agents.ToolResultShareable(s.tool) {
+	if agents.IsSecondBrainTool(s.tool) || (status == agentsession.StatusOK && !agents.ToolResultShareable(s.tool)) {
 		output = "" // staff-only data stays where it was asked for
 	}
 	s.run.Event(agentsession.Event{

@@ -6,7 +6,7 @@ Mở **Tài liệu chatbot** bằng quyền **Knowledge · Xem**. Muốn thêm h
 | --- | --- |
 | **Tài liệu chung** | Chính sách đổi trả, bảo hành, hướng dẫn giao hàng và quy trình dành riêng cho nhân viên |
 | **Sản phẩm** | Ghi chú tư vấn, trang sản phẩm và ảnh gắn với đúng dòng hàng trong ERP |
-| **Google Drive** | [Kho ghi chú Markdown](/admin/drive-knowledge) cho Hỏi CQA và trợ lý riêng. Chỉ Owner và Admin thấy tab quản trị này. |
+| **Google Drive** | [Kho ghi chú Markdown](/admin/drive-knowledge) cho Hỏi CQA và trợ lý riêng, [train được bằng chat](/admin/drive-knowledge#train-bang-chat). Chỉ Owner và Admin thấy tab quản trị này. |
 
 ## Đưa một chính sách vào sử dụng
 

@@ -207,6 +207,7 @@ export default {
   apc_do_internal_work_plan: 'Giao việc',
   apc_do_internal_work_progress: 'Cập nhật tiến độ',
   apc_do_internal_work_reminder: 'Lưu lịch nhắc',
+  apc_do_second_brain_draft: 'Lưu vào second brain',
   apc_do_other: 'Xác nhận',
 
   // Nhãn trên thẻ
@@ -301,6 +302,15 @@ export default {
   apc_f_channel: 'Kênh',
   apc_f_amount: 'Số tiền',
   apc_f_paid_at: 'Thời gian',
+  apc_f_note_action: 'Việc sẽ làm',
+  apc_f_note_readers_before: 'Trước đây ai đọc được',
+  apc_f_note_readers_before_departments: 'Trước đây phòng ban đọc được',
+  apc_f_note_readers: 'Ai đọc được',
+  apc_f_note_readers_departments: 'Phòng ban đọc được',
+  apc_f_note_warning: 'Lưu ý',
+  apc_f_index_line: 'Thêm vào INDEX',
+  apc_f_moc_line: 'Thêm vào MOC',
+  apc_f_log_line: 'Ghi vào LOG',
   apc_pf_title: 'Tên',
   apc_v_none: 'Không có',
   apc_v_on: 'Bật',
@@ -358,6 +368,17 @@ export default {
   apc_v_follow_up: 'Chăm sóc sau đơn',
   apc_v_thread_type_user: 'Một người',
   apc_v_thread_type_group: 'Một nhóm',
+  apc_v_note_action_create: 'Tạo ghi chú mới',
+  apc_v_note_action_edit: 'Sửa ghi chú có sẵn',
+  apc_v_note_readers_internal: 'Mọi nhân viên',
+  apc_v_note_readers_external: 'Khách hàng và mọi nhân viên',
+  apc_v_note_readers_nobody: 'Chưa ai đọc được',
+  apc_v_note_readers_before_internal: 'Mọi nhân viên',
+  apc_v_note_readers_before_external: 'Khách hàng và mọi nhân viên',
+  apc_v_note_readers_before_nobody: 'Chưa ai đọc được',
+  apc_v_note_warning_customers: 'Nội dung này mở cho khách hàng.',
+  apc_v_note_warning_wider: 'Nhiều người đọc được hơn trước.',
+  apc_v_note_warning_locked: 'Chính bạn sẽ không đọc được ghi chú này.',
 
   // Thao tác trên các trang (backend/api/handlers/app_chat_page_actions.go)
   apc_a_campaign_create: 'Tạo chiến dịch',
@@ -491,14 +512,16 @@ export default {
   apc_ask_my_work: 'Hôm nay mình có việc gì đến hạn?',
   apc_ask_give_work: 'Giao một việc cho đồng nghiệp',
   apc_ask_knowledge: 'Tìm trong tài liệu công ty',
+  apc_ask_train: 'Thêm kiến thức vào second brain',
   apc_ask_assistants: 'Trợ lý riêng của mình đang làm gì?',
-  // Gợi ý còn thiếu mã, tên: đặt sẵn đoạn đầu để người dùng gõ nốt
+  // Gợi ý còn thiếu mã, tên, nội dung: đặt sẵn đoạn đầu để người dùng gõ nốt
   apc_begin_stock: 'Kiểm tra tồn kho mã ',
   apc_begin_order: 'Tra tình trạng đơn hàng ',
   apc_begin_new_order: 'Soạn đơn nháp cho khách ',
   apc_begin_shipment: 'Tra hành trình vận đơn ',
   apc_begin_give_work: 'Giao việc cho ',
   apc_begin_knowledge: 'Tìm trong tài liệu công ty về ',
+  apc_begin_train: 'Ghi vào second brain: ',
 
   // Biểu đồ trong câu trả lời
   apc_chart_table: 'Xem bảng số',

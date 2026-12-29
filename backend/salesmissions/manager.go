@@ -447,12 +447,17 @@ const assistantNews = 12 * time.Hour
 // notRecorded asks for an answer again that could not be kept.
 const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
 
+// noteNotSaved ends the acknowledgement of a message that also answered a note
+// draft: only the bot saves those, and this message did not reach it.
+const noteNotSaved = "Ghi chú trong tin này chưa được lưu: anh/chị nhắn riêng dòng LƯU kèm mã số nhé."
+
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
 // HandleManagerReply treats a message from the employee userID as the answer
 // to their waiting question, when they have one: with one question waiting
 // any message answers it; with several, or with one that says so (NeedsCode),
-// the message must carry the code.
+// the message must carry the code. "Ok lưu 4821" answers a note draft instead,
+// and must not approve a price: only what else it says next to a code does.
 func HandleManagerReply(ctx context.Context, tenantID, userID, text string) ManagerReply {
 	text = strings.TrimSpace(text)
 	if userID == "" || text == "" || conn(ctx) == nil {
@@ -462,6 +467,37 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 	if err != nil || len(waiting) == 0 {
 		return ManagerReply{}
 	}
+	text, note := agents.WithoutNoteAnswer(ctx, tenantID, userID, text)
+	if !note {
+		return takeReply(ctx, tenantID, userID, text, waiting)
+	}
+	if !codeInText.MatchString(text) {
+		needCode(ctx, waiting)
+		return ManagerReply{}
+	}
+	reply := takeReply(ctx, tenantID, userID, text, waiting)
+	if reply.Ack != "" {
+		reply.Ack += "\n\n" + noteNotSaved
+	}
+	return reply
+}
+
+// needCode has the questions that wait take only an answer with their code: the
+// person is talking with the bot about something else, and their next "ok" may
+// be about that too.
+func needCode(ctx context.Context, waiting []models.SalesMissionQuestion) {
+	ids := make([]string, len(waiting))
+	for i, q := range waiting {
+		ids[i] = q.ID
+	}
+	if err := conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id IN ?", ids).Update("needs_code", true).Error; err != nil {
+		log.Printf("[sales-missions] questions %v: an answer without the code still counts: %v", ids, err)
+	}
+}
+
+// takeReply is HandleManagerReply for a message about nothing else, with the
+// questions that wait for them.
+func takeReply(ctx context.Context, tenantID, userID, text string, waiting []models.SalesMissionQuestion) ManagerReply {
 	var picked *models.SalesMissionQuestion
 	if code := strings.ToUpper(codeInText.FindString(text)); code != "" {
 		for i := range waiting {

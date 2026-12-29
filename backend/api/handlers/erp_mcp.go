@@ -283,6 +283,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
+		listed = append(listed, visibleSecondBrainMCPTools(agentType, turn)...)
 		listed = append(listed, visibleAppReadMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleChartMCPTools(turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
@@ -407,6 +408,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if agents.IsAssistantTool(params.Name) {
 			reply(handleAssistantTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		if agents.IsSecondBrainTool(params.Name) {
+			reply(handleSecondBrainTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		// Internal work is CQA's own data: like memory it needs the verified

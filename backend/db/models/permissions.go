@@ -40,6 +40,11 @@ const (
 	// one's own (w). What the assistant answers then leaves the company for
 	// Telegram, so the Owner grants it to each person, admins included.
 	PermAppChatTelegram = "app_chat_telegram"
+	// PermSecondBrain: train the company's vault of notes on Google Drive by
+	// chat (w). It changes files that everyone's answers come from, and shows
+	// the vault's own rules, so the Owner grants it to each person, admins
+	// included.
+	PermSecondBrain = "second_brain"
 )
 
 // MemberPermissionGroups lists every group in display order.
@@ -47,13 +52,13 @@ var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
 	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
-	PermAppChatTelegram,
+	PermAppChatTelegram, PermSecondBrain,
 }
 
 // ProtectedAIPermissionGroups must be explicitly granted by the workspace Owner.
 var ProtectedAIPermissionGroups = []string{
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
-	PermAppChatTelegram,
+	PermAppChatTelegram, PermSecondBrain,
 }
 
 func IsProtectedAIPermission(resource string) bool {

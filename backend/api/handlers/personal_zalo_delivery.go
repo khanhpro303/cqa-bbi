@@ -37,6 +37,9 @@ type personalZaloDeliveryClaims struct {
 	// Assistants: the reply may tell what the recipient's personal assistants
 	// did.
 	Assistants *engine.AssistantsGrant `json:"assistants,omitempty"`
+	// SecondBrain is whose note draft the reply may show, with the code that
+	// saves it.
+	SecondBrain string `json:"second_brain,omitempty"`
 }
 
 func personalZaloDeliveryKey(key string) []byte {
@@ -119,6 +122,9 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 	}
 	if grant.turnID != "" {
 		claims.Credential = personalZaloIdentityDigest(grant.agentToken)
+	}
+	if grant.secondBrain != nil {
+		claims.SecondBrain = grant.secondBrain.UserID
 	}
 	images, _ := response["images"].([]personalZaloKnowledgeImage)
 	// Older gateways only decode one image and only use the top-level token.
@@ -204,6 +210,17 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 	} else if !ok {
 		c.Status(http.StatusNoContent)
 		return
+	}
+	if claims.SecondBrain != "" {
+		userID, err := personalZaloAssistantsUser(ctx, req)
+		if err != nil {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+		if userID != claims.SecondBrain {
+			c.Status(http.StatusNoContent)
+			return
+		}
 	}
 	if claims.Role != "" {
 		identity, err := personalZaloOrderIdentity(ctx, channel, req)

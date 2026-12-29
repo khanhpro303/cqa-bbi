@@ -1807,6 +1807,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL)) {
 				start = zaloSessionNotice
 			}
+			// And their answer to the note draft that the bot showed them here.
+			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
+				answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser) {
+				start = zaloSessionNotice
+			}
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
 			// again. Handle only an evidence-backed update to existing handoff work
@@ -2151,8 +2156,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var intent, classified string
 		continuation := false
 		var assistants *engine.AssistantsGrant
+		var secondBrain *engine.SecondBrainGrant
 		if turnTier == agents.TierPrivate {
 			assistants = zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+			secondBrain = zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 		}
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
 		turnContext := outboundBatchContext + replyContext
@@ -2212,10 +2219,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] chat has an open order cart; treating %s reply as IN_SCOPE", intent)
 				intent = "IN_SCOPE"
 			}
+		} else if secondBrain != nil && secondBrain.Answered {
+			// LƯU and a code is for the agent, whatever else it reads like.
+			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else {
 			var err error
 			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
-				agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), meta.UnansweredHandoverEnabled)
+				agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain), meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -2734,7 +2744,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if agentType == agents.TierPrivate && isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			permCtx.StaffID, permCtx.StaffUserID = whitelistRec.ID, strings.TrimSpace(whitelistRec.UserID)
 		}
-		permCtx.Assistants = assistants
+		permCtx.Assistants, permCtx.SecondBrain = assistants, secondBrain
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
@@ -3712,6 +3722,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		modelReplyText := normalizeLangflowReply(modelText)
 		replyText := modelReplyText
+		// "" unless a staff member who may train the vault had a note drafted.
+		noteDraft := agents.NoteDraftText(ctx, matchedChannel.TenantID, secondBrain)
 		if groupAssistant {
 			markGroupLinesSeen(ctx, sessionKey, unseenGroupRaw)
 		}
@@ -3756,6 +3768,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)
 			}
+			sendZaloOANoteDraft(ctx, adapter, *matchedChannel, payload.Sender.ID, secondBrain, noteDraft)
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil // an email written beside is shown under the next answer: one question at a time
 		}
@@ -3785,12 +3798,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		} else if engine.IsZaloQuietReply(replyText) {
-			if emailDrafts.None() {
+			if emailDrafts.None() && noteDraft == "" {
 				return nil
 			}
 			replyText = ""
 		}
-		if !permissionHandover && strings.TrimSpace(replyText) == "" && emailDrafts.None() {
+		if !permissionHandover && strings.TrimSpace(replyText) == "" && emailDrafts.None() && noteDraft == "" {
 			log.Printf("[zalo-drop] reason=langflow_empty sender=%s flow=%s", payload.Sender.ID, flowIDToUse)
 			if reply := botFailureReply(nil, true); strings.TrimSpace(reply) != "" {
 				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
@@ -3882,7 +3895,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				knowledgeImageIDs = nil
 			}
 		}
-		if strings.TrimSpace(replyText) == "" && emailDrafts.None() {
+		if strings.TrimSpace(replyText) == "" && emailDrafts.None() && noteDraft == "" {
 			return nil
 		}
 
@@ -3912,12 +3925,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Handover and work classification may have waited on another model.
 		// Recheck that this chat still gets the answer before storing or sending
 		// it: AI Agents on and, in a group, the sender and the ERP data used;
-		// in a 1:1 chat that runs personal assistants, whose they are.
+		// in a 1:1 chat that runs personal assistants or trains the second
+		// brain, whose they are.
 		sendRecheck := func(ctx context.Context) (bool, error) {
 			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
 			}
 			if ok, err := zaloOAAssistantsStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.Assistants); err != nil || !ok {
+				return false, err
+			}
+			if ok, err := zaloOATrainerStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.SecondBrain); err != nil || !ok {
 				return false, err
 			}
 			return agents.Enabled(ctx, matchedChannel.TenantID)
@@ -3931,6 +3948,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// A send held up by a token refresh asks the same question again.
 		ctx = channels.WithSendRecheck(ctx, sendRecheck)
+		// replyText stays what the agent said: its pictures depend on it.
+		firstText, noteText := withZaloOANoteDraft(replyText, noteDraft)
 
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.
@@ -3940,7 +3959,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					ZaloUserID: payload.Sender.ID,
 					SessionID:  activeSessionID,
 					Role:       "assistant",
-					Content:    replyText,
+					Content:    firstText,
 				}, astraEmbedder)
 				if err != nil {
 					log.Printf("[worker] failed to save assistant message to Astra DB: %v", err)
@@ -3951,9 +3970,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// 3. Send message back to Zalo
 		var sendErr error
 		if matchedGroup.ZaloGroupID != "" {
-			sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, replyText)
+			sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, firstText)
 		} else {
-			sendErr = adapter.SendTextMessage(ctx, payload.Sender.ID, replyText)
+			sendErr = adapter.SendTextMessage(ctx, payload.Sender.ID, firstText)
 		}
 		if errors.Is(sendErr, channels.ErrSendNoLongerAllowed) {
 			return nil
@@ -3967,6 +3986,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if err := customerEmails.Shown(ctx, emailDrafts.IDs(), time.Now()); err != nil {
 			log.Printf("[customer-email] channel %s: note what was shown: %v", matchedChannel.ID, err)
+		}
+		if matchedGroup.ZaloGroupID == "" && noteText != "" {
+			if err := adapter.SendTextMessage(ctx, payload.Sender.ID, noteText); errors.Is(err, channels.ErrSendNoLongerAllowed) {
+				return nil
+			} else if err != nil {
+				// The first message reached Zalo. A retry would repeat it.
+				return fmt.Errorf("failed to send the note draft to Zalo: %w: %w", err, asynq.SkipRetry)
+			}
 		}
 		if len(lfRes.SePayReportPNG) > 0 && !action && !permissionHandover && modelAnswers {
 			reportAuthorizer, _ := agents.RuntimeFor(agents.RuntimeNative)

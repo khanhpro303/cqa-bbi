@@ -305,12 +305,15 @@ Xác nhận Zalo một lần:
 2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
 3. Quay lại Zalo và nhắn lại yêu cầu.
 
+Xác nhận này dùng chung với [Train second brain](./drive-knowledge.md#train-bang-chat): làm một lần là Zalo đó dùng được cả hai phần, theo
+quyền người đó đang có. Liên kết do second brain gửi mở ngay trên trang chủ, nên người không có quyền **Trợ lý cá nhân** cũng xác nhận được.
+
 Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
 của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
 Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
 nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
 tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
-mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **URL ứng dụng** trong Cài
 đặt để bot có liên kết mà gửi.
 
 Cách hoạt động:
@@ -459,6 +462,6 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
   nhật là 0; `month_day` từ 1 đến 28, 0 là ngày cuối tháng. Lỗi `too_many_schedules` khi đủ số lịch, `schedules_off` khi quản trị viên đang tắt.
 - `GET /chats`: các Zalo người đó đã xác nhận, để chọn nơi báo kết quả của lịch.
 - `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
-  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
+  xác nhận, mở cho cả người chỉ có quyền **Train second brain** (Sửa); `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 
 Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

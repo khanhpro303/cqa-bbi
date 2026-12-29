@@ -70,6 +70,8 @@ var toolRules = map[string]ruleNeed{
 	// The search_knowledge tool description: the MCP server lists the tool
 	// only to agents that have it.
 	engine.PromptKnowledgeTool: needKnowledge,
+	// Comes in the answer of second_brain_read, not in a bot's prompt.
+	engine.PromptSecondBrainSkill: {tools: []string{ToolSecondBrainRead, ToolSecondBrainDraft}},
 	// Tool descriptions of the recommender: listed only to agents that
 	// have the tool.
 	engine.PromptRecommendTool:       {tools: []string{ToolRecommendProducts}},
@@ -175,6 +177,7 @@ var standalonePrompts = []string{
 	engine.PromptIntentClassifier,
 	engine.PromptBusinessScope,      // added to the classifiers' prompts
 	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
+	engine.PromptSecondBrainIntent,  // likewise
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,

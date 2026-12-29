@@ -97,6 +97,31 @@ it.each([
   }
 })
 
+it('opens the link that confirms a Zalo account to a member who may only train the second brain', async () => {
+  setActivePinia(createPinia())
+  clearTenantCache()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
+  const id = '0a8b810e-1111-4222-8333-444455556666'
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/tenants') return { data: [{ id, path: 'bbi' }] }
+    if (path === `/tenants/${id}/me`) return { data: { role: 'member', permissions: '{"second_brain":"rw"}' } }
+    return { data: { id, path: 'bbi' } }
+  })
+
+  try {
+    await router.push('/bbi?confirm_zalo=chat-1')
+    expect(router.currentRoute.value.name).toBe('dashboard')
+    expect(router.currentRoute.value.params.tenantId).toBe(id)
+    expect(router.currentRoute.value.query).toEqual({ confirm_zalo: 'chat-1' })
+    // The page of the assistants, where their own link leads, is shut to them.
+    await router.push('/bbi/my-assistants?zalo=chat-1')
+    expect(router.currentRoute.value.name).toBe('dashboard')
+  } finally {
+    vi.unstubAllGlobals()
+    clearTenantCache()
+  }
+})
+
 it('opens dropship to every tenant with orders access, like other connected features', async () => {
   setActivePinia(createPinia())
   clearTenantCache()

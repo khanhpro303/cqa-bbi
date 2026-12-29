@@ -135,7 +135,13 @@ func visibleAssistantMCPTools(agentType string, turn mcpTurn) []erpMCPTool {
 // mayRunAssistants holds for an Internbot turn too: Simulate concerns the
 // orders and complaints of customers, and the assistants are the sender's own.
 func mayRunAssistants(agentType string, p *engine.GroupPermissionContext) bool {
-	return p != nil && p.Assistants != nil && agentType == agents.TierPrivate && p.AgentType == agents.TierPrivate &&
+	return p != nil && p.Assistants != nil && inOwnStaffChat(agentType, p)
+}
+
+// inOwnStaffChat: the turn answers a staff member in their own chat with the
+// bot, not a group, a test or a task.
+func inOwnStaffChat(agentType string, p *engine.GroupPermissionContext) bool {
+	return agentType == agents.TierPrivate && p.AgentType == agents.TierPrivate &&
 		!p.DryRun && !p.GroupChat && p.ZaloGroupID == "" && p.AgentTaskID == ""
 }
 

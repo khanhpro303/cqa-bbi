@@ -777,7 +777,11 @@ func (a *AppChatAPI) dismiss(c *gin.Context) {
 
 func (a *AppChatAPI) dismissAction(ctx context.Context, owner appchat.Owner, id string) (models.AppChatAction, error) {
 	action, err := a.store().Dismiss(ctx, owner, id)
-	if err == nil {
+	switch {
+	case err != nil:
+	case action.Tool == agents.ToolSecondBrainDraft:
+		appChatNoteDismissed(ctx, action)
+	default:
 		appChatOrderDismissed(ctx, action)
 	}
 	return action, err

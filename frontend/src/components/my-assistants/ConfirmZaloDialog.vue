@@ -40,7 +40,7 @@ const error = ref('')
 const asking = computed(() => !!chat.value && !chat.value.confirmed_at && !error.value)
 
 function path() { return `/tenants/${props.tenantId}/my-assistants/chats/${encodeURIComponent(props.chatId)}` }
-function fail(e: any) { error.value = e?.response?.status === 404 ? 'ma_zalo_not_found' : 'ma_zalo_failed' }
+function fail(e: any) { error.value = [403, 404].includes(e?.response?.status) ? 'ma_zalo_not_found' : 'ma_zalo_failed' }
 
 watch(() => props.chatId, async id => {
   chat.value = null
