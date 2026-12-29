@@ -1,6 +1,6 @@
 import type { Translator } from '../agent-sessions/sessionFormat'
 import { messageFiles, isImageFile } from './messageFiles'
-import { archivedMediaCaption, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload } from '../../utils/message-render'
+import { archivedMediaCaption, isRecalledMessage, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload } from '../../utils/message-render'
 import type { LastMessage, Message } from '../../stores/conversations'
 
 /** Why a message did not go out. */
@@ -9,6 +9,7 @@ export const sendError = (code: string, { t, te }: Translator): string => t(te(`
 /** The words of a message, or what stands for them. */
 export function messageWords(message: Pick<Message, 'content' | 'content_type' | 'attachments'>, t: Translator['t']): string {
   const { content = '', content_type: type, attachments } = message
+  if (isRecalledMessage(content)) return t('msg_recalled_note')
   const caption = archivedMediaCaption(content, type, attachments)
   if (caption) return caption
   const files = messageFiles(attachments)
@@ -32,6 +33,8 @@ export function messageWords(message: Pick<Message, 'content' | 'content_type' |
  * searched for its title; a message without words comes as its kind, "[image]".
  */
 export function lastWords({ text, content_type: type = '' }: Pick<LastMessage, 'text'> & { content_type?: string }, t: Translator['t']): string {
+  // Cut short it is no JSON any more, but it begins the same.
+  if (/^\s*\{\s*"globalMsgId"/.test(text)) return t('msg_recalled_note')
   const kind = /^\[(\w+)\]$/.exec(text.trim())?.[1] ?? type
   if (/^\s*\{\s*"/.test(text)) {
     const titles = [...text.matchAll(/"(?:title|description)"\s*:\s*("(?:[^"\\]|\\.)+")/g)].map(([, title]) => { try { return String(JSON.parse(title!)) } catch { return '' } })

@@ -41,7 +41,7 @@
               <div class="text-body-2">
                 <div class="text-caption text-medium-emphasis">{{ $t('last_run') }}</div>
                 <div v-if="job.last_run_at" class="d-flex align-center flex-wrap ga-1">
-                  <time :datetime="job.last_run_at" class="tabular">{{ new Date(job.last_run_at).toLocaleString() }}</time>
+                  <time :datetime="job.last_run_at" class="tabular">{{ formatTime(job.last_run_at, locale) }}</time>
                   <v-chip v-if="job.last_run_status" size="x-small" :color="runStatusColor(job.last_run_status)" variant="tonal">
                     {{ $t(`job_run_status_${job.last_run_status}`, job.last_run_status) }}
                   </v-chip>
@@ -87,7 +87,7 @@
               </td>
               <td>
                 <div v-if="job.last_run_at" class="d-inline-flex align-center ga-2 text-body-2 text-no-wrap">
-                  <span class="tabular">{{ new Date(job.last_run_at).toLocaleString() }}</span>
+                  <span class="tabular">{{ formatTime(job.last_run_at, locale) }}</span>
                   <v-chip v-if="job.last_run_status" size="x-small" :color="runStatusColor(job.last_run_status)" variant="tonal">
                     {{ job.last_run_status }}
                   </v-chip>
@@ -115,6 +115,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { formatTime } from '../../components/agent-sessions/sessionFormat'
 import { useRoute } from 'vue-router'
 import api from '../../api'
 import { useI18n } from 'vue-i18n'
@@ -140,7 +141,7 @@ function initialViewMode(): 'table' | 'card' {
 const viewMode = ref<'table' | 'card'>(initialViewMode())
 watch(viewMode, mode => writeLocalStorage(viewStorageKey, mode))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const viewOptions = computed(() => [
   { value: 'table' as const, icon: 'mdi-table', label: t('job_view_table') },
   { value: 'card' as const, icon: 'mdi-view-grid-outline', label: t('job_view_cards') },

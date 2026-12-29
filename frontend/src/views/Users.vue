@@ -232,7 +232,7 @@
                     {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t(item.status === 'revoked' ? 'users_whitelist_status_revoked' : 'users_whitelist_status_pending') }}
                   </v-chip>
                 </td>
-                <td>{{ new Date(item.created_at).toLocaleString() }}</td>
+                <td>{{ formatTime(item.created_at, locale) }}</td>
                 <td class="cqa-actions-cell">
                   <div class="cqa-row-actions">
                   <v-btn
@@ -487,6 +487,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { formatTime } from '../components/agent-sessions/sessionFormat'
 import { useRoute } from 'vue-router'
 import { useUserStore, type TenantUser } from '../stores/users'
 import { PERMISSION_GROUPS, DEFAULT_MEMBER_PRESET, parsePermissions, permissionFeatures, presetPermissions } from '../utils/memberPermissions'
@@ -507,7 +508,7 @@ import UserSelect from '../components/users/UserSelect.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const route = useRoute()
 const userStore = useUserStore()

@@ -5,7 +5,7 @@
   when it needs markup) and `actions`.
 -->
 <template>
-  <header class="module-hero" :style="{ '--hero-a': palettes[scene][0], '--hero-b': palettes[scene][1] }">
+  <header class="module-hero" :class="{ 'is-compact': compact }" :style="{ '--hero-a': palettes[scene][0], '--hero-b': palettes[scene][1] }">
     <div class="module-hero__stage" aria-hidden="true">
       <ModuleScene v-if="ready" ref="scenery" :key="scene" :name="scene" />
     </div>
@@ -26,7 +26,13 @@ import type { HeroGoal } from './goal'
 import { ModuleScene, useSceneReady } from './lazyScene'
 import { palettes, type SceneName } from './palettes'
 
-defineProps<{ scene: SceneName; title: string; description?: string }>()
+defineProps<{
+  scene: SceneName
+  title: string
+  description?: string
+  /** A low one, for a page whose work fills the window. */
+  compact?: boolean
+}>()
 
 const scenery = useTemplateRef<HeroGoal>('scenery')
 defineExpose<HeroGoal>({
@@ -50,7 +56,7 @@ const ready = useSceneReady()
   position: absolute;
   inset: calc(var(--hero-bleed) * -1) calc(var(--hero-bleed) * -1) auto;
   --hero-glow: 180px;
-  height: 152px;
+  height: 124px;
   pointer-events: none;
   /* The scene ends in the page on every side, not at the edge of a picture. */
   mask-image: linear-gradient(#000 82%, transparent), linear-gradient(90deg, transparent, #000 48px, #000 calc(100% - 40px), transparent);
@@ -73,7 +79,7 @@ const ready = useSceneReady()
   align-content: center;
   gap: 4px 12px;
   width: 38%;
-  min-height: 128px;
+  min-height: 96px;
 }
 .module-hero h1 {
   margin: 0;
@@ -102,6 +108,18 @@ const ready = useSceneReady()
   .module-hero h1 { font-size: 1.875rem; }
   .module-hero__text { margin-top: 8px; font-size: 0.9375rem; }
   .module-hero__actions { margin-top: 18px; }
+}
+/* A page that needs its height for the work: the title and the scene in one low row. */
+.module-hero.is-compact { margin-bottom: 12px; }
+.is-compact .module-hero__stage { --hero-glow: 130px; height: 84px; }
+.is-compact .module-hero__title { align-content: center; width: auto; max-width: 70%; min-height: 44px; padding: 0; }
+.is-compact .module-hero__text { display: none; }
+@container module-hero (min-width: 860px) {
+  .is-compact .module-hero__stage { --hero-glow: 220px; height: 126px; }
+  .is-compact .module-hero__words { width: min(100% - 300px, 860px); min-height: 78px; padding-top: 0; }
+  .is-compact .module-hero__title { max-width: none; min-height: 36px; }
+  .is-compact h1 { font-size: 1.5rem; }
+  .is-compact .module-hero__text { display: block; margin-top: 2px; font-size: 0.875rem; }
 }
 @media (min-width: 840px) {
   .module-hero { --hero-bleed: 24px; }

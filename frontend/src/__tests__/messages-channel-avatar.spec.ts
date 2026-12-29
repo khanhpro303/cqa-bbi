@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   canEdit: vi.fn(),
 }))
 const routeQuery = ref<Record<string, string>>({})
+const display = { mdAndUp: ref(true) }
 
 vi.mock('../composables/useTenantEvents', async original => ({ ...await original<object>(), useTenantEvents: () => ({ connected: ref(false) }) }))
 vi.mock('../api', () => ({
@@ -31,7 +32,7 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, te: () => true, locale: ref('vi') }),
 }))
 vi.mock('vuetify', () => ({
-  useDisplay: () => ({ mdAndUp: ref(true) }),
+  useDisplay: () => display,
   useLayout: () => ({ mainRect: ref({ top: 0 }) }),
 }))
 vi.mock('../stores/auth', () => ({
@@ -178,6 +179,7 @@ describe('Messages channel placeholders and avatars', () => {
     mocks.canView.mockReturnValue(true)
     mocks.canEdit.mockReturnValue(true)
     routeQuery.value = {}
+    display.mdAndUp.value = true
   })
 
   it('opens the conversations of staff who may not see the channel list', async () => {
@@ -281,6 +283,38 @@ describe('Messages channel placeholders and avatars', () => {
     expect(wrapper.get('[data-message-id="unrelated"]').text()).toContain('Một tin khác')
     expect(wrapper.find('.message-row--work-focused').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('puts the cursor in the reply box when a conversation is opened with the mouse', async () => {
+    const wrapper = mountMessages([], [{ id: 'conv-1', customer_name: 'Khách', channel_id: 'ch', channel_name: 'OA', channel_type: 'zalo_oa', last_message_at: '2026-12-05T01:00:00Z', message_count: 1 } as unknown as Conversation])
+    document.body.append(wrapper.element.parentElement ?? wrapper.element)
+    await flushPromises()
+    await wrapper.get('.inbox-row').trigger('click', { detail: 1 })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="reply-input"]').element)
+    wrapper.unmount()
+  })
+
+  it('is one screen on a phone while a conversation is open, and part of the page otherwise', async () => {
+    // `is-screen` is what DefaultLayout looks for to put the notices of the page away.
+    const list = mountMessages([], [])
+    await flushPromises()
+    expect(list.get('.messages-page').classes()).not.toContain('is-screen')
+    list.unmount()
+
+    routeQuery.value = { conv: 'conv-1' }
+    const wide = mountMessages([], [])
+    await flushPromises()
+    expect(wide.get('.messages-page').classes()).not.toContain('is-screen')
+    wide.unmount()
+
+    display.mdAndUp.value = false
+    const phone = mountMessages([], [])
+    await flushPromises()
+    expect(phone.get('.messages-page').classes()).toContain('is-screen')
+    await phone.get('.messages-detail-header > button').trigger('click')
+    expect(phone.get('.messages-page').classes()).not.toContain('is-screen')
+    phone.unmount()
   })
 
   it('renders channel avatars in conversation rows and detail headers', async () => {

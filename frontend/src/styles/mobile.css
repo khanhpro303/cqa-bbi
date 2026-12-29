@@ -4,7 +4,6 @@
  *   G1  hint text under inputs: readable line height, room before the next field
  *   G2  plain <v-table> becomes one card per row (labels come from
  *       plugins/responsive-tables.ts); add .cqa-keep-table to opt a table out
- *   G3  pending-approval notices shrink to a compact bar
  *   G5  dialogs use the full width, action rows keep the main button in view
  *   G9  status chips >= 12px, icon buttons easier to hit
  */
@@ -41,10 +40,13 @@
   }
   .v-table.cqa-card-table tbody tr:hover { background: rgb(var(--v-theme-surface)) !important; }
   .v-table.cqa-card-table tbody td {
+    /* Label on the left; each thing the cell holds takes the room it needs on the right,
+       under the one before when they do not fit side by side. */
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    justify-content: flex-end;
+    gap: 4px 12px;
     width: auto !important;
     min-width: 0 !important;
     max-width: none !important;
@@ -62,6 +64,7 @@
     content: attr(data-label);
     flex: 0 0 34%;
     max-width: 34%;
+    margin-inline-end: auto;
     font-size: 0.75rem;
     font-weight: 500;
     text-align: left;
@@ -70,8 +73,12 @@
   .v-table.cqa-card-table tbody td:not([data-label])::before,
   .v-table.cqa-card-table tbody td[data-label=""]::before { display: none; }
   .v-table.cqa-card-table tbody td:empty { display: none; }
+  /* a card has the height for the whole of a name or a title */
+  .v-table.cqa-card-table tbody td .text-truncate { white-space: normal; }
   /* cells that span the row (expanded detail, empty state) are not label/value pairs */
-  .v-table.cqa-card-table tbody td[colspan] { display: block; text-align: left; }
+  .v-table.cqa-card-table tbody td[colspan] { display: block; }
+  .v-table.cqa-card-table tbody td[colspan]:not(.text-center, .text-right) { text-align: left; }
+  .v-table.cqa-card-table tbody td[colspan].text-center { text-align: center; }
   .v-table.cqa-card-table tbody td[colspan]::before { display: none; }
   /* long chips (error text) wrap instead of being cut off */
   .v-table.cqa-card-table tbody td .v-chip { height: auto; min-height: 24px; max-width: 100%; padding-block: 3px; }
@@ -80,15 +87,8 @@
   .v-table.cqa-card-table tbody td .v-input { min-width: 0 !important; max-width: 100%; flex: 1 1 auto; }
   .v-table.cqa-card-table tbody td .v-field { max-width: 100%; }
   /* wide controls inside a cell may not push the card wider than the screen */
-  .v-table.cqa-card-table tbody td > * { max-width: 100%; }
-
-  /* ---------- G3: approval notices as a compact bar ---------- */
-  .v-alert.cqa-notice-bar { padding: 8px 12px; margin-bottom: 8px !important; }
-  .v-alert.cqa-notice-bar .v-alert__prepend { margin-inline-end: 8px; align-self: center; }
-  .v-alert.cqa-notice-bar .v-alert__prepend .v-icon { font-size: 20px !important; }
-  .v-alert.cqa-notice-bar .text-subtitle-2 { font-size: 0.8125rem !important; line-height: 1.3; }
-  .v-alert.cqa-notice-bar .text-caption { display: none; }
-  .v-alert.cqa-notice-bar .v-btn { height: 32px; font-size: 0.8125rem; }
+  .v-table.cqa-card-table tbody td > * { max-width: 100%; min-width: 0; }
+  .v-table.cqa-card-table tbody td[data-label]:not([data-label=""]) > * { max-width: calc(66% - 12px); }
 
   /* ---------- G4: tab strips scroll by touch; arrows hide, edge fade says there is more ---------- */
   .v-tabs .v-slide-group__prev, .v-tabs .v-slide-group__next { display: none; }

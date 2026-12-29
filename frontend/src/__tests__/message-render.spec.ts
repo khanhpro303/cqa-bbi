@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isRecalledMessage,
   parseImageMessagePayload,
   parseReminderPayload,
   parseStructuredMessageText,
@@ -172,5 +173,14 @@ describe('parseThirdPartyLinkMessagePayload', () => {
       href: 'https://r.grab.com/o/AFVnUrQj',
       source: 'r.grab.com',
     })
+  })
+})
+
+describe('isRecalledMessage', () => {
+  it('knows the ids Zalo leaves of a message taken back, and nothing else', () => {
+    expect(isRecalledMessage('{"globalMsgId":7512345,"cliMsgId":1790000000000,"deleteMsg":1}')).toBe(true)
+    expect(isRecalledMessage('{"title":"Báo giá","href":"https://a.vn"}')).toBe(false)
+    expect(isRecalledMessage('globalMsgId là gì?')).toBe(false)
+    expect(isRecalledMessage('')).toBe(false)
   })
 })
