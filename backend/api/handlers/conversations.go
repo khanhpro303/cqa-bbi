@@ -172,9 +172,6 @@ func ListConversations(c *gin.Context) {
 		MessageCount      int     `json:"message_count"`
 		ThreadType        string  `json:"thread_type,omitempty"`
 		AccountExternalID string  `json:"account_external_id,omitempty"`
-		OwnerUserID       string  `json:"owner_user_id,omitempty"`
-		OwnerName         string  `json:"owner_name,omitempty"`
-		OwnerEmail        string  `json:"owner_email,omitempty"`
 		CreatedAt         string  `json:"created_at"`
 		inboxRow
 	}
@@ -198,9 +195,6 @@ func ListConversations(c *gin.Context) {
 			MessageCount:      conv.MessageCount,
 			ThreadType:        meta.ThreadType,
 			AccountExternalID: meta.AccountExternalID,
-			OwnerUserID:       meta.OwnerUserID,
-			OwnerName:         meta.OwnerName,
-			OwnerEmail:        meta.OwnerEmail,
 			CreatedAt:         pkg.ToVN(conv.CreatedAt).Format("2006-01-02T15:04:05+07:00"),
 			inboxRow:          extras[conv.ID],
 		}
@@ -334,9 +328,6 @@ func GetConversationMessages(c *gin.Context) {
 			"message_count":       conv.MessageCount,
 			"thread_type":         parseConversationMetadata(conv.Metadata).ThreadType,
 			"account_external_id": parseConversationMetadata(conv.Metadata).AccountExternalID,
-			"owner_user_id":       parseConversationMetadata(conv.Metadata).OwnerUserID,
-			"owner_name":          parseConversationMetadata(conv.Metadata).OwnerName,
-			"owner_email":         parseConversationMetadata(conv.Metadata).OwnerEmail,
 		},
 		"messages": results,
 	}
@@ -467,9 +458,6 @@ func conversationMessageSenderID(message models.Message, personalZalo bool, oaPe
 type conversationMetadataView struct {
 	ThreadType        string
 	AccountExternalID string
-	OwnerUserID       string
-	OwnerName         string
-	OwnerEmail        string
 }
 
 func parseConversationMetadata(raw string) conversationMetadataView {
@@ -485,9 +473,6 @@ func parseConversationMetadata(raw string) conversationMetadataView {
 	view := conversationMetadataView{
 		ThreadType:        metadataString(metadata["thread_type"]),
 		AccountExternalID: metadataString(metadata["account_external_id"]),
-		OwnerUserID:       metadataString(metadata["owner_user_id"]),
-		OwnerName:         metadataString(metadata["owner_name"]),
-		OwnerEmail:        metadataString(metadata["owner_email"]),
 	}
 	if view.ThreadType == "" {
 		view.ThreadType = "user"

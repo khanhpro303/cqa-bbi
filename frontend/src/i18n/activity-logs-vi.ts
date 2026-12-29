@@ -199,7 +199,6 @@ export default {
   al_ev_channel_toggle_active: 'Bật hoặc tạm dừng kênh',
   al_ev_channel_toggle_auto_reply: 'Bật hoặc tắt chatbot của kênh',
   al_ev_channel_purge_conversations: 'Xoá toàn bộ hội thoại của kênh',
-  al_ev_channel_personal_zalo_account_owners_update: 'Đổi người phụ trách Zalo cá nhân',
   al_ev_channel_personal_zalo_sales_assignment_update: 'Đổi cài đặt giao nhiệm vụ qua Zalo cá nhân',
   al_ev_app_chat_done: 'Làm một việc qua chat trong app',
   al_ev_app_chat_failed: 'Chưa làm được việc giao qua chat trong app',

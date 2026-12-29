@@ -37,9 +37,8 @@ func ListTenantUsers(c *gin.Context) {
 	var userTenants []models.UserTenant
 	db.DB.Where("tenant_id = ?", tenantID).Find(&userTenants)
 
-	// Name/email/role feed pickers on several pages (case assignee, channel
-	// account owners, agent revisions); the permission map is only for the
-	// Users page.
+	// Name/email/role feed pickers on several pages (case assignee, agent
+	// revisions); the permission map is only for the Users page.
 	showPermissions := middleware.HasTenantPermission(c, "settings", "r")
 	var results []TenantUserResponse
 	for _, ut := range userTenants {

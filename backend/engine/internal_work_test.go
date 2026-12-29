@@ -162,7 +162,7 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			channelID := pkg.NewUUID()
 			channelType := "personal_zalo_import"
-			metadata := fmt.Sprintf(`{"account_owners":[{"account_external_id":"20003","user_id":%q}],"internal_work_assignees":[{"zalo_user_id":"20011","user_id":%q}]}`, userID, userID)
+			metadata := fmt.Sprintf(`{"account_owners":[{"account_external_id":"20015","user_id":%q}],"internal_work_assignees":[{"zalo_user_id":"20003","user_id":%q},{"zalo_user_id":"20011","user_id":%q}]}`, userID, userID, userID)
 			if source == "zalo_oa" {
 				channelType = "zalo_oa"
 				metadata = fmt.Sprintf(`{"internal_work_assignees":[{"zalo_user_id":"20003","user_id":%q}]}`, userID)
@@ -171,12 +171,10 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				ChannelType: channelType, Metadata: metadata, CredentialsEncrypted: []byte("test")}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if source == "zalo_oa" {
-				// The admin mapping only names the CQA user of whitelisted staff.
-				if err := db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID,
-					ZaloUserID: "20003", Name: "Bbi - Châu", Status: "active"}).Error; err != nil {
-					t.Fatal(err)
-				}
+			// The admin mapping only names the CQA user of whitelisted staff.
+			if err := db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID,
+				ZaloUserID: "20003", Name: "Bbi - Châu", Status: "active"}).Error; err != nil {
+				t.Fatal(err)
 			}
 			// One tenant holds one channel per account (uq_channel_tenant_type_ext),
 			// so the next source's channel for account 10003 needs this one gone.
@@ -246,6 +244,8 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				{"unknown UID with same display name", "20010", "", "", ""},
 				// The admin mapping names a CQA user; it does not make the tag staff.
 				{"CQA user mapping without verified staff", "20011", "", "", ""},
+				// The removed account_owners setting, left in an old channel, grants nothing.
+				{"left-over account owner", "20015", "", "", ""},
 				{"unverified link", unverifiedSender, "", "", ""},
 				{"customer link", customerSender, "", "", ""},
 				{"pending personal whitelist", "20014", "", "", ""},

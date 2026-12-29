@@ -194,14 +194,6 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	checkStaff("700301", "700302")
 	must(db.DB.Model(&entry).Update("status", "active").Error)
 
-	// Account owners are read as they are at each send, not from the channel
-	// the destination was resolved with.
-	withOwner := strings.Replace(ch.Metadata, "{", `{"account_owners":[{"account_external_id":"700501","user_id":"`+staff.ID+`"}],`, 1)
-	must(db.DB.Model(&models.Channel{}).Where("id = ?", ch.ID).Update("metadata", withOwner).Error)
-	checkStaff("700201", "700301", "700302", "700501")
-	must(db.DB.Model(&models.Channel{}).Where("id = ?", ch.ID).Update("metadata", ch.Metadata).Error)
-	checkStaff("700201", "700301", "700302")
-
 	// Removing the member from the workspace ends every record they had.
 	remove, _ := gin.CreateTestContext(httptest.NewRecorder())
 	remove.Request = httptest.NewRequest(http.MethodDelete, "/", nil)

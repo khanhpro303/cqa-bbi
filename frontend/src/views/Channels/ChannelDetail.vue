@@ -217,47 +217,13 @@
 
         <PersonalZaloSalesAssignmentSettings class="cqa-floating"
           v-if="canViewSalesAssignmentSettings"
+          ref="salesAssignment"
           :key="`${tenantId}:${channelId}`"
           :tenant-id="tenantId"
           :channel-id="channelId"
           :readonly="!canEditSalesAssignmentSettings"
           @saved="refreshEditedChannel(channelId)"
         />
-
-        <v-card class="cqa-floating detail-card">
-          <div class="card-heading mb-3">
-            <h2>
-              <v-icon start size="small">mdi-account-switch</v-icon>
-              {{ $t('channel_assign_owners_title') }}
-            </h2>
-            <v-btn v-if="canEditOwners" size="small" variant="text" prepend-icon="mdi-plus" :disabled="savingAccountOwners" @click="addAccountOwner">
-              {{ $t('channel_add_owner_row') }}
-            </v-btn>
-          </div>
-          <p v-if="ownersStatus === 'loading'" role="status">{{ $t('loading') }}</p>
-          <v-alert v-else-if="ownersStatus === 'error'" role="alert" type="warning" variant="tonal" density="compact">
-            {{ $t('channel_assignments_load_error') }}
-            <v-btn size="small" variant="text" @click="loadAssignmentForm">{{ $t('retry') }}</v-btn>
-          </v-alert>
-          <template v-else>
-            <p v-if="canEditOwners" class="text-body-2 text-medium-emphasis mb-4">
-              {{ $t('channel_assign_owners_guide') }}
-            </p>
-            <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
-              <v-text-field v-model="owner.account_external_id" :readonly="!canEditOwners || savingAccountOwners" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
-              <UserSelect v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
-              <v-btn v-if="canEditOwners" :disabled="savingAccountOwners" icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
-            </div>
-            <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
-              {{ $t('channel_no_assignments') }}
-            </div>
-            <div v-if="canEditOwners" class="d-flex justify-end">
-              <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
-                {{ $t('channel_save_assignments') }}
-              </v-btn>
-            </div>
-          </template>
-        </v-card>
       </section>
 
       <section v-if="showPersonalZaloApprovals" v-show="section === 'approvals'"
@@ -399,14 +365,11 @@ import { isAxiosError } from 'axios'
 import { useChannelStore } from '../../stores/channels'
 import type { ChannelSyncLog, PersonalZaloGatewayState } from '../../stores/channels'
 import { hasTenantPermission, useAuthStore } from '../../stores/auth'
-import { useUserStore } from '../../stores/users'
 import ChannelAvatar from '../../components/channels/ChannelAvatar.vue'
 import IdentityAvatar from '../../components/channels/IdentityAvatar.vue'
 import { channelTypeLabel } from '../../utils/channel'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
-import UserSelect from '../../components/users/UserSelect.vue'
-import { buildSystemUserOptions } from '../../components/chat-memory/labels'
 import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprovals.vue'
 import PersonalZaloSalesAssignmentSettings from '../../components/channels/PersonalZaloSalesAssignmentSettings.vue'
 import { readPersonalZaloBotSettings } from '../../components/channels/personalZaloBotSettings'
@@ -418,7 +381,6 @@ const router = useRouter()
 const { t } = useI18n()
 const channelStore = useChannelStore()
 const authStore = useAuthStore()
-const userStore = useUserStore()
 
 const tenantId = ref(route.params.tenantId as string)
 const channelId = ref(route.params.channelId as string)
@@ -426,7 +388,6 @@ const channel = computed(() => {
   const current = channelStore.currentChannel
   return current?.id === channelId.value && current.tenant_id === tenantId.value ? current : null
 })
-const tenantUserOptions = computed(() => buildSystemUserOptions(userStore.users))
 const isPersonalZalo = computed(() => channel.value?.channel_type === 'personal_zalo_import')
 const metadata = computed(() => {
   try { return JSON.parse(channel.value?.metadata || '{}') } catch { return {} }
@@ -443,12 +404,15 @@ const canViewSalesAssignmentSettings = computed(() => authStore.canView('channel
   (authStore.canView('sales_missions') || authStore.canView('sales_agent_management')))
 const canEditSalesAssignmentSettings = computed(() => authStore.canEdit('channels') &&
   (authStore.canEdit('sales_missions') || authStore.canEdit('sales_agent_management')))
+const salesAssignment = ref<InstanceType<typeof PersonalZaloSalesAssignmentSettings>>()
+// Without either card the tab would open empty.
+const showPeople = computed(() => canReviewPersonalZaloApprovals.value || salesAssignment.value?.settings?.available === true)
 
 const section = ref('overview')
 const sections = computed(() => [
   { id: 'overview', icon: 'mdi-view-dashboard-outline', label: t('channel_overview'), short: t('channel_short_overview') },
-  { id: 'people', icon: 'mdi-account-multiple-outline', label: t(canReviewPersonalZaloApprovals.value ? 'channel_people' : 'channel_assignments'),
-    short: canReviewPersonalZaloApprovals.value ? t('channel_short_people') : '' },
+  ...(showPeople.value ? [{ id: 'people', icon: 'mdi-account-multiple-outline', label: t(canReviewPersonalZaloApprovals.value ? 'channel_people' : 'channel_assignments'),
+    short: canReviewPersonalZaloApprovals.value ? t('channel_short_people') : '' }] : []),
   ...(showPersonalZaloApprovals.value ? [{ id: 'approvals', icon: 'mdi-shield-account-outline', label: t('channel_access'), short: t('channel_short_access') }] : []),
   { id: 'technical', icon: 'mdi-code-tags', label: t('channel_technical'), short: '' },
   { id: 'history', icon: 'mdi-history', label: t('sync_history'), short: t('channel_short_history') },
@@ -460,8 +424,8 @@ watch([() => route.hash, showPersonalZaloApprovals], ([hash, canReview]) => {
   else if (!canReview && section.value === 'approvals') section.value = 'overview'
 }, { immediate: true })
 
-watch([() => route.hash, isPersonalZalo], ([hash, personal]) => {
-  if (personal && hash === '#personal-zalo-staff') section.value = 'people'
+watch([() => route.hash, isPersonalZalo, canReviewPersonalZaloApprovals], ([hash, personal, canReview]) => {
+  if (personal && canReview && hash === '#personal-zalo-staff') section.value = 'people'
 }, { immediate: true })
 
 const syncStatusLabel = computed(() => {
@@ -511,11 +475,6 @@ const syncFilterOptions = computed(() => [
 function onSyncFilterChange() {
   syncPage.value = 1
 }
-const accountOwnerDrafts = ref<Array<{ account_external_id: string; user_id: string }>>([])
-const savingAccountOwners = ref(false)
-// An empty list clears existing assignments. Only offer editing after both reads succeed.
-const ownersStatus = ref<'loading' | 'ready' | 'error'>('loading')
-const canEditOwners = computed(() => canEditChannel.value && ownersStatus.value === 'ready')
 const gatewayState = ref<PersonalZaloGatewayState>({
   gateway_configured: true,
   gateway_reachable: true,
@@ -773,58 +732,6 @@ async function refreshEditedChannel(id: string) {
   }
 }
 
-function addAccountOwner() {
-  accountOwnerDrafts.value.push({ account_external_id: '', user_id: '' })
-}
-
-function removeAccountOwner(index: number) {
-  accountOwnerDrafts.value.splice(index, 1)
-}
-
-async function loadAccountOwners() {
-  const owners = await channelStore.fetchAccountOwners(tenantId.value, channelId.value)
-  accountOwnerDrafts.value = owners.length
-    ? owners.map(owner => ({ account_external_id: owner.account_external_id || '', user_id: owner.user_id }))
-    : canEditChannel.value ? [{ account_external_id: '', user_id: '' }] : []
-}
-
-async function loadAssignmentForm() {
-  ownersStatus.value = 'loading'
-  try {
-    await userStore.fetchUsers(tenantId.value)
-    if (unmounted) return
-    await loadAccountOwners()
-    ownersStatus.value = 'ready'
-  } catch {
-    ownersStatus.value = 'error'
-  }
-}
-
-async function saveAccountOwners() {
-  if (!canEditOwners.value || savingAccountOwners.value) return
-  savingAccountOwners.value = true
-  try {
-    const payload = accountOwnerDrafts.value
-      .map(owner => ({
-        account_external_id: owner.account_external_id.trim(),
-        user_id: owner.user_id,
-      }))
-      .filter(owner => owner.user_id)
-    await channelStore.updateAccountOwners(tenantId.value, channelId.value, payload)
-    syncResult.value = { type: 'success', message: t('save_assignments_success') }
-    // A failed read after a successful PUT must not prompt another write.
-    try {
-      await loadAccountOwners()
-    } catch {
-      ownersStatus.value = 'error'
-    }
-  } catch (err: any) {
-    syncResult.value = { type: 'error', message: err.response?.data?.details || err.response?.data?.error || t('save_assignments_failed') }
-  } finally {
-    savingAccountOwners.value = false
-  }
-}
-
 async function doPurge() {
   purging.value = true
   try {
@@ -882,8 +789,6 @@ onMounted(async () => {
 
   await refreshChannel()
   if (!unmounted && isPersonalZalo.value) {
-    await loadAssignmentForm()
-    if (unmounted) return
     await loadGatewayState()
   }
 })
@@ -991,7 +896,6 @@ onBeforeUnmount(() => {
 .gateway-help[open] .v-icon { transform: rotate(180deg); }
 .gateway-help ol { padding-inline-start: 20px; }
 .gateway-help li { margin-top: 10px; }
-.owner-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; margin-bottom: 14px; }
 .history-filter { max-width: 154px; }
 .history :deep(.v-field) { font-size: .875rem; border-radius: 10px; }
 .history th { background: var(--cqa-tint); color: var(--cqa-muted); }
@@ -1031,9 +935,6 @@ onBeforeUnmount(() => {
   .gateway-state { padding: 12px; }
   .gateway-actions .v-btn { flex: 1 1 auto; }
   .qr-panel { grid-template-columns: 1fr; justify-items: center; }
-  .owner-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  .owner-row .v-input { grid-column: 1; }
-  .owner-row .v-btn { grid-column: 2; grid-row: 1; }
   .history-filter { max-width: none; }
   .history :deep(table), .history tbody { display: block; }
   .history thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

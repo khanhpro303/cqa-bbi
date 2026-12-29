@@ -114,7 +114,7 @@ const rules: Rule[] = [
   [/^Lịch làm mới gợi ý sản phẩm: (.+)$/, ([, cron], { t }) => ({ text: t('al_cron', { cron }) })],
 
   // Only the name of what changed
-  [/^(?:Deleted job|Cleared (?:results|all runs|ERP product cache|ERP customer cache) for job|Deleted channel|Sync failed|Sync skipped conversations|Updated personal Zalo account owners for channel): (.+)$/s,
+  [/^(?:Deleted job|Cleared (?:results|all runs|ERP product cache|ERP customer cache) for job|Deleted channel|Sync failed|Sync skipped conversations): (.+)$/s,
     ([, subject]) => ({ subject })],
   [/^(?:Tạo|Đăng nhập|Thu hồi) kết nối MCP: (.+)$/s, ([, subject]) => ({ subject })],
   [/^(?:Kích hoạt đồng bộ thủ công kênh|Cập nhật chiến dịch|Xóa chiến dịch|Đã kết nối Facebook Page) '(.+)'(?: qua OAuth)?$/s, ([, subject]) => ({ subject })],

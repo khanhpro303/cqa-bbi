@@ -163,8 +163,7 @@ func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAcce
 // policy gives the sender the same access (group, role, codes) it was filed
 // under; otherwise ErrGroupScopeChanged. A database error is returned as
 // such, for the caller to retry. The model calls before the write take
-// seconds. The whole channel is loaded: personal Zalo account owners are
-// staff through its metadata.
+// seconds.
 func (r Report) checkGroupScope(ctx context.Context) error {
 	if r.groupAccess == nil {
 		return nil

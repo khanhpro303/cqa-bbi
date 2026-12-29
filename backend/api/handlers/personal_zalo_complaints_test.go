@@ -103,7 +103,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	if err := database.Create(&ch).Error; err != nil {
 		t.Fatal(err)
 	}
-	const staffSender, ownerSender, customerGroup, secondGroup, missingMappingGroup = "791", "792", "988", "989", "990"
+	const staffSender, customerGroup, secondGroup, missingMappingGroup = "791", "988", "989", "990"
 	const staffName, groupCustomerCode = "Nhân viên Ánh", "S042"
 	const secondCode, unlinkedGroupCode = "S044", "S045"
 	staffUser := models.User{ID: uuid.NewString(), Email: "staff-complaints@example.test", Name: staffName, PasswordHash: "fixture"}
@@ -145,7 +145,6 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	metadata[personalZaloAccountOwnersKey] = []map[string]string{{"account_external_id": ownerSender, "user_id": staffUser.ID}}
 	saveMetadata := func() {
 		t.Helper()
 		raw, err := json.Marshal(metadata)

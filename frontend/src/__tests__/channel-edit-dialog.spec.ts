@@ -92,7 +92,7 @@ const stubs = {
 
 const tenant = '/tenants/tenant'
 const channelPath = tenant + '/channels/personal'
-const originalMetadata = { sync_scope: 'direct', session_keyword: 'Hello Bull', session_timeout_minutes: 45, account_owners: ['keep'] }
+const originalMetadata = { sync_scope: 'direct', session_keyword: 'Hello Bull', session_timeout_minutes: 45, other_setting: ['keep'] }
 const personal = {
   id: 'personal', tenant_id: 'tenant', name: 'Personal Zalo', channel_type: 'personal_zalo_import',
   external_id: '999',
@@ -109,7 +109,6 @@ beforeEach(() => {
   api.get.mockReset().mockImplementation(async (url: string) => {
     if (url === tenant + '/channels') return { data: [{ ...storedChannel }, oa] }
     if (url === channelPath) return { data: { ...storedChannel } }
-    if (url.endsWith('/account-owners')) return { data: { account_owners: [] } }
     if (url.endsWith('/personal-zalo-gateway')) return { data: { gateway_configured: true, gateway_reachable: true, account_exists: false } }
     if (url.endsWith('/zalo-whitelist')) return { data: [
       { id: 'staff', name: 'An', zalo_user_id: '123', status: 'active' },
@@ -134,11 +133,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channel, role = 'member', hash = '') {
+async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channel, role = 'member', hash = '', permissions: Record<string, string> = {}) {
   const pinia = createPinia()
   const channelStore = useChannelStore(pinia)
   if (cachedChannel) channelStore.currentChannel = cachedChannel
-  useAuthStore(pinia).tenantPerms = { role, permissions: { channels: canEdit ? 'rw' : 'r' } }
+  useAuthStore(pinia).tenantPerms = { role, permissions: { channels: canEdit ? 'rw' : 'r', ...permissions } }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -190,20 +189,32 @@ it.each([
   expect(wrapper.get('[role="dialog"]').text().includes(en.channel_off_personal_zalo_notice)).toBe(warned)
 })
 
-it('retains owner drafts across channel sections without refetching or saving', async () => {
-  const { wrapper } = await mountPage(true)
+it('keeps assignment drafts across channel sections without refetching or saving', async () => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => url.endsWith('/sales-assignment-session')
+    ? { data: { available: true, sales_agent: { id: 'a1', name: 'Sales' }, enabled: true, trigger_phrase: 'giao việc', session_timeout_minutes: 30 } }
+    : get(url))
+  const { wrapper } = await mountPage(true, true, undefined, 'member', '', { sales_missions: 'rw' })
   const requests = api.get.mock.calls.length
   expect(wrapper.find('#channel-tab-approvals').exists()).toBe(false)
+  expect(wrapper.get('#channel-tab-people').text()).toContain(en.channel_assignments)
   await wrapper.get('#channel-tab-people').trigger('click')
-  const owner = '[aria-label="' + en.channel_zalo_account_id + '"]'
-  await wrapper.get(owner).setValue('123456')
+  const trigger = field(en.personal_zalo_sales_assignment_trigger)
+  await wrapper.get(trigger).setValue('giao nhiệm vụ')
   await wrapper.get('#channel-tab-history').trigger('click')
   expect(wrapper.get<HTMLElement>('#channel-panel-people').element.style.display).toBe('none')
   expect(wrapper.get<HTMLElement>('#channel-panel-history').element.style.display).not.toBe('none')
   await wrapper.get('#channel-tab-people').trigger('click')
-  expect(wrapper.get<HTMLInputElement>(owner).element.value).toBe('123456')
+  expect(wrapper.get<HTMLInputElement>(trigger).element.value).toBe('giao nhiệm vụ')
   expect(api.get.mock.calls).toHaveLength(requests)
   expect(api.put).not.toHaveBeenCalled()
+})
+
+it('offers no empty people section to a member who has nothing to set there', async () => {
+  const { wrapper } = await mountPage(true, true, undefined, 'member', '#personal-zalo-staff', { sales_missions: 'rw' })
+  expect(wrapper.find('#channel-tab-people').exists()).toBe(false)
+  expect(wrapper.get<HTMLElement>('#channel-panel-overview').element.style.display).not.toBe('none')
+  expect(api.get.mock.calls.some(([url]) => url.endsWith('/users') || url.endsWith('/account-owners'))).toBe(false)
 })
 
 it.each(['facebook', 'zalo_oa'])('shows information and sync history together for %s', async channel_type => {
@@ -254,78 +265,9 @@ it('refreshes stale Internbot metadata before opening approvals from the global 
 const editButton = 'button[aria-label="' + en.edit_channel + '"]'
 const field = (label: string) => '[aria-label="' + label + '"]'
 
-it('waits for the assignment list before allowing an intentional clear', async () => {
-  const get = api.get.getMockImplementation()!
-  let finish!: () => void
-  const pending = new Promise<void>(resolve => { finish = resolve })
-  api.get.mockImplementation(async (url: string) => {
-    if (!url.endsWith('/account-owners')) return get(url)
-    await pending
-    return { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
-  })
-  const { wrapper } = await mountPage(true, true, undefined, 'admin', '#personal-zalo-staff')
-  const people = wrapper.get('#channel-panel-people')
-  expect(people.text()).not.toContain(en.channel_save_assignments)
-  expect(people.text()).not.toContain(en.channel_no_assignments)
-  expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
-  expect(api.put).not.toHaveBeenCalled()
-  finish()
-  await flushPromises()
-  expect(people.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.value).toBe('assigned')
-  await people.get('.owner-row button').trigger('click')
-  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
-  await flushPromises()
-  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [] })
-})
-
-it.each(['/users', '/account-owners'])('prevents empty saves after %s fails and keeps gateway status available', async endpoint => {
-  const get = api.get.getMockImplementation()!
-  let failing = true
-  api.get.mockImplementation(async (url: string) => {
-    if (failing && url.endsWith(endpoint)) throw new Error('failed to load')
-    return get(url)
-  })
-  const { wrapper } = await mountPage(true)
-  const people = wrapper.get('#channel-panel-people')
-  expect(people.text()).not.toContain(en.channel_save_assignments)
-  expect(people.text()).not.toContain(en.channel_no_assignments)
-  expect(wrapper.text()).toContain(en.personal_zalo_start_connect)
-  failing = false
-  await people.findAll('button').find(b => b.text() === en.retry)!.trigger('click')
-  await flushPromises()
-  expect(people.text()).toContain(en.channel_save_assignments)
-  expect(api.put).not.toHaveBeenCalled()
-})
-
-it('does not report a failed write or allow a duplicate save when only the refresh fails', async () => {
-  const { wrapper } = await mountPage(true)
-  const people = wrapper.get('#channel-panel-people')
-  const get = api.get.getMockImplementation()!
-  api.get.mockImplementation(async (url: string) => {
-    if (url.endsWith('/account-owners')) throw new Error('failed to refresh')
-    return get(url)
-  })
-  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
-  await flushPromises()
-  expect(api.put).toHaveBeenCalledTimes(1)
-  expect(wrapper.text()).toContain(en.save_assignments_success)
-  expect(wrapper.text()).not.toContain(en.save_assignments_failed)
-  expect(people.text()).toContain(en.channel_assignments_load_error)
-  expect(people.text()).not.toContain(en.channel_save_assignments)
-})
-
-it('shows the gateway and assignments read-only without offering write actions to viewers', async () => {
-  const get = api.get.getMockImplementation()!
-  api.get.mockImplementation(async (url: string) => url.endsWith('/account-owners')
-    ? { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
-    : get(url))
+it('shows the gateway read-only without offering write actions to viewers', async () => {
   const { wrapper } = await mountPage(true, false)
-  expect(wrapper.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.readOnly).toBe(true)
-  expect(wrapper.get(field(en.channel_assigned_user)).attributes()).toHaveProperty('readonly')
   expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
-  expect(wrapper.text()).not.toContain(en.channel_add_owner_row)
-  expect(wrapper.text()).not.toContain(en.channel_save_assignments)
-  expect(wrapper.find('.owner-row button').exists()).toBe(false)
   expect(wrapper.find('.channel-actions').exists()).toBe(false)
 })
 
@@ -420,7 +362,7 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     const refreshed = detail ? channelStore.currentChannel : channelStore.channels[0]
-    expect(JSON.parse(refreshed!.metadata)).toMatchObject({ account_owners: ['keep'], session_keyword: 'Call Bull' })
+    expect(JSON.parse(refreshed!.metadata)).toMatchObject({ other_setting: ['keep'], session_keyword: 'Call Bull' })
 
     await wrapper.get(editButton).trigger('click')
     expect(wrapper.get<HTMLInputElement>(field(en.sync_files)).element.checked).toBe(true)
@@ -875,7 +817,7 @@ it('switches modes from a personal Zalo card without opening the editor or enabl
   })
   expect(picker.props('modelValue')).toBe('internbot')
   expect(JSON.parse(channelStore.channels[0]!.metadata)).toMatchObject({
-    supervisor_group_id: '101', account_owners: ['keep'],
+    supervisor_group_id: '101', other_setting: ['keep'],
   })
 
   picker.vm.$emit('update:modelValue', 'chatbot')

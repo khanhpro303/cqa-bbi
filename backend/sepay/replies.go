@@ -377,13 +377,7 @@ func trackMessage(ctx context.Context, database *gorm.DB, row models.SePayNotice
 
 func replyStaffName(query *gorm.DB, tenantID, staffID string) (string, error) {
 	var names []string
-	var err error
-	if userID, owner := strings.CutPrefix(staffID, engine.ZaloOwnerStaffPrefix); owner {
-		err = query.Model(&models.User{}).Where("id = ?", userID).Pluck("name", &names).Error
-	} else {
-		err = query.Model(&models.ZaloWhitelist{}).Where("id = ? AND tenant_id = ?", staffID, tenantID).Pluck("name", &names).Error
-	}
-	if err != nil {
+	if err := query.Model(&models.ZaloWhitelist{}).Where("id = ? AND tenant_id = ?", staffID, tenantID).Pluck("name", &names).Error; err != nil {
 		return "", fmt.Errorf("read the replying staff member's name: %w", err)
 	}
 	if len(names) == 0 || strings.TrimSpace(names[0]) == "" {

@@ -208,9 +208,9 @@ func GroupBotChannels(ctx context.Context, channel models.Channel) (map[string]s
 
 // verifiedStaffMemberIDs lists the Zalo IDs, as this account sees them, of
 // everyone the shared staff definition accepts on the channel: its own
-// whitelist, staff linked from an OA whitelist and its account owners. A record
-// still tied to a CQA user who left the workspace does not count. only, when
-// set, limits the staff (not the owners) to these IDs.
+// whitelist and staff linked from an OA whitelist. A record still tied to a CQA
+// user who left the workspace does not count. only, when set, limits the staff
+// to these IDs.
 func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel, only []string) ([]string, error) {
 	tx := db.DB.WithContext(ctx)
 	var ids []string
@@ -224,20 +224,6 @@ func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel, only []
 	}
 	if len(only) > 0 {
 		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(only, id) })
-	}
-	// The caller may hold the channel across several sends; owners are read as
-	// they are now, like the records above.
-	var current models.Channel
-	if err := tx.Select("id", "tenant_id", "metadata").
-		Take(&current, "id = ? AND tenant_id = ?", channel.ID, channel.TenantID).Error; err != nil {
-		return nil, err
-	}
-	owners, err := db.ZaloAccountOwners(tx, current)
-	if err != nil {
-		return nil, err
-	}
-	for account := range owners {
-		ids = append(ids, account)
 	}
 	ids = slices.DeleteFunc(ids, func(id string) bool { return id == channel.ExternalID || !personalZaloID.MatchString(id) })
 	slices.Sort(ids)

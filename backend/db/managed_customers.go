@@ -85,8 +85,6 @@ const managedMembershipCTE = `
 			  AND sibling.account_external_id = m.account_external_id
 			  AND sibling.sender_id = m.sender_id AND sibling.kind = 'bot'
 		  )
-		  AND NOT (ch.channel_type = 'personal_zalo_import' AND COALESCE(
-			JSON_CONTAINS(ch.metadata, JSON_OBJECT('account_external_id', m.sender_id), '$.account_owners'), FALSE))
 	),
 	roster_customers AS (
 		SELECT m.group_id, m.sender_id, customer.id AS customer_id

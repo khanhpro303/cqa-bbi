@@ -22,7 +22,6 @@ export interface Channel {
   import_endpoint_internal?: string
   import_secret?: string
   import_secret_masked?: string
-  account_owners?: PersonalZaloAccountOwner[]
   created_at: string
 }
 
@@ -32,13 +31,6 @@ export interface ChannelSyncLog {
   action: string
   detail: string
   error_message: string
-}
-
-export interface PersonalZaloAccountOwner {
-  account_external_id: string
-  user_id: string
-  user_name?: string
-  user_email?: string
 }
 
 export interface PersonalZaloGatewayAccount {
@@ -100,7 +92,6 @@ export interface InternbotCapabilities {
 
 export const useChannelStore = defineStore('channels', () => {
   const channels = ref<Channel[]>([])
-  const accountOwners = ref<PersonalZaloAccountOwner[]>([])
   let channelListRequest = 0
   let pendingList: { tenantId: string; done: Promise<void> } | null = null
 
@@ -198,22 +189,6 @@ export const useChannelStore = defineStore('channels', () => {
     return data
   }
 
-  async function fetchAccountOwners(tenantId: string, channelId: string) {
-    const { data } = await api.get(`/tenants/${tenantId}/channels/${channelId}/account-owners`)
-    accountOwners.value = data.account_owners || []
-    return accountOwners.value
-  }
-
-  async function updateAccountOwners(tenantId: string, channelId: string, owners: PersonalZaloAccountOwner[]) {
-    const { data } = await api.put(`/tenants/${tenantId}/channels/${channelId}/account-owners`, { account_owners: owners })
-    accountOwners.value = data.account_owners || []
-    const channel = currentChannel.value
-    if (channel?.id === channelId && channel.tenant_id === tenantId) {
-      channel.account_owners = accountOwners.value
-    }
-    return accountOwners.value
-  }
-
   async function fetchPersonalZaloGatewayState(tenantId: string, channelId: string): Promise<PersonalZaloGatewayState> {
     const { data } = await api.get(`/tenants/${tenantId}/channels/${channelId}/personal-zalo-gateway`)
     return data
@@ -253,7 +228,6 @@ export const useChannelStore = defineStore('channels', () => {
   return {
     channels,
     currentChannel,
-    accountOwners,
     fetchChannels,
     ensureChannels,
     fetchChannel,
@@ -264,8 +238,6 @@ export const useChannelStore = defineStore('channels', () => {
     syncChannel,
     fetchSyncHistory,
     purgeConversations,
-    fetchAccountOwners,
-    updateAccountOwners,
     fetchPersonalZaloGatewayState,
     fetchPersonalZaloGroups,
     fetchInternbotCapabilities,

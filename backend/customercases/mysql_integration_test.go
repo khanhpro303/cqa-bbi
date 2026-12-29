@@ -997,47 +997,6 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	}
 }
 
-// A personal Zalo account owner who is still a tenant member is staff in
-// the account's groups through the channel's metadata. Record rechecks the
-// filed access against the whole channel, so the owner's report is saved.
-func TestGroupReportKeepsAccountOwnerStaffMySQL(t *testing.T) {
-	connectTestMySQL(t)
-	ctx := context.Background()
-	tenantID, _ := setupTenant(t)
-	stubAlerts(t)
-	stubModel(t, &fakeModel{})
-	now := time.Now()
-	owner := pkg.NewUUID()
-	channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: "personal_zalo_import", ExternalID: "acct-" + owner[:8],
-		Name: "Zalo cá nhân", IsActive: true, CredentialsEncrypted: []byte("x"), CreatedAt: now, UpdatedAt: now,
-		Metadata: `{"complaint_cases":true,"account_owners":[{"account_external_id":"zu-owner","user_id":"` + owner + `"}]}`}
-	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channel.ID, ZaloGroupID: "g-owner", Name: "Shop chủ TK", CustomerCode: "KH-O"}
-	for _, row := range []any{
-		&channel,
-		&models.User{ID: owner, Email: owner + "@test.invalid", PasswordHash: "x", Name: "Chủ tài khoản", CreatedAt: now, UpdatedAt: now},
-		&models.UserTenant{UserID: owner, TenantID: tenantID, Role: "member"},
-		&group,
-		// Synced as a member of this group chat, so staff may use the bot here.
-		&models.CRMGroupZaloMember{GroupID: group.ID, SenderID: "zu-owner", ZaloGroupID: group.ZaloGroupID, AccountExternalID: channel.ExternalID, ChannelID: channel.ID},
-	} {
-		if err := db.DB.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	access, err := engine.ResolveZaloGroupAccess(ctx, channel, group.ZaloGroupID, "zu-owner")
-	if err != nil || !access.Allowed || !access.Staff {
-		t.Fatalf("owner access: %+v %v", access, err)
-	}
-	r := Report{TenantID: tenantID, ChannelID: channel.ID, ZaloUserID: "zu-owner", Source: SourceBot,
-		TurnID: "turn-owner", Title: "Khách báo hàng vỡ"}
-	if err := r.FileUnderGroup(ctx, access, group.ZaloGroupID, func(context.Context) (bool, error) { return true, nil }); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := Record(ctx, r); err != nil || out.Action != ActionCreated || out.Case.CustomerCode != "KH-O" {
-		t.Fatalf("owner's group report: %+v %v", out, err)
-	}
-}
-
 // The bot sees open cases and cases resolved in the last 14 days (so it can
 // tell a customer who asks that the problem was handled), never cancelled or
 // long-resolved ones.

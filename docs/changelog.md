@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Bỏ mục giao tài khoản Zalo cho nhân sự
+
+- Trang chi tiết kênh Zalo cá nhân không còn mục **Giao tài khoản Zalo cho nhân sự phụ trách**, vì trùng với **[Liên kết nhân viên và khách](/usage/personal-zalo#lien-ket-nhan-vien-va-khach)**.
+- Bot chỉ còn nhận ra nhân viên qua whitelist và liên kết đã duyệt, do chủ tài khoản hoặc quản trị viên làm. Mã Zalo từng điền ở mục cũ không còn tác dụng.
+- Các liên kết đã duyệt, quyền từng người và cách bot trả lời khách không đổi.
+
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 
 - **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.

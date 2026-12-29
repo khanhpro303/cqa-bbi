@@ -34,7 +34,7 @@ Nếu QR hết hạn, bấm **Lấy mã QR mới**. Nếu đã có phiên nhưng
 | Tab | Nội dung chính |
 | --- | --- |
 | **Chung** | Trạng thái gateway, QR, tài khoản đã kết nối, phạm vi và chu kỳ đồng bộ. |
-| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và người phụ trách. |
+| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, và cấu hình giao nhiệm vụ cho Sales Agent. |
 | **Duyệt truy cập** | Owner/admin duyệt hoặc từ chối chat 1:1 và nhóm được phép dùng các luồng bot. Tab chỉ hiện khi chế độ hiện tại cần duyệt. |
 | **Kỹ thuật** | Endpoint và trạng thái tích hợp dành cho người vận hành hệ thống. Không chia sẻ mã bảo mật kết nối. |
 | **Lịch sử** | Các lần nhập dữ liệu thành công hoặc lỗi, có bộ lọc chỉ xem lỗi. |

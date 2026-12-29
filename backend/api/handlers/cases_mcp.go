@@ -289,12 +289,7 @@ func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, acces
 	}
 	// Staff on any surface: the profile the shared policy matched.
 	var name []string
-	if userID, owner := strings.CutPrefix(access.StaffID, engine.ZaloOwnerStaffPrefix); owner {
-		err = db.DB.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Pluck("name", &name).Error
-	} else {
-		err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("id = ?", access.StaffID).Pluck("name", &name).Error
-	}
-	if err != nil {
+	if err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("id = ?", access.StaffID).Pluck("name", &name).Error; err != nil {
 		return "", fmt.Errorf("read the reporting staff member's name: %w", err)
 	}
 	if len(name) != 1 {

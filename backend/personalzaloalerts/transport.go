@@ -80,8 +80,8 @@ func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel mo
 }
 
 // SendGroupNoticeToMembers is SendVerifiedGroupNotice for one CRM group: only
-// memberIDs, the account's owners and the tenant's bots may be in the live
-// group, instead of anyone linked as staff on the channel.
+// memberIDs and the tenant's bots may be in the live group, instead of anyone
+// linked as staff on the channel.
 func SendGroupNoticeToMembers(ctx context.Context, cfg *config.Config, channel models.Channel, groupID string, memberIDs []string, deliveryKey, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if len(memberIDs) == 0 || text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {

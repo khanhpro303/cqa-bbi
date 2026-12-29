@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/config"
-	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
@@ -198,10 +197,6 @@ func loadMentionedPeople(database *gorm.DB, channel models.Channel, ids []string
 	if err != nil {
 		return nil, err
 	}
-	owners, err := db.ZaloAccountOwners(database, channel, ids...)
-	if err != nil {
-		return nil, err
-	}
 	var metadata struct {
 		Assignees []engine.InternalWorkAssignee `json:"internal_work_assignees"`
 	}
@@ -211,11 +206,8 @@ func loadMentionedPeople(database *gorm.DB, channel models.Channel, ids []string
 		}
 	}
 	userByZaloID := make(map[string]string)
-	for id, userID := range owners {
-		userByZaloID[id] = userID
-	}
 	for _, assignee := range metadata.Assignees {
-		if assignee.UserID != "" && (identities[assignee.ZaloUserID].Role == personalZaloStaffIdentity || owners[assignee.ZaloUserID] != "") {
+		if assignee.UserID != "" && identities[assignee.ZaloUserID].Role == personalZaloStaffIdentity {
 			userByZaloID[assignee.ZaloUserID] = assignee.UserID
 		}
 	}

@@ -113,14 +113,9 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 	return access, nil
 }
 
-// ZaloOwnerStaffPrefix marks a staff key that is a personal Zalo account's
-// owner (a CQA user id) rather than a whitelist record.
-const ZaloOwnerStaffPrefix = "owner:"
-
 // ZaloStaffID returns the staff key of a staff sender on this channel, or "":
 // the one staff definition for every surface. The key is the active whitelist
-// record, or ZaloOwnerStaffPrefix + user id for the owner of one of a personal
-// channel's accounts. Whether staff may use the bot in a particular group is
+// record. Whether staff may use the bot in a particular group is
 // ResolveZaloGroupAccess's question.
 func ZaloStaffID(ctx context.Context, ch models.Channel, senderID string) (string, error) {
 	if db.DB == nil {
@@ -161,10 +156,7 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 	if len(staff) == 1 {
 		return staff[0], nil
 	}
-	if ch.ChannelType == "zalo_oa" {
-		return "", nil
-	}
-	return zaloAccountOwner(tx, ch, senderID)
+	return "", nil
 }
 
 // isSiblingZaloBot tells whether a sender is another bot account of the
@@ -185,17 +177,6 @@ func IsCompanyZaloSender(ctx context.Context, ch models.Channel, senderID string
 		return staff != "", err
 	}
 	return isSiblingZaloBot(db.DB.WithContext(ctx), ch, senderID)
-}
-
-// zaloAccountOwner returns "owner:<user id>" when the sender is one of the
-// channel's own personal Zalo accounts and its owner is still a CQA member of
-// the tenant (Kênh chat › Chủ tài khoản): staff writing from that account.
-func zaloAccountOwner(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
-	owners, err := db.ZaloAccountOwners(tx, ch, senderID)
-	if err != nil || owners[senderID] == "" {
-		return "", err // A former member's account grants nothing.
-	}
-	return ZaloOwnerStaffPrefix + owners[senderID], nil
 }
 
 // CurrentZaloGroupChannel reloads mutable switches before a group write or

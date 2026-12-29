@@ -50,26 +50,25 @@ type CreateChannelRequest struct {
 }
 
 type ChannelResponse struct {
-	ID                        string                               `json:"id"`
-	TenantID                  string                               `json:"tenant_id"`
-	ChannelType               string                               `json:"channel_type"`
-	Name                      string                               `json:"name"`
-	ExternalID                string                               `json:"external_id"`
-	AvatarURL                 string                               `json:"avatar_url,omitempty"`
-	IsActive                  bool                                 `json:"is_active"`
-	SupportsAutoReply         bool                                 `json:"supports_auto_reply"`
-	AutoReplyEnabled          bool                                 `json:"auto_reply_enabled"`
-	HasLegacyLangflowOverride bool                                 `json:"has_legacy_langflow_override,omitempty"`
-	Metadata                  string                               `json:"metadata"`
-	LastSyncAt                *time.Time                           `json:"last_sync_at"`
-	LastSyncStatus            string                               `json:"last_sync_status"`
-	ConversationCount         int64                                `json:"conversation_count"`
-	ImportEndpoint            string                               `json:"import_endpoint,omitempty"`
-	ImportEndpointInternal    string                               `json:"import_endpoint_internal,omitempty"`
-	ImportSecret              string                               `json:"import_secret,omitempty"`
-	ImportSecretMasked        string                               `json:"import_secret_masked,omitempty"`
-	AccountOwners             []contracts.PersonalZaloAccountOwner `json:"account_owners,omitempty"`
-	CreatedAt                 time.Time                            `json:"created_at"`
+	ID                        string     `json:"id"`
+	TenantID                  string     `json:"tenant_id"`
+	ChannelType               string     `json:"channel_type"`
+	Name                      string     `json:"name"`
+	ExternalID                string     `json:"external_id"`
+	AvatarURL                 string     `json:"avatar_url,omitempty"`
+	IsActive                  bool       `json:"is_active"`
+	SupportsAutoReply         bool       `json:"supports_auto_reply"`
+	AutoReplyEnabled          bool       `json:"auto_reply_enabled"`
+	HasLegacyLangflowOverride bool       `json:"has_legacy_langflow_override,omitempty"`
+	Metadata                  string     `json:"metadata"`
+	LastSyncAt                *time.Time `json:"last_sync_at"`
+	LastSyncStatus            string     `json:"last_sync_status"`
+	ConversationCount         int64      `json:"conversation_count"`
+	ImportEndpoint            string     `json:"import_endpoint,omitempty"`
+	ImportEndpointInternal    string     `json:"import_endpoint_internal,omitempty"`
+	ImportSecret              string     `json:"import_secret,omitempty"`
+	ImportSecretMasked        string     `json:"import_secret_masked,omitempty"`
+	CreatedAt                 time.Time  `json:"created_at"`
 }
 
 func ListChannels(c *gin.Context) {
@@ -1780,19 +1779,6 @@ func enrichPersonalZaloImportResponse(c *gin.Context, resp *ChannelResponse, ch 
 	if includeSecret && canManageChannelCredentials(c) {
 		resp.ImportSecret = creds.ImportSecret
 	}
-	usersByID, err := loadTenantUsersByID(ch.TenantID)
-	if err != nil {
-		return
-	}
-	accountOwners, err := decodePersonalZaloAccountOwners(ch.Metadata)
-	if err != nil {
-		return
-	}
-	accountOwners, err = normalizePersonalZaloAccountOwners(accountOwners, usersByID)
-	if err != nil {
-		return
-	}
-	resp.AccountOwners = accountOwners
 }
 
 func canManageChannelCredentials(c *gin.Context) bool {

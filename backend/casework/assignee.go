@@ -235,9 +235,9 @@ func VerifiedMentionAssignee(tx *gorm.DB, tenantID, channelID, zaloID, name stri
 
 // linkedAssignee resolves a tagged Zalo ID to staff of the receiving channel.
 // Only a verified staff identity counts: an active whitelist row (Zalo OA),
-// a whitelist row or verified staff link of the receiving personal Zalo
-// account, or one of the channel's own personal Zalo accounts. A CQA user
-// mapping then names the person but never verifies an identity by itself.
+// or a whitelist row or verified staff link of the receiving personal Zalo
+// account. A CQA user mapping then names the person but never verifies an
+// identity by itself.
 func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	if item.AssigneeZaloID == "" {
 		return workAssignee{}, nil
@@ -253,16 +253,12 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	if err != nil {
 		return workAssignee{}, err
 	}
-	mapping := assigneeMappings(channel, item)
-	if whitelist.ID == "" && mapping.ownerUserID == "" {
+	if whitelist.ID == "" {
 		return workAssignee{}, nil
 	}
 	assignee.whitelistID = whitelist.ID
 
-	userID := mapping.userID
-	if userID == "" {
-		userID = mapping.ownerUserID
-	}
+	userID := assigneeUserID(channel, item.AssigneeZaloID)
 	fromWhitelistMap := false
 	if userID == "" && whitelist.UserID != "" {
 		userID = whitelist.UserID
@@ -289,48 +285,27 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 			return workAssignee{}, err
 		}
 	}
-	// An account owner is verified through its CQA user, which has left the tenant.
-	if whitelist.ID == "" {
-		return workAssignee{}, nil
-	}
 	return assignee, nil
 }
 
-type assigneeMapping struct {
-	userID      string // internal_work_assignees: names the CQA user of verified staff
-	ownerUserID string // account_owners: one of the channel's own personal Zalo accounts
-}
-
-func assigneeMappings(channel models.Channel, item Input) assigneeMapping {
+// assigneeUserID is the CQA user that internal_work_assignees names for a
+// staff member's Zalo ID on this channel, or "".
+func assigneeUserID(channel models.Channel, zaloID string) string {
 	var config struct {
 		Assignees []struct {
 			ZaloUserID string `json:"zalo_user_id"`
 			UserID     string `json:"user_id"`
 		} `json:"internal_work_assignees"`
-		Owners []struct {
-			ZaloUserID string `json:"account_external_id"`
-			UserID     string `json:"user_id"`
-		} `json:"account_owners"`
 	}
-	var out assigneeMapping
 	if err := json.Unmarshal([]byte(channel.Metadata), &config); err != nil {
-		return out
+		return ""
 	}
 	for _, mapping := range config.Assignees {
-		if mapping.ZaloUserID == item.AssigneeZaloID && mapping.UserID != "" {
-			out.userID = mapping.UserID
-			break
+		if mapping.ZaloUserID == zaloID && mapping.UserID != "" {
+			return mapping.UserID
 		}
 	}
-	if item.Source != "zalo_oa" && channel.ChannelType == "personal_zalo_import" {
-		for _, mapping := range config.Owners {
-			if mapping.ZaloUserID == item.AssigneeZaloID && mapping.UserID != "" {
-				out.ownerUserID = mapping.UserID
-				break
-			}
-		}
-	}
-	return out
+	return ""
 }
 
 func findMentionedWhitelist(tx *gorm.DB, channel models.Channel, item Input) (models.ZaloWhitelist, error) {

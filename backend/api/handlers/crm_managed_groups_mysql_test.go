@@ -204,7 +204,7 @@ func TestCRMManagedGroupsIgnoreCompanyAccountsMySQL(t *testing.T) {
 		return models.Channel{ID: id, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: external, Name: id, Metadata: metadata, CredentialsEncrypted: []byte("fixture")}
 	}
 	if err := database.Create(&[]models.Channel{
-		channel("main", tenant, "300", `{"account_owners":[{"account_external_id":"302","user_id":"someone"}]}`),
+		channel("main", tenant, "300", "{}"),
 		channel("bot", tenant, "301", "{}"),
 		channel("stranger", foreign, "303", "{}"),
 	}).Error; err != nil {
@@ -232,12 +232,12 @@ func TestCRMManagedGroupsIgnoreCompanyAccountsMySQL(t *testing.T) {
 	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "managed").UpdateColumn("updated_at", edited).Error; err != nil {
 		t.Fatal(err)
 	}
-	save("managed", "911", "main", "300", "301", "302", "303")
+	save("managed", "911", "main", "300", "301", "303")
 	var group models.CRMGroup
 	if err := database.Take(&group, "id = ?", "managed").Error; err != nil || group.ManagementRosterAt == nil || !group.UpdatedAt.Equal(edited) {
 		t.Fatalf("reading the roster edited the group: %+v %v", group, err)
 	}
-	save("company-only", "912", "main", "300", "301", "302")
+	save("company-only", "912", "main", "300", "301")
 	save("shared", "913", "main", "300", "301", "303")
 	save("no-metadata", "914", "bot", "301", "300", "304")
 

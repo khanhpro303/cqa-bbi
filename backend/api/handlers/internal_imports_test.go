@@ -172,7 +172,7 @@ func TestToSyncedConversation(t *testing.T) {
 		},
 	}
 
-	synced := toSyncedConversation(conv, "account-1", nil)
+	synced := toSyncedConversation(conv, "account-1")
 	if synced.ExternalID != "group:"+conv.ExternalID {
 		t.Fatalf("expected composite external id %s, got %s", "group:"+conv.ExternalID, synced.ExternalID)
 	}
@@ -182,35 +182,12 @@ func TestToSyncedConversation(t *testing.T) {
 	if synced.Metadata["account_external_id"] != "account-1" {
 		t.Fatalf("expected metadata account_external_id to be preserved")
 	}
-}
 
-func TestToSyncedConversationWithOwner(t *testing.T) {
-	now := time.Now().UTC()
-	conv := contracts.ImportConversation{
-		ExternalID:     "conv-1",
-		ThreadType:     "user",
-		ExternalUserID: "user-1",
-		CustomerName:   "Khach A",
-		LastMessageAt:  now,
-	}
-
-	synced := toSyncedConversation(conv, "account-1", &contracts.PersonalZaloAccountOwner{
-		AccountExternalID: "account-1",
-		UserID:            "user-123",
-		UserName:          "Leader A",
-		UserEmail:         "leader@example.com",
-	})
-	if synced.ExternalID != "user:"+conv.ExternalID {
-		t.Fatalf("expected composite external id %s, got %s", "user:"+conv.ExternalID, synced.ExternalID)
-	}
-	if synced.Metadata["owner_user_id"] != "user-123" {
-		t.Fatalf("expected owner_user_id to be preserved")
-	}
-	if synced.Metadata["owner_name"] != "Leader A" {
-		t.Fatalf("expected owner_name to be preserved")
-	}
-	if synced.Metadata["owner_email"] != "leader@example.com" {
-		t.Fatalf("expected owner_email to be preserved")
+	for _, threadType := range []string{"user", ""} {
+		conv.ThreadType = threadType
+		if direct := toSyncedConversation(conv, "account-1"); direct.ExternalID != "user:"+conv.ExternalID || direct.Metadata["thread_type"] != "user" {
+			t.Fatalf("thread type %q: %+v", threadType, direct)
+		}
 	}
 }
 

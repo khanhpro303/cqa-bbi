@@ -199,7 +199,6 @@ export default {
   al_ev_channel_toggle_active: 'Turned a channel on or off',
   al_ev_channel_toggle_auto_reply: 'Turned a channel chatbot on or off',
   al_ev_channel_purge_conversations: 'Deleted all conversations of a channel',
-  al_ev_channel_personal_zalo_account_owners_update: 'Changed personal Zalo account owners',
   al_ev_channel_personal_zalo_sales_assignment_update: 'Changed how missions are assigned over personal Zalo',
   al_ev_app_chat_done: 'Did something through the in-app chat',
   al_ev_app_chat_failed: 'Could not do something asked in the in-app chat',

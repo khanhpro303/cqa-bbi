@@ -19,9 +19,6 @@ export interface Conversation {
   message_count: number
   thread_type?: string
   account_external_id?: string
-  owner_user_id?: string
-  owner_name?: string
-  owner_email?: string
   created_at: string
   last_message?: LastMessage | null
   unread_count?: number

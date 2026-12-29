@@ -312,8 +312,6 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/channels/:channelId", middleware.RequirePermission("channels", "r"), handlers.GetChannel)
 			tenant.PUT("/channels/:channelId", middleware.RequirePermission("channels", "w"), handlers.UpdateChannel)
 			tenant.DELETE("/channels/:channelId", middleware.RequirePermission("channels", "d"), handlers.DeleteChannel)
-			tenant.GET("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "r"), handlers.GetPersonalZaloAccountOwners)
-			tenant.PUT("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "w"), handlers.PutPersonalZaloAccountOwners)
 			tenant.GET("/channels/:channelId/sales-assignment-session", middleware.RequirePermission("channels", "r"), middleware.RequireAnyPermission("sales_missions:r", models.PermSalesAgentManagement+":r"), handlers.GetPersonalZaloSalesAssignmentSession)
 			tenant.PATCH("/channels/:channelId/sales-assignment-session", middleware.RequirePermission("channels", "w"), middleware.RequireAnyPermission("sales_missions:w", models.PermSalesAgentManagement+":w"), handlers.PatchPersonalZaloSalesAssignmentSession)
 			tenant.GET("/channels/:channelId/internal-work-assignees", middleware.RequireRole("owner", "admin"), handlers.GetInternalWorkAssignees)

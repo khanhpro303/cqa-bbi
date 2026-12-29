@@ -19,10 +19,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// A staff member linked to the channel (personal_zalo_identity_links, or the
-// account owner) who chats 1:1 with an Internbot account gets the Internbot
-// draft as a direct reply, like an internal assistant. Everything else is the
-// Internbot draft as it is: the same identity and ERP grant (the staff
+// A staff member linked to the channel (personal_zalo_identity_links) who
+// chats 1:1 with an Internbot account gets the Internbot draft as a direct
+// reply, like an internal assistant. Everything else is the Internbot draft as it is: the same identity and ERP grant (the staff
 // member's own, as in Chatbot mode), the same prompts from AI Engine
 // (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
 // the same tools, the same wait for a turn written in several bubbles, and

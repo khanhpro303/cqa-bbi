@@ -44,14 +44,18 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 		_ = pool.Close()
 	})
 
+	// 456 is linked staff. 678 is only in the removed account_owners setting,
+	// left in an old channel: it makes nobody staff.
 	channel := models.Channel{ID: uuid.NewString(), TenantID: "tenant", ChannelType: "personal_zalo_import", ExternalID: "123",
-		Metadata: `{"account_owners":[{"account_external_id":"456","user_id":"employee"},{"account_external_id":"678","user_id":"former"}]}`}
+		Metadata: `{"account_owners":[{"account_external_id":"678","user_id":"employee"}]}`}
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_staff", func(q *gorm.DB) {
 		if !slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
-			t.Error("membership query must be scoped to tenant")
+			t.Error("staff query must be scoped to tenant")
 		}
-		if members, ok := q.Statement.Dest.(*[]string); ok && q.Statement.Table == "user_tenants" && slices.Contains(q.Statement.Vars, any("employee")) {
-			*members, q.RowsAffected = []string{"employee"}, 1
+		if staff, ok := q.Statement.Dest.(*[]string); ok && slices.Contains(q.Statement.Vars, any("456")) {
+			*staff, q.RowsAffected = []string{"staff-record"}, 1
+		} else if ok && q.Statement.Table == "user_tenants" && slices.Contains(q.Statement.Vars, any("employee")) {
+			*staff, q.RowsAffected = []string{"employee"}, 1
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -135,7 +139,7 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 	}
 	req.SenderID, req.Text = "678", "chào mọi người"
 	if turn := prepare(req, false); turn.Inferred || turn.Staff || len(classifierInputs) != 2 {
-		t.Fatalf("former member should follow ordinary classifier routing: %+v", turn)
+		t.Fatalf("a left-over account owner should follow ordinary classifier routing: %+v", turn)
 	}
 	other := req
 	other.ThreadID, other.Text = "777", "còn hàng?"

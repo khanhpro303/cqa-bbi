@@ -45,7 +45,7 @@ var appPageNotHere = []struct {
 		"* /pancake-labels/:channelId/token", "* /pancake-labels/connection", "PUT /settings", "* /settings/ai", "* /settings/ai/*", "* /settings/ai-engines*", "* /settings/erp*",
 		"* /settings/kiotviet*", "* /settings/password", "* /settings/sepay", "* /settings/sepay/secret", "* /settings/notification-routes", "PUT /settings/notification-routes/:routeId"}},
 	{"who may do what, and who is who: people decide it on the page", []string{
-		"PUT ", "* /users/*", "* /zalo-whitelist*", "* /channels/:channelId/account-owners", "* /channels/:channelId/internal-work-assignees",
+		"PUT ", "* /users/*", "* /zalo-whitelist*", "* /channels/:channelId/internal-work-assignees",
 		"* /channels/:channelId/personal-zalo/identity-links*", "* /channels/:channelId/sales-assignment-session", "* /crm/groups/:id/erp/*", "* /crm/groups/management*"}},
 	{"it cannot be taken back, or clears much at once", []string{
 		"DELETE ", "DELETE /activity-logs", "* /agent-sessions*", "DELETE /agent-tasks/:taskId", "DELETE /channels/:channelId", "DELETE /channels/:channelId/conversations",

@@ -64,22 +64,6 @@ func NewPersonalZaloImportHandler(ingestor engine.ConversationIngester) gin.Hand
 			return
 		}
 
-		resolvedOwner, updatedMetadata, err := resolvePersonalZaloAccountOwner(req.TenantID, &channel, req.AccountExternalID)
-		if err != nil {
-			c.JSON(http.StatusConflict, gin.H{"error": "account_owner_resolution_failed", "details": err.Error()})
-			return
-		}
-		if updatedMetadata != "" && updatedMetadata != channel.Metadata {
-			result := db.DB.WithContext(c.Request.Context()).Model(&models.Channel{}).
-				Where("id = ? AND tenant_id = ? AND metadata = CAST(? AS JSON)", channel.ID, channel.TenantID, channel.Metadata).
-				Update("metadata", updatedMetadata)
-			if result.Error != nil || result.RowsAffected == 0 {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account_owner_update_failed"})
-				return
-			}
-			channel.Metadata = updatedMetadata
-		}
-
 		var metadata struct {
 			SyncScope string `json:"sync_scope"`
 		}
@@ -107,7 +91,7 @@ func NewPersonalZaloImportHandler(ingestor engine.ConversationIngester) gin.Hand
 			result, err := ingestor.IngestConversationBatch(
 				req.TenantID,
 				req.ChannelID,
-				toSyncedConversation(bundle.Conversation, req.AccountExternalID, resolvedOwner),
+				toSyncedConversation(bundle.Conversation, req.AccountExternalID),
 				messages,
 			)
 			if err != nil {
@@ -189,8 +173,8 @@ func bindPersonalZaloAccount(ctx context.Context, tenantID, channelID, accountID
 	return channel, err
 }
 
-func toSyncedConversation(conv contracts.ImportConversation, accountExternalID string, owner *contracts.PersonalZaloAccountOwner) channels.SyncedConversation {
-	metadata := make(map[string]interface{}, len(conv.Metadata)+5)
+func toSyncedConversation(conv contracts.ImportConversation, accountExternalID string) channels.SyncedConversation {
+	metadata := make(map[string]interface{}, len(conv.Metadata)+2)
 	for k, v := range conv.Metadata {
 		metadata[k] = v
 	}
@@ -202,16 +186,6 @@ func toSyncedConversation(conv contracts.ImportConversation, accountExternalID s
 	if accountExternalID != "" {
 		metadata["account_external_id"] = accountExternalID
 	}
-	if owner != nil {
-		metadata["owner_user_id"] = owner.UserID
-		if owner.UserName != "" {
-			metadata["owner_name"] = owner.UserName
-		}
-		if owner.UserEmail != "" {
-			metadata["owner_email"] = owner.UserEmail
-		}
-	}
-
 	return channels.SyncedConversation{
 		ExternalID:     composeImportConversationID(threadType, conv.ExternalID),
 		ExternalUserID: conv.ExternalUserID,

@@ -1,10 +1,6 @@
 package db
 
 import (
-	"encoding/json"
-	"strings"
-
-	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
 
@@ -59,55 +55,4 @@ func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 			AND NOT EXISTS (SELECT 1 FROM zalo_whitelist own
 				WHERE own.tenant_id = l.tenant_id AND own.channel_id = l.channel_id
 					AND own.zalo_user_id = l.sender_id AND own.status = 'active')`+lock+`)`, args...)
-}
-
-// ZaloAccountOwners maps the channel's own personal Zalo accounts to their
-// owners' CQA user IDs (Kênh chat › Chủ tài khoản). An owner who left the
-// tenant is omitted. accounts limits the answer to these accounts.
-func ZaloAccountOwners(tx *gorm.DB, ch models.Channel, accounts ...string) (map[string]string, error) {
-	owners := map[string]string{}
-	if strings.TrimSpace(ch.Metadata) == "" {
-		return owners, nil
-	}
-	var meta struct {
-		Owners []struct {
-			AccountExternalID string `json:"account_external_id"`
-			UserID            string `json:"user_id"`
-		} `json:"account_owners"`
-	}
-	if err := json.Unmarshal([]byte(ch.Metadata), &meta); err != nil {
-		return nil, err
-	}
-	wanted := map[string]bool{}
-	for _, account := range accounts {
-		wanted[account] = true
-	}
-	users := make([]string, 0, len(meta.Owners))
-	for _, owner := range meta.Owners {
-		if owner.AccountExternalID == "" || owner.UserID == "" || (len(accounts) > 0 && !wanted[owner.AccountExternalID]) {
-			continue
-		}
-		if _, listed := owners[owner.AccountExternalID]; !listed {
-			owners[owner.AccountExternalID] = owner.UserID
-			users = append(users, owner.UserID)
-		}
-	}
-	if len(users) == 0 {
-		return owners, nil
-	}
-	var current []string
-	if err := tx.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id IN ?", ch.TenantID, users).
-		Pluck("user_id", &current).Error; err != nil {
-		return nil, err
-	}
-	members := make(map[string]bool, len(current))
-	for _, id := range current {
-		members[id] = true
-	}
-	for account, user := range owners {
-		if !members[user] {
-			delete(owners, account)
-		}
-	}
-	return owners, nil
 }
