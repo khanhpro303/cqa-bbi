@@ -61,7 +61,8 @@ var aiCostPurposes = sync.OnceValue(func() map[string]aiCostPurpose {
 
 	all := map[string]aiCostPurpose{}
 	for _, prompt := range engine.TaskPrompts() {
-		if prompt.Kind != engine.TaskKindMessage {
+		// Words for a message or a tool are part of other calls, not one.
+		if prompt.Kind != engine.TaskKindMessage && prompt.Group != engine.GroupBotTools {
 			all[prompt.Key] = aiCostPurpose{prompt.Key, prompt.Title, promptAreas[prompt.Group]}
 		}
 	}
