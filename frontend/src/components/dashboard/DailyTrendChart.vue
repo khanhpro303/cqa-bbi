@@ -10,20 +10,19 @@ import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
 import { Line } from 'vue-chartjs'
 import {
-  Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler, Legend,
+  Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend,
   type ChartData, type ChartOptions,
 } from 'chart.js'
 import '../../plugins/chart-font'
 import { formatDashboardDate } from './chartDate'
 import { chartLook } from './chartLook'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler, Legend)
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend)
 
 const props = defineProps<{
   label: string
   dates: string[]
   series: { label: string; values: number[] }[]
-  currency?: boolean
 }>()
 
 const { locale } = useI18n()
@@ -31,9 +30,7 @@ const theme = useTheme()
 const isDark = computed(() => theme.global.current.value.dark)
 const look = computed(() => chartLook(isDark.value))
 const data = computed<ChartData<'line'>>(() => {
-  const colors = props.currency
-    ? [isDark.value ? '#ffb463' : '#bf5b14']
-    : isDark.value ? ['#90b4ff', '#52d5b5', '#ffb463'] : ['#365bc4', '#087f70', '#bf5b14']
+  const colors = isDark.value ? ['#90b4ff', '#52d5b5', '#ffb463'] : ['#365bc4', '#087f70', '#bf5b14']
 
   return {
     labels: props.dates.map(date => formatDashboardDate(date)),
@@ -43,13 +40,13 @@ const data = computed<ChartData<'line'>>(() => {
         label: series.label,
         data: series.values,
         borderColor: color,
-        backgroundColor: props.currency ? `${color}24` : color,
+        backgroundColor: color,
         pointBackgroundColor: color,
         pointBorderWidth: 0,
         borderWidth: 2,
         borderDash: index === 1 ? [5, 3] : [],
         cubicInterpolationMode: 'monotone',
-        fill: props.currency,
+        fill: false,
         pointRadius: props.dates.length <= 7 ? 3 : 0,
         pointHoverRadius: 4,
       }
@@ -61,7 +58,7 @@ const options = computed<ChartOptions<'line'>>(() => {
   const compact = new Intl.NumberFormat(locale.value, {
     notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1,
   })
-  const exact = new Intl.NumberFormat(locale.value, props.currency ? { style: 'currency', currency: 'VND' } : {})
+  const exact = new Intl.NumberFormat(locale.value)
 
   return {
     responsive: true,

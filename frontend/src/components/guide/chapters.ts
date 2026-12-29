@@ -179,6 +179,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: () => 20,
     steps: [{ key: 'memory', target: 'memory-add', query: { tab: 'memories' } }],
   },
+  {
+    page: 'cost-logs',
+    preview: 'chart',
+    weight: a => a.manager ? 18 : 12,
+    steps: [{ key: 'costs', target: 'costs' }],
+  },
 ]
 
 /** First and last stop of every tour: the menu, and where to replay the guide. */

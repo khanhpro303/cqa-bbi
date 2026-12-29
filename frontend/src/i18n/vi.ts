@@ -18,6 +18,7 @@ import groupBots from './group-bots-vi'
 import activityLogs from './activity-logs-vi'
 import appChat from './app-chat-vi'
 import testChat from './test-chat-vi'
+import aiCost from './ai-cost-vi'
 
 export default {
   ...serviceQuality,
@@ -39,6 +40,7 @@ export default {
   ...activityLogs,
   ...appChat,
   ...testChat,
+  ...aiCost,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -828,28 +830,6 @@ export default {
   sepay_home_no_transactions: 'Chưa có giao dịch trong khoảng thời gian này.',
   sepay_home_setup_prompt: 'Chưa thiết lập webhook SePay.',
   sepay_home_settings: 'Cài đặt SePay',
-  cost_by_day_chart: 'Chi phí AI theo ngày',
-  cost_by_channel_chart: 'Chi phí AI theo kênh OA',
-  cost_by_employee_chart: 'Chi phí AI theo nhân viên',
-  cost_by_agent_chart: 'Chi phí AI theo agent',
-  cost_by_task_chart: 'Chi phí AI theo tác vụ',
-  cost_view_day: 'Theo ngày',
-  cost_view_channel: 'Theo kênh',
-  cost_view_employee: 'Theo nhân viên',
-  cost_view_agent: 'Theo agent',
-  cost_view_task: 'Theo tác vụ',
-  cost_slideshow_pause: 'Tạm dừng trình chiếu',
-  cost_slideshow_play: 'Phát trình chiếu',
-  cost_employee_chatbot_only: 'Chi phí theo nhân viên có dữ liệu từ nguồn Chatbot.',
-  cost_agent_chatbot_only: 'Chi phí theo agent có dữ liệu từ nguồn Chatbot.',
-  cost_source: 'Nguồn',
-  source_all: 'Tất cả',
-  source_job: 'Phân tích (Job)',
-  source_chatbot: 'Chatbot',
-  cost_segment: 'Phân khúc',
-  segment_all: 'Tất cả',
-  segment_public: 'Public (GMF)',
-  segment_private: 'Private (NV)',
   log_range: '{from}–{to} trong {total} bản ghi',
   log_load_failed: 'Không tải được nhật ký.',
   log_empty: 'Không có bản ghi phù hợp.',

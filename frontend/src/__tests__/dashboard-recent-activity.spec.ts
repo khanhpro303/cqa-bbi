@@ -268,7 +268,7 @@ describe('Dashboard Recent Activity layout and badges', () => {
         stubs: {
           ...vuetifyStubs,
           BannerCarousel: true,
-          AiCostCarousel: true,
+          AiCostCard: true,
         },
       },
     }))
@@ -342,7 +342,7 @@ describe('Dashboard Recent Activity layout and badges', () => {
         stubs: {
           ...vuetifyStubs,
           BannerCarousel: true,
-          AiCostCarousel: true,
+          AiCostCard: true,
         },
       },
     }))

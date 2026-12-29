@@ -18,6 +18,7 @@ import groupBots from './group-bots-en'
 import activityLogs from './activity-logs-en'
 import appChat from './app-chat-en'
 import testChat from './test-chat-en'
+import aiCost from './ai-cost-en'
 
 export default {
   ...serviceQuality,
@@ -39,6 +40,7 @@ export default {
   ...activityLogs,
   ...appChat,
   ...testChat,
+  ...aiCost,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -829,28 +831,6 @@ export default {
   sepay_home_no_transactions: 'No transactions in this period.',
   sepay_home_setup_prompt: 'The SePay webhook has not been configured.',
   sepay_home_settings: 'SePay settings',
-  cost_by_day_chart: 'AI Cost by Day',
-  cost_by_channel_chart: 'AI Cost by OA Channel',
-  cost_by_employee_chart: 'AI Cost by Employee',
-  cost_by_agent_chart: 'AI Cost by Agent',
-  cost_by_task_chart: 'AI Cost by Task',
-  cost_view_day: 'By day',
-  cost_view_channel: 'By channel',
-  cost_view_employee: 'By employee',
-  cost_view_agent: 'By agent',
-  cost_view_task: 'By task',
-  cost_slideshow_pause: 'Pause slideshow',
-  cost_slideshow_play: 'Play slideshow',
-  cost_employee_chatbot_only: 'Employee costs are available for the Chatbot source.',
-  cost_agent_chatbot_only: 'Agent costs are available for the Chatbot source.',
-  cost_source: 'Source',
-  source_all: 'All',
-  source_job: 'Analysis (Job)',
-  source_chatbot: 'Chatbot',
-  cost_segment: 'Segment',
-  segment_all: 'All',
-  segment_public: 'Public (GMF)',
-  segment_private: 'Private (Staff)',
   log_range: '{from}–{to} of {total} entries',
   log_load_failed: 'Could not load logs.',
   log_empty: 'No matching entries.',

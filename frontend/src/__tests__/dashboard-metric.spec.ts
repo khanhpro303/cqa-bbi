@@ -10,7 +10,7 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-a'
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-chartjs', () => ({ Line: { template: '<div />' } }))
 vi.mock('../components/dashboard/BannerCarousel.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('../components/dashboard/AiCostCarousel.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../components/dashboard/AiCostCard.vue', () => ({ default: { template: '<div />' } }))
 
 beforeEach(() => {
   vi.useFakeTimers()

@@ -48,6 +48,7 @@ export default {
   guide_about_sales_missions: 'Giao bot bán một lô hàng cho khách',
   guide_about_my_assistants: 'Trợ lý AI của riêng bạn',
   guide_about_agent_memory: 'Những điều bạn dặn AI ghi nhớ',
+  guide_about_cost_logs: 'Tiền AI đang tốn vào việc gì',
 
   guide_menu_title: 'Đây là menu của bạn',
   guide_menu_text: 'Menu chỉ hiện những phần bạn được dùng. Bấm một dòng để mở phần đó.',
@@ -112,6 +113,8 @@ export default {
   guide_assistants_text: 'Tạo trợ lý, dặn cách làm rồi giao việc. Bạn gửi kèm được file PDF, Word, Excel hoặc CSV để trợ lý đọc. Trợ lý nhớ việc đã làm và câu bạn đã trả lời.',
   guide_memory_title: 'Dặn AI điều cần nhớ',
   guide_memory_text: 'Ghi điều AI cần nhớ khi làm việc với bạn, ví dụ bạn thích báo cáo ngắn gọn.',
+  guide_costs_title: 'Xem AI tốn tiền vào đâu',
+  guide_costs_text: 'Bấm một mục hoặc một cột để xem sâu dần: nhóm việc, tác vụ, người dùng, agent, kênh, model. Bảng bên dưới là từng lượt gọi AI của đúng phần đang xem.',
   guide_chat_title: 'Hỏi CQA – Trợ lý AI',
   guide_chat_about: 'Thử hỏi ngay trên trang đang xem và khám phá các việc trợ lý có thể làm cho bạn.',
   guide_chat_open_title: 'Mở Hỏi CQA',
