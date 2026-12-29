@@ -35,6 +35,10 @@ describe('global scrollbar design', () => {
     expect(scrollbarCss).toContain('@supports not selector(::-webkit-scrollbar)')
   })
 
+  it('keeps the light theme light on a device set to dark', () => {
+    expect(scrollbarCss).toMatch(/\.v-theme--light\s*\{\s*color-scheme:\s*light/)
+  })
+
   it('keeps component scrollbars aligned without overriding WebKit styling in Chrome 121+', () => {
     for (const source of [defaultLayoutSource, insightWordcloudSource]) {
       expect(source).toContain('@supports not selector(::-webkit-scrollbar)')

@@ -302,3 +302,66 @@ func TestStaffZaloAccountMySQL(t *testing.T) {
 		t.Errorf("the company's again = %v", now)
 	}
 }
+
+// The page sorts the Zalo groups by what CRM says of them, under every
+// account's number for the same group.
+func TestInboxGroupsMySQL(t *testing.T) {
+	f := newInboxPage(t)
+	lan := f.member(t, "Lan", "member", `{"messages":"r"}`)
+	lan.page(http.MethodGet, "/conversations", nil, 200)
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.CRMGroupCustomerCode{})
+		db.DB.Unscoped().Where("tenant_id = ?", f.tenant).Delete(&models.CRMGroup{})
+	})
+	bot, atBot := f.zalo(t, "Bot", gin.H{}, map[string]string{"900": "Kho", "901": "KhachA", "902": "La", "903": "Cu", "904": "Lan", "905": "Chua"})
+	_, atLan := f.zalo(t, "Lan Sỉ", gin.H{"staff_account": true, "owner": lan.id}, map[string]string{"800": "Kho", "801": "KhachA", "901": "La", "900": ""})
+	crm := func(name, channelID, number, global, code string, internal bool) models.CRMGroup {
+		row := models.CRMGroup{ID: pkg.NewUUID(), TenantID: f.tenant, Name: name, ChannelID: channelID, ZaloGroupID: number, ZaloGlobalID: global, CustomerCode: code, BotInternal: internal}
+		if err := db.DB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	crm("Kho", bot.ID, "900", "Kho", "", true)
+	customer := crm("Khách A", bot.ID, "901", "", "", false) // its shared ID is only in the roster yet
+	if err := db.DB.Create(&models.CRMGroupCustomerCode{ID: pkg.NewUUID(), TenantID: f.tenant, GroupID: customer.ID, CustomerCode: "KH001"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	crm("Chưa có mã khách", bot.ID, "905", "Chua", "", false)
+	archived := crm("Khách cũ", bot.ID, "903", "Cu", "KH002", false)
+	db.DB.Delete(&archived)
+	crm("Lẫn", bot.ID, "904", "Lan", "", true)
+	crm("Lẫn, của khách", f.channel, "904x", "Lan", "KH003", false)
+
+	for group, want := range map[string][]string{
+		"internal": {atBot["900"], atLan["800"], atLan["900"]}, // the last one by its number: nobody has read its shared ID
+		"crm":      {atBot["901"], atLan["801"], atBot["904"]},
+		"other":    {atBot["902"], atBot["903"], atBot["905"], atLan["901"]}, // Lan's 901 is another group than the bot's
+		"nothing":  {},
+	} {
+		list := lan.page(http.MethodGet, "/conversations?group="+group, nil, 200)
+		got := []string{}
+		for _, row := range list["data"].([]any) {
+			got = append(got, row.(map[string]any)["id"].(string))
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) || list["total"] != float64(len(want)) {
+			t.Errorf("%s = %v (%v), want %v", group, got, list["total"], want)
+		}
+	}
+
+	f.says(t, atLan["800"], "customer", 90, "Kho còn hàng không?")
+	f.says(t, atBot["901"], "customer", 91, "Giao chưa em?")
+	f.says(t, f.huy, "customer", 92, "Alo")
+	for _, query := range []string{"", "?group=internal", "?view=waiting"} {
+		if list := lan.page(http.MethodGet, "/conversations"+query, nil, 200); fmt.Sprint(list["group_unread"]) != "map[crm:1 internal:1 other:0]" {
+			t.Errorf("unread with %q = %v", query, list["group_unread"])
+		}
+	}
+	if list := lan.page(http.MethodGet, "/conversations?group=internal&per_page=1", nil, 200); fmt.Sprint(list["counts"]) != "map[unread:1 waiting:1]" {
+		t.Errorf("the views of a kind = %v", list["counts"])
+	} else if next := lan.page(http.MethodGet, "/conversations?group=internal&per_page=1&cursor="+list["next_cursor"].(string), nil, 200); len(inboxNames(next)) != 1 || next["group_unread"] != nil {
+		t.Errorf("further down = %v", next)
+	}
+}

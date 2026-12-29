@@ -31,7 +31,7 @@ export interface QcSnapshot {
   aiModel: string
 }
 
-function parseDetail(detail: QcEvaluationResult['detail']): Record<string, unknown> {
+export function parseDetail(detail: QcEvaluationResult['detail']): Record<string, unknown> {
   if (!detail) return {}
   if (typeof detail === 'object') return detail
   try {
@@ -50,6 +50,11 @@ function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** Orders by time, the newest first; what has no time comes last. */
+export function newestFirst(left: string | undefined, right: string | undefined): number {
+  return (Date.parse(right || '') || 0) - (Date.parse(left || '') || 0)
+}
+
 export function buildQcTimeline(groups: QcEvaluationGroup[]): QcSnapshot[] {
   const snapshots = groups
     .filter(group => group.job_type === 'qc_analysis')
@@ -63,7 +68,8 @@ export function buildQcTimeline(groups: QcEvaluationGroup[]): QcSnapshot[] {
         jobName: group.job_name || 'Đánh giá chất lượng',
         evaluatedAt: group.evaluated_at || '',
         verdict: evaluation?.severity || '',
-        score: finiteNumber(detail.score),
+        // A skipped conversation was not scored: the 0 it comes with is no score.
+        score: evaluation?.severity === 'SKIP' ? null : finiteNumber(detail.score),
         scoreDelta: null,
         review: evaluation?.evidence || stringValue(detail.review),
         violations: results.filter(result => result.result_type === 'qc_violation'),
@@ -75,14 +81,13 @@ export function buildQcTimeline(groups: QcEvaluationGroup[]): QcSnapshot[] {
         aiModel: stringValue(detail.ai_model),
       }
     })
-    .sort((left, right) => Date.parse(right.evaluatedAt) - Date.parse(left.evaluatedAt))
+    .sort((left, right) => newestFirst(left.evaluatedAt, right.evaluatedAt))
 
-  for (let index = 0; index < snapshots.length - 1; index += 1) {
-    const current = snapshots[index]
-    const previous = snapshots[index + 1]
-    if (current.score != null && previous.score != null) {
-      current.scoreDelta = current.score - previous.score
-    }
+  let current: QcSnapshot | undefined
+  for (const previous of snapshots) {
+    if (previous.score == null) continue
+    if (current?.score != null) current.scoreDelta = current.score - previous.score
+    current = previous
   }
   return snapshots
 }

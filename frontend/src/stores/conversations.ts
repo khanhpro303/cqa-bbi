@@ -134,6 +134,9 @@ interface OpenConversation {
 }
 
 export type InboxView = 'all' | 'unread' | 'waiting'
+/** The kinds of Zalo groups, by what CRM says of them. */
+export const GROUP_KINDS = ['internal', 'crm', 'other'] as const
+export type GroupKind = typeof GROUP_KINDS[number]
 type Query = Record<string, string | number>
 
 const ROWS = 30
@@ -161,6 +164,8 @@ export const useConversationStore = defineStore('conversations', () => {
   const counts = ref({ unread: 0, waiting: 0 })
   /** The person has a Zalo of their own here, whose chats can be shown alone. */
   const ownZalo = ref(false)
+  /** How many of each kind of group hold something unread; null when there are no groups. */
+  const groupUnread = ref<Record<GroupKind, number> | null>(null)
   /** Where the next rows begin; '' when all are there. */
   const cursor = ref('')
   let listAsk = 0
@@ -169,10 +174,12 @@ export const useConversationStore = defineStore('conversations', () => {
   /** When the person read a conversation. */
   const seenAt = new Map<string, number>()
   /** The rows of an answer. One that was asked for before the person read a conversation does not know that yet. */
-  function rowsOf(data: { data?: Conversation[] | null; counts?: { unread: number; waiting: number }; own_zalo?: boolean }, asked: number): Conversation[] {
+  function rowsOf(data: { data?: Conversation[] | null; counts?: { unread: number; waiting: number }; own_zalo?: boolean; group_unread?: Record<GroupKind, number> }, asked: number): Conversation[] {
     if (data.own_zalo !== undefined) ownZalo.value = data.own_zalo
     const late = (c: Conversation) => !!c.unread_count && (seenAt.get(c.id) ?? 0) > asked
     const rows = data.data ?? []
+    // Only the top of a list tells it, and says nothing when there are none.
+    if (data.counts) groupUnread.value = data.group_unread ?? null
     if (data.counts) counts.value = { ...data.counts, unread: Math.max(0, data.counts.unread - rows.filter(late).length) }
     return rows.map(c => (late(c) ? { ...c, unread_count: 0 } : c))
   }
@@ -507,6 +514,7 @@ export const useConversationStore = defineStore('conversations', () => {
     total.value = 0
     counts.value = { unread: 0, waiting: 0 }
     ownZalo.value = false
+    groupUnread.value = null
     accounts.value = { of: '', list: [] }
     accountsAsk++
     cursor.value = ''
@@ -523,7 +531,7 @@ export const useConversationStore = defineStore('conversations', () => {
   }
 
   return {
-    conversations, total, counts, ownZalo, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
+    conversations, total, counts, ownZalo, groupUnread, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
     messages, outgoing, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
     otherAccounts, fetchOtherAccounts, moveDraft,
     drafts, writeDraft, takeWords, reply, sendAgain, discard,

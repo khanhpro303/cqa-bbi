@@ -1,44 +1,20 @@
+<!--
+  Where a Messenger customer came from and what happened since: one line above the
+  conversation, and the whole story under it. The line never scrolls; the story does.
+-->
 <template>
-  <div v-if="available" class="journey-panel">
-    <button
-      type="button"
-      class="journey-toggle"
-      :aria-expanded="expanded"
-      :aria-controls="panelId"
-      :aria-labelledby="`${panelId}-title`"
-      :aria-describedby="summary.last_observed_at ? `${panelId}-updated` : undefined"
-      @click="expanded = !expanded"
-    >
-      <span class="journey-heading">
-        <span class="journey-heading-icon">
-          <v-icon size="20">mdi-map-marker-path</v-icon>
-        </span>
-        <span class="journey-heading-content">
-          <span :id="`${panelId}-title`" class="journey-title">{{ t('journey_title') }}</span>
-          <time v-if="summary.last_observed_at" :id="`${panelId}-updated`" class="journey-updated" :datetime="summary.last_observed_at">
-            {{ formatTime(summary.last_observed_at) }}
-          </time>
-        </span>
-      </span>
-      <span class="journey-chevron">
-        <v-icon size="18">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-      </span>
-    </button>
-
-    <div
-      v-if="summary.classification || summary.labels?.length || (!expanded && summary.latest_referral?.ad_id)"
-      class="journey-tags"
-      role="group"
-      :aria-label="t('journey_summary')"
-      tabindex="0"
-    >
-      <v-chip v-if="summary.classification" size="small" :color="classificationColor(summary.classification)" variant="tonal">
-        {{ classificationLabel(summary.classification) }}
-      </v-chip>
-      <v-chip v-for="label in summary.labels" :key="label" size="small" variant="outlined">{{ label }}</v-chip>
-      <span v-if="!expanded && summary.latest_referral?.ad_id" class="journey-ad">
-        {{ t('journey_latest_ad') }} {{ shortId(summary.latest_referral.ad_id) }}
-      </span>
+  <div v-if="available" class="journey-panel" :class="{ 'is-open': expanded }">
+    <div class="journey-head">
+      <span class="journey-icon"><v-icon size="18" aria-hidden="true">mdi-map-marker-path</v-icon></span>
+      <!-- The whole line is this button. -->
+      <button :id="`${panelId}-title`" type="button" class="journey-toggle" :aria-expanded="expanded" :aria-controls="panelId" @click="expanded = !expanded">{{ t('journey_title') }}</button>
+      <div v-if="hasTags" class="journey-tags" role="group" :aria-label="t('journey_summary')">
+        <span v-if="summary.classification" class="cqa-pill" :class="`is-${classificationTone(summary.classification)}`">{{ classificationLabel(summary.classification) }}</span>
+        <span v-if="summary.latest_referral?.ad_id" class="journey-tag" :title="summary.latest_referral.ad_id">{{ referralLabel(summary.latest_referral) }}</span>
+        <span v-for="label in summary.labels" :key="label" class="journey-tag"><v-icon size="12" aria-hidden="true">mdi-tag-outline</v-icon><span>{{ label }}</span></span>
+      </div>
+      <time v-if="summary.last_observed_at" class="journey-updated" :datetime="summary.last_observed_at">{{ t('journey_updated', { time: formatTime(summary.last_observed_at) }) }}</time>
+      <v-icon class="journey-chevron" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
     </div>
 
     <v-expand-transition>
@@ -49,50 +25,42 @@
         </div>
         <div v-else-if="error" class="journey-state">
           <span role="alert">{{ t('journey_load_error') }}</span>
-          <v-btn size="small" variant="tonal" prepend-icon="mdi-refresh" @click="load(true)">{{ t('retry') }}</v-btn>
+          <v-btn size="small" variant="tonal" class="text-none" prepend-icon="mdi-refresh" @click="load(true)">{{ t('retry') }}</v-btn>
         </div>
-        <template v-else>
-          <dl class="journey-sources">
-            <div class="journey-source">
-              <dt><v-icon size="16" start>mdi-map-marker-outline</v-icon>{{ t('journey_first_source') }}</dt>
-              <dd class="journey-source-value">{{ referralLabel(summary.first_referral) }}</dd>
-              <dd v-if="referralTime(summary.first_referral)" class="journey-time">
-                <time :datetime="referralTime(summary.first_referral)">{{ formatTime(referralTime(summary.first_referral)) }}</time>
-              </dd>
+        <div v-else class="journey-body">
+          <dl class="journey-facts">
+            <div v-for="source in sources" :key="source.title">
+              <dt>{{ t(source.title) }}</dt>
+              <dd><strong :title="source.of?.ad_id || undefined">{{ referralLabel(source.of) }}</strong></dd>
+              <dd v-if="referralTime(source.of)"><time :datetime="referralTime(source.of)">{{ formatTime(referralTime(source.of)) }}</time></dd>
             </div>
-            <div class="journey-source">
-              <dt><v-icon size="16" start>mdi-clock-outline</v-icon>{{ t('journey_latest_source') }}</dt>
-              <dd class="journey-source-value">{{ referralLabel(summary.latest_referral) }}</dd>
-              <dd v-if="referralTime(summary.latest_referral)" class="journey-time">
-                <time :datetime="referralTime(summary.latest_referral)">{{ formatTime(referralTime(summary.latest_referral)) }}</time>
-              </dd>
+            <div v-if="summary.labels?.length">
+              <dt>{{ t('journey_labels') }}</dt>
+              <dd class="journey-labels"><span v-for="label in summary.labels" :key="label" class="cqa-pill is-quiet">{{ label }}</span></dd>
             </div>
           </dl>
 
-          <ol v-if="events.length" role="list" class="journey-timeline">
-            <li v-for="event in events" :key="event.event_id" class="journey-event">
-              <span class="journey-event-icon" :class="`journey-event-icon--${event.kind}`">
-                <v-icon size="16">{{ eventIcons[event.kind] || 'mdi-circle-small' }}</v-icon>
-              </span>
-              <div class="journey-event-content">
-                <div class="journey-event-title">{{ eventTitle(event) }}</div>
-                <div v-if="eventDetail(event)" class="journey-event-detail">{{ eventDetail(event) }}</div>
-                <time class="journey-time" :datetime="event.observed_at">{{ formatTime(event.observed_at) }}</time>
-              </div>
-            </li>
-          </ol>
-          <div v-else class="journey-state journey-empty">
-            <v-icon size="18">mdi-timeline-outline</v-icon>
-            <span>{{ t(canLoadMore ? 'journey_page_empty' : 'journey_empty') }}</span>
+          <div class="journey-story">
+            <RunTimeline v-if="events.length" rising :label="t('journey_title')" :runs="runs">
+              <template #default="{ index }">
+                <div class="journey-event">
+                  <strong>{{ eventTitle(story[index]!) }}</strong>
+                  <span v-if="eventDetail(story[index]!)">{{ eventDetail(story[index]!) }}</span>
+                </div>
+              </template>
+            </RunTimeline>
+            <div v-else class="journey-state">
+              <v-icon size="18" aria-hidden="true">mdi-timeline-outline</v-icon>
+              <span>{{ t(canLoadMore ? 'journey_page_empty' : 'journey_empty') }}</span>
+            </div>
+            <div v-if="canLoadMore" class="journey-more">
+              <span v-if="paginationError" role="alert">{{ t('journey_load_more_error') }}</span>
+              <v-btn size="small" variant="tonal" class="text-none" :prepend-icon="paginationError ? 'mdi-refresh' : 'mdi-chevron-down'" :loading="loadingMore" @click="loadMore">
+                {{ t(paginationError ? 'retry' : 'journey_load_more') }}
+              </v-btn>
+            </div>
           </div>
-
-          <div v-if="canLoadMore" class="journey-footer">
-            <span v-if="paginationError" role="alert">{{ t('journey_load_more_error') }}</span>
-            <v-btn size="small" variant="tonal" :prepend-icon="paginationError ? 'mdi-refresh' : 'mdi-history'" :loading="loadingMore" @click="loadMore">
-              {{ t(paginationError ? 'retry' : 'journey_load_more') }}
-            </v-btn>
-          </div>
-        </template>
+        </div>
       </div>
     </v-expand-transition>
   </div>
@@ -112,6 +80,8 @@ import {
   type MessengerJourneyReferral,
   type MessengerJourneySummary,
 } from '../utils/messenger-journey'
+import { newestFirst } from '../utils/qc-evaluation'
+import RunTimeline, { type TimelineRun } from './messages/RunTimeline.vue'
 
 const props = defineProps<{ tenantId: string; conversationId: string }>()
 const { t, locale } = useI18n()
@@ -129,13 +99,23 @@ let requestVersion = 0
 
 const panelId = computed(() => `messenger-journey-${props.conversationId}`)
 const canLoadMore = computed(() => hasMore.value && Boolean(nextCursor.value))
-const eventIcons: Record<string, string> = {
-  referral: 'mdi-map-marker-outline',
-  labels: 'mdi-tag-outline',
-  classification: 'mdi-filter-outline',
-  order: 'mdi-package-variant-closed',
-  deletion: 'mdi-delete-outline',
+const looks: Record<string, Pick<TimelineRun, 'tone' | 'icon'>> = {
+  referral: { icon: 'mdi-bullhorn-outline', tone: 'primary' },
+  labels: { icon: 'mdi-tag-outline', tone: 'info' },
+  classification: { icon: 'mdi-filter-outline', tone: 'warning' },
+  order: { icon: 'mdi-package-variant-closed', tone: 'success' },
+  deletion: { icon: 'mdi-delete-outline', tone: 'error' },
 }
+/** From the beginning on. They come in the order they were written down, which old ones brought in later do not keep. */
+const story = computed(() => [...events.value].sort((left, right) => newestFirst(right.observed_at, left.observed_at)))
+const runs = computed(() => story.value.map(({ event_id: id, observed_at: at, kind }): TimelineRun => ({ id, at, ...(looks[kind] ?? { icon: 'mdi-circle-small', tone: 'quiet' }) })))
+const hasTags = computed(() => !!(summary.value.classification || summary.value.labels?.length || summary.value.latest_referral?.ad_id))
+/** One source is not told twice. */
+const sources = computed(() => {
+  const { first_referral: first, latest_referral: latest } = summary.value
+  if (referralLabel(first) === referralLabel(latest) && referralTime(first) === referralTime(latest)) return [{ title: 'journey_only_source', of: latest }]
+  return [{ title: 'journey_first_source', of: first }, { title: 'journey_latest_source', of: latest }]
+})
 
 async function load(force = false) {
   if (!props.tenantId || !props.conversationId || (loading.value && !force)) return
@@ -213,12 +193,8 @@ function classificationLabel(value: string): string {
   return translated === key ? value : translated
 }
 
-function classificationColor(value: string): string {
-  if (value === 'qualified') return 'success'
-  if (value === 'unqualified') return 'error'
-  if (value === 'potential') return 'warning'
-  if (value === 'conflict') return 'deep-orange'
-  return 'grey'
+function classificationTone(value: string): string {
+  return { qualified: 'success', unqualified: 'error', potential: 'warning', conflict: 'warning' }[value] ?? 'quiet'
 }
 
 function eventTitle(event: MessengerJourneyEvent): string {
@@ -235,7 +211,7 @@ function eventDetail(event: MessengerJourneyEvent): string {
       return adId ? `${t('journey_ad')} ${shortId(adId)}` : journeyPayloadText(payload, 'ref') || journeyPayloadText(payload, 'source')
     }
     case 'labels':
-      return journeyPayloadLabels(payload).join(', ')
+      return journeyPayloadLabels(payload).join(', ') || t('journey_no_labels')
     case 'classification':
       return classificationLabel(journeyPayloadText(payload, 'classification'))
     case 'order': {
@@ -270,153 +246,59 @@ watch(() => [props.tenantId, props.conversationId] as const, () => {
 
 <style scoped>
 .journey-panel {
-  --journey-border: rgba(var(--v-theme-on-surface), .15);
-  --journey-muted: rgba(var(--v-theme-on-surface), .72);
-  flex: 0 0 auto;
-  min-width: 0;
-  margin: 12px 16px 8px;
-  border: 1px solid var(--journey-border);
-  border-radius: 12px;
+  container: journey / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  margin: 10px 14px;
+  overflow: hidden;
+  border: 1px solid var(--cqa-line);
+  border-radius: 14px;
   background: rgb(var(--v-theme-surface));
   color: rgb(var(--v-theme-on-surface));
-  container-type: inline-size;
+  transition: box-shadow 0.25s ease;
+}
+.journey-panel.is-open { box-shadow: var(--cqa-shadow-float); }
+
+.journey-head { position: relative; display: grid; flex: none; grid-template: 'icon title chevron' auto 'icon time chevron' auto 'tags tags tags' auto / auto minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 8px 12px; transition: background-color 0.2s ease; }
+.journey-head:hover { background: var(--cqa-tint); }
+.is-open .journey-head { border-block-end: 1px solid var(--cqa-line); }
+.journey-icon { grid-area: icon; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: 10px; background: rgba(var(--v-theme-primary), 0.1); color: rgb(var(--v-theme-primary)); }
+.journey-toggle { grid-area: title; justify-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 0.875rem; font-weight: 650; line-height: 1.4; text-align: start; white-space: nowrap; cursor: pointer; }
+.journey-toggle::after { content: ''; position: absolute; inset: 0; border-radius: 13px; }
+.journey-toggle:focus-visible { outline: none; }
+.journey-toggle:focus-visible::after, .journey-detail:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.journey-updated { grid-area: time; color: var(--cqa-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.journey-chevron { grid-area: chevron; color: var(--cqa-muted); transition: rotate 0.25s ease; }
+.is-open .journey-chevron { rotate: 180deg; }
+/* One line of them; what does not fit is in the story below. */
+.journey-tags { grid-area: tags; display: flex; flex-wrap: wrap; gap: 6px; max-block-size: 24px; margin-block-start: 8px; overflow: hidden; }
+.journey-tag { display: inline-flex; align-items: center; gap: 4px; max-inline-size: 100%; block-size: 24px; padding-inline: 9px; border: 1px solid var(--cqa-line); border-radius: 12px; color: var(--cqa-muted); font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
+.journey-tag > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+@container journey (min-width: 620px) {
+  .journey-head { grid-template: 'icon title tags time chevron' auto / auto auto minmax(0, 1fr) auto auto; column-gap: 12px; }
+  .journey-tags { margin-block-start: 0; }
 }
 
-.journey-toggle {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: 52px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: inherit;
-  text-align: start;
-  cursor: pointer;
+.journey-detail { flex: 0 1 auto; min-block-size: 0; padding: 14px; overflow-y: auto; overscroll-behavior: contain; }
+.journey-body { display: grid; gap: 16px; }
+.journey-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); align-content: start; gap: 14px; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--cqa-tint); }
+.journey-facts > div { min-inline-size: 0; }
+.journey-facts dt { margin-block-end: 2px; color: var(--cqa-muted); font-size: 0.75rem; }
+.journey-facts dd { margin: 0; font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.journey-facts strong { font-weight: 600; }
+.journey-facts time { color: var(--cqa-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.journey-facts .journey-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 4px; }
+.journey-story { display: grid; align-content: start; gap: 12px; min-inline-size: 0; }
+.journey-event { display: grid; gap: 2px; font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.journey-event strong { font-weight: 600; }
+.journey-event span { color: var(--cqa-muted); }
+/* What is known of the customer stays beside the story. */
+@container journey (min-width: 620px) {
+  .journey-body { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 24px; }
+  .journey-facts { position: sticky; inset-block-start: 0; grid-template-columns: minmax(0, 1fr); align-self: start; }
 }
 
-.journey-toggle:hover { background: rgba(var(--v-theme-on-surface), .045); }
-.journey-toggle[aria-expanded='true'] { background: rgba(var(--v-theme-primary), .07); }
-.journey-toggle:focus-visible,
-.journey-tags:focus-visible,
-.journey-detail:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: -2px;
-}
-
-.journey-heading,
-.journey-heading-content { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.journey-heading { flex: 1; }
-.journey-heading-content { flex: 1; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
-.journey-heading-icon,
-.journey-chevron,
-.journey-event-icon { display: grid; flex: none; place-items: center; }
-.journey-heading-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  background: rgba(var(--v-theme-primary), .12);
-  color: rgb(var(--v-theme-primary));
-}
-.journey-chevron { width: 26px; height: 26px; color: var(--journey-muted); }
-.journey-title { font-size: .875rem; font-weight: 650; line-height: 1.35; }
-.journey-updated,
-.journey-time,
-.journey-ad { color: var(--journey-muted); font-size: .75rem; line-height: 1.45; }
-.journey-updated { font-variant-numeric: tabular-nums; }
-
-.journey-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  align-content: start;
-  gap: 5px 6px;
-  max-block-size: 5rem;
-  overflow-y: auto;
-  padding: 6px 12px 9px;
-}
-.journey-tags :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; padding-block: 2px; white-space: normal; }
-.journey-tags :deep(.v-chip__content) { display: block; min-width: 0; overflow-wrap: anywhere; }
-
-.journey-detail {
-  display: grid;
-  align-content: start;
-  gap: 10px;
-  max-block-size: min(25rem, 40dvh);
-  overflow-y: auto;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--journey-border);
-  border-radius: 0 0 11px 11px;
-}
-.journey-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.journey-source {
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--journey-border);
-  border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), .025);
-}
-.journey-source dt { display: flex; align-items: center; color: var(--journey-muted); font-size: .75rem; font-weight: 600; }
-.journey-source dd { margin: 0; }
-.journey-source-value { font-size: .8125rem; font-weight: 600; overflow-wrap: anywhere; }
-
-.journey-state,
-.journey-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--journey-muted); font-size: .8125rem; }
-.journey-state { padding: 8px 10px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .035); }
-.journey-empty { border: 1px dashed var(--journey-border); }
-.journey-footer { justify-content: flex-end; }
-.journey-footer :deep(.v-btn),
-.journey-state :deep(.v-btn) { min-height: 32px; text-transform: none; letter-spacing: normal; }
-
-.journey-timeline { margin: 0; padding: 0; list-style: none; }
-.journey-event { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; padding: 6px 0; }
-.journey-event:not(:last-child)::before {
-  position: absolute;
-  top: 32px;
-  bottom: -7px;
-  left: 13px;
-  width: 2px;
-  background: var(--journey-border);
-  content: '';
-}
-.journey-event-icon {
-  z-index: 1;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  --event-accent: var(--v-theme-primary);
-  background: rgba(var(--event-accent), .13);
-  color: rgb(var(--event-accent));
-}
-.journey-event-icon--labels { --event-accent: var(--v-theme-info); }
-.journey-event-icon--classification { --event-accent: var(--v-theme-warning); }
-.journey-event-icon--order { --event-accent: var(--v-theme-success); }
-.journey-event-icon--deletion { --event-accent: var(--v-theme-error); }
-.journey-event-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 2px 12px;
-  padding: 3px 0;
-}
-.journey-event-title { font-size: .8125rem; font-weight: 650; overflow-wrap: anywhere; }
-.journey-event-detail { grid-column: 1 / -1; color: var(--journey-muted); font-size: .8125rem; overflow-wrap: anywhere; }
-.journey-event-content .journey-time { grid-column: 2; grid-row: 1; }
-
-@container (max-width: 400px) {
-  .journey-heading-content { flex-direction: column; align-items: flex-start; }
-  .journey-event-content { grid-template-columns: minmax(0, 1fr); }
-  .journey-event-content .journey-time { grid-column: auto; grid-row: auto; }
-}
-
-@container (max-width: 275px) {
-  .journey-sources { grid-template-columns: 1fr; }
-}
+.journey-state, .journey-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--cqa-muted); font-size: 0.8125rem; }
+@media (prefers-reduced-motion: reduce) { .journey-panel, .journey-head, .journey-chevron { transition: none; } }
 </style>

@@ -27,6 +27,21 @@ type conversationListFilters struct {
 	Evaluation  string
 	// OwnZaloOf leaves only the chats on this member's own Zalo.
 	OwnZaloOf string
+	// Group leaves only the Zalo groups of one kind (inboxGroupKinds): Among
+	// holds their conversations.
+	Group string
+	Among []string
+}
+
+// inGroups fills Among for the kind of group that was asked for.
+func (f conversationListFilters) inGroups(kinds map[string]string) conversationListFilters {
+	f.Among = []string{}
+	for id, kind := range kinds {
+		if kind == f.Group {
+			f.Among = append(f.Among, id)
+		}
+	}
+	return f
 }
 
 func conversationListFiltersFromRequest(c *gin.Context) conversationListFilters {
@@ -42,6 +57,7 @@ func conversationListFiltersFromRequest(c *gin.Context) conversationListFilters 
 		ThreadType:  c.Query("thread_type"),
 		Search:      c.Query("search"),
 		Evaluation:  c.Query("evaluation"),
+		Group:       c.Query("group"),
 	}
 }
 
@@ -64,6 +80,9 @@ func conversationListQuery(database *gorm.DB, tenantID string, filters conversat
 	}
 	if filters.OwnZaloOf != "" {
 		query = query.Where("conversations.channel_id IN (?)", db.OwnZaloChannels(database, tenantID, filters.OwnZaloOf).Select("id"))
+	}
+	if filters.Group != "" {
+		query = query.Where("conversations.id IN ?", filters.Among)
 	}
 	if filters.Search != "" {
 		query = query.Where("conversations.customer_name LIKE ?", "%"+filters.Search+"%")
@@ -107,6 +126,17 @@ func ListConversations(c *gin.Context) {
 		inboxFail(c, err)
 		return
 	}
+	// Which group is of which kind, and how many of each hold something new.
+	var kinds map[string]string
+	if filters.Group != "" || c.Query("cursor") == "" {
+		if kinds, err = inboxGroupKinds(db.DB.WithContext(c.Request.Context()), tenantID); err != nil {
+			inboxFail(c, err)
+			return
+		}
+	}
+	everywhere := filters
+	everywhere.Group = ""
+	filters = filters.inGroups(kinds)
 	list := func(name string) *gorm.DB {
 		return view.narrow(conversationListQuery(db.DB.WithContext(c.Request.Context()), tenantID, filters), name).Model(&models.Conversation{})
 	}
@@ -159,7 +189,22 @@ func ListConversations(c *gin.Context) {
 
 	// Whether the page offers to show only the chats of their own Zalo.
 	var ownZalo int64
+	var groupUnread map[string]int
 	if cursor == "" {
+		if len(kinds) > 0 {
+			var unread []string
+			if err := view.narrow(conversationListQuery(db.DB.WithContext(c.Request.Context()), tenantID, everywhere), "unread").Model(&models.Conversation{}).
+				Where("conversations.external_conversation_id LIKE ?", personalZaloGroupConversationPrefix+"%").Pluck("conversations.id", &unread).Error; err != nil {
+				inboxFail(c, err)
+				return
+			}
+			groupUnread = map[string]int{inboxGroupInternal: 0, inboxGroupCRM: 0, inboxGroupOther: 0}
+			for _, id := range unread {
+				if kind := kinds[id]; kind != "" {
+					groupUnread[kind]++
+				}
+			}
+		}
 		if err := db.OwnZaloChannels(db.DB.WithContext(c.Request.Context()), tenantID, view.userID).Count(&ownZalo).Error; err != nil {
 			inboxFail(c, err)
 			return
@@ -236,6 +281,9 @@ func ListConversations(c *gin.Context) {
 	answer := gin.H{"data": results, "page": page, "per_page": perPage, "next_cursor": next}
 	if cursor == "" {
 		answer["total"], answer["counts"], answer["own_zalo"] = total, counts, ownZalo > 0
+		if groupUnread != nil {
+			answer["group_unread"] = groupUnread
+		}
 	}
 	c.JSON(http.StatusOK, answer)
 }
@@ -662,7 +710,16 @@ func GetConversationPage(c *gin.Context) {
 	// Count within the same scope as ListConversations, so deep links with a
 	// channel/search/evaluation filter land on a page that exists in that list.
 	var position int64
-	conversationListQuery(db.DB, tenantID, conversationListFiltersFromRequest(c)).
+	filters := conversationListFiltersFromRequest(c)
+	if filters.Group != "" {
+		kinds, err := inboxGroupKinds(db.DB.WithContext(c.Request.Context()), tenantID)
+		if err != nil {
+			inboxFail(c, err)
+			return
+		}
+		filters = filters.inGroups(kinds)
+	}
+	conversationListQuery(db.DB, tenantID, filters).
 		Model(&models.Conversation{}).
 		Where("tenant_id = ? AND last_message_at > ?", tenantID, conv.LastMessageAt).
 		Count(&position)

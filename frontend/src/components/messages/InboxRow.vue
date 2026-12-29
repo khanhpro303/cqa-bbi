@@ -25,7 +25,7 @@
       </span>
       <span class="inbox-row__line inbox-row__about">
         <span class="inbox-row__source" :title="source">{{ source }}</span>
-        <span v-if="verdict" class="cqa-pill inbox-row__verdict" :class="verdict === 'PASS' ? 'is-success' : 'is-error'">{{ t(verdict === 'PASS' ? 'filter_pass' : 'filter_fail') }}</span>
+        <span v-if="verdict === 'PASS' || verdict === 'FAIL'" class="cqa-pill inbox-row__verdict" :class="verdict === 'PASS' ? 'is-success' : 'is-error'">{{ t(verdict === 'PASS' ? 'filter_pass' : 'filter_fail') }}</span>
       </span>
     </span>
   </button>

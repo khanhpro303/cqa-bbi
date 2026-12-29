@@ -103,6 +103,22 @@ describe('MessengerJourneyPanel', () => {
     expect(wrapper.text()).toContain('Cũ')
   })
 
+  it('tells the story from the beginning on, and one source once', async () => {
+    const ad = { observed_at: '2026-11-05T02:00:00Z', payload: { ad_id: 'ad-1' } }
+    apiGet.mockResolvedValueOnce({ data: {
+      summary: { first_referral: ad, latest_referral: ad },
+      events: [
+        { event_id: 'late', kind: 'labels', observed_at: '2026-11-06T02:00:00Z', payload: { labels: [] } },
+        { event_id: 'early', kind: 'referral', observed_at: '2026-11-05T02:00:00Z', payload: { ad_id: 'ad-1' } },
+      ],
+    } })
+    wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAll('.journey-event strong').map(title => title.text())).toEqual([viMessages.journey_event_referral, viMessages.journey_event_labels])
+    expect(wrapper.text()).toContain(viMessages.journey_no_labels)
+    expect(wrapper.findAll('.journey-facts dt').map(title => title.text())).toEqual([viMessages.journey_only_source])
+  })
+
   it('offers more history when the current page contains no displayable events', async () => {
     apiGet
       .mockResolvedValueOnce({ data: { events: [], has_more: true, next_cursor: 'next-page' } })

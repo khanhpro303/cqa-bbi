@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Trang Tin nhắn: chuyển nhanh giữa các loại nhóm, dòng thời gian dễ đọc
+
+- Đầu danh sách có thêm **[Mọi chat, Nội bộ, Khách CRM, Khác](/usage/messages#tim-va-loc)** kèm số chưa đọc, dựa theo cách nhóm được phân loại trong CRM. Hỏi CQA cũng tìm hội thoại theo các loại nhóm này.
+- **Đánh giá** và **Phân loại** trình bày thành dòng thời gian theo ngày. Sửa lỗi nội dung bị ép dẹt, không cuộn được khi xem chi tiết vấn đề.
+- **Hành trình khách hàng** làm lại: nguồn và nhãn ở một chỗ, diễn biến theo thứ tự thời gian, không còn bị cắt.
+- Lần chấm bị bỏ qua không còn hiện nhầm là Không đạt.
+- Áp dụng cả máy tính lẫn điện thoại. Quyền và chatbot trả lời khách không đổi.
+
 ## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
 
 - Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.
