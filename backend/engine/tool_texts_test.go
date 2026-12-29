@@ -102,3 +102,29 @@ func TestToolTextsNameRealPrompts(t *testing.T) {
 		}
 	}
 }
+
+// A rule that stands in the fixed part of another prompt is a tool text of its
+// own, and what a company writes there is never read as a template.
+func TestToolRulesStandInTheFixedPart(t *testing.T) {
+	found := 0
+	for _, p := range TaskPrompts() {
+		for _, key := range p.ToolRules() {
+			found++
+			if _, ok := toolPrompts[key]; !ok {
+				t.Errorf("%s holds %s, which is no tool text", p.Key, key)
+			}
+		}
+		if text := TaskPromptText("", p.Key); p.Kind != TaskKindTool && strings.Contains(text, "{{"+toolPromptPrefix) {
+			t.Errorf("%s reads %s", p.Key, text)
+		}
+	}
+	if found == 0 {
+		t.Error("no prompt holds a tool rule")
+	}
+	p, _ := LookupTaskPrompt(PromptOrderCart)
+	vars := withToolRules(t.Context(), "", p, map[string]string{"cart": "2 nón FF800"})
+	vars[PromptToolCartRules] = "Chốt giỏ {{cart}} khi khách nói xong."
+	if got := ComposeTaskPrompt("Lên đơn.", p.Format, vars); got != "Lên đơn.\n\nChốt giỏ {{cart}} khi khách nói xong.\n\nGIỎ HÀNG CỦA CUỘC CHAT NÀY:\n2 nón FF800" {
+		t.Errorf("cart prompt = %q", got)
+	}
+}

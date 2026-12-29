@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"log"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,6 +50,41 @@ func fixedText(name, about, text string) TaskPlaceholder {
 }
 
 func (h TaskPlaceholder) token() string { return "{" + h.Name + "}" }
+
+// toolRuleSlot is where a tool text stands in the Format of another prompt.
+func toolRuleSlot(key string) string { return "{{" + key + "}}" }
+
+// toolRuleSlots finds them.
+var toolRuleSlots = regexp.MustCompile(`\{\{(` + toolPromptPrefix + `\w+)\}\}`)
+
+// ToolRules are the tool texts that stand in the fixed part of p. The AI
+// Engine page fills them in the same way and leads to them.
+func (p TaskPrompt) ToolRules() []string {
+	var keys []string
+	for _, slot := range toolRuleSlots.FindAllStringSubmatch(p.Format, -1) {
+		keys = append(keys, slot[1])
+	}
+	return keys
+}
+
+// withToolRules adds the tool texts that stand in the fixed part of p to the
+// values that fill it. All go in together, so a company's words are never read
+// as a template.
+func withToolRules(ctx context.Context, tenantID string, p TaskPrompt, vars map[string]string) map[string]string {
+	keys := p.ToolRules()
+	if len(keys) == 0 {
+		return vars
+	}
+	texts := LoadToolTexts(ctx, tenantID)
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, key := range keys {
+		out[key] = texts.Text(key, nil)
+	}
+	return out
+}
 
 // ToolTexts is a company's edits of the tool texts, by prompt key. The zero
 // value reads every default.

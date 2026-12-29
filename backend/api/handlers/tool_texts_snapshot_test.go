@@ -169,6 +169,17 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["prompt/catalog-images"] = []toolText{{Name: "rules", Description: texts.Text(engine.PromptToolCatalogImageRules, nil)}}
 	surfaces["prompt/task-run"] = []toolText{{Name: "rules", Description: agenttask.Guide(t.Context(), tenant)}}
 	surfaces["sepay-replies"] = toolTextsOfSpecs(sepay.ReplyTools(texts))
+	_, noPromotions := engine.PromotionTurnGuidance{}.AddFallback(tenant, "", "nền")
+	surfaces["prompt/before-the-turn"] = []toolText{{Name: "agent", Description: agents.Selection{Agent: agents.Agent{TenantID: tenant, SystemPrompt: "nền"}}.SystemPrompt()},
+		{Name: "guest-complaints-only", Description: engine.GuestComplaintOnlyPrompt(tenant)},
+		{Name: "no-dealer-code", Description: engine.GuestPromotionGuide(tenant)}, {Name: "no-promotions", Description: noPromotions},
+		{Name: "past-work", Description: texts.Text(engine.PromptToolPastWorkRules, nil)}, {Name: "kiotviet", Description: texts.Text(engine.PromptToolKiotVietRule, nil)},
+	}
+	for _, p := range engine.TaskPrompts() {
+		if len(p.ToolRules()) > 0 {
+			surfaces["prompt/ai-engine"] = append(surfaces["prompt/ai-engine"], toolText{Name: p.Key, Description: digest(engine.TaskPromptText(tenant, p.Key))})
+		}
+	}
 	return surfaces
 }
 

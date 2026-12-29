@@ -96,9 +96,12 @@ var toolTextLooseNames = []string{
 // tests and the prompts themselves.
 func productionWords(t *testing.T) map[string]bool {
 	t.Helper()
-	// "name", 'name', `name`, "[MARKER]", "name,omitempty", \"name\" inside a string, and [MARKER] inside a longer one.
-	quoted := regexp.MustCompile("[\"`'][[]?([A-Za-z0-9_]+)(?:]|,[a-z]+)?[\"`'=]|\\\\\"([a-z0-9_]+)\\\\\"|\\[([A-Z_]+)\\\\?\\]")
+	// "name", 'name', `name`, "[MARKER]", "name,omitempty", \"name\" inside a string, [MARKER] inside a longer one, and a closing </tag>.
+	quoted := regexp.MustCompile("[\"`'][[]?([A-Za-z0-9_]+)(?:]|,[a-z]+)?[\"`'=]|\\\\\"([a-z0-9_]+)\\\\\"|\\[([A-Z_]+)\\\\?\\]|</([a-z_]+)>")
 	words := map[string]bool{}
+	for _, marker := range []string{engine.HumanReviewMarker, engine.GuestVerificationMarker} {
+		words[strings.Trim(marker, "[]")] = true
+	}
 	err := filepath.WalkDir("../..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			if entry != nil && entry.Name() == "node_modules" {
@@ -112,7 +115,9 @@ func productionWords(t *testing.T) map[string]bool {
 		}
 		raw, err := os.ReadFile(path)
 		for _, m := range quoted.FindAllStringSubmatch(string(raw), -1) {
-			words[m[1]], words[m[2]], words[m[3]] = true, true, true
+			for _, name := range m[1:] {
+				words[name] = true
+			}
 		}
 		return err
 	})

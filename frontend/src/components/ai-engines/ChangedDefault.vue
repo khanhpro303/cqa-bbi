@@ -7,20 +7,22 @@
         <template v-if="line.kind === 'gap'">… {{ $t('task_prompt_new_default_gap', { n: line.text }) }} …</template>
         <template v-else>{{ line.kind === 'add' ? '+ ' : line.kind === 'del' ? '− ' : '  ' }}{{ line.text }}</template>
       </div>
+      <div v-if="!lines.some(line => line.kind === 'add' || line.kind === 'del')">{{ $t('task_prompt_new_default_layout') }}</div>
     </div>
     <div v-if="added.length" class="text-body-2 mt-2" data-testid="changed-default-added">{{ $t('task_prompt_new_default_added', { parts: added.join('; ') }) }}</div>
+    <div v-if="unused.length" class="text-body-2 mt-2" data-testid="changed-default-unused">{{ $t('task_prompt_new_default_unused', { markers: unused.join(', ') }) }}</div>
     <div v-if="!canWrite" class="text-body-2 mt-2">{{ $t('task_prompt_new_default_reader') }}</div>
     <div v-else-if="draft === 'mine'" class="d-flex flex-wrap ga-2 mt-3">
       <v-btn size="small" variant="flat" color="primary" :loading="saving" data-testid="changed-default-keep" @click="emit('keep')">
         {{ $t('task_prompt_new_default_keep') }}
       </v-btn>
-      <v-btn size="small" variant="outlined" :disabled="saving" data-testid="changed-default-take" @click="emit('take')">
+      <v-btn ref="takeButton" size="small" variant="outlined" :disabled="saving" data-testid="changed-default-take" @click="take">
         {{ $t('task_prompt_new_default_take') }}
       </v-btn>
     </div>
     <div v-else class="d-flex align-center flex-wrap ga-2 mt-3">
-      <span class="text-body-2">{{ $t(draft === 'default' ? 'task_prompt_new_default_taken' : 'task_prompt_new_default_typed') }}</span>
-      <v-btn size="small" variant="outlined" :disabled="saving" data-testid="changed-default-back" @click="emit('back')">
+      <span class="text-body-2" role="status">{{ draft === 'default' ? $t('task_prompt_new_default_taken') : missing.length ? $t('task_prompt_new_default_missing', { markers: missing.join(', ') }) : $t('task_prompt_new_default_typed') }}</span>
+      <v-btn ref="backButton" size="small" variant="outlined" :disabled="saving" data-testid="changed-default-back" @click="back">
         {{ $t('task_prompt_new_default_back') }}
       </v-btn>
     </div>
@@ -28,19 +30,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, useTemplateRef } from 'vue'
 import { diffLines } from '../ai-agents/agentRules'
 
 // The default of a prompt changed after the company edited it: what changed
 // between the two defaults, and the choice between them. draft says what the
 // editor below holds: the company's text, the new default, or text typed since.
-const props = defineProps<{ before: string, after: string, canWrite: boolean, saving: boolean, draft: 'mine' | 'default' | 'typed', added: string[] }>()
+// unused are the markers the company's text lacks, missing those the editor lacks.
+const props = defineProps<{ before: string, after: string, canWrite: boolean, saving: boolean, draft: 'mine' | 'default' | 'typed', added: string[], unused: string[], missing: string[] }>()
 const emit = defineEmits<{ keep: [], take: [], back: [] }>()
 
 // Most of these texts are one long paragraph: compared by sentence, a change
 // of a few words shows as one sentence instead of the whole text.
-const bySentence = (text: string) => text.trim().replace(/([.;!?…]["”’)]?) +(?=[\p{Lu}\d{"“(-])/gu, '$1\n')
+const bySentence = (text: string) => text.trim().replace(/((?<!(?:^|\s)\d{1,2}\.?)[.;!?…]["”’)]?) +(?=[\p{Lu}\d{"“(-])/gu, '$1\n')
 const lines = computed(() => diffLines(bySentence(props.before), bySentence(props.after), 1))
+
+// Each button gives way to another: the keyboard stays where it was.
+const takeButton = useTemplateRef<{ $el: HTMLElement }>('takeButton')
+const backButton = useTemplateRef<{ $el: HTMLElement }>('backButton')
+async function take() {
+  emit('take')
+  await nextTick()
+  backButton.value?.$el.focus()
+}
+async function back() {
+  emit('back')
+  await nextTick()
+  takeButton.value?.$el.focus()
+}
 </script>
 
 <style scoped>

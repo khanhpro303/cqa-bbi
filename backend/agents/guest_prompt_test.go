@@ -95,7 +95,7 @@ func TestGuestTurnRecordsWhatItReads(t *testing.T) {
 
 		read := strings.Join([]string{turn.Rules.Prompt, turn.Prompt, turn.Rules.Complaint, turn.Rules.Images}, "\n")
 		if turn.Rules.Knowledge {
-			read += "\n" + engine.GuestPromotionGuide() // as the engine adds it
+			read += "\n" + engine.GuestPromotionGuide("") // as the engine adds it
 		}
 		var keys []string
 		for _, part := range setup.Parts() {

@@ -63,7 +63,7 @@ func debtLookupInstruction(permissions *GroupPermissionContext, internbot bool, 
 	if permissions.AgentType == "private" {
 		mode = debtLivePrivatePolicy
 	} else if internbot {
-		mode = debtInternbotPolicy
+		mode = debtInternbotPolicy + "\n" + texts.Text(PromptToolDebtDraftRules, nil)
 	}
 	rules := "CHÍNH SÁCH CỐ ĐỊNH CỦA HỆ THỐNG\n" + texts.Text(PromptToolDebtRules, nil) + "\n" + mode
 	if permissions.NoChat() {
@@ -88,5 +88,4 @@ const debtLivePrivatePolicy = `CHẾ ĐỘ NHÂN VIÊN (ZALO OA / ZALO CÁ NHÂN
 - Không gửi một kỳ đứng riêng cho yêu cầu mới vì có thể làm rộng phạm vi. Chỉ gửi kỳ đứng riêng khi đó là câu trả lời đang hoạt động cho câu hỏi chọn kỳ công nợ của backend; ngoài trường hợp này, một yêu cầu mới phải có cả khách và kỳ được hỗ trợ.`
 
 const debtInternbotPolicy = `CHẾ ĐỘ INTERNBOT (BẢN NHÁP CHO NHÂN VIÊN)
-- Khi dùng lookup_debt, dùng search="công nợ <kỳ>". Không gửi tên/mã khách làm bộ chọn; phạm vi khách luôn lấy từ danh tính và quyền đã ký của phiên. Chỉ khi đang tiếp tục câu hỏi chọn khách, chọn mã hoặc chọn kỳ của backend thì chuyển nguyên văn câu trả lời.
-- Nếu chưa rõ công nợ hay số tiền còn lại của đơn hàng, hỏi một câu làm rõ theo chính sách cố định và không gọi ERP.`
+- Khi dùng lookup_debt, dùng search="công nợ <kỳ>". Không gửi tên/mã khách làm bộ chọn; phạm vi khách luôn lấy từ danh tính và quyền đã ký của phiên. Chỉ khi đang tiếp tục câu hỏi chọn khách, chọn mã hoặc chọn kỳ của backend thì chuyển nguyên văn câu trả lời.`

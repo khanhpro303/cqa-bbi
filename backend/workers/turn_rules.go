@@ -123,7 +123,7 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 	staffBlock("my_assistants", "Trợ lý riêng của người đang chat", r.Assistants)
 	if r.Promotion != nil {
 		step(agents.PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared"}, func() {
-			input, prompt = r.Promotion.AddFallback(input, prompt)
+			input, prompt = r.Promotion.AddFallback(r.TenantID, input, prompt)
 		})
 	}
 	return input, prompt

@@ -255,7 +255,7 @@ func ListTaskPrompts(c *gin.Context) {
 		v := newTaskPromptView(p)
 		if o := strings.TrimSpace(overrides[p.SettingKey()]); o != "" {
 			v.Value, v.Customized = o, true
-			if base := overrides[p.BaseKey()]; base != "" {
+			if base := overrides[p.BaseKey()]; base != "" && o != strings.TrimSpace(p.Instructions) {
 				v.ChangedBase = p.ChangedBase(base)
 			}
 		}

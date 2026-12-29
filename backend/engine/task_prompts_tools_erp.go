@@ -132,11 +132,12 @@ var erpToolPrompts = []TaskPrompt{
 	),
 	toolText(PromptToolIncomingStock, ToolLookupIncomingStock, "Tra hàng mới về và sắp về",
 		"Tra hàng mới về, hàng sắp về, và trả lời ra sao. Hệ thống tự thêm một câu về tham số ở đầu.",
-		`Khi khách hỏi hàng mới về, vừa nhập hoặc xin ảnh nhiều mẫu mới về, bắt buộc gọi {tra_moi_ve} trước khi trả lời hoặc bàn giao nếu được cấp quyền. Ví dụ "cho chị xin ảnh mấy sản phẩm túi mới về" {vi_du_loai}, không đòi SKU. {tham_so} Khiếu nại, giao sai, thiếu hàng, đổi trả hoặc yêu cầu gặp người thật vẫn theo quy tắc riêng. Nếu hỏi cả hàng đã về và sắp về {tra_ca_hai}. Chỉ giới thiệu mẫu {mau_da_ve}, ưu tiên {con_hang} Phiếu nhập có thể là nhập lại, không khẳng định mẫu mới ra mắt. Khi khách xin ảnh và {gui_anh} Không tự chọn mã ảnh, không báo đã gửi, không hứa đủ ảnh mọi mẫu. Nếu khách xin ảnh {khong_co_anh}, dùng đúng định dạng bàn giao của phiên để nhờ nhân viên kiểm tra ảnh. Thiếu ảnh không phải thiếu sản phẩm. Không dùng dòng Nhu cầu hàng hóa khi chỉ thiếu ảnh. Khi không xin ảnh thì bỏ dòng này. Khi danh sách trống, nói chưa xác nhận được trong khoảng đã tra, không suy ra hết hàng. {con_nua}, chỉ nêu các mẫu tiêu biểu.
+		`Khi khách hỏi hàng mới về, vừa nhập hoặc xin ảnh nhiều mẫu mới về, bắt buộc gọi {tra_moi_ve} trước khi trả lời hoặc bàn giao nếu được cấp quyền. Ví dụ "cho chị xin ảnh mấy sản phẩm túi mới về" {vi_du_loai}, không đòi SKU. {tham_so} Khiếu nại, giao sai, thiếu hàng, đổi trả hoặc yêu cầu gặp người thật vẫn theo quy tắc riêng. Nếu hỏi cả hàng đã về và sắp về {tra_ca_hai}. Chỉ giới thiệu mẫu {mau_da_ve}, ưu tiên {con_hang} Phiếu nhập có thể là nhập lại, không khẳng định mẫu mới ra mắt. Khi khách xin ảnh và {gui_anh} {khong_hua_anh} Nếu khách xin ảnh {khong_co_anh}, dùng đúng định dạng bàn giao của phiên để nhờ nhân viên kiểm tra ảnh. Thiếu ảnh không phải thiếu sản phẩm. Không dùng dòng Nhu cầu hàng hóa khi chỉ thiếu ảnh. Khi không xin ảnh thì bỏ dòng này. Khi danh sách trống, nói chưa xác nhận được trong khoảng đã tra, không suy ra hết hàng. {con_nua}, chỉ nêu các mẫu tiêu biểu.
 Khi khách hỏi hàng sắp về, gọi trực tiếp {tra_sap_ve}. Nếu chưa rõ mẫu, hỏi tên mẫu hoặc SKU. Bỏ qua công cụ tra giá, danh mục và tồn kho khi tra kế hoạch nhập. Trả lời một câu tự nhiên về trạng thái kế hoạch của đúng mẫu, màu và size, không đọc tên trường hay mã trạng thái của công cụ. Ví dụ {co_ke_hoach}: "Dạ, mẫu này đang có kế hoạch nhập hàng ạ." {bao_mat} Bỏ qua các chi tiết này khi khách hỏi kèm và chỉ trả trạng thái kế hoạch, không giải thích chính sách. Nếu khách chỉ hỏi ngày về, nói hiện chưa có ngày dự kiến được xác nhận.`,
 		fixedText("tra_moi_ve", "Lệnh tra hàng mới về", `lookup_incoming_stock mode="recently_received"`),
 		fixedText("vi_du_loai", "Tham số của ví dụ", `dùng category="túi"`),
 		fixedText("tham_so", "Cách truyền mã, tên dòng, loại hàng", "Dùng sku cho mã chính xác (ví dụ SP457996), line_name cho tên dòng chính xác. Tự xác định loại hàng, thuộc tính và số ngày theo câu khách, không biến mã thành category."),
+		fixedText("khong_hua_anh", "Hệ thống tự chọn và gửi ảnh", "Không tự chọn mã ảnh, không báo đã gửi, không hứa đủ ảnh mọi mẫu."),
 		fixedText("tra_ca_hai", "Lệnh tra cả hàng đã về và sắp về", `dùng mode="all", tách recently_received và planned`),
 		fixedText("mau_da_ve", "Mẫu nào trong kết quả là hàng đã về", "có trong recently_received"),
 		fixedText("con_hang", "Mẫu nào còn hàng, mẫu nào chưa rõ", "in_stock=true. Thiếu in_stock là chưa rõ tồn."),
@@ -197,7 +198,8 @@ Chỉ hỏi mã khách khi yêu cầu là kiểm tra ưu đãi của một đạ
 	),
 	toolText(PromptToolCustomerDebtPublic, "lookup_customer_debt", "Tra công nợ đến hạn (khách hàng)",
 		toolForCustomer+"tra khoản đến hạn của chính họ. Cách trả lời nằm ở prompt Tra cứu công nợ."+toolDebtFirst,
-		`Tra công nợ hiện tại của các mã khách đã xác thực trong phiên: {ket_qua}. {tham_so} Chỉ báo số theo mốc ngày trong kết quả. Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ.`,
+		`Tra công nợ hiện tại của các mã khách đã xác thực trong phiên: {ket_qua}. {tham_so} Chỉ báo số theo mốc ngày trong kết quả. {khong_co_du_lieu}`,
+		fixedText("khong_co_du_lieu", "Không có dữ liệu không có nghĩa là hết nợ", "Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ."),
 		fixedText("ket_qua", "Các số trong kết quả", "công nợ cuối kỳ (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), đến hạn hôm nay và quá hạn"),
 		fixedText("tham_so", "Cách gọi", "Gọi không tham số."),
 	),

@@ -121,7 +121,7 @@
           </div>
           <div v-if="group.key === TOOL_TEXTS" class="text-body-2 text-medium-emphasis mb-2">{{ $t('task_prompt_tools_note') }}</div>
           <template v-for="section in group.sections" :key="section.key">
-          <button v-if="section.label" type="button" class="tool-head" :class="{ 'is-fixed': filtering }" :aria-expanded="sectionOpen(section.key)" :data-testid="`task-prompt-tools-${section.key}`" @click="toggleSection(section.key)">
+          <button v-if="section.label" type="button" class="tool-head" :class="{ 'is-fixed': filtering }" :aria-disabled="filtering || undefined" :aria-expanded="sectionOpen(section.key)" :data-testid="`task-prompt-tools-${section.key}`" @click="toggleSection(section.key)">
             <img v-if="providerLogo(section.label)" :src="providerLogo(section.label)" alt="" class="provider-logo">
             <v-icon v-else size="18" class="text-medium-emphasis">{{ section.icon }}</v-icon>
             <span class="tool-head-name">{{ section.label }}</span>
@@ -134,7 +134,7 @@
             <template v-for="task in section.tasks" :key="task.prompt.key">
             <v-list-item :data-testid="`task-prompt-${task.elsewhere ? 'link-' : ''}${task.prompt.key}`" @click="openEditor(task.prompt)">
               <v-list-item-title class="d-flex align-center flex-wrap ga-2">
-                <img v-if="section.label && providerLogo(task.prompt.title)" :src="providerLogo(task.prompt.title)" alt="" class="provider-logo">
+                <img v-if="providerLogo(task.prompt.title)" :src="providerLogo(task.prompt.title)" alt="" class="provider-logo">
                 {{ task.prompt.title }}
                 <v-chip v-if="task.prompt.changed_base" size="x-small" color="warning" variant="tonal" :data-testid="`task-prompt-changed-${task.prompt.key}`">
                   {{ $t('task_prompt_new_default') }}
@@ -195,14 +195,14 @@
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" :disabled="saving" @click="editorOpen = false" />
         </v-card-title>
         <v-card-text>
-          <div v-if="isTool || !editing.run_when" class="text-body-2 text-medium-emphasis mb-3" data-testid="task-prompt-editor-about">
+          <div v-if="wordsTools || !editing.run_when" class="text-body-2 text-medium-emphasis mb-3" data-testid="task-prompt-editor-about">
             {{ editing.description }}
-            <div v-if="isTool" class="tool-codes mt-1"><code v-for="name in toolCodes(editing)" :key="name">{{ name }}</code></div>
+            <div v-if="wordsTools" class="tool-codes mt-1"><code v-for="name in toolCodes(editing)" :key="name">{{ name }}</code></div>
           </div>
           <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">{{ $t('task_prompt_run_when', { condition: editing.run_when }) }}</v-alert>
           <ChangedDefault
             v-if="editing.changed_base" :before="editing.changed_base" :after="editing.default"
-            :can-write="canWrite" :saving="saving" :draft="draftState" :added="addedParts"
+            :can-write="canWrite" :saving="saving" :draft="draftState" :added="addedParts" :unused="unusedMarkers" :missing="missingRequired"
             @keep="keepMine" @take="takeDefault" @back="draft = editing.value"
           />
           <div v-if="editing.required?.length && !isTool" class="mb-3" data-testid="task-prompt-required">
@@ -255,10 +255,10 @@
             data-testid="task-prompt-textarea"
             :readonly="!canWrite"
           />
+          <div v-if="(isTool || isMessage) && unknownPlaceholders.length" class="text-caption text-warning mb-2" data-testid="task-prompt-unknown">
+            {{ $t(isTool ? 'task_prompt_tool_unknown' : 'task_prompt_unknown_placeholders', { names: unknownPlaceholders.join(', ') }) }}
+          </div>
           <template v-if="hasPreview">
-            <div v-if="unknownPlaceholders.length" class="text-caption text-warning mb-2" data-testid="task-prompt-unknown">
-              {{ $t(isTool ? 'task_prompt_tool_unknown' : 'task_prompt_unknown_placeholders', { names: unknownPlaceholders.join(', ') }) }}
-            </div>
             <div class="d-flex align-center mb-1">
               <span class="text-caption font-weight-medium">{{ $t(isTool ? 'task_prompt_tool_preview' : 'task_prompt_preview') }}</span>
               <v-spacer />
@@ -274,18 +274,24 @@
             </div>
             <pre class="message-preview pa-3 rounded" data-testid="task-prompt-preview">{{ preview }}</pre>
             <div v-if="isTool" class="text-caption text-medium-emphasis mt-1">{{ $t('task_prompt_tool_preview_hint') }}</div>
-            <div v-if="tooLong" class="text-caption text-warning mt-1" data-testid="task-prompt-too-long">
-              {{ $t('task_prompt_tool_too_long', { count: [...preview].length.toLocaleString(locale), max: TOOL_DESCRIPTION_MAX.toLocaleString(locale) }) }}
-            </div>
           </template>
+          <div v-if="tooLong" class="text-caption text-warning mt-1" data-testid="task-prompt-too-long">
+            {{ $t('task_prompt_tool_too_long', { count: [...preview].length.toLocaleString(locale), max: TOOL_DESCRIPTION_MAX.toLocaleString(locale) }) }}
+          </div>
           <template v-if="editing.format">
             <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_fixed_format') }}</div>
-            <pre class="fixed-format pa-3 rounded">{{ editing.format }}</pre>
+            <pre class="fixed-format pa-3 rounded" data-testid="task-prompt-fixed">{{ fixedPart }}</pre>
+            <div v-if="fixedRules.length" class="text-caption mt-1 d-flex align-center flex-wrap ga-2" data-testid="task-prompt-fixed-rules">
+              {{ $t('task_prompt_fixed_rules') }}
+              <v-btn v-for="rule in fixedRules" :key="rule.key" size="small" variant="outlined" :disabled="draft !== editing.value || saving" :data-testid="`task-prompt-fixed-${rule.key}`" @click="openEditor(rule)">
+                {{ rule.title }}
+              </v-btn>
+            </div>
             <div class="text-caption text-medium-emphasis mt-1">{{ $t('task_prompt_fixed_format_hint') }}</div>
           </template>
         </v-card-text>
         <v-card-actions class="flex-wrap ga-1">
-          <v-btn v-if="canWrite" variant="text" :disabled="draft === editing.default" @click="draft = editing.default">
+          <v-btn v-if="canWrite && !editing.changed_base" variant="text" :disabled="draft === editing.default" @click="draft = editing.default">
             {{ $t('task_prompt_reset') }}
           </v-btn>
           <v-btn v-if="!isTool" variant="text" prepend-icon="mdi-eye-outline" data-testid="task-prompt-preview-open" @click="openFullPreview(editing.key)">
@@ -707,7 +713,7 @@ const changedCount = computed(() => prompts.value.filter(p => p.changed_base).le
 // another group (delivery lists, parcels, emails...) shows a row leading there,
 // so everything a bot reads about its tools is found in one place.
 function toolSections(rows: PromptRow[], q: string) {
-  const order = ['', ...TOOL_GROUP_ORDER]
+  const order = [...TOOL_GROUP_ORDER, '']
   const linked = prompts.value
     .filter(p => p.group !== TOOL_TEXTS && p.describes_tools?.length && (!q || namesToolTexts(q) || matchesToolText(p, q)) && (!onlyChanged.value || p.changed_base))
     .map(prompt => ({ prompt, rules: [], elsewhere: t(groupLabels[prompt.group] || prompt.group) }))
@@ -943,6 +949,8 @@ watch(changedCount, count => { if (!count) onlyChanged.value = false })
 
 const isMessage = computed(() => editing.value?.kind === 'message')
 const isTool = computed(() => editing.value?.kind === 'tool')
+// Prompts of other groups can hold the description of a tool as well.
+const wordsTools = computed(() => isTool.value || Boolean(editing.value?.describes_tools?.length))
 // Both have placeholders, so the editor shows the text with them filled in.
 const hasPreview = computed(() => isMessage.value || (isTool.value && Boolean(editing.value?.placeholders?.length)))
 const textareaRef = ref<any>(null)
@@ -968,30 +976,46 @@ function fillMessageTemplate(template: string, vars: Record<string, string>, sho
 }
 
 const preview = computed(() => {
+  if (isTool.value) return fillToolText(editing.value!, draft.value)
   const vars: Record<string, string> = {}
   const show: Record<string, boolean> = {}
   for (const p of editing.value?.placeholders || []) {
     if (p.line) show[p.name] = previewConditions.value
     else vars[p.name] = p.example || ''
   }
-  const text = fillMessageTemplate(draft.value, vars, show)
-  if (!isTool.value) return text
-  // A bot still reads a part the text does not hold, after it (engine.fillToolText).
-  const missing = (editing.value?.placeholders || []).filter(p => p.example && lacks(p.name)).map(p => `${p.description}: ${p.example}`)
-  return [text, ...missing].join('\n')
+  return fillMessageTemplate(draft.value, vars, show)
 })
+
+// What a bot reads for text: a part it does not hold comes after it
+// (engine.fillToolText).
+function fillToolText(p: TaskPrompt, text: string) {
+  const parts = p.placeholders || []
+  const missing = parts.filter(part => part.example && !text.includes(`{${part.name}}`)).map(part => `${part.description}: ${part.example}`)
+  return [fillMessageTemplate(text, Object.fromEntries(parts.map(part => [part.name, part.example || ''])), {}), ...missing].join('\n')
+}
+
+// The fixed part of a prompt can hold tool texts, which are edited on their
+// own (engine.toolRuleSlot).
+const TOOL_RULE_SLOT = /\{\{(tool_\w+)\}\}/g
+const fixedRules = computed(() => [...(editing.value?.format || '').matchAll(TOOL_RULE_SLOT)]
+  .map(slot => prompts.value.find(p => p.key === slot[1])).filter(p => p !== undefined))
+const fixedPart = computed(() => (editing.value?.format || '').replace(TOOL_RULE_SLOT, (slot, key: string) => {
+  const rule = fixedRules.value.find(p => p.key === key)
+  return rule ? fillToolText(rule, rule.value) : slot
+}))
 
 function lacks(name: string) {
   return !draft.value.includes(`{${name}}`)
 }
 
-// OpenAI refuses a request whose tool has a longer description. The rules that
+// OpenAI refuses a request whose tool has a longer description. The texts that
 // stand in a prompt have no such limit.
 const TOOL_DESCRIPTION_MAX = 1024
+const standsInPrompt = (key: string) => key.startsWith('tool_rules_') || key === 'tool_routing' || key === 'tool_sepay_guide'
 const tooLong = computed(() => {
   const p = editing.value
-  if (!p || p.kind !== 'tool' || p.key.startsWith('tool_rules_') || draft.value === p.default) return false
-  return [...preview.value].length > TOOL_DESCRIPTION_MAX
+  if (!p || p.kind !== 'tool' || standsInPrompt(p.key)) return false
+  return [...preview.value].length > Math.max(TOOL_DESCRIPTION_MAX, [...fillToolText(p, p.default)].length)
 })
 
 const unknownPlaceholders = computed(() => {
@@ -1241,6 +1265,10 @@ const draftState = computed(() => draft.value === editing.value?.value ? 'mine' 
 // The parts of the new default that the company's text does not hold yet.
 const addedParts = computed(() => isTool.value
   ? (editing.value?.placeholders || []).filter(p => !editing.value!.value.includes(`{${p.name}}`)).map(p => p.description) : [])
+
+// The markers of any other prompt that the company's text does not hold: what
+// reads them does not run.
+const unusedMarkers = computed(() => isTool.value ? [] : (editing.value?.required || []).filter(r => !editing.value!.value.includes(r)))
 
 // Keeping the company's text saves the text in use, never what the editor
 // holds: after "take the new default" that is the default, and saving it would

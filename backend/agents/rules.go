@@ -546,7 +546,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			out.Rules.Prompt += "\n\n" + read(engine.PromptProductAdvice)
 		}
 	case g.Complaints:
-		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt
+		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt(g.TenantID)
 		rules = append(rules, PromptPart{Key: "guest_complaint_only", Title: "Chỉ tiếp nhận khiếu nại (agent không có tài liệu)", Source: "shared", Text: out.Rules.Prompt})
 	}
 	if g.Complaints {
@@ -563,7 +563,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			images = engine.PromptPZKnowledgeImages
 		}
 		out.Rules.Images = read(images)
-		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide()})
+		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide(g.TenantID)})
 	}
 	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, rules)
 	out.Setup.Guest = true

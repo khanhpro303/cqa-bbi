@@ -264,6 +264,13 @@ func TestChangedDefaultIsShownMySQL(t *testing.T) {
 	page.refused(tool, "Tra tồn dòng {ten_dong}.")
 	page.save(tool, "")
 	older()
+	// An edit the app took over as its default leaves nothing to choose.
+	if err := db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", page.tenant, prompt.SettingKey()).Update("value_plain", prompt.Instructions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if view := page.view(key); view.ChangedBase != "" {
+		t.Errorf("the edit is the new default, yet the page asks: %q", view.ChangedBase)
+	}
 	page.save(key, "")
 	expect("the company took the default", prompt.Instructions, "")
 	var left int64

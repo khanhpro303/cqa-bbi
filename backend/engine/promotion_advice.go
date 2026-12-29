@@ -5,13 +5,11 @@ import (
 	"strings"
 )
 
-const (
-	promotionFallbackGuide = `## Khi lượt chat chưa thể tra cứu khuyến mãi B2B
+// promotionFallbackGuide says what this turn cannot do. What the bot answers
+// is worded on the AI Engine page.
+const promotionFallbackGuide = `## Khi lượt chat chưa thể tra cứu khuyến mãi B2B
 
 Chỉ áp dụng cho phần câu hỏi về khuyến mãi B2B hiện hành. Lượt này không tra được B2B. Không gọi công cụ hoặc dùng tài liệu cho phần này. Không kết luận có hay không có ưu đãi. Xử lý các phần khác theo hướng dẫn tương ứng.`
-	promotionFallbackCode   = "Mã đại lý chưa được xác minh cho lượt này. Trả lời: “Để kiểm tra khuyến mãi B2B, anh/chị vui lòng xác minh hoặc liên kết mã đại lý với nhân viên phụ trách.”"
-	promotionFallbackSource = "Trả lời: “Em chưa xác nhận được chương trình khuyến mãi B2B. Anh/chị vui lòng liên hệ nhân viên phụ trách để kiểm tra.” Không yêu cầu khách liên kết lại mã đại lý."
-)
 
 // PromotionTurnGuidance records what the channel knows about B2B for this turn.
 // A zero value gives the safe response for a lookup that cannot run.
@@ -32,20 +30,20 @@ func PromotionAdvice(tenantID, tier string) string {
 	return strings.TrimSpace(guide) + "\n\n" + TenantToolText(context.Background(), tenantID, rules, nil)
 }
 
-func (p PromotionTurnGuidance) fallbackGuide() string {
-	reply := promotionFallbackSource
+func (p PromotionTurnGuidance) fallbackGuide(tenantID string) string {
+	reply := PromptToolPromotionsUnavailable
 	if p.MissingDealerCode {
-		reply = promotionFallbackCode
+		reply = PromptToolPromotionsNoCode
 	}
-	return promotionFallbackGuide + "\n\n" + reply
+	return promotionFallbackGuide + "\n\n" + TenantToolText(context.Background(), tenantID, reply, nil)
 }
 
 // AddFallback adds safe guidance to turns without an available B2B lookup.
-func (p PromotionTurnGuidance) AddFallback(input, prompt string) (string, string) {
+func (p PromotionTurnGuidance) AddFallback(tenantID, input, prompt string) (string, string) {
 	if p.Lookup != "" {
 		return input, prompt
 	}
-	guide := p.fallbackGuide()
+	guide := p.fallbackGuide(tenantID)
 	if strings.TrimSpace(prompt) == "" {
 		// Keep the current message and its conversation boundary at the end
 		// when the Langflow flow owns the system prompt.

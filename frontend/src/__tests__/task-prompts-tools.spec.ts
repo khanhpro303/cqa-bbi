@@ -47,7 +47,7 @@ describe('texts of the bot tools', () => {
     const wrapper = await mountCard([delivery, order, sepay, routing])
     const vm = wrapper.vm as any
     const tools = vm.groups.find((g: any) => g.key === 'bot_tools')
-    expect(tools.sections.map((s: any) => [s.key, s.tasks.length])).toEqual([['general', 1], ['orders', 2], ['internal_finance', 1]])
+    expect(tools.sections.map((s: any) => [s.key, s.tasks.length])).toEqual([['orders', 2], ['internal_finance', 1], ['general', 1]])
     // The header counts what its sections show, the row that leads elsewhere too.
     expect(tools.total).toBe(4)
     expect(tools.customized).toBe(1)
@@ -137,12 +137,36 @@ describe('the editor of a tool text', () => {
     expect(wrapper.find('[data-testid="task-prompt-preview-open"]').exists()).toBe(false)
   })
 
-  it('warns when an edit makes a description too long for some providers', async () => {
-    const wrapper = await mountCard([order, { ...order, key: 'tool_rules_orders' }])
+  it('leads from the fixed part of a prompt to the tool texts in it', async () => {
+    const cart: TaskPrompt = { ...delivery, key: 'chatbot_order_cart', title: 'Lên đơn', describes_tools: [], changed_base: undefined, format: '{{tool_lookup_order}}\n\nGIỎ:\n{{cart}}' }
+    const wrapper = await mountCard([cart, { ...order, value: 'Tra đơn {{cart}}.' }])
     const vm = wrapper.vm as any
-    for (const [index, warned] of [[0, true], [1, false]] as const) {
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    // The company's own words, with the part they lack after them, as the bot reads them.
+    expect(wrapper.get('[data-testid="task-prompt-fixed"]').text()).toBe('Tra đơn {{cart}}.\nGiới hạn khoảng ngày: tối đa 31 ngày mỗi lần\n\nGIỎ:\n{{cart}}')
+    await wrapper.get('[data-testid="task-prompt-fixed-tool_lookup_order"]').trigger('click')
+    expect(vm.editing.key).toBe('tool_lookup_order')
+  })
+
+  it('says which tools a prompt of another group words', async () => {
+    const wrapper = await mountCard([{ ...delivery, run_when: 'mô tả' }])
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    expect(wrapper.get('[data-testid="task-prompt-editor-about"]').text()).toContain('lookup_delivery')
+    expect(wrapper.text()).not.toContain('task_prompt_run_when')
+  })
+
+  it('warns when an edit makes a description too long for some providers', async () => {
+    const long = 'a'.repeat(1100)
+    const wrapper = await mountCard([order, { ...order, key: 'tool_rules_orders' }, { ...order, key: 'tool_sepay_guide' },
+      { ...order, key: 'tool_find_customer', placeholders: [], required: [] }, { ...order, key: 'tool_draw_chart', default: long + 'bcd {gioi_han}' }])
+    const vm = wrapper.vm as any
+    // Not for a text that stands in a prompt, or that the app wrote as long.
+    for (const [index, warned] of [[0, true], [1, false], [2, false], [3, true], [4, false]] as const) {
       vm.openEditor(vm.prompts[index])
-      vm.draft = 'a'.repeat(1100) + ' {gioi_han}'
+      vm.draft = long + ' {gioi_han}'
       await flushPromises()
       expect(wrapper.find('[data-testid="task-prompt-too-long"]').exists(), String(index)).toBe(warned)
     }
@@ -220,9 +244,32 @@ describe('a default that changed after an edit', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts/tool_lookup_order', { value: 'Tra đơn.' })
   })
 
+  it('says what an edit still lacks, and what a kept text switches off', async () => {
+    const wrapper = await mountCard([{ ...delivery, required: ['[ẢNH]'] }])
+    const vm = wrapper.vm as any
+    vm.openEditor(vm.prompts[0])
+    await flushPromises()
+    const panel = wrapper.getComponent(ChangedDefault)
+    expect(panel.props()).toMatchObject({ unused: ['[ẢNH]'], missing: ['[ẢNH]'], draft: 'mine' })
+    vm.draft = 'Bản của công ty. [ẢNH]'
+    await flushPromises()
+    expect(panel.props()).toMatchObject({ unused: ['[ẢNH]'], missing: [], draft: 'typed' })
+  })
+
+  it('keeps numbered steps whole and names a change of layout', () => {
+    const show = (before: string, after: string) => shallowMount(ChangedDefault, {
+      props: { before, after, canWrite: true, saving: false, draft: 'mine', added: [], unused: [], missing: [] },
+      global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
+    })
+    const steps = show('1. Tra đơn. 2. Trả lời.', '1. Tra đơn. 2. Tra công nợ. 3. Trả lời.')
+    expect(steps.findAll('.is-add').map(line => line.text())).toEqual(['+ 2. Tra công nợ.', '+ 3. Trả lời.'])
+    expect(steps.findAll('.is-del').map(line => line.text())).toEqual(['− 2. Trả lời.'])
+    expect(show('Câu một. Câu hai.', 'Câu một.\nCâu hai.').text()).toContain('task_prompt_new_default_layout')
+  })
+
   it('compares one long paragraph by sentence', () => {
     const wrapper = shallowMount(ChangedDefault, {
-      props: { before: 'Câu một. Câu hai? Hỏi "cái nào?" rồi chờ.', after: 'Câu một. Câu hai rưỡi? Hỏi "cái nào?" rồi chờ.', canWrite: true, saving: false, draft: 'mine', added: [] },
+      props: { before: 'Câu một. Câu hai? Hỏi "cái nào?" rồi chờ.', after: 'Câu một. Câu hai rưỡi? Hỏi "cái nào?" rồi chờ.', canWrite: true, saving: false, draft: 'mine', added: [], unused: [], missing: [] },
       global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
     })
     expect(wrapper.findAll('.is-del').map(line => line.text())).toEqual(['− Câu hai?'])
@@ -231,7 +278,7 @@ describe('a default that changed after an edit', () => {
 
   it('shows the changed lines, without buttons to who may only read', () => {
     const show = (canWrite: boolean) => shallowMount(ChangedDefault, {
-      props: { before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite, saving: false, draft: 'mine', added: [] },
+      props: { before: 'Tra bảng kê.\nBản cũ.', after: 'Tra bảng kê.\nBản mới.', canWrite, saving: false, draft: 'mine', added: [], unused: [], missing: [] },
       global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
     })
     const reader = show(false)

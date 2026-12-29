@@ -387,7 +387,7 @@ func TestPersonalZaloGuestRunRecordsItsSetup(t *testing.T) {
 	tools = []string{agents.ToolComplaintRecord}
 	var setup agents.Setup
 	if err := json.Unmarshal([]byte(run("guest-1", "Áo bị rách", personalZaloAIOptions{complaint: true})), &setup); err != nil ||
-		!strings.HasPrefix(runtime.prompt, engine.GuestComplaintOnlyPrompt) || !slices.ContainsFunc(setup.Rules, func(p agents.PromptPart) bool { return p.Text == engine.GuestComplaintOnlyPrompt }) {
+		!strings.HasPrefix(runtime.prompt, engine.GuestComplaintOnlyPrompt("")) || !slices.ContainsFunc(setup.Rules, func(p agents.PromptPart) bool { return p.Text == engine.GuestComplaintOnlyPrompt("") }) {
 		t.Errorf("complaints only: setup %+v, %v, prompt %q", setup, err, runtime.prompt)
 	}
 }

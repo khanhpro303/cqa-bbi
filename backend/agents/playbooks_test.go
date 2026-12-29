@@ -43,7 +43,7 @@ func TestReplyGuideListsGuidesInsteadOfToolRules(t *testing.T) {
 	} else if text := g[0].Render(GuideTurn{TenantID: "t"}); text != engine.KnowledgeGrounding("t") {
 		t.Errorf("document guide = %q", text)
 	}
-	if !strings.Contains(agentCorePrompt, "tra search_knowledge trước khi trả lời") {
+	if !strings.Contains(corePrompt(""), "tra search_knowledge trước khi trả lời") {
 		t.Error("the core prompt must ask to search documents before answering company questions")
 	}
 	plain := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "p", Tools: []string{"find_customer"}}}}
