@@ -333,6 +333,8 @@ func resolveContact(ctx context.Context, tenantID, userID string, settings agent
 		if err := q.Where("channel_type IN ?", agents.ChatChannelTypes).Find(&choices).Error; err != nil {
 			return contact{}, err
 		}
+		// Only the company's accounts are a choice.
+		choices = slices.DeleteFunc(choices, models.Channel.StaffZalo)
 		var oas []models.Channel
 		for _, candidate := range choices {
 			if candidate.ChannelType == "zalo_oa" {

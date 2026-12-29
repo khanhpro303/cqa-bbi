@@ -323,7 +323,6 @@ const removeLabel = (person: OrgPerson) => t('uo_remove_assignee', { name: perso
   padding: 24px 24px 64px;
   overscroll-behavior-x: contain;
   background: radial-gradient(circle, rgba(var(--v-theme-on-surface), .1) 1px, transparent 1.4px) 0 0 / 20px 20px local;
-  scrollbar-width: thin;
 }
 .is-panning .org-view { cursor: grabbing; user-select: none; }
 .is-dragging { user-select: none; cursor: grabbing; }

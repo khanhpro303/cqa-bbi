@@ -40,6 +40,13 @@ describe('member permission presets', () => {
 })
 
 
+it('lets those who care for customers write as the company, and nobody who only looks', () => {
+  expect(PERMISSION_GROUPS.find(g => g.key === 'company_zalo')).toMatchObject({ area: 'customers', logo: expect.stringMatching(/zalo/i) })
+  for (const preset of PERMISSION_PRESETS) {
+    expect(presetPermissions(preset.key)?.company_zalo).toBe(preset.permissions.messages === 'rw' ? 'rw' : '')
+  }
+})
+
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
 

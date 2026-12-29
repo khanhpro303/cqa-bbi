@@ -274,11 +274,14 @@ func SalesMissionOptions(c *gin.Context) {
 		owners[i].Avatar = avatars[owners[i].ID]
 	}
 	var chans []models.Channel
-	db.DB.WithContext(ctx).Select("id", "name", "channel_type").
+	db.DB.WithContext(ctx).Select("id", "name", "channel_type", "metadata").
 		Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
 		Order("name").Find(&chans)
 	contactChannels := make([]gin.H, 0, len(chans))
 	for _, ch := range chans {
+		if ch.StaffZalo() {
+			continue
+		}
 		contactChannels = append(contactChannels, gin.H{"id": ch.ID, "name": ch.Name, "channel_type": ch.ChannelType})
 	}
 	out["alert_groups"] = alertGroups

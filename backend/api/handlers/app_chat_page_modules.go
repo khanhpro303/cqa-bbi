@@ -104,7 +104,7 @@ var appPageModules = []appPageModule{
 	},
 	{
 		Name: "channels", What: "kênh chat", Path: "/channels", Read: readAppPageChannels,
-		Shows: []string{"name", "channel_type", "is_active", "supports_auto_reply", "auto_reply_enabled", "last_sync_at", "last_sync_status"},
+		Shows: []string{"name", "channel_type", "is_active", "supports_auto_reply", "staff_account", "auto_reply_enabled", "last_sync_at", "last_sync_status"},
 	},
 	{
 		Name: "jobs", What: "tác vụ AI", Path: "/jobs", State: "last_run_status",
@@ -237,7 +237,7 @@ func readAppPageChannels(ctx context.Context, tenantID string, look appPageLook)
 	for i, channel := range channels {
 		view := channelToResponse(channel)
 		rows[i] = gin.H{"id": view.ID, "name": view.Name, "channel_type": view.ChannelType, "is_active": view.IsActive,
-			"supports_auto_reply": view.SupportsAutoReply, "auto_reply_enabled": view.AutoReplyEnabled,
+			"supports_auto_reply": view.SupportsAutoReply, "staff_account": view.StaffAccount, "auto_reply_enabled": view.AutoReplyEnabled,
 			"last_sync_at": view.LastSyncAt, "last_sync_status": view.LastSyncStatus}
 	}
 	return rows, nil

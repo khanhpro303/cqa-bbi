@@ -19,6 +19,7 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây. Ai dùng được chat cũng gửi được file cho trợ lý đọc; tra web theo công tắc của Owner; tag agent để giao việc cần quyền sửa **Trợ lý cá nhân** (trợ lý riêng) hoặc **AI Agents** (agent của công ty).
 - Quyền **Hỏi CQA qua Telegram** mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin; người đó tự nối bot của mình, xem [Dùng qua Telegram](./app-chat.md#telegram).
 - Quyền **Train second brain** cũng mặc định tắt, trừ Owner, và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin, xem [Train bằng chat](./drive-knowledge.md#train-bang-chat).
+- Quyền **Nhắn bằng Zalo công ty** cho người có Sửa **Hội thoại** tự nhắn khách bằng bot Zalo và Zalo OA của công ty, ở trang **Tin nhắn** và qua Hỏi CQA. Owner, Admin luôn có. Chiến dịch và nhiệm vụ bán hàng theo quyền **CRM** và quyền nhiệm vụ như trước. Member đang trả lời được khách khi tính năng này ra mắt thì được giữ quyền; bỏ của ai thì chỉnh ở đây. Nhắn bằng [Zalo của chính mình](/usage/messages#nhan-bang-zalo-nao) không cần quyền này.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu
@@ -27,7 +28,7 @@ Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trư�
 
 | Màn hình | Quyền cần xem lại |
 | --- | --- |
-| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại**. Xem: đọc hội thoại. Sửa: [trả lời khách](/usage/messages#tra-loi-khach) từ CQA và xuất nhiều hội thoại. |
+| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại**. Xem: đọc hội thoại. Sửa: [trả lời khách](/usage/messages#tra-loi-khach) từ CQA và xuất nhiều hội thoại. Trả lời bằng bot Zalo, Zalo OA cần thêm **Nhắn bằng Zalo công ty**. |
 | [Chất lượng CSKH](/usage/service-quality) | **Chất lượng CSKH**. Xem tin gốc cần thêm Hội thoại. |
 | [Tác vụ AI](/usage/jobs) và kết quả | **Công việc**. Một số tác vụ cần thêm quyền đối với nguồn dữ liệu. |
 | [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn và [Dropship](/usage/dropship) |

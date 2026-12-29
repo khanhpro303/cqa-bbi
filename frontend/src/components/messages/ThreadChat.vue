@@ -126,7 +126,7 @@ button.thread-anchor:hover { background: color-mix(in srgb, rgb(var(--v-theme-pr
 .thread-anchor strong { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); font-size: 0.7813rem; font-weight: 650; }
 .thread-anchor span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 
-.thread-list { display: flex; flex: 1 1 0; flex-direction: column; gap: 10px; min-block-size: 0; padding: 16px 14px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.thread-list { display: flex; flex: 1 1 0; flex-direction: column; gap: 10px; min-block-size: 0; padding: 16px 14px 10px; overflow-y: auto; overscroll-behavior: contain; }
 .thread-wait { display: grid; flex: 1; place-content: center; justify-items: center; gap: 12px; color: var(--cqa-muted); }
 .thread-wait p { margin: 0; }
 .thread-begin { display: grid; gap: 14px; margin-block: auto; padding: 8px 2px; }

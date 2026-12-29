@@ -132,7 +132,7 @@ func normalizeMemberPermissions(raw, current string) (string, bool) {
 	if current != "" {
 		var stored map[string]string
 		if err := json.Unmarshal([]byte(current), &stored); err == nil {
-			for _, key := range append([]string{models.PermServiceQuality}, models.ProtectedAIPermissionGroups...) {
+			for _, key := range append([]string{models.PermServiceQuality, models.PermCompanyZalo}, models.ProtectedAIPermissionGroups...) {
 				if _, supplied := perms[key]; supplied {
 					continue
 				}

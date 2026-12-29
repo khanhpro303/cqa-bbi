@@ -66,7 +66,11 @@ Messages are drawn by `components/messages/ChatThread.vue` in the look of the ap
 
 People who depend on each other are drawn as a tree with `components/users/org`: `chart.ts` turns the settings into a forest and gives each card its place, `OrgCanvas.vue` draws it and glides the cards when it changes. Cards wear the shared avatar and the color of their department. Dropping a card only shows the change; a bar below says in words what it does and saves it. Everything a drag does can also be done in the dialog, which phones and keyboards use. A choice between none, view and edit is one three-step switch (`PermissionEditor.vue`).
 
-A field that picks a person of the workspace is `components/users/UserSelect.vue` (one or `multiple`), and a person in any other menu is `UserListItem.vue`, so the avatar is always there. A kind of people in the same menu (customers, a department) sets `icon` instead.
+A field that picks a person of the workspace is `components/users/UserSelect.vue` (one or `multiple`), and a person in any other menu is `UserListItem.vue`, so the avatar is always there. A kind of people in the same menu (customers, a department) sets `icon` instead. A line that only names people (who can train the second brain) shows each as a small pill with the avatar.
+
+Below the `md` breakpoint a notice that waits for an answer (customers and Zalo contacts to approve) is one icon with a count in the top bar (`ApprovalBell.vue`), not a banner over the page.
+
+Scrollbars come from `styles/scrollbar.css`. A component sets no `scrollbar-width: thin` or `scrollbar-color` of its own: Chrome then drops the app's scrollbar and draws its own.
 
 The system log (`views/ActivityLogs.vue`) never shows an event code or a raw detail in its list. `components/activity-logs/events.ts` gives each code its area, icon and color, `story.ts` turns the detail the backend wrote into a sentence, and the names are `al_ev_<code>` in `i18n/activity-logs-*.ts`. A new event needs a name there; until it has one, the page falls back to a general name and shows the detail as it is. A sentence only says what the entry says. The original text stays in the details of the row, for support.
 

@@ -252,7 +252,7 @@ async function loadReferenceData() {
   if (disposed || !warningsStore.canView) return
   try {
     await channelStore.fetchChannels(tenantId.value)
-    const usable = channelStore.channels.filter((ch) => ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import')
+    const usable = channelStore.channels.filter((ch) => !ch.staff_account && (ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import'))
     channels.value = usable.map((ch) => ({
       id: ch.id,
       channelType: ch.channel_type as CampaignChannelOption['channelType'],

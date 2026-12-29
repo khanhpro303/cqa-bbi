@@ -1,6 +1,8 @@
 // Member permission groups and job-title presets. Keys must match
 // backend/db/models/permissions.go. Values: '' (none), 'r' (view), 'rw' (view + edit).
 
+import { ZALO_LOGO_URL } from './channel'
+
 /** How the groups are laid out on screen, in this order. */
 export const PERMISSION_AREAS = ['customers', 'sales', 'operations', 'system', 'ai'] as const
 
@@ -9,13 +11,16 @@ export interface PermissionGroup {
   label: string
   hint: string
   icon: string
+  /** The mark of the provider it is about, in place of the icon. */
+  logo?: string
   area: (typeof PERMISSION_AREAS)[number]
   protected?: boolean
 }
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'channels', label: 'Kênh chat', icon: 'mdi-message-processing-outline', area: 'operations', hint: 'Danh sách kênh, kết nối, đồng bộ' },
-  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat (sửa = trả lời khách từ CQA, xuất hội thoại)' },
+  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat (sửa = trả lời khách từ CQA bằng Zalo của chính mình và các kênh ngoài Zalo, xuất hội thoại)' },
+  { key: 'company_zalo', label: 'Nhắn bằng Zalo công ty', icon: 'mdi-message-reply-text-outline', logo: ZALO_LOGO_URL, area: 'customers', hint: 'Tự nhắn khách bằng bot Zalo và Zalo OA của công ty từ trang Tin nhắn, Hỏi CQA (cần Sửa ở đây và ở Hội thoại). Zalo của chính mình không cần quyền này. Chiến dịch và nhiệm vụ bán hàng theo quyền riêng.' },
   { key: 'service_quality', label: 'Chất lượng CSKH', icon: 'mdi-star-check-outline', area: 'customers', hint: 'Báo cáo, đánh giá và hàng chờ Messenger. Sửa để đánh dấu đã xử lý và đồng bộ nhãn.' },
   { key: 'cases', label: 'Khiếu nại', icon: 'mdi-alert-circle-outline', area: 'customers', hint: 'Ca khiếu nại trong Insights khách (sửa = xử lý ca, duyệt khiếu nại do trợ lý riêng soạn)' },
   { key: 'reports', label: 'Báo cáo vận hành', icon: 'mdi-chart-box-outline', area: 'operations', hint: 'Xem báo cáo vận hành hằng ngày' },
@@ -48,13 +53,13 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
     key: 'sales_cs_head',
     label: 'Trưởng phòng Sales/CS',
     icon: 'mdi-account-tie-outline',
-    permissions: { channels: 'r', messages: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
+    permissions: { channels: 'r', messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
   },
   {
     key: 'cs_staff',
     label: 'Nhân viên CS',
     icon: 'mdi-headset',
-    permissions: { messages: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
+    permissions: { messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
   },
   {
     key: 'sales_staff',

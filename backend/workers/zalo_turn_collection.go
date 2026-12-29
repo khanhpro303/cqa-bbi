@@ -70,7 +70,7 @@ func newCollectedZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error
 	if err != nil {
 		return nil, err
 	}
-	return asynq.NewTask(TypeZaloWebhook, raw), nil
+	return asynq.NewTask(TypeZaloWebhook, raw, asynq.MaxRetry(ZaloWebhookMaxRetry)), nil
 }
 
 func eligibleZaloTurnText(payload ZaloWebhookPayload) bool {

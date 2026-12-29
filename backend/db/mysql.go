@@ -263,6 +263,9 @@ func AutoMigrate() error {
 	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
 		return fmt.Errorf("migrate service quality permissions: %w", err)
 	}
+	if err := migrateMemberPermissionGroups(companyZaloPermissionMigrationKey, models.ExpandCompanyZaloPermission, "owner", "admin"); err != nil {
+		return fmt.Errorf("migrate company Zalo permissions: %w", err)
+	}
 	if err := markGuideSeenByCurrentUsers(); err != nil {
 		return fmt.Errorf("mark the app guide as seen by current users: %w", err)
 	}
@@ -287,10 +290,13 @@ func AutoMigrate() error {
 const (
 	memberPermissionGroupsMigrationKey   = "migration_member_permission_groups_v1"
 	serviceQualityPermissionMigrationKey = "migration_service_quality_permission_v1"
+	companyZaloPermissionMigrationKey    = "migration_company_zalo_permission_v1"
 )
 
-// migrateMemberPermissionGroups applies a permission backfill once across app instances.
-func migrateMemberPermissionGroups(key string, expand func(string) (string, bool)) error {
+// migrateMemberPermissionGroups applies a permission backfill once across app
+// instances, to the members and to whoever else has one of the roles in also:
+// theirs waits for the day they are a member again.
+func migrateMemberPermissionGroups(key string, expand func(string) (string, bool), also ...string) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.DataMigration{
 			Key: key,
@@ -302,7 +308,7 @@ func migrateMemberPermissionGroups(key string, expand func(string) (string, bool
 			return nil
 		}
 		var members []models.UserTenant
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("role = ?", "member").Find(&members).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("role IN ?", append(also, "member")).Find(&members).Error; err != nil {
 			return err
 		}
 		for _, ut := range members {

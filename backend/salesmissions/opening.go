@@ -127,7 +127,9 @@ func Contacts(ctx context.Context, tenantID, code, alertGroupID, scope string) (
 	}
 	channels := map[string]models.Channel{}
 	for _, ch := range chs {
-		channels[ch.ID] = ch
+		if !ch.StaffZalo() { // the bot does not write as a staff member
+			channels[ch.ID] = ch
+		}
 	}
 	if len(channels) == 0 {
 		return nil, nil

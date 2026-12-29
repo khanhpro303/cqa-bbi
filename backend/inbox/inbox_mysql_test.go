@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -94,13 +95,25 @@ func newInbox(t *testing.T) *inboxFixture {
 		}
 	}
 	t.Cleanup(func() {
-		for _, m := range []any{&models.InboxOutgoing{}, &models.InboxRead{}, &models.AppChat{}, &models.Message{}, &models.Conversation{}, &models.Channel{}} {
+		for _, m := range []any{&models.InboxOutgoing{}, &models.InboxRead{}, &models.AppChat{}, &models.Message{}, &models.Conversation{}, &models.Channel{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
 	})
 	f.in = Request{TenantID: tenant, UserID: "lan", SenderName: "Lan", ConversationID: f.conversation.ID, ClientID: "c1", Text: "Dạ có ạ"}
+	f.member("lan", "member", `{"messages":"rw"}`)
 	return f
+}
+
+// member lets userID into the workspace, or changes what they may do there.
+func (f *inboxFixture) member(userID, role, permissions string) {
+	f.Helper()
+	if err := db.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.User{ID: userID, Email: userID + "@inbox.test", Name: userID, PasswordHash: "x"}).Error; err != nil {
+		f.Fatal(err)
+	}
+	if err := db.DB.Save(&models.UserTenant{UserID: userID, TenantID: f.in.TenantID, Role: role, Permissions: permissions}).Error; err != nil {
+		f.Fatal(err)
+	}
 }
 
 func (f *inboxFixture) must(in Request) []models.InboxOutgoing {
@@ -208,6 +221,9 @@ func TestTwoPressesAtOnceMySQL(t *testing.T) {
 // Many members press send at the same moment.
 func TestManySendAtOnceMySQL(t *testing.T) {
 	f := newInbox(t)
+	for i := range 20 {
+		f.member(fmt.Sprint("member ", i), "member", `{"messages":"rw"}`)
+	}
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
@@ -494,6 +510,7 @@ func TestDiscardAndDeletesMySQL(t *testing.T) {
 	f.must(f.in)
 	other := f.in
 	other.UserID = "minh"
+	f.member("minh", "member", `{"messages":"rw"}`)
 	f.must(other)
 	db.DB.Create(&models.InboxRead{TenantID: f.in.TenantID, UserID: "lan", ReadAt: time.Now().UTC()})
 	paths, err := DeleteMember(db.DB, f.in.TenantID, "lan")
