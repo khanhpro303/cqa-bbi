@@ -242,13 +242,54 @@ describe('Shared browser settings', () => {
     api.put.mockRejectedValue({ response: { status: 409, data: { message: 'Cấu hình đã thay đổi.' } } })
     await vm.save()
     expect(api.put).toHaveBeenCalledTimes(1)
-    expect(vm.error).toContain('Người khác vừa đổi')
+    expect(wrapper.get('[data-testid="browser-settings-error"]').text()).toContain('Người khác vừa đổi')
+    // Removing the key meanwhile must not take the way out away.
+    vm.error = ''
+    await flushPromises()
     await vm.save()
     expect(api.put).toHaveBeenCalledTimes(1)
     await wrapper.get('[data-testid="browser-reload"]').trigger('click')
     await flushPromises()
     expect(vm.settings).toMatchObject({ version: 'v2', max_tokens: 5000, max_seconds: 300 })
     expect(vm.error).toBe('')
+  })
+
+  it('takes a save whose answer got lost as done, and duplicate tools as no change', async () => {
+    const twice = { ...tenantSettings, sites: [{ entry_url: 'https://a.example.com', actions: { 'https://a.example.com': ['browser_click', 'browser_click'] } }] }
+    serve(twice)
+    const vm = (await mountCard()).vm as any
+    expect(vm.dirty).toBe(false)
+    vm.settings.max_seconds = 120
+    await vm.refresh()
+    expect(vm.conflict).toBe(false)
+    api.put.mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce({ response: { status: 409, data: {} } })
+    await vm.save()
+    serve({ ...twice, version: 'v2', max_seconds: 120 })
+    await vm.save()
+    expect(api.put).toHaveBeenCalledTimes(2)
+    expect(vm.conflict).toBe(false)
+    expect(vm.dirty).toBe(false)
+  })
+
+  it('does not take a cleared limit for the saved one', async () => {
+    serve({ ...tenantSettings, max_tokens: 40000 })
+    const vm = (await mountCard()).vm as any
+    vm.settings.max_tokens = ''
+    expect(vm.dirty).toBe(true)
+    expect(vm.validate()).toBe(false)
+  })
+
+  it('keeps the actions of a website on screen while they are corrected', async () => {
+    serve({ ...tenantSettings, open_sites: true, health: { ...tenantSettings.health, task_origins: true } })
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('.site-actions').exists()).toBe(false)
+    vm.settings.sites[0].pages[0].url = 'http://bad'
+    await vm.save()
+    expect(wrapper.find('.site-actions').exists()).toBe(true)
+    vm.fieldErrors = {}
+    await flushPromises()
+    expect(wrapper.find('.site-actions').exists()).toBe(true)
   })
 
   it('ignores an answer that a save has overtaken', async () => {
@@ -379,15 +420,27 @@ describe('Browser access of an agent', () => {
     expect(wrapper.emitted('grant-saved')).toHaveLength(1)
   })
 
+  it('saves over a version that moved for another reason', async () => {
+    api.get.mockResolvedValueOnce({ data: grant })
+    const wrapper = await mountGrant()
+    const vm = wrapper.vm as any
+    vm.grant.tools = []
+    api.put.mockRejectedValueOnce({ response: { status: 409, data: { message: 'Hãy tải lại trước khi lưu.' } } }).mockResolvedValueOnce({ data: { version: 'g8' } })
+    api.get.mockResolvedValueOnce({ data: { ...grant, version: 'g7' } })
+    expect(await vm.save()).toBe(true)
+    expect(api.put.mock.calls.map(call => call[1].version)).toEqual(['g1', 'g7'])
+    expect(wrapper.text()).not.toContain('Hãy tải lại')
+  })
+
   it('does not test after a save that failed', async () => {
     api.get.mockResolvedValue({ data: grant })
-    api.put.mockRejectedValue({ response: { status: 409, data: { message: 'Cấu hình đã thay đổi.' } } })
+    api.put.mockRejectedValue({ response: { status: 500, data: { message: 'Không lưu được.' } } })
     const wrapper = await mountGrant()
     const vm = wrapper.vm as any
     vm.grant.tools = []
     await vm.saveAndTest()
     expect(api.post).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Cấu hình đã thay đổi.')
+    expect(wrapper.text()).toContain('Không lưu được.')
     expect(vm.grantDirty).toBe(true)
   })
 

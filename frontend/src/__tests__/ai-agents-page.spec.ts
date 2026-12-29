@@ -728,7 +728,7 @@ describe('Agent editor', () => {
     it('saves the agent first and stays open when only the access fails', async () => {
       const { wrapper, vm, access } = await openEditor()
       mocks.put.mockImplementation(async (url: string) => {
-        if (url === grantURL) throw { response: { status: 409, data: { message: 'Cấu hình đã thay đổi.' } } }
+        if (url === grantURL) throw { response: { status: 500, data: { message: 'Không lưu được.' } } }
         return { data: { id: 'a3', name: 'Bot nợ' } }
       })
       vm.draft.system_prompt = 'sửa'

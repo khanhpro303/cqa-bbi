@@ -188,6 +188,7 @@ function setGrant(data: BrowserAgentGrant) {
 async function load() {
   if (isNew.value) return
   const url = endpoint.value
+  changes++
   loading.value = true
   unavailable.value = false
   message.value = ''
@@ -218,31 +219,40 @@ function prune(from: GrantFields): GrantFields {
   return { ...from, entries, logins, enabled: from.enabled && !lostAll }
 }
 
-// Back from the shared settings in another tab: take what changed there and
-// keep the edits here, unless somebody else changed this agent's access.
+// Counts loads and writes: an answer asked for before one of them is stale.
+let changes = 0
+
+// Takes what changed on the server and keeps the edits here, unless somebody
+// else changed this agent's access. Resolves to whether a save can follow.
+async function catchUp(): Promise<boolean> {
+  const at = changes
+  const { data } = await api.get<BrowserAgentGrant>(endpoint.value)
+  if (at !== changes) return false
+  const edited = grantDirty.value
+  setChoices(data)
+  message.value = ''
+  if (!edited) {
+    setGrant(data)
+    return true
+  }
+  const now = fields(data)
+  const expected = prune(JSON.parse(savedGrant.value) as GrantFields)
+  if (!expected.entries.length && !openSites.value) expected.enabled = false
+  if (JSON.stringify(expected) !== JSON.stringify(now)) {
+    message.value = t('bw_grant_conflict')
+    return false
+  }
+  grant.value = { version: data.version, ...prune(fields(grant.value)), flow_id: grant.value.flow_id }
+  savedGrant.value = JSON.stringify(now)
+  errors.value = {}
+  return true
+}
+
+// Back from the shared settings in another tab.
 async function refresh() {
   if (isNew.value || loading.value || saving.value || testing.value || unavailable.value || !savedGrant.value) return
-  const url = endpoint.value
   try {
-    const { data } = await api.get<BrowserAgentGrant>(url)
-    if (url !== endpoint.value || saving.value || testing.value) return
-    const edited = grantDirty.value
-    setChoices(data)
-    if (!edited) {
-      setGrant(data)
-      return
-    }
-    const before = JSON.parse(savedGrant.value) as GrantFields
-    const now = fields(data)
-    const expected = prune(before)
-    if (!expected.entries.length && !openSites.value) expected.enabled = false
-    if (JSON.stringify(expected) !== JSON.stringify(now)) {
-      message.value = t('bw_grant_conflict')
-      return
-    }
-    grant.value = { version: data.version, ...prune(fields(grant.value)), flow_id: grant.value.flow_id }
-    savedGrant.value = JSON.stringify(now)
-    errors.value = {}
+    await catchUp()
   } catch {
     // The next visit to this tab asks again.
   }
@@ -252,19 +262,31 @@ async function refresh() {
 async function save(): Promise<boolean> {
   if (testing.value || !managerCanEdit.value || loading.value || unavailable.value || saving.value || runtimeChanged.value || !validate()) return false
   saving.value = true
+  changes++
   message.value = ''
-  try {
+  const put = async () => {
     const body = { version: grant.value.version, ...fields(grant.value) }
     const { data } = await api.put(endpoint.value, body)
     // The server answers with the access as it keeps it.
     setGrant({ ...body, ...data })
     if (data.sites) setChoices(data)
+  }
+  try {
+    try {
+      await put()
+    } catch (cause: any) {
+      // The version also moves with the shared settings and other agents.
+      if (cause?.response?.status !== 409 || !await catchUp() || !validate()) throw cause
+      await put()
+    }
     emit('grant-saved')
     return true
   } catch (cause) {
-    message.value = browserError(cause, t('bw_grant_save_failed'))
+    // A conflict already says what to do.
+    message.value ||= browserError(cause, t('bw_grant_save_failed'))
     return false
   } finally {
+    changes++
     saving.value = false
   }
 }
@@ -297,6 +319,8 @@ watch(() => [props.agentId, props.tenantId] as const, load, { immediate: true })
 watch(() => grant.value.entries, (entries) => {
   if (!entries.includes(testEntry.value)) testEntry.value = entries[0] || ''
 }, { deep: true })
+// A result speaks of the access that was tested.
+watch(grantDirty, dirty => { if (dirty) testResult.value = null })
 onMounted(() => window.addEventListener('focus', refresh))
 onUnmounted(() => window.removeEventListener('focus', refresh))
 defineExpose({ grant, sites, tenantEnabled, load, refresh, save, saveAndTest, saving, testing, testConnection, validate, loginOptions, runtimeChanged, grantDirty, testEntry, unavailable, errors })

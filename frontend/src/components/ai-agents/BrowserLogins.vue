@@ -199,7 +199,7 @@ defineExpose({ logins, draft, adding, busy, error, createLogin, signIn, finish, 
 }
 .login-main { flex: 1 1 auto; min-width: 0; }
 .login-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
-@media (max-width: 700px) {
+@container browser-settings (max-width: 620px) {
   .login-row { flex-wrap: wrap; }
   .login-main { flex-basis: 100%; }
   .login-actions { flex: 1 1 100%; flex-wrap: wrap; }

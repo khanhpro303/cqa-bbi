@@ -48,6 +48,7 @@
                   persistent-hint
                   hide-details="auto"
                   :error-messages="fieldErrors.key"
+                  data-field
                   data-testid="steel-key"
                   @update:model-value="fixed('key')"
                   @keydown.enter.prevent="save"
@@ -60,7 +61,7 @@
 
             <!-- Websites and their sign-ins -->
             <template v-else-if="step.key === 'sites'">
-              <v-radio-group v-model="settings.open_sites" :disabled="readonly" color="primary" hide-details density="compact" :aria-label="t('bw_step_sites')" data-testid="browser-open-sites">
+              <v-radio-group v-model="settings.open_sites" :disabled="readonly" color="primary" hide-details density="compact" :aria-label="t('bw_step_sites')" data-testid="browser-open-sites" @update:model-value="fixed('sites')">
                 <v-radio :value="false" :label="t('bw_sites_listed')" />
                 <v-radio :value="true" :label="t('bw_sites_open')" />
               </v-radio-group>
@@ -68,7 +69,7 @@
               <v-alert v-if="settings.open_sites && settings.health && !settings.health.task_origins" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="browser-open-sites-runner">
                 {{ t('bw_sites_open_outdated') }}
               </v-alert>
-              <v-alert v-if="fieldErrors.sites" type="error" variant="tonal" density="compact" class="mb-3" role="alert">{{ fieldErrors.sites }}</v-alert>
+              <v-alert v-if="fieldErrors.sites" type="error" variant="tonal" density="compact" class="mb-3" role="alert" tabindex="-1" data-field-error>{{ fieldErrors.sites }}</v-alert>
 
               <div v-for="(site, siteIndex) in settings.sites" :key="site.key" class="cqa-panel site" :data-testid="`browser-site-${siteIndex}`">
                 <div class="d-flex align-start ga-2">
@@ -80,21 +81,22 @@
                     hide-details="auto"
                     :readonly="readonly"
                     :error-messages="fieldErrors[`site_${site.key}`]"
+                    data-field
                     class="flex-grow-1"
                     @update:model-value="fixed(`site_${site.key}`)"
                   />
                   <v-btn v-if="!readonly" icon="mdi-delete-outline" variant="text" color="error" size="small" :aria-label="t('bw_site_remove', { url: site.entry_url })" @click="settings.sites.splice(siteIndex, 1)" />
                 </div>
                 <!-- With open websites the agent's own list of actions applies. -->
-                <details v-if="!settings.open_sites || pageError(site)" class="site-actions" :open="unfolded.has(site.key)" @toggle="fold(site.key, $event)">
+                <details v-if="!settings.open_sites || corrected.has(site.key)" class="site-actions" :open="unfolded.has(site.key)" @toggle="fold(site.key, $event)">
                   <summary>
                     <v-icon size="16">mdi-chevron-right</v-icon>
                     {{ site.pages.length ? t('bw_pages_count', { n: site.pages.length }) : t('bw_pages_none') }}
                   </summary>
                   <p class="step-text mt-2">{{ t('bw_pages_hint') }}</p>
                   <div v-for="(page, pageIndex) in site.pages" :key="page.key" class="action-row">
-                    <v-text-field v-model.trim="page.url" :label="t('bw_page_url')" density="compact" hide-details="auto" :readonly="readonly" :error-messages="fieldErrors[`page_${page.key}`]" @update:model-value="fixed(`page_${page.key}`)" />
-                    <v-select v-model="page.tools" :items="actionItems" multiple chips closable-chips density="compact" hide-details="auto" :label="t('bw_page_tools')" :readonly="readonly" :error-messages="fieldErrors[`tools_${page.key}`]" @update:model-value="fixed(`tools_${page.key}`)" />
+                    <v-text-field v-model.trim="page.url" data-field :label="t('bw_page_url')" density="compact" hide-details="auto" :readonly="readonly" :error-messages="fieldErrors[`page_${page.key}`]" @update:model-value="fixed(`page_${page.key}`)" />
+                    <v-select v-model="page.tools" data-field :items="actionItems" multiple chips closable-chips density="compact" hide-details="auto" :label="t('bw_page_tools')" :readonly="readonly" :error-messages="fieldErrors[`tools_${page.key}`]" @update:model-value="fixed(`tools_${page.key}`)" />
                     <v-btn v-if="!readonly" icon="mdi-close" variant="text" size="small" :aria-label="t('bw_page_remove', { url: page.url })" @click="site.pages.splice(pageIndex, 1)" />
                   </div>
                   <v-btn v-if="!readonly" size="small" variant="text" prepend-icon="mdi-plus" @click="addPage(site)">{{ t('bw_page_add') }}</v-btn>
@@ -111,9 +113,9 @@
 
             <!-- The switch and its limits -->
             <template v-else-if="step.key === 'service'">
-              <v-switch v-model="settings.enabled" color="primary" density="compact" hide-details :label="t('bw_enable')" :disabled="readonly" data-testid="browser-enabled" />
+              <v-switch v-model="settings.enabled" color="primary" density="compact" hide-details :label="t('bw_enable')" :disabled="readonly" data-testid="browser-enabled" @update:model-value="fixed('enabled'); fixed('sites'); fixed('key')" />
               <p class="step-text">{{ t('bw_enable_hint') }}</p>
-              <v-alert v-if="fieldErrors.enabled" type="error" variant="tonal" density="compact" class="mb-3" role="alert">{{ fieldErrors.enabled }}</v-alert>
+              <v-alert v-if="fieldErrors.enabled" type="error" variant="tonal" density="compact" class="mb-3" role="alert" tabindex="-1" data-field-error>{{ fieldErrors.enabled }}</v-alert>
               <v-alert v-if="!settings.health" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="browser-runner-offline">
                 {{ t(settings.enabled ? 'bw_offline_on' : 'bw_offline') }}
                 <v-btn variant="text" size="small" :loading="checking" @click="refresh">{{ t('bw_check_again') }}</v-btn>
@@ -127,8 +129,8 @@
                   <v-icon size="20">mdi-chevron-down</v-icon>
                 </summary>
                 <div class="cqa-fold-body limits">
-                  <v-text-field v-model.number="settings.max_tokens" type="number" min="1000" max="40000" step="1000" density="compact" hide-details="auto" :label="t('bw_max_tokens')" :readonly="readonly" :error-messages="fieldErrors.max_tokens" @update:model-value="fixed('max_tokens')" />
-                  <v-text-field v-model.number="settings.max_seconds" type="number" min="30" max="600" step="30" density="compact" hide-details="auto" :label="t('bw_max_seconds')" :readonly="readonly" :error-messages="fieldErrors.max_seconds" @update:model-value="fixed('max_seconds')" />
+                  <v-text-field v-model.number="settings.max_tokens" data-field type="number" min="1000" max="40000" step="1000" density="compact" hide-details="auto" :label="t('bw_max_tokens')" :readonly="readonly" :error-messages="fieldErrors.max_tokens" @update:model-value="fixed('max_tokens')" />
+                  <v-text-field v-model.number="settings.max_seconds" data-field type="number" min="30" max="600" step="30" density="compact" hide-details="auto" :label="t('bw_max_seconds')" :readonly="readonly" :error-messages="fieldErrors.max_seconds" @update:model-value="fixed('max_seconds')" />
                 </div>
               </details>
               <p v-if="settings.health" class="step-text mt-2 mb-0" data-testid="browser-health">
@@ -148,8 +150,8 @@
 
       <footer v-if="!readonly" class="cqa-foot browser-foot">
         <!-- Beside the button: the field in question can be screens away. -->
-        <v-alert v-if="error" type="error" variant="tonal" density="compact" class="foot-error" role="alert" data-testid="browser-settings-error">
-          {{ error }}
+        <v-alert v-if="error || conflict" type="error" variant="tonal" density="compact" class="foot-error" role="alert" data-testid="browser-settings-error">
+          {{ [error, conflict ? t('bw_conflict') : ''].filter(Boolean).join(' ') }}
           <v-btn v-if="conflict" variant="text" size="small" data-testid="browser-reload" @click="load">{{ t('bw_reload') }}</v-btn>
         </v-alert>
         <span role="status" data-testid="browser-unsaved">{{ unsaved.length ? t('bw_unsaved', { names: unsaved.join(', ') }) : t('bw_all_saved') }}</span>
@@ -226,6 +228,9 @@ const setLoginList = (el: unknown) => { loginList = el as typeof loginList }
 // this person cannot see all of them.
 const grantedAgents = ref<number | null | undefined>(undefined)
 const unfolded = reactive(new Set<number | 'limits'>())
+// Websites whose actions stay on screen to be corrected, though they are not in
+// use while any website may open.
+const corrected = reactive(new Set<number>())
 let nextKey = 1
 
 const settings = ref<TenantDraft>({
@@ -236,8 +241,9 @@ const hasKey = computed(() => !!settings.value.steel?.has_key)
 // What is saved, by step. Version and health change without any edit.
 interface Fingerprint { sites: string; service: string }
 const fingerprint = (from: BrowserTenantSettings): Fingerprint => ({
-  sites: JSON.stringify([!!from.open_sites, (from.sites || []).map(site => [site.entry_url, site.actions || {}])]),
-  service: JSON.stringify([!!from.enabled, from.max_tokens || 40000, from.max_seconds || 600]),
+  sites: JSON.stringify([!!from.open_sites, (from.sites || []).map(site => [site.entry_url,
+    Object.entries(site.actions || {}).map(([url, tools]) => [url, [...new Set(tools)]])])]),
+  service: JSON.stringify([!!from.enabled, from.max_tokens, from.max_seconds]),
 })
 const saved = ref<Fingerprint & { enabled: boolean; hasSites: boolean } | null>(null)
 const current = computed(() => fingerprint(toAPI()))
@@ -325,7 +331,9 @@ function apply(data: BrowserTenantSettings) {
     })),
   }
   const { enabled, open_sites, sites } = settings.value
-  saved.value = { ...current.value, enabled, hasSites: open_sites || sites.length > 0 }
+  corrected.clear()
+  if (enabled !== saved.value?.enabled) grantedAgents.value = undefined
+  saved.value = { ...fingerprint(data), enabled, hasSites: open_sites || sites.length > 0 }
 }
 
 function toAPI(): BrowserTenantSettings {
@@ -343,6 +351,7 @@ function toAPI(): BrowserTenantSettings {
 }
 
 function addSite() {
+  fixed('sites')
   settings.value.sites.push({ key: nextKey++, entry_url: '', pages: [] })
 }
 
@@ -364,10 +373,13 @@ function fold(key: number | 'limits', event: Event) {
 
 // Opens what hides the first field in red and goes there.
 async function showErrors() {
-  for (const site of settings.value.sites) if (pageError(site)) unfolded.add(site.key)
+  for (const site of settings.value.sites) if (pageError(site)) {
+    unfolded.add(site.key)
+    corrected.add(site.key)
+  }
   if (fieldErrors.value.max_tokens || fieldErrors.value.max_seconds) unfolded.add('limits')
   await nextTick()
-  const field = card.value?.$el?.querySelector?.('.steps .v-input--error input, .steps [role="alert"]') as HTMLElement | null
+  const field = card.value?.$el?.querySelector?.('[data-field].v-input--error input, [data-field-error]') as HTMLElement | null
   field?.scrollIntoView?.({ block: 'center' })
   field?.focus?.({ preventScroll: true })
 }
@@ -399,20 +411,21 @@ function validate(): boolean {
   return Object.keys(errors).length === 0
 }
 
+let grantedRequest = 0
 async function loadGranted() {
   if (!canOpenAgents.value) {
     grantedAgents.value = null
     return
   }
-  const tenant = props.tenantId
+  const request = ++grantedRequest
   try {
-    const { data } = await api.get(`/tenants/${tenant}/browser-tasks`)
-    if (tenant !== props.tenantId) return
+    const { data } = await api.get(`/tenants/${props.tenantId}/browser-tasks`)
+    if (request !== grantedRequest) return
     const count = (data?.agents || []).length
     // The list leaves out Sales agents this person may not see.
     grantedAgents.value = count || auth.canView('sales_agent_management') ? count : null
   } catch {
-    if (tenant === props.tenantId) grantedAgents.value = null
+    if (request === grantedRequest) grantedAgents.value = null
   }
 }
 
@@ -455,13 +468,13 @@ async function catchUp(): Promise<boolean> {
   const server = fingerprint(data)
   const before = saved.value
   const same = !!before && server.service === before.service && server.sites === before.sites
+  const mine = current.value
   if (same) {
     settings.value.version = data.version
     settings.value.health = data.health || null
     settings.value.steel = data.steel ? { ...data.steel } : null
-  } else if (sitesDirty.value || serviceDirty.value) {
+  } else if ((sitesDirty.value || serviceDirty.value) && (server.sites !== mine.sites || server.service !== mine.service)) {
     conflict.value = true
-    error.value = t('bw_conflict')
     return false
   } else apply(data)
   void loadGranted()
@@ -498,7 +511,8 @@ async function putPolicy() {
   } catch (cause: any) {
     // An agent got access since the page was read. Its version is enough.
     if (cause?.response?.status !== 409 || !await catchUp()) throw cause
-    return (await put()).data
+    // Somebody may have saved exactly these edits, or an earlier try did.
+    return sitesDirty.value || serviceDirty.value ? (await put()).data : null
   }
 }
 
@@ -532,13 +546,13 @@ async function save() {
       }
     }
     if (sitesDirty.value || serviceDirty.value) {
-      apply(await putPolicy())
+      const data = await putPolicy()
+      if (data) apply(data)
       void loadGranted()
     }
     emit('notify', t('bw_saved'), 'success')
   } catch (cause) {
-    if (!conflict.value) error.value = browserError(cause, t('bw_save_failed'))
-    if (keySaved) error.value = `${t('bw_key_saved')} ${error.value}`
+    error.value = [keySaved && t('bw_key_saved'), !conflict.value && browserError(cause, t('bw_save_failed'))].filter(Boolean).join(' ')
   } finally {
     changes++
     saving.value = false
@@ -558,6 +572,9 @@ async function clearKey() {
   } finally {
     changes++
     saving.value = false
+    // The button that opened the question may be gone.
+    await nextTick()
+    card.value?.$el?.querySelector?.('[data-testid="steel-key"] input')?.focus?.()
   }
 }
 
