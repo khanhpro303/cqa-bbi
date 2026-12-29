@@ -69,3 +69,21 @@
   --bubble-out: #1b4a80;
   --bubble-border: rgba(255, 255, 255, 0.05);
 }
+
+/* Words on their way from one place of the Messages page to another (components/messages/motion.ts). */
+.cqa-carried {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 1200;
+  max-block-size: 88px;
+  padding: 9px 13px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 0 0 1px rgba(var(--v-theme-primary), 0.35), 0 16px 36px -14px rgba(15, 23, 42, 0.5);
+  font: 0.875rem/1.45 var(--cqa-font);
+  white-space: pre-wrap;
+  transform-origin: 0 0;
+  pointer-events: none;
+}

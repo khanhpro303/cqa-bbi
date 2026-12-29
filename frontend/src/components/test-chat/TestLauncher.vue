@@ -51,14 +51,14 @@ onBeforeUnmount(() => clearTimeout(waiting))
 <style scoped>
 .test-launcher {
   position: fixed;
-  /* In the middle above the round button of ChatLauncher.vue: 56px wide, 88px from the bottom. */
-  right: calc(var(--cqa-side, 0px) + 28px);
-  bottom: calc(156px + env(safe-area-inset-bottom));
+  /* In the middle above the round button of ChatLauncher.vue: 56px wide, as far from the bottom and from the side. */
+  right: calc(var(--cqa-side, 0px) + var(--cqa-lane, 0px) + 28px);
+  bottom: calc(max(88px, var(--cqa-lift, 0px)) + 68px + env(safe-area-inset-bottom));
   z-index: 1101; /* The mascot that steps out walks behind it. */
   font-family: var(--cqa-font);
   transition: right 0.2s cubic-bezier(0.4, 0, 0.2, 1), bottom 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.test-launcher.is-low { bottom: calc(88px + env(safe-area-inset-bottom)); }
+.test-launcher.is-low { bottom: calc(max(88px, var(--cqa-lift, 0px)) + env(safe-area-inset-bottom)); }
 .test-launcher__button {
   position: relative;
   display: grid;

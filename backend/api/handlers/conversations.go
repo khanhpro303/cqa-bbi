@@ -18,6 +18,7 @@ import (
 )
 
 type conversationListFilters struct {
+	ID          string
 	ChannelID   string
 	ChannelType string
 	ThreadType  string
@@ -27,6 +28,7 @@ type conversationListFilters struct {
 
 func conversationListFiltersFromRequest(c *gin.Context) conversationListFilters {
 	return conversationListFilters{
+		ID:          c.Query("conversation_id"),
 		ChannelID:   c.Query("channel_id"),
 		ChannelType: c.Query("channel_type"),
 		ThreadType:  c.Query("thread_type"),
@@ -42,6 +44,9 @@ func conversationListFiltersFromRequest(c *gin.Context) conversationListFilters 
 func conversationListQuery(database *gorm.DB, tenantID string, filters conversationListFilters) *gorm.DB {
 	query := database.Where("conversations.tenant_id = ?", tenantID)
 
+	if filters.ID != "" {
+		query = query.Where("conversations.id = ?", filters.ID)
+	}
 	if filters.ChannelID != "" {
 		query = query.Where("conversations.channel_id = ?", filters.ChannelID)
 	}
@@ -85,16 +90,61 @@ func ListConversations(c *gin.Context) {
 		perPage = 50
 	}
 
-	query := conversationListQuery(db.DB, tenantID, conversationListFiltersFromRequest(c))
+	filters := conversationListFiltersFromRequest(c)
+	view, err := openInbox(c.Request.Context(), tenantID, middleware.GetUserID(c))
+	if err != nil {
+		inboxFail(c, err)
+		return
+	}
+	list := func(name string) *gorm.DB {
+		return view.narrow(conversationListQuery(db.DB.WithContext(c.Request.Context()), tenantID, filters), name).Model(&models.Conversation{})
+	}
 
+	// The next part of the list goes on from the last row of the one before,
+	// which stays right while new messages move conversations up.
+	cursor := c.Query("cursor")
+	query, counts := list(c.Query("view")), map[string]int64{}
 	var total int64
-	query.Model(&models.Conversation{}).Count(&total)
+	if cursor == "" {
+		query = query.Offset((page - 1) * perPage)
+		for _, name := range []string{"unread", "waiting"} {
+			var n int64
+			if err := list(name).Count(&n).Error; err != nil {
+				inboxFail(c, err)
+				return
+			}
+			counts[name] = n
+		}
+		var counted bool
+		if total, counted = counts[c.Query("view")]; !counted {
+			if err := list("").Count(&total).Error; err != nil {
+				inboxFail(c, err)
+				return
+			}
+		}
+	} else {
+		var ok bool
+		if query, ok = afterInboxCursor(query, cursor); !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cursor"})
+			return
+		}
+	}
 
 	var conversations []models.Conversation
-	query.Order("conversations.last_message_at DESC").
-		Offset((page - 1) * perPage).
-		Limit(perPage).
-		Find(&conversations)
+	if err := query.Order("conversations.last_message_at DESC, conversations.id DESC").Limit(perPage + 1).Find(&conversations).Error; err != nil {
+		inboxFail(c, err)
+		return
+	}
+	next := ""
+	if len(conversations) > perPage {
+		conversations = conversations[:perPage]
+		next = inboxCursor(conversations[perPage-1])
+	}
+	extras, err := view.rows(c.Request.Context(), tenantID, conversations)
+	if err != nil {
+		inboxFail(c, err)
+		return
+	}
 
 	// Get channel info for each conversation
 	channelMap := make(map[string]models.Channel)
@@ -126,6 +176,7 @@ func ListConversations(c *gin.Context) {
 		OwnerName         string  `json:"owner_name,omitempty"`
 		OwnerEmail        string  `json:"owner_email,omitempty"`
 		CreatedAt         string  `json:"created_at"`
+		inboxRow
 	}
 
 	results := make([]ConvResponse, len(conversations))
@@ -151,15 +202,15 @@ func ListConversations(c *gin.Context) {
 			OwnerName:         meta.OwnerName,
 			OwnerEmail:        meta.OwnerEmail,
 			CreatedAt:         pkg.ToVN(conv.CreatedAt).Format("2006-01-02T15:04:05+07:00"),
+			inboxRow:          extras[conv.ID],
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"data":     results,
-		"total":    total,
-		"page":     page,
-		"per_page": perPage,
-	})
+	answer := gin.H{"data": results, "page": page, "per_page": perPage, "next_cursor": next}
+	if cursor == "" {
+		answer["total"], answer["counts"] = total, counts
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
 func GetConversationMessages(c *gin.Context) {
@@ -180,6 +231,9 @@ func GetConversationMessages(c *gin.Context) {
 	ids, byID := c.GetQuery("message_ids")
 	page, paged := c.GetQuery("transcript_page")
 	const transcriptSize = 100
+	limit, windowed := c.GetQuery("limit")
+	windowed = windowed && !byID && !paged
+	var window inboxWindow
 	if byID || paged {
 		query = query.Select("id, sender_type, sender_name, sender_external_id, content, content_type, sent_at")
 		if byID {
@@ -200,7 +254,23 @@ func GetConversationMessages(c *gin.Context) {
 	} else {
 		query = query.Order("sent_at ASC, created_at ASC, id ASC")
 	}
-	if err := query.Find(&messages).Error; err != nil {
+	if windowed {
+		n, err := strconv.Atoi(limit)
+		if err != nil || n < 1 || n > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_limit"})
+			return
+		}
+		var ok bool
+		if window, ok, err = readInboxWindow(c, conv, n); err != nil {
+			log.Printf("[messages] read a part: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "messages_query_failed"})
+			return
+		} else if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "message_not_found"})
+			return
+		}
+		messages = window.messages
+	} else if err := query.Find(&messages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "messages_query_failed"})
 		return
 	}
@@ -213,7 +283,11 @@ func GetConversationMessages(c *gin.Context) {
 		log.Printf("[messages] staff avatar lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
 	}
 	var mentions map[string][]conversationMention
+	var extras map[string]inboxMessage
 	if !byID && !paged {
+		if extras, err = inboxMessages(c.Request.Context(), conv, messages); err != nil {
+			log.Printf("[messages] quoted messages lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+		}
 		mentions, err = conversationMessageMentions(c.Request.Context(), db.DB.WithContext(c.Request.Context()), conv, messages)
 		if err != nil {
 			log.Printf("[messages] tagged people lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
@@ -231,6 +305,7 @@ func GetConversationMessages(c *gin.Context) {
 		SentAt          string `json:"sent_at"`
 
 		Mentions []conversationMention `json:"mentions,omitempty"`
+		*inboxMessage
 	}
 
 	results := make([]MsgResponse, len(messages))
@@ -245,6 +320,9 @@ func GetConversationMessages(c *gin.Context) {
 			Attachments:     msg.Attachments,
 			SentAt:          pkg.ToVN(msg.SentAt).Format("2006-01-02T15:04:05+07:00"),
 			Mentions:        mentions[msg.ID],
+		}
+		if extra, ok := extras[msg.ID]; ok {
+			results[i].inboxMessage = &extra
 		}
 	}
 
@@ -265,12 +343,25 @@ func GetConversationMessages(c *gin.Context) {
 	if paged {
 		response["has_more"] = hasMore
 	}
-	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" && !byID && !paged {
-		ids, err := loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages)
-		if err != nil {
-			log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+	if windowed {
+		response["has_before"], response["has_after"] = window.hasBefore, window.hasAfter
+	}
+	if !byID && !paged {
+		response["send"] = inboxAbility(c.Request.Context(), requestPerson(c), conv)
+		if waiting := []models.InboxOutgoing(nil); inboxSender != nil && (!windowed || window.latest) {
+			if waiting, err = inboxSender.Waiting(c.Request.Context(), tenantID, conversationID); err != nil {
+				log.Printf("[messages] messages being sent: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+			}
+			response["outgoing"] = inboxOutgoingViews(waiting)
 		}
-		response["work_message_ids"] = ids
+	}
+	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" && !byID && !paged {
+		if window.workIDs == nil {
+			if window.workIDs, err = loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages); err != nil {
+				log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+			}
+		}
+		response["work_message_ids"] = window.workIDs
 	}
 	c.JSON(http.StatusOK, response)
 }

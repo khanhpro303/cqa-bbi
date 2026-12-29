@@ -46,4 +46,7 @@ type PersonalZaloImportRequest struct {
 	AccountExternalID string                     `json:"account_external_id"`
 	ImportedAt        time.Time                  `json:"imported_at" binding:"required"`
 	Conversations     []ImportConversationBundle `json:"conversations" binding:"required,min=1"`
+	// Live: messages as they arrive, one or a few at a time. The regular
+	// import brings the same ones again.
+	Live bool `json:"live"`
 }

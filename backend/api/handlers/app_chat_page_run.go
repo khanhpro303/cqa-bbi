@@ -452,6 +452,8 @@ var appPageProblems = map[string]string{
 	"content_not_editable": "Nội dung tài liệu này không sửa trực tiếp được.", "archived": "Tài liệu đang ở kho lưu trữ. Khôi phục trước.",
 	"invalid_url": "Địa chỉ trang web không hợp lệ.", "ai_agents_off": "Agents AI của công ty đang tắt.",
 	"personal_zalo_approval_changed": appPageChanged,
+	"cannot_send":                    "Hội thoại này hiện chưa gửi tin từ ứng dụng được. Mở trang Tin nhắn để xem lý do.",
+	"invalid_message":                "Tin trống hoặc dài quá mức kênh này cho gửi.",
 }
 
 func appPageProblem(said appPageRow) string {

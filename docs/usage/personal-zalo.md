@@ -2,8 +2,8 @@
 
 Kênh **Zalo cá nhân** đưa bản sao hội thoại 1:1 và nhóm vào CQA để đọc, phân tích và dùng cho các luồng được cấp quyền. Kênh nhận dữ liệu qua dịch vụ gateway riêng, vì vậy cách kết nối khác Zalo OA.
 
-::: warning Bản sao để vận hành
-Trang **Tin nhắn** chỉ đọc dữ liệu đã nhập vào CQA. Muốn trả lời khách, hãy dùng ứng dụng Zalo. Việc bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
+::: tip Trả lời khách ngay trong CQA
+Mở **Tin nhắn** để đọc và [trả lời khách](./messages.md#tra-loi-khach), chat riêng hay nhóm, bằng chính tài khoản Zalo đã kết nối. Kênh đặt ở chế độ Chatbot, Internbot hay chỉ đồng bộ đều trả lời được. Bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
 :::
 
 ## Ai có thể thao tác

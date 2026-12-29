@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, inject, ref, type InjectionKey } from 'vue'
 import axios from 'axios'
 import api from '../api'
 import { readEventStream } from '../utils/eventStream'
@@ -46,11 +46,11 @@ export function chatErrorCode(error: unknown): string {
   return typeof code === 'string' && code ? code : 'app_chat_failed'
 }
 
-/**
- * The in-app chat of the signed-in person in the open company. The panel, the
- * mascot and the side menu read it; the answer goes on when the panel is closed.
- */
-export const useAppChatStore = defineStore('appChat', () => {
+/** The customer's conversation a chat stands beside, and the message it was opened from. */
+export interface ChatPlace { conversation_id: string; anchor_message_id?: string }
+
+/** `keeps`: the one chat of the panel, whose answer goes on being followed when another is read; this browser remembers which was open. */
+const chatSetup = (keeps: boolean) => () => {
   const tenantId = ref('')
   const userId = ref('')
   const isOpen = ref(false)
@@ -77,7 +77,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   /** The answer being written, in any chat. */
   const turn = ref<{ chatId: string; messageId: string } | null>(null)
   /** Sent once the running answer is done. */
-  const queued = ref<(ChatDraft & { chatId: string; page: string }) | null>(null)
+  const queued = ref<(ChatDraft & { chatId: string; /** Where it goes when it is taken back. */ key: string; page: string }) | null>(null)
   /** An answer came while the panel was closed. */
   const unread = ref(false)
   /** Chats in which an agent reported something the person has not seen, newest first. */
@@ -96,6 +96,8 @@ export const useAppChatStore = defineStore('appChat', () => {
   let calling = ''
   /** Whom the person can tag; null until asked for. */
   const agents = ref<ChatAgent[] | null>(null)
+  /** Where a new chat begins, when it is a thread of a customer's conversation. */
+  const place = ref<ChatPlace | null>(null)
   /** A moment the mascot reacts to. */
   const pulse = ref<{ mood: Mood; at: number } | null>(null)
 
@@ -106,18 +108,20 @@ export const useAppChatStore = defineStore('appChat', () => {
   const running = computed(() => turn.value?.chatId === shownId.value)
   /** What waits for its turn in the chat on screen. */
   const waiting = computed(() => (queued.value?.chatId === shownId.value ? queued.value : null))
+  /** Where the draft of a chat lies. A new one has no id yet: beside a customer's conversation it is of that conversation, so nothing written about one customer turns up at another. */
+  const draftKey = (chatId: string) => chatId || (place.value ? `new:${place.value.conversation_id}` : '')
   const draft = computed({
-    get: () => drafts.value[shownId.value]?.text ?? '',
-    set: text => { setDraft(shownId.value, { text }) },
+    get: () => drafts.value[draftKey(shownId.value)]?.text ?? '',
+    set: text => { setDraft(draftKey(shownId.value), { text }) },
   })
-  const setDraft = (chatId: string, change: Partial<ChatDraft>) => {
-    drafts.value = { ...drafts.value, [chatId]: { ...EMPTY, ...drafts.value[chatId], ...change } }
+  const setDraft = (key: string, change: Partial<ChatDraft>) => {
+    drafts.value = { ...drafts.value, [key]: { ...EMPTY, ...drafts.value[key], ...change } }
   }
   /** What is being written: the question written anew, else the draft of the chat on screen. */
-  const writing = computed<ChatDraft & { keep?: ChatFile[] }>(() => editing.value ?? drafts.value[shownId.value] ?? EMPTY)
+  const writing = computed<ChatDraft & { keep?: ChatFile[] }>(() => editing.value ?? drafts.value[draftKey(shownId.value)] ?? EMPTY)
   function write(change: Partial<ChatDraft & { keep: ChatFile[] }>) {
     if (editing.value) editing.value = { ...editing.value, ...change }
-    else setDraft(shownId.value, change)
+    else setDraft(draftKey(shownId.value), change)
   }
   /** There is something new to look at, in any chat. */
   const alert = computed(() => unread.value || news.value.length > 0)
@@ -134,9 +138,9 @@ export const useAppChatStore = defineStore('appChat', () => {
   let readAgain = 0
 
   const memoryKey = () => `cqa_app_chat:${userId.value}:${tenantId.value}`
-  const remembered = () => readJsonStorage<Remembered>(memoryKey()) ?? {}
+  const remembered = () => (keeps && readJsonStorage<Remembered>(memoryKey())) || {}
   function remember(change: Remembered) {
-    if (tenantId.value && userId.value) writeJsonStorage(memoryKey(), { ...remembered(), ...change })
+    if (keeps && tenantId.value && userId.value) writeJsonStorage(memoryKey(), { ...remembered(), ...change })
   }
   const feel = (mood: Mood) => { pulse.value = { mood, at: Date.now() } }
 
@@ -173,6 +177,12 @@ export const useAppChatStore = defineStore('appChat', () => {
     page++
     reading++
     clearTimeout(readAgain)
+    // Threads run side by side: one that is left goes on by itself, and is followed again when it is read.
+    if (!keeps && turn.value?.messageId) {
+      following?.abort()
+      following = null
+      endTurn()
+    }
     editing.value = null
     if (turn.value?.chatId === '') turn.value = { ...turn.value, chatId: NAMELESS }
     if (queued.value?.chatId === '') queued.value = { ...queued.value, chatId: NAMELESS }
@@ -327,6 +337,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   async function send(text: string, from = '', replaces = '', waited = '', { files = [], mentions = [], keep }: Partial<Along> & { keep?: ChatFile[] } = {}): Promise<boolean> {
     text = text.trim()
     const chatId = waited || shownId.value
+    const key = draftKey(chatId)
     const ready = !loading.value && !loadFailed.value
     const onScreen = ready && chatId === shownId.value
     const now = visit, mine = page
@@ -340,17 +351,17 @@ export const useAppChatStore = defineStore('appChat', () => {
     const written: ChatDraft = { text, files, mentions }
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
-      if (!replaces) addDraft(chatId, written)
+      if (!replaces) addDraft(key, written)
       else if (asked?.text === text && !files.length && kept.length === (asked.files?.length ?? 0)) return
       else if (asked && here()) editing.value ??= { id: replaces, page: from, ...written, keep: kept }
-      else addDraft(chatId, written)
+      else addDraft(key, written)
     }
     if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
       if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
       const all = queued.value ? join(queued.value, written) : written
       if (all.files.length > ATTACH_MAX_FILES) { problem.value = 'too_many_files'; giveBack(); return false }
-      queued.value = { chatId, ...all, page: from }
+      queued.value = { chatId, key, ...all, page: from }
       return true
     }
     const cut = replaces ? before.findIndex(m => m.id === replaces) : before.length
@@ -369,6 +380,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     try {
       const ask = {
         chat_id: chatId, replace: replaces, text, page: from,
+        ...(!chatId && place.value ? place.value : {}),
         ...(mentions.length ? { mentions: mentions.map(m => m.id) } : {}),
         ...(keep && asked?.files?.length ? { keep_files: keep.map(f => f.id) } : {}),
       }
@@ -380,10 +392,10 @@ export const useAppChatStore = defineStore('appChat', () => {
         : [ask] as const))
       if (now !== visit) return true
       const { id } = data.chat
-      if (queued.value) queued.value = { ...queued.value, chatId: id }
+      if (queued.value) queued.value = { ...queued.value, chatId: id, key: id }
       if (here()) {
         // What was written meanwhile belongs to the chat that now has an id.
-        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': EMPTY, [id]: drafts.value['']! }
+        if (!chatId && drafts.value[key]) drafts.value = { ...drafts.value, [key]: EMPTY, [id]: drafts.value[key]! }
         chat.value = data.chat
         messages.value = [...stay, data.question, data.answer]
         // What was done already stands under the new answer, as on the server.
@@ -392,7 +404,8 @@ export const useAppChatStore = defineStore('appChat', () => {
         remember({ chat: id })
         if (!chatId) void awaitName(data.chat)
       }
-      void follow(id, data.answer.id)
+      if (!keeps && !here() && !way.stopped) endTurn()
+      else void follow(id, data.answer.id)
       if (way.stopped) void stop()
       // The person came back to it while the message was on its way.
       if (!here() && chat.value?.id === id) void read(id)
@@ -437,7 +450,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   function unqueue() {
     const left = queued.value
     queued.value = null
-    if (left) addDraft(left.chatId, left)
+    if (left) addDraft(left.key, left)
   }
   /** One thing written after another. */
   const join = (a: ChatDraft, b: ChatDraft): ChatDraft => ({
@@ -446,7 +459,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     mentions: [...a.mentions, ...b.mentions.filter(m => !a.mentions.some(old => old.id === m.id))],
   })
   /** Puts something before what is being written in a chat. */
-  const addDraft = (chatId: string, { text, files, mentions }: ChatDraft) => { setDraft(chatId, join({ text, files, mentions }, drafts.value[chatId] ?? EMPTY)) }
+  const addDraft = (key: string, { text, files, mentions }: ChatDraft) => { setDraft(key, join({ text, files, mentions }, drafts.value[key] ?? EMPTY)) }
 
   /** Follows an answer to its end, over broken connections. */
   async function follow(chatId: string, messageId: string) {
@@ -539,7 +552,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     turn.value = null
     const left = queued.value
     queued.value = null
-    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left)
+    if (left) addDraft(left.key, left)
   }
 
   async function stop() {
@@ -656,8 +669,23 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
-    unread, news, tidings, awaited, alert, atEnd, called, agents, pulse, busy, running,
+    unread, news, tidings, awaited, alert, atEnd, called, agents, place, pulse, busy, running,
     enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
     telegramStatus, connectTelegram, renewTelegram, disconnectTelegram,
   }
-})
+}
+
+/**
+ * The in-app chat of the signed-in person in the open company. The panel, the
+ * mascot and the side menu read it; the answer goes on when the panel is closed.
+ */
+export const useAppChatStore = defineStore('appChat', chatSetup(true))
+/** The thread open beside a customer's conversation (components/messages): the same chat, in a place of its own. */
+export const useThreadChatStore = defineStore('threadChat', chatSetup(false))
+/** What the two have in common: all but what Pinia adds under a name of its own. */
+export type AppChatStore = Omit<ReturnType<typeof useAppChatStore>, `$${string}`>
+
+/** What shows a thread provides its chat; everything else belongs to the in-app chat. */
+export const CHAT_HERE: InjectionKey<AppChatStore> = Symbol('chat')
+/** The chat the calling component is a part of. */
+export const useChatHere = (): AppChatStore => inject(CHAT_HERE, null) ?? useAppChatStore()

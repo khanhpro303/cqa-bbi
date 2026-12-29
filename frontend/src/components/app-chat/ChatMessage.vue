@@ -20,6 +20,8 @@
       <p v-if="message.status === 'stopped'" class="chat-message__stopped">{{ t('apc_stopped') }}</p>
       <ChatAction v-for="action in actions" :key="action.id" :action="action" />
     </template>
+    <!-- What can be done with it where the chat stands. -->
+    <slot v-if="message.status !== 'running'" />
     <div v-if="message.status !== 'running'" class="chat-message__tools" :class="{ 'is-last': last || message.report }">
       <time :datetime="message.created_at">{{ dayAndTime(message.created_at, locale) }}</time>
       <button v-if="message.text" type="button" :aria-label="t('apc_copy')" :title="t(copied ? 'apc_copied' : 'apc_copy')" @click="copy(message.text)">
@@ -48,7 +50,7 @@ import ChatFiles from './ChatFiles.vue'
 import ChatReport from './ChatReport.vue'
 import ChatSteps from './ChatSteps.vue'
 import { useArtifactPanelStore } from '../../stores/artifactPanel'
-import { useAppChatStore } from '../../stores/appChat'
+import { useChatHere } from '../../stores/appChat'
 import { renderAnswer, tableText } from './answer'
 import { tagPieces } from './tagging'
 import type { ChatAction as Action, ChatFile, ChatMessage } from './types'
@@ -58,7 +60,7 @@ import { vAsciiReveal } from '../../utils/asciiReveal'
 const props = defineProps<{ message: ChatMessage; actions: Action[]; last: boolean; canAskAgain: boolean }>()
 const emit = defineEmits<{ edit: []; again: []; go: [path: string] }>()
 const { t, te, locale } = useI18n()
-const chat = useAppChatStore()
+const chat = useChatHere()
 const panel = useArtifactPanelStore()
 
 const html = computed(() => renderAnswer(props.message.text, { copyTable: t('apc_copy_table') }))

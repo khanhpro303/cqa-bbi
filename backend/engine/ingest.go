@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -10,7 +11,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/messengerintake"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ConversationIngester interface {
@@ -50,6 +53,9 @@ func (s *IngestService) IngestMessages(tenantID, conversationID string, messages
 		} else {
 			deduped++
 		}
+	}
+	if inserted > 0 {
+		publishInbox(tenantID)
 	}
 
 	return IngestResult{
@@ -109,8 +115,18 @@ func (s *IngestService) IngestConversationBatch(tenantID, channelID string, conv
 	if err != nil {
 		return IngestResult{}, err
 	}
+	if result.MessagesInserted > 0 {
+		publishInbox(tenantID)
+	}
 
 	return result, nil
+}
+
+// publishInbox tells the open Messages pages that something new came in.
+func publishInbox(tenantID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	realtime.Publish(ctx, tenantID, realtime.EventInboxUpdated)
 }
 
 func (s *IngestService) recountConversationMessagesTx(tx *gorm.DB, conversationID string) error {
@@ -130,8 +146,9 @@ func (s *IngestService) upsertConversation(tx *gorm.DB, tenantID, channelID stri
 
 	if result.Error == nil {
 		updates := map[string]interface{}{
-			"customer_name":   conv.CustomerName,
-			"last_message_at": conv.LastMessageAt,
+			"customer_name": conv.CustomerName,
+			// A message brought late must not put the conversation back.
+			"last_message_at": gorm.Expr("GREATEST(COALESCE(last_message_at, ?), ?)", conv.LastMessageAt, conv.LastMessageAt),
 			"metadata":        string(metadataJSON),
 			"updated_at":      time.Now(),
 		}
@@ -217,10 +234,9 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 		RawData:           string(rawDataJSON),
 		CreatedAt:         time.Now(),
 	}
-	if err := tx.Create(&message).Error; err != nil {
-		return false, err
-	}
-	return true, nil
+	// A message sent from the inbox can be written by both ends at once.
+	created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&message)
+	return created.RowsAffected > 0, created.Error
 }
 
 // LiveTwinWindow is how far apart in time a synced message and the same

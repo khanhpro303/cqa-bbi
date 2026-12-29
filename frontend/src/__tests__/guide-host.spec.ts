@@ -62,13 +62,14 @@ describe('guide for new users', () => {
     expect(auth.user?.guide_seen).toBe(true)
 
     const seen = []
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < 6; step++) {
       seen.push(`${router.currentRoute.value.fullPath} ${target()}`)
       await press('guide-next')
     }
     expect(seen).toEqual([
       '/c1 menu',
       '/c1/messages messages',
+      '/c1/messages messages-work',
       '/c1/chat-memory?tab=cases cases',
       '/c1/chat-memory?tab=internal-work work',
       '/c1/agent-memory?tab=memories memory-add',
@@ -223,10 +224,13 @@ describe('guide for new users', () => {
   it('moves with the arrow keys and ticks the chapters that were finished', async () => {
     const { wrapper, press, key, target } = await open(true)
     await press('guide-chapter-messages')
+    expect(target()).toBe('messages')
+    await key('ArrowRight')
+    expect(target()).toBe('messages-work')
     await key('ArrowRight')
     expect(target()).toBe('cases')
     await key('ArrowLeft')
-    expect(target()).toBe('messages')
+    expect(target()).toBe('messages-work')
     await press('guide-contents')
     expect(wrapper.get('[data-testid="guide-chapter-messages"]').html()).toContain('Đã xem')
     expect(wrapper.get('[data-testid="guide-chapter-agent-memory"]').html()).not.toContain('Đã xem')

@@ -50,13 +50,14 @@ describe('a conversation in the look of its app', () => {
     expect(faces('zalo')).toEqual([true, false, false])
   })
 
-  it('says where to answer, since nothing is sent from here', () => {
-    const wrapper = thread([message()], { platform: 'zalo' })
-    expect(wrapper.get('.chat-readonly').text()).toBe('msg_readonly_in Zalo')
+  it('leaves the place under the messages to the page, which knows how to answer', () => {
+    const wrapper = mount(ChatThread, {
+      props: { messages: [message()], platform: 'zalo', loading: false, images: {}, workIds: new Set<string>() },
+      slots: { foot: '<form class="answer" />' }, global,
+    })
+    expect(wrapper.find('.messages-thread .answer').exists()).toBe(false)
+    expect(wrapper.find('.answer').exists()).toBe(true)
     wrapper.unmount()
-    const other = thread([message()], { platform: 'default' })
-    expect(other.get('.chat-readonly').text()).toBe('msg_readonly')
-    other.unmount()
   })
 
   it('writes the day, and the hour again after a long pause', () => {
@@ -160,7 +161,7 @@ describe('the parts beside the messages', () => {
   it('tells the time in short, and in full', () => {
     const now = Date.parse('2026-12-25T12:00:00Z')
     const ago = (minutes: number) => shortTimeAgo(new Date(now - minutes * 60000).toISOString(), 'en', now)
-    expect([ago(0), ago(5), ago(3 * 60), ago(26 * 60)]).toEqual(['now', '5 min. ago', '3 hr. ago', 'yesterday'])
+    expect([ago(0), ago(5), ago(3 * 60), ago(26 * 60)]).toEqual(['Now', '5 min. ago', '3 hr. ago', 'Yesterday'])
     expect(ago(30 * 24 * 60)).toMatch(/^\d{2}\/\d{2}$/)
     expect(shortTimeAgo(null, 'en')).toBe('—')
     expect(exactTime('nope', 'en')).toBe('—')

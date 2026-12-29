@@ -96,6 +96,10 @@ Các lỗi quyền thường gặp:
 | `POST` | `/tenants/:tenantId/channels/:channelId/test` | `channels:r` |
 | `GET` | `/tenants/:tenantId/conversations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:r` |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w` |
+| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w` |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/read` | `messages:r` |
+| `GET` | `/tenants/:tenantId/conversations/:conversationId/threads` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/evaluations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/export` | `messages:w` |
 
