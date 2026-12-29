@@ -35,7 +35,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Conversation, ReplyDraft } from '../../stores/conversations'
-import { channelTypeLabel } from '../../utils/channel'
+import { chatSourceLabel } from '../../utils/channel'
 import { glow } from '../../utils/glow'
 import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
@@ -57,7 +57,7 @@ const { t, locale } = useI18n()
 
 const name = computed(() => props.row.customer_name || t('msg_unknown_customer'))
 const unread = computed(() => props.row.unread_count ?? 0)
-const source = computed(() => [props.row.channel_type === 'facebook' ? 'Messenger' : channelTypeLabel(props.row.channel_type, t), props.row.channel_name].filter(Boolean).join(' · '))
+const source = computed(() => [chatSourceLabel(props.row, t), props.row.channel_name].filter(Boolean).join(' · '))
 /** Whose words: the name in a group, "we" for staff and bots; a customer alone needs none. */
 const speaker = computed(() => {
   const last = props.row.last_message

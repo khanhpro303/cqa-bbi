@@ -86,7 +86,7 @@ export default {
   guide_messages_title: 'Every conversation in one list',
   guide_messages_text: 'New messages of every channel appear here on their own. Click Unread or To answer to see who needs you, then click a line to open it.',
   guide_messages_reply_title: 'Answer the customer right here',
-  guide_messages_reply_text: 'Open a conversation, type in the box at the bottom and press Send. The customer gets it in Zalo or Messenger from the account of the channel and does not see your name.',
+  guide_messages_reply_text: 'Open a conversation, type in the box at the bottom and press Send. The customer gets it from the account named above the box: your own Zalo, the company Zalo or a fanpage. Writing with the company Zalo takes its own permission.',
   guide_messages_work_title: 'Have an agent work alongside',
   guide_messages_work_text: 'Type {\'@\'} in the reply box, or click Threads, to have an agent look things up and draft while you go on chatting. The customer sees none of it.',
   guide_crm_groups_title: 'Groups and customers',

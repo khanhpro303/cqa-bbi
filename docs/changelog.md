@@ -1,5 +1,17 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
+
+- Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.
+- Owner hoặc Admin gắn Zalo với nhân viên ở **Kênh chat → Nhân viên và khách → [Zalo này của ai?](/usage/personal-zalo#zalo-nay-cua-ai)**. Zalo riêng của ai thì chỉ người đó nhắn được, và không bật bot được trên đó.
+- Quyền mới **[Nhắn bằng Zalo công ty](/admin/users)**: tự nhắn khách bằng bot Zalo và Zalo OA của công ty. Ai đang trả lời được khách thì giữ quyền này, Owner hoặc Admin bỏ của từng người ở trang **Người dùng**.
+- Hỏi CQA và Telegram theo cùng quyền, thẻ gửi tin có thêm dòng **Gửi bằng**.
+- Chưa gắn Zalo nào thì bot, tin nhắn và báo cáo vẫn như cũ. Cách bot trả lời không đổi.
+- Khác ngay khi cập nhật:
+  - Chỉ Owner và Admin đổi được chủ của Zalo cá nhân. Trước đây ai có quyền Sửa **Kênh chat** cũng đổi được.
+  - Thẻ này chỉ còn chọn chủ cho Zalo đang nối ở kênh, không nhập tay mã Zalo khác. Các dòng đã lưu trước đây vẫn giữ.
+  - Kênh có chủ đã rời workspace nhập tin lại bình thường. Trước đây bị dừng.
+
 ## 29/12/2026 · Gọn giao diện điện thoại, avatar và thanh cuộn
 
 - Trên điện thoại, hai dải báo chờ duyệt (khách Zalo OA và bạn bè, nhóm Zalo cá nhân) gom thành một biểu tượng có số trên thanh đầu. Máy tính vẫn giữ hai dải.

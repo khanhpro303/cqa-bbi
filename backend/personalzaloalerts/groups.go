@@ -49,7 +49,8 @@ type Group struct {
 
 func ListGroups(ctx context.Context, channel models.Channel, confirmedOnly bool) ([]Group, error) {
 	groups := make([]Group, 0)
-	if !validChannelBinding(channel) {
+	// The company sends no notices as a staff member.
+	if !validChannelBinding(channel) || channel.StaffZalo() {
 		return groups, nil
 	}
 	if db.DB == nil {
@@ -75,7 +76,7 @@ func ValidateGroup(ctx context.Context, channel models.Channel, groupID string, 
 }
 
 func ValidateGroupTx(tx *gorm.DB, channel models.Channel, groupID string, pendingMetadata map[string]any) (Group, error) {
-	if !validChannelBinding(channel) || !personalZaloID.MatchString(groupID) || groupID == channel.ExternalID {
+	if !validChannelBinding(channel) || channel.StaffZalo() || !personalZaloID.MatchString(groupID) || groupID == channel.ExternalID {
 		return Group{}, ErrGroupUnavailable
 	}
 	query := eligibleGroups(tx, channel).
