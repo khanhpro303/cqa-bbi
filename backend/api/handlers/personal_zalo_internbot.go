@@ -260,7 +260,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if !linked && label != "CASUAL" {
 		// The channel's coordinator picks the agent for the draft, as it
 		// does for a Chatbot reply and on the OA.
-		plan = ai.routeDraftAgent(ctx, channel, req, plan)
+		plan = ai.routeDraftAgent(ctx, channel, req, identity.AgentType, plan)
 		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	}
 	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" && customercases.EnabledFor(channel.Metadata))

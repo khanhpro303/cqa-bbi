@@ -213,8 +213,8 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 	before, after, err := salesmissions.Asked(ctx, c.scope.channel.TenantID, c.userID, shown)
 	var notes int64
 	if err == nil {
-		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ?",
-			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown).Count(&notes).Error
+		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ? AND expires_at > ?",
+			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown, time.Now()).Count(&notes).Error
 	}
 	if err != nil {
 		log.Printf("[customer-email] channel %s: read what else waits: %v", c.scope.channel.ID, err)
@@ -228,7 +228,7 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 			". Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào, trả lời câu hỏi kia thì nhắn kèm mã của nó."
 	}
 	if notes > 0 {
-		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số, soạn sau mail này. Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào."
+		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số hoặc bằng nút Lưu trên liên kết đã gửi, soạn sau mail này. Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
 	return note
 }

@@ -235,6 +235,8 @@ type SecondBrainGrant struct {
 	OnlyNote bool `json:"only_note,omitempty"`
 	// Turn finds the draft that this turn made, to put it under the reply.
 	Turn string `json:"turn"`
+	// At is when the first message of this turn was sent (agents.Told).
+	At time.Time `json:"at,omitzero"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

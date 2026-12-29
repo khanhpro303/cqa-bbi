@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
@@ -402,6 +403,8 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.OrderAction{}) })
 	says, order, text := "", false, "ghi vào second brain: đổi trong 7 ngày"
+	var broken error // the agent fails with it, after its draft unless noDraft
+	noDraft, alone, tooLong := false, false, false
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
 	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
@@ -409,6 +412,9 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		if err != nil || p.SecondBrain == nil || p.SecondBrain.Turn == "" {
 			t.Errorf("the agent runs with %+v, %v", p, err)
 			return agents.RunResult{Text: says}, nil
+		}
+		if noDraft {
+			return agents.RunResult{Text: says}, broken
 		}
 		now, none := time.Now(), models.KnowledgeTagList{}
 		if err := db.DB.Create(&models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: "user-2", Status: models.NoteDraft, Code: "4821", Turn: p.SecondBrain.Turn,
@@ -422,7 +428,7 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		return agents.RunResult{Text: says}, nil
+		return agents.RunResult{Text: says}, broken
 	}))
 	handler := newPersonalZaloChatbotHandler(f.cfg, time.Now)
 	gin.SetMode(gin.TestMode)
@@ -442,13 +448,19 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 	ask := func() (got struct {
 		Reply           string
 		DeliveryReceipt string `json:"delivery_receipt"`
+		Defer           struct {
+			Keywords []string `json:"immediate_keywords"`
+		} `json:"conversation_defer"`
 	}) {
 		t.Helper()
 		last++
 		req := message("99112")
 		req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
 		req.MessageID, req.Text = fmt.Sprint(last), text
-		req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
+		if !alone {
+			req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
+		}
+		req.TextTooLong = tooLong
 		body, err := json.Marshal(req)
 		if err != nil {
 			t.Fatal(err)
@@ -457,7 +469,7 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		turn.Header.Set("X-Request-ID", req.RequestID)
 		out := httptest.NewRecorder()
 		rightsRead = 0
-		if router.ServeHTTP(out, turn); rightsRead != 1 {
+		if router.ServeHTTP(out, turn); rightsRead != 1 && !alone && !tooLong {
 			t.Errorf("%s: the right to train was read %d times in one turn", mode, rightsRead)
 		}
 		if _ = json.Unmarshal(out.Body.Bytes(), &got); out.Code != want {
@@ -506,6 +518,36 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 			t.Errorf("%s, a lesson about handing over: %q", mode, got.Reply)
 		}
 		text = "ghi vào second brain: đổi trong 7 ngày"
+		// When the agent fails the person gets the draft it made, else a word:
+		// neither silence nor what they teach handed to a colleague.
+		broken, says = errors.New("no answer from the model"), ""
+		if got := ask(); got.Reply != draft {
+			t.Errorf("%s, failed after the draft: %q", mode, got.Reply)
+		}
+		noDraft = true
+		if got := ask(); got.Reply != agents.NoteTurnFailed(&engine.SecondBrainGrant{}) {
+			t.Errorf("%s, failed before the draft: %q", mode, got.Reply)
+		}
+		broken, noDraft = nil, false
+		// A message the gateway had to cut reaches no agent.
+		tooLong, says = true, "Em đã đọc."
+		if got := ask(); got.Reply != agents.NoteTextTooLong {
+			t.Errorf("%s, a message that is too long: %q", mode, got.Reply)
+		}
+		tooLong = false
+		// The order to save does not wait for more to come, anything else does.
+		// Sent while that is waited for, it ends the wait.
+		alone, says, want = true, "Bạn xem giúp nhé.", http.StatusAccepted
+		if got := ask(); !slices.Contains(got.Defer.Keywords, "lưu 4821") {
+			t.Errorf("%s, what ends the wait: %v", mode, got.Defer.Keywords)
+		}
+		text, want = "LƯU 4821", http.StatusOK
+		if got := ask(); !strings.HasSuffix(got.Reply, draft) {
+			t.Errorf("%s, the order to save: %q", mode, got.Reply)
+		}
+		text, want = "LƯU 9999", http.StatusAccepted
+		ask()
+		alone, text, want = false, "ghi vào second brain: đổi trong 7 ngày", http.StatusOK
 	}
 	// The code of a draft that waits opens a closed chat, as the draft says.
 	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(map[string]any{"personal_zalo_auto_reply_enabled": true,
@@ -523,5 +565,142 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		}
 		mode, text, want = "a closed chat, draft "+c.status, c.text, c.want
 		ask()
+	}
+}
+
+// Behind the link that Zalo gives, the person who signs in sees the card of
+// their own draft and saves or drops it with a press.
+func TestSecondBrainPageMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	lan := f.member(t, "Lan", "member", `{"second_brain":"rw"}`)
+	minh := f.member(t, "Minh", "member", `{"second_brain":"rw"}`)
+	nam := f.member(t, "Nam", "member", `{"second_brain":"r","knowledge":"rw"}`)
+	v := trainedVault(t, f.tenant)
+	v.page = func(who drivekb.Trainer, id string) (drivekb.Draft, error) {
+		if who.InZalo {
+			t.Error("the page is taken for a chat on Zalo")
+		}
+		d, err := drivekb.GetDraft(t.Context(), f.tenant, who.UserID, id)
+		if err == nil && d.Code != models.NoteOnPage {
+			err = gorm.ErrRecordNotFound
+		}
+		return drivekb.Draft{DriveNoteDraft: d, After: v.vault.Tags, LogLine: "- hôm nay"}, err
+	}
+	waiting := func(code string) string {
+		t.Helper()
+		now, none := time.Now(), models.KnowledgeTagList{}
+		d := models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: lan.id, Status: models.NoteDraft, Code: code, IsNew: true, Path: "quy-trinh/Đổi trả.md", Name: "Đổi trả.md",
+			Content: "Đổi trong 7 ngày", Preview: "Đổi trong 7 ngày", Notice: "Mở liên kết", TagsBefore: none, Tags: models.KnowledgeTagList{"noi-bo"}, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
+		if err := db.DB.Create(&d).Error; err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	call := func(m *appChatMember, method, id, act string, want int) map[string]any {
+		t.Helper()
+		r := m.router()
+		RegisterSecondBrainRoutes(&r.RouterGroup)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/second-brain/drafts/"+id+act, nil))
+		var body struct {
+			Action map[string]any
+			Error  string
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != want || (err != nil && want < 300) {
+			t.Fatalf("%s %s = %d %s, want %d", method, act, w.Code, w.Body, want)
+		}
+		return body.Action
+	}
+	id := waiting(models.NoteOnPage)
+	card := call(lan, http.MethodGet, id, "", http.StatusOK)
+	if text := vaultJSON(card); card["status"] != "pending" || !strings.Contains(text, "Đổi trong 7 ngày") || !strings.Contains(text, "mọi nhân viên") || !strings.Contains(text, "- hôm nay") {
+		t.Errorf("the card is %s", text)
+	}
+	for _, act := range []string{"", "/confirm", "/dismiss"} {
+		method := http.MethodPost
+		if act == "" {
+			method = http.MethodGet
+		}
+		call(minh, method, id, act, http.StatusNotFound)
+		call(nam, method, id, act, http.StatusForbidden)
+		call(lan, method, waiting("4821"), act, http.StatusNotFound) // agreed to by its code
+		call(lan, method, waiting(""), act, http.StatusNotFound)     // has its card in the chat
+	}
+	if len(v.saved) != 0 || draftStatus(t, id) != models.NoteDraft {
+		t.Fatalf("saved %v", v.saved)
+	}
+	if done := call(lan, http.MethodPost, id, "/confirm", http.StatusOK); done["status"] != appchat.Succeeded || !slices.Equal(v.saved, []string{id}) || draftStatus(t, id) != models.NoteSaved {
+		t.Errorf("saved %v: %v", v.saved, done)
+	}
+	if again := call(lan, http.MethodPost, id, "/confirm", http.StatusOK); again["status"] != appchat.Succeeded || len(v.saved) != 1 {
+		t.Errorf("a second press saves %v: %v", v.saved, again)
+	}
+	if late := call(lan, http.MethodPost, id, "/dismiss", http.StatusOK); late["status"] != appchat.Succeeded || draftStatus(t, id) != models.NoteSaved {
+		t.Errorf("turned down after it was saved: %v", late)
+	}
+	id = waiting(models.NoteOnPage)
+	if gone := call(lan, http.MethodPost, id, "/dismiss", http.StatusOK); gone["status"] != "dismissed" || draftStatus(t, id) != models.NoteExpired {
+		t.Errorf("turned down: %v", gone)
+	}
+	if late := call(lan, http.MethodPost, id, "/confirm", http.StatusOK); late["status"] == appchat.Succeeded || len(v.saved) != 1 {
+		t.Errorf("saved after it was turned down: %v", late)
+	}
+}
+
+// On Zalo a word drops a draft, only one's own and only one that waits.
+func TestSecondBrainDiscardsMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	lan := f.member(t, "Lan", "member", `{"second_brain":"rw"}`)
+	v := trainedVault(t, f.tenant)
+	b := secondBrain{vault: v, inZalo: true, turn: "turn", person: workspacePerson{tenantID: f.tenant, userID: lan.id}}
+	draft := func(inZalo bool) models.DriveNoteDraft {
+		t.Helper()
+		d, err := v.DraftNote(t.Context(), f.tenant, drivekb.DraftRequest{Trainer: drivekb.Trainer{UserID: lan.id, InZalo: inZalo}, RulesVersion: "abc", Name: "Đổi trả", Content: "x", Show: b.zaloNoteText})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.DriveNoteDraft
+	}
+	discard := func(b secondBrain, id string) (string, error) {
+		raw, _ := json.Marshal(id)
+		body, err := b.saveOrDiscard(t.Context(), map[string]json.RawMessage{"discard": raw})
+		return vaultJSON(body), err
+	}
+	d := draft(true)
+	other := b
+	other.person.userID = pkg.NewUUID()
+	if _, err := discard(other, d.ID); err == nil || draftStatus(t, d.ID) != models.NoteDraft {
+		t.Errorf("a colleague drops it: %v", err)
+	}
+	agreed := b
+	agreed.codes = []string{d.Code}
+	if _, err := discard(agreed, d.ID); err == nil || draftStatus(t, d.ID) != models.NoteDraft {
+		t.Errorf("dropped in the message that agrees to it: %v", err)
+	}
+	if text, err := discard(b, d.ID); err != nil || !strings.Contains(text, "discarded") || draftStatus(t, d.ID) != models.NoteExpired {
+		t.Errorf("dropped: %s, %v", text, err)
+	}
+	if text, err := discard(b, d.ID); err != nil || strings.Contains(text, "discarded") {
+		t.Errorf("a second time: %s, %v", text, err)
+	}
+	if d = draft(false); d.Code != "" {
+		t.Fatalf("a draft of the app has the code %q", d.Code)
+	}
+	if _, err := discard(b, d.ID); err == nil || draftStatus(t, d.ID) != models.NoteDraft {
+		t.Errorf("a draft of the app is dropped: %v", err)
+	}
+}
+
+// What a draft behind a link shows on Zalo leads to it and holds none of it.
+func TestSecondBrainLinkOnZaloMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	t.Setenv("APP_URL", "https://crm.example.test")
+	at := time.Date(2030, 1, 10, 8, 30, 0, 0, time.UTC)
+	customers, staff := []models.KnowledgeAccessTag{{Audience: models.AccessExternal}}, []models.KnowledgeAccessTag{{Audience: models.AccessInternal}}
+	d := drivekb.Draft{DriveNoteDraft: models.DriveNoteDraft{ID: "d1", Code: models.NoteOnPage, ExpiresAt: at, Path: "a/Đổi trả.md", Preview: "bí mật", Tags: models.KnowledgeTagList{"khach"}, TagsBefore: models.KnowledgeTagList{"noi-bo"}}, Before: staff, After: customers}
+	got := secondBrain{person: workspacePerson{tenantID: f.tenant}}.zaloNoteLink(d)
+	if !strings.HasPrefix(got, "Sửa ghi chú: a/Đổi trả.md\nAi đọc được: ") || !strings.Contains(got, "\nTrước đây: mọi nhân viên\n") || !strings.Contains(got, "trước 15:30") ||
+		!strings.Contains(got, "https://crm.example.test/") || !strings.HasSuffix(got, "note_draft=d1") || strings.Contains(got, "bí mật") {
+		t.Errorf("got %q", got)
 	}
 }

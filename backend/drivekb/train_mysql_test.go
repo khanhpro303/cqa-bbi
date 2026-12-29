@@ -788,3 +788,88 @@ func TestVaultThatCanOnlyBeReadMySQL(t *testing.T) {
 		}
 	}
 }
+
+// With a page to show it on, Zalo also takes what is too long for it, what
+// customers read and what changes the readers. None of these has a code that a
+// message could answer, and only whose draft it is sees it.
+func TestDraftOnPageMySQL(t *testing.T) {
+	h := newVault(t)
+	h.withAuthor()
+	ctx := context.Background()
+	who := h.anyone()
+	who.InZalo, who.Page = true, true
+	draft := func(req DraftRequest) (Draft, string) {
+		t.Helper()
+		req.ShowLink = func(d Draft) string { return "LINK " + d.ID + " " + d.Code }
+		return h.draft(req)
+	}
+	if d, code := draft(newNote(who)); code != "" || len(d.Code) != 4 || strings.HasPrefix(d.Preview, "LINK") || d.Notice != "" {
+		t.Fatalf("one that fits is agreed to by code: %q %+v", code, d)
+	}
+	for name, change := range map[string]func(*DraftRequest){
+		"department": func(r *DraftRequest) { r.Content = tagged("quyen/ke-toan", "Lương.") },
+		"undecided":  func(r *DraftRequest) { r.Content = tagged("quyen/cho-duyet", "Chưa chốt.") },
+	} {
+		req := newNote(who)
+		change(&req)
+		if _, code := draft(req); code != "open_app" {
+			t.Errorf("%s: %q", name, code)
+		}
+	}
+	inApp := h.anyone()
+	page := func(name string, req DraftRequest) Draft {
+		t.Helper()
+		d, code := draft(req)
+		if code != "" || d.Code != models.NoteOnPage || d.Turn != "turn" || d.Notice != "LINK "+d.ID+" page" || strings.HasPrefix(d.Preview, "LINK") {
+			t.Fatalf("%s: %q %+v", name, code, d)
+		}
+		shown, err := h.svc.DraftOnPage(ctx, h.tenant, inApp, d.ID)
+		if err != nil || shown.Preview != d.Preview || !slices.EqualFunc(shown.After, d.After, func(a, b models.KnowledgeAccessTag) bool { return a.Tag == b.Tag }) || shown.LogLine != d.LogLine || shown.Wider != d.Wider {
+			t.Errorf("%s on the page: %+v, %v", name, shown, err)
+		}
+		if found, err := h.svc.DraftsByCode(ctx, h.tenant, who.UserID, []string{"4821", models.NoteOnPage[:1]}); err != nil || len(found) != 0 {
+			t.Errorf("%s has a code: %+v, %v", name, found, err)
+		}
+		other := inApp
+		other.UserID = pkg.NewUUID()
+		if _, err := h.svc.DraftOnPage(ctx, h.tenant, other, d.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Errorf("%s for a colleague: %v", name, err)
+		}
+		return d
+	}
+	customers := newNote(who)
+	customers.Content = tagged("quyen/khach-hang", "Chào.")
+	page("customers", customers)
+	moved := page("moved", DraftRequest{Trainer: who, NoteID: "nhaphang000001", Work: "mở cho khách", Edits: []Edit{{"quyen/noi-bo", "quyen/khach-hang"}}})
+	if saved := h.save(moved.ID); saved.Status != models.NoteSaved || !strings.Contains(h.drive.textOf("nhaphang000001"), "quyen/khach-hang") {
+		t.Errorf("saved from the page: %+v", saved)
+	}
+	if done, err := h.svc.DraftOnPage(ctx, h.tenant, inApp, moved.ID); err != nil || done.Status != models.NoteSaved || done.Content != "" {
+		t.Errorf("after it was saved: %+v, %v", done, err)
+	}
+	long := newNote(who)
+	long.Content += strings.Repeat("dài ", 500)
+	d := page("long", long)
+	for i, want := range []bool{true, false} {
+		if dropped, err := DropDraft(ctx, h.tenant, who.UserID, d.ID); err != nil || dropped != want {
+			t.Errorf("turned down, time %d: %t, %v", i+1, dropped, err)
+		}
+	}
+	if gone, err := GetDraft(ctx, h.tenant, who.UserID, d.ID); err != nil || gone.Status != models.NoteExpired || gone.Content != "" || gone.Notice != "" {
+		t.Errorf("turned down: %+v, %v", gone, err)
+	}
+	// Who the readers are may change while the page is open.
+	d = page("long", long)
+	if err := db.DB.Model(&models.KnowledgeAccessTag{}).Where("tenant_id = ? AND tag = ?", h.tenant, "noi-bo").Update("audience", models.AccessExternal).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.DraftOnPage(ctx, h.tenant, inApp, d.ID); refusalCode(err) != "rights_changed" {
+		t.Errorf("the readers changed: %v", err)
+	}
+	// One of the app has its card there, not here.
+	if d, code := h.draft(DraftRequest{Trainer: inApp, NoteID: "nhaphang000001", Work: "sửa", Edits: []Edit{{"Ký biên bản.", "Ký."}}}); code != "" {
+		t.Fatal(code)
+	} else if _, err := h.svc.DraftOnPage(ctx, h.tenant, inApp, d.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("a draft of the app: %v", err)
+	}
+}

@@ -1,5 +1,15 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Train second brain trên Zalo gần như trong app
+
+- **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.
+- Bot không còn mất chữ khi bạn gửi nội dung dài rồi mới trả lời câu bot hỏi.
+- Tin `LƯU` kèm mã được làm ngay, không phải chờ. Nói “bỏ bản đó đi” thì bot bỏ bản đang chờ.
+- Bot chạy quá giờ hoặc AI lỗi thì vẫn gửi bản đã soạn kịp, hoặc báo để bạn nhắn lại, thay vì im lặng.
+- Zalo OA không còn cần mã ERP nội bộ để train.
+- Trả lời "ok" khi nhiều việc cùng chờ (duyệt giá, gửi mail cho khách, lưu ghi chú) chỉ tính cho đúng việc bạn trả lời.
+- Quyền **Train second brain** không đổi. Chatbot trả lời khách không đổi.
+
 ## 29/12/2026 · Cấu hình báo đơn qua Zalo chia mục rõ hơn
 
 - **[Cấu hình chi tiết](/admin/cloudify-order-notify#cac-muc-trong-cau-hinh-chi-tiet)** của Báo đơn qua Zalo chia thành 7 mục có danh sách bên cạnh, thay cho một bảng hẹp phải cuộn dài. Trên điện thoại, chọn mục ở ô đầu bảng.

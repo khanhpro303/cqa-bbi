@@ -224,15 +224,40 @@ func TestZaloOASecondBrainMySQL(t *testing.T) {
 	}
 }
 
+// Another try is left to faults that pass by themselves, and to turns that are
+// not about a note that waits.
+func TestNoteTurnOver(t *testing.T) {
+	trains := &engine.SecondBrainGrant{UserID: "u"}
+	fault, late := errors.New("connection reset"), fmt.Errorf("model: %w", context.DeadlineExceeded)
+	for name, c := range map[string]struct {
+		grant *engine.SecondBrainGrant
+		err   error
+		want  bool
+	}{
+		"anyone else":           {nil, late, false},
+		"a short fault":         {trains, fault, false},
+		"out of time":           {trains, late, true},
+		"the answer to a draft": {&engine.SecondBrainGrant{UserID: "u", Answered: true}, fault, true},
+	} {
+		if got := noteTurnOver(t.Context(), c.err, c.grant); got != c.want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+}
+
 // noteDraftRuntime also draws a report, as the agents of the app may.
 type noteDraftRuntime struct {
 	recordingRuntime
 	report []byte
+	fail   error
 }
 
 func (r *noteDraftRuntime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 	out, err := r.recordingRuntime.Run(ctx, in)
 	out.SePayReportPNG = r.report
+	if r.fail != nil {
+		return agents.RunResult{}, r.fail
+	}
 	return out, err
 }
 
@@ -405,6 +430,26 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 		if send(c.text, false); (len(replies) == 1) != c.answered {
 			t.Errorf("closed chat, %q while the draft is %s: sent %q", c.text, c.status, replies)
 		}
+	}
+	// When the agent fails the person gets the draft it made, else a word at
+	// once, on the first attempt.
+	runtime.fail = errors.New("no answer from the model")
+	if send("ghi vào second brain: đổi trong 7 ngày", true); !slices.Equal(replies, []string{short}) {
+		t.Errorf("failed after the draft: sent %q", replies)
+	}
+	drafts := runtime.onRun
+	runtime.onRun = nil
+	// A workspace without an ERP code for its staff trains the vault too: the
+	// agent still gets a token for the tools, one that opens nothing of the ERP.
+	if err := f.db.Where("tenant_id = ? AND setting_key = ?", f.tenant, "ai_agent_erp_token_private").Delete(&models.AppSetting{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if send("ghi vào second brain: đổi trong 7 ngày", true); !slices.Equal(replies, []string{agents.NoteTurnFailed(&engine.SecondBrainGrant{})}) {
+		t.Errorf("failed before the draft: sent %q", replies)
+	}
+	runtime.onRun, runtime.fail = drafts, nil
+	if token := runtime.inputs[len(runtime.inputs)-1].AgentToken; token == "" || token == "fixture" {
+		t.Errorf("without an ERP code the agent has the token %q", token)
 	}
 	// "Ok" in front of the code is about the draft, not about a sales mission.
 	question := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: f.tenant, MissionID: pkg.NewUUID(), Code: "NVAAAA", OwnerUserID: f.staff,

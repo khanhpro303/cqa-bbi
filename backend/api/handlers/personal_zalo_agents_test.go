@@ -207,17 +207,17 @@ func TestRoutePersonalZaloAgent(t *testing.T) {
 	}
 	t.Cleanup(func() { agentRouterAsk = previous })
 
-	if plan := routePersonalZaloAgent(context.Background(), cfg, req, start, 30); plan.Selection.Agent.Key != "cong-no" ||
+	if plan := routePersonalZaloAgent(context.Background(), cfg, req, agents.TierPrivate, start, 30); plan.Selection.Agent.Key != "cong-no" ||
 		len(inputs) != 1 || inputs[0] != agents.RouterInput(req.Text) {
 		t.Fatalf("routed plan = %+v inputs %q", plan.Selection, inputs)
 	}
 	req.Text = "  "
-	if plan := routePersonalZaloAgent(context.Background(), cfg, req, start, 30); plan.Selection.Agent.Key != "kho" || len(inputs) != 1 {
+	if plan := routePersonalZaloAgent(context.Background(), cfg, req, agents.TierPrivate, start, 30); plan.Selection.Agent.Key != "kho" || len(inputs) != 1 {
 		t.Fatalf("image-only turn was routed: %+v", plan.Selection)
 	}
 	req.Text = "còn nợ bao nhiêu?"
 	silent := agents.Plan{Mode: agents.ModeSilent, Selection: sel}
-	if plan := routePersonalZaloAgent(context.Background(), cfg, req, silent, 30); plan.Mode != agents.ModeSilent || len(inputs) != 1 {
+	if plan := routePersonalZaloAgent(context.Background(), cfg, req, agents.TierPrivate, silent, 30); plan.Mode != agents.ModeSilent || len(inputs) != 1 {
 		t.Fatalf("a turn without an agent was routed: %+v", plan)
 	}
 }

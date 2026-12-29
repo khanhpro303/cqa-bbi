@@ -63,9 +63,11 @@ type DraftRequest struct {
 	Work       string
 	Index, Map *VaultLine
 
-	// Turn is the turn on Zalo that asks, Show writes what its reply shows.
-	Turn string
-	Show func(Draft) string
+	// Turn is the turn on Zalo that asks, Show writes what its reply shows,
+	// ShowLink what it shows for a draft on a page (Trainer.Page).
+	Turn     string
+	Show     func(Draft) string
+	ShowLink func(Draft) string
 }
 
 // Draft is a draft with what the person must know before they agree.
@@ -78,6 +80,8 @@ type Draft struct {
 	// Locked says that the person themselves will not be able to read it.
 	Locked  bool
 	LogLine string
+	// onPage: Zalo itself must not take the yes to it.
+	onPage bool
 }
 
 func needsApp(why string) error {
@@ -165,7 +169,7 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 	}
 	now := s.now()
 	d.ID, d.Status, d.ExpiresAt, d.CreatedAt, d.UpdatedAt = pkg.NewUUID(), models.NoteDraft, now.Add(DraftTTL), now, now
-	d.Code, d.Turn, d.Done, d.Skipped = "", "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
+	d.Code, d.Turn, d.Notice, d.Done, d.Skipped = "", "", "", models.KnowledgeTagList{}, models.KnowledgeTagList{}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Drafts are found first and then changed by their ID. A change by
 		// anything else locks the room for new rows as well, and two drafts made
@@ -177,7 +181,7 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 		}
 		replace := func(id string) (bool, error) {
 			old := tx.Model(&models.DriveNoteDraft{}).Where("id = ? AND status = ?", id, models.NoteDraft).
-				Updates(map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "updated_at": now})
+				Updates(map[string]any{"status": models.NoteReplaced, "content": "", "preview": "", "notice": "", "updated_at": now})
 			return old.RowsAffected == 1, old.Error
 		}
 		if req.DraftID != "" {
@@ -206,9 +210,17 @@ func (s *Service) DraftNote(ctx context.Context, tenantID string, req DraftReque
 				return err
 			}
 			out.DriveNoteDraft = d
-			d.Turn, d.Preview = req.Turn, req.Show(out)
-			if len(utf16.Encode([]rune(d.Preview))) > maxZaloText {
+			d.Turn = req.Turn
+			shown := req.Show(out)
+			switch long := len(utf16.Encode([]rune(shown))) > maxZaloText; {
+			case !long && !out.onPage:
+				d.Preview = shown
+			case !req.Page:
 				return needsApp("Nội dung này dài quá để xem lại trên Zalo.")
+			default:
+				d.Code = models.NoteOnPage
+				out.DriveNoteDraft = d
+				d.Notice = req.ShowLink(out)
 			}
 		}
 		return Unlogged(tx).Create(&d).Error
@@ -245,6 +257,37 @@ func GetDraft(ctx context.Context, tenantID, userID, id string) (models.DriveNot
 	return d, err
 }
 
+// DraftOnPage returns a draft that who agrees to on a page of the app, with what
+// they must know before they do; gorm.ErrRecordNotFound for any other. One that
+// no longer waits comes without that.
+func (s *Service) DraftOnPage(ctx context.Context, tenantID string, who Trainer, id string) (Draft, error) {
+	d, err := GetDraft(ctx, tenantID, who.UserID, id)
+	if err == nil && d.Code != models.NoteOnPage {
+		err = gorm.ErrRecordNotFound
+	}
+	out := Draft{DriveNoteDraft: d}
+	if err != nil || d.Status != models.NoteDraft {
+		return out, err
+	}
+	if !d.IsNew {
+		// The draft holds the whole note, which may have been closed since.
+		if _, err := s.ReadLive(ctx, tenantID, who, d.FileID); err != nil {
+			return Draft{}, err
+		}
+	}
+	v, err := s.viewFor(ctx, tenantID, who)
+	if err != nil {
+		return Draft{}, err
+	}
+	out.Before, out.After = v.rightsOf(d.TagsBefore), v.rightsOf(d.Tags)
+	if rightsSum(out.After) != d.RightsMD5 {
+		return Draft{}, errRightsChanged
+	}
+	out.Wider, out.Locked = wider(out.Before, out.After), !overlaps(d.Tags, Readable(v.rules.Tags, v.reader))
+	out.LogLine = logLine(d, s.now().In(s.location(tenantID)).Format(time.DateOnly))
+	return out, nil
+}
+
 // ShowAgain has the reply of another turn on Zalo show a draft that waits.
 func (s *Service) ShowAgain(ctx context.Context, tenantID, userID, id, turn string) error {
 	return db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
@@ -252,11 +295,13 @@ func (s *Service) ShowAgain(ctx context.Context, tenantID, userID, id, turn stri
 		Updates(map[string]any{"turn": turn, "updated_at": s.now()}).Error
 }
 
-// DropDraft forgets a draft that userID turned down.
-func DropDraft(ctx context.Context, tenantID, userID, id string) error {
-	return db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
+// DropDraft forgets a draft that userID turned down, and reports whether it
+// still waited.
+func DropDraft(ctx context.Context, tenantID, userID, id string) (bool, error) {
+	dropped := db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).
 		Where("id = ? AND tenant_id = ? AND user_id = ? AND status = ?", id, tenantID, userID, models.NoteDraft).
-		Updates(map[string]any{"status": models.NoteExpired, "content": "", "preview": "", "updated_at": time.Now()}).Error
+		Updates(map[string]any{"status": models.NoteExpired, "content": "", "preview": "", "notice": "", "updated_at": time.Now()})
+	return dropped.RowsAffected == 1, dropped.Error
 }
 
 // RecentDrafts returns the drafts of userID that wait for them, are being
@@ -435,15 +480,18 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 		d.Preview = lineDiff(base, d.Content)
 	}
 	if v.trainer.InZalo {
+		moved := !d.IsNew && !slices.Equal(d.Tags, d.TagsBefore)
+		customers := slices.ContainsFunc(append(slices.Clone(out.Before), out.After...), forCustomers)
 		switch {
-		case !d.IsNew && !slices.Equal(d.Tags, d.TagsBefore):
+		case moved && !v.trainer.Page:
 			return Draft{}, needsApp("Đổi quyền đọc của ghi chú cần xác nhận trong app.")
-		case slices.ContainsFunc(append(slices.Clone(out.Before), out.After...), forCustomers):
+		case customers && !v.trainer.Page:
 			return Draft{}, needsApp("Ghi chú cho khách hàng đọc cần xác nhận trong app.")
 		case !forEveryone(out.After):
 			// Colleagues may read what the bot says on Zalo (Phiên agent).
-			return Draft{}, needsApp("Trên Zalo chỉ ghi được ghi chú mở cho mọi nhân viên.")
+			return Draft{}, needsApp("Trên Zalo chỉ ghi được ghi chú mà mọi nhân viên đọc được.")
 		}
+		out.onPage = moved || customers
 	}
 	if size := utf8.RuneCountInString(d.Preview); size > maxDraftChars {
 		return Draft{}, refuseNote("too_long", "Mỗi lần xác nhận tối đa %d ký tự để người dùng còn đọc lại được, bản này %d. Tách thành nhiều ghi chú, hoặc soạn một phần, chờ người dùng lưu xong rồi mới soạn phần tiếp.", maxDraftChars, size)
@@ -456,7 +504,7 @@ func (v vaultView) checkDraft(d *models.DriveNoteDraft, base string) (Draft, err
 func (v vaultView) checkTags(n note) error {
 	var usable []string
 	for _, right := range v.rules.Tags {
-		if !v.trainer.InZalo || (right.Audience == models.AccessInternal && right.Tag != PendingTag) {
+		if !v.trainer.InZalo || v.trainer.MayGive(right) {
 			usable = append(usable, AccessTagPrefix+right.Tag)
 		}
 	}
@@ -466,9 +514,9 @@ func (v vaultView) checkTags(n note) error {
 		case !v.trainer.InZalo:
 			return refuseNote(code, "%s %s", why, fmt.Sprintf(choose, strings.Join(usable, ", ")))
 		case len(usable) == 0:
-			return needsApp("Kho chưa có thẻ quyền nào mở riêng cho mọi nhân viên nên chưa ghi được trên Zalo.")
+			return needsApp("Kho chưa có thẻ quyền nào mở cho mọi nhân viên nên chưa ghi được trên Zalo.")
 		}
-		return refuseNote(code, "%s Trên Zalo chỉ dùng được thẻ mở cho mọi nhân viên: %s. Người dùng muốn quyền khác thì mời họ nhắn ở Hỏi CQA trong app hoặc Telegram.", why, strings.Join(usable, ", "))
+		return refuseNote(code, "%s Trên Zalo chỉ dùng được thẻ mà mọi nhân viên đọc được: %s. Người dùng muốn quyền khác thì mời họ nhắn ở Hỏi CQA trong app hoặc Telegram.", why, strings.Join(usable, ", "))
 	}
 	if n.Err != "" || len(n.Access) == 0 {
 		return refuse("tag_missing", "Ghi chú phải có thẻ quyền trong tags.", "Hỏi người dùng chọn một trong: %s. Chưa chốt được thì dùng "+AccessTagPrefix+PendingTag+".")
@@ -488,6 +536,12 @@ func (v vaultView) checkTags(n note) error {
 		return refuseNote("tag_conflict", "Thẻ cho toàn công ty hoặc cho khách hàng phải đứng một mình.")
 	}
 	return nil
+}
+
+// MayGive reports whether a note written on Zalo may have the right: everyone
+// who works here reads it, and customers too where a page shows the draft.
+func (who Trainer) MayGive(right models.KnowledgeAccessTag) bool {
+	return right.Tag != PendingTag && (right.Audience == models.AccessInternal || (who.Page && right.Audience == models.AccessExternal))
 }
 
 func (v vaultView) rightsOf(tags []string) (out []models.KnowledgeAccessTag) {

@@ -37,7 +37,7 @@ func LoggedToolArgs(tool string, args map[string]json.RawMessage) map[string]jso
 		return args
 	}
 	kept := map[string]json.RawMessage{}
-	for _, name := range []string{"file", "note_id", "draft_id", "from"} {
+	for _, name := range []string{"file", "note_id", "draft_id", "discard", "from"} {
 		if value, ok := args[name]; ok && len(value) <= 200 {
 			kept[name] = value
 		}
@@ -75,7 +75,7 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 		return nil, err
 	}
 	all := strings.Join(texts, "\n")
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyNotes(all), Turn: uuid.NewString()}, nil
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyNotes(all), Turn: uuid.NewString(), At: first}, nil
 }
 
 // AnswersNoteDraft reports whether text has the code of a draft that waits for
@@ -101,6 +101,35 @@ func AnswersNoteDraft(ctx context.Context, tenantID, text string, grant func() *
 		log.Printf("[second-brain] tenant %s: find the draft a message answers: %v", tenantID, err)
 	}
 	return waiting > 0
+}
+
+// SavesNoteNow reports whether text is nothing but the order to save a draft
+// that waits for the person grant names. There is no more to come that the
+// answer could need, so no channel waits for further messages before it works.
+func SavesNoteNow(ctx context.Context, tenantID, text string, grant func() *engine.SecondBrainGrant) bool {
+	return onlyNotes(text) && AnswersNoteDraft(ctx, tenantID, text, grant)
+}
+
+// SaveOrders are the words that save the drafts which wait for the person of
+// grant, as each says at its end, for a chat that collects messages and has to
+// know after which there are no more to come.
+func SaveOrders(ctx context.Context, tenantID string, grant *engine.SecondBrainGrant) (orders []string) {
+	if grant == nil {
+		return nil
+	}
+	var codes []string
+	d, err := database(ctx)
+	if err == nil {
+		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code NOT IN ?", tenantID, grant.UserID, models.NoteDraft, []string{"", models.NoteOnPage}).
+			Order("created_at DESC").Limit(20).Pluck("code", &codes).Error
+	}
+	if err != nil {
+		log.Printf("[second-brain] tenant %s: find the drafts that wait: %v", tenantID, err)
+	}
+	for _, code := range codes {
+		orders = append(orders, "lưu "+code, "luu "+code, "ok lưu "+code)
+	}
+	return orders
 }
 
 // WithoutNoteAnswer splits off the lines of text that are about saving a note
@@ -149,7 +178,7 @@ func NoteDraftText(ctx context.Context, tenantID string, grant *engine.SecondBra
 	d, err := database(ctx)
 	if err == nil {
 		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND turn = ?", tenantID, grant.UserID, models.NoteDraft, grant.Turn).
-			Order("updated_at DESC").Limit(1).Pluck("preview", &shown).Error
+			Order("updated_at DESC").Limit(1).Pluck("COALESCE(NULLIF(notice, ''), preview)", &shown).Error
 	}
 	if err != nil {
 		log.Printf("[second-brain] tenant %s: read the draft to show: %v", tenantID, err)
@@ -159,6 +188,21 @@ func NoteDraftText(ctx context.Context, tenantID string, grant *engine.SecondBra
 	}
 	return shown[0]
 }
+
+// NoteTurnFailed is what a person who trains the vault is told when the agent
+// did not get to an answer, in place of silence or of passing on what they
+// wrote to a colleague. grant is that of the turn.
+func NoteTurnFailed(grant *engine.SecondBrainGrant) string {
+	if grant != nil && len(grant.Codes) > 0 {
+		// The save may have gone through before the agent failed.
+		return "Dạ, em chưa báo được kết quả lưu ghi chú vì hệ thống đang chậm. Anh/chị nhắn \"ghi chú vừa rồi lưu xong chưa\" để em xem lại, chưa cần soạn lại ạ."
+	}
+	return "Dạ, em chưa làm xong yêu cầu này vì quá thời gian chờ hoặc hệ thống đang lỗi. Anh/chị nhắn lại giúp em, nội dung dài thì chia thành từng phần nhỏ ạ."
+}
+
+// NoteTextTooLong is what they are told of a message that personal Zalo cannot
+// hand on.
+const NoteTextTooLong = "Dạ, tin này dài quá 2.000 ký tự nên em chưa đọc được. Anh/chị chia thành vài tin ngắn hơn, gửi hết rồi nhắn \"soạn giúp em\" ạ."
 
 const (
 	// replyWasCut ends a reply that gave way to the draft under it.
