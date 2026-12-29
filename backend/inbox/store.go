@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -265,10 +266,16 @@ func (s *Service) Discard(ctx context.Context, tenantID, userID, conversationID,
 
 // record puts a delivered message into its conversation. The channel's own copy
 // of it may have come first, or comes later: either way there is one message.
-func (s *Service) record(ctx context.Context, raw map[string]any, row models.InboxOutgoing, messageID string, at time.Time) error {
+func (s *Service) record(ctx context.Context, raw map[string]any, row models.InboxOutgoing, messageID string, began, at time.Time) error {
 	raw["cqa_source"] = "staff"
 	raw["cqa_sent_by"] = map[string]string{"id": row.UserID, "name": row.SenderName}
 	raw["cqa_client_id"] = row.ClientID
+	if mode, awaits := raw[engine.AwaitsCopy]; awaits {
+		raw[engine.AwaitsCopy] = began.UnixMilli()
+		if messageID != "" && mode == engine.CopyUnlessNamed {
+			delete(raw, engine.AwaitsCopy)
+		}
+	}
 	content, attachments := row.Text, []channels.Attachment{}
 	if row.Kind != Text {
 		attachments = append(attachments, channels.Attachment{Type: row.Kind, Name: row.FileName, LocalPath: row.FilePath})
@@ -296,6 +303,29 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 		if err != nil {
 			return err
 		}
+		if raw[engine.AwaitsCopy] != nil {
+			early, err := earlyCopy(tx, row, messageID, content, began, at)
+			if err != nil {
+				return err
+			}
+			if early != "" {
+				messageID = early
+				delete(raw, engine.AwaitsCopy)
+				if rawJSON, err = json.Marshal(raw); err != nil {
+					return err
+				}
+			} else if raw[engine.AwaitsCopy] != nil {
+				// The same words sent twice: the copy of this one settled with the
+				// other, whose own copy is left for this one.
+				var taken int64
+				if err := tx.Model(&models.Message{}).Where("tenant_id = ? AND conversation_id = ? AND external_message_id = ?", row.TenantID, row.ConversationID, messageID).Count(&taken).Error; err != nil {
+					return err
+				}
+				if taken > 0 {
+					messageID = "cqa:" + row.ID
+				}
+			}
+		}
 		message := models.Message{ID: uuid.NewString(), TenantID: row.TenantID, ConversationID: row.ConversationID, ExternalMessageID: messageID,
 			SenderType: "agent", SenderName: row.SenderName, Content: content, ContentType: row.Kind, Attachments: string(attachmentsJSON),
 			SentAt: at, RawData: string(rawJSON), CreatedAt: time.Now()}
@@ -322,6 +352,32 @@ func (s *Service) record(ctx context.Context, raw map[string]any, row models.Inb
 			"status": Sent, "error": "", "text": "", "file_name": "", "file_path": "", "updated_at": time.Now().UTC(),
 		}).Error
 	})
+}
+
+// earlyCopy is the ID of the channel's own copy of a message just delivered,
+// when a sync brought it before the message was recorded.
+func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, messageID, content string, began, at time.Time) (string, error) {
+	var copies []models.Message
+	if err := tx.Select("external_message_id", "content", "content_type", "attachments", "sent_at").
+		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'agent'", row.TenantID, row.ConversationID).
+		Where("sent_at BETWEEN ? AND ?", began.Add(-engine.CopyMargin), at.Add(engine.CopyMargin)).
+		Where("NOT JSON_CONTAINS_PATH(COALESCE(raw_data, '{}'), 'one', '$.cqa_client_id')").Find(&copies).Error; err != nil {
+		return "", err
+	}
+	for _, m := range copies {
+		if m.ExternalMessageID == messageID {
+			return messageID, nil
+		}
+	}
+	mine := engine.NearestSent(copies, func(m models.Message) bool {
+		found := channels.SyncedMessage{Content: m.Content, ContentType: m.ContentType}
+		_ = json.Unmarshal([]byte(m.Attachments), &found.Attachments)
+		return engine.SameSentMessage(row.Kind, content, found)
+	}, at)
+	if mine == nil {
+		return "", nil
+	}
+	return mine.ExternalMessageID, nil
 }
 
 // DeleteConversations removes what the inbox keeps of conversations being

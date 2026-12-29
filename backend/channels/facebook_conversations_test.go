@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -27,5 +28,17 @@ func TestFacebookConversationStoresParticipantPSID(t *testing.T) {
 	}
 	if conversations[0].ExternalUserID != "200" {
 		t.Fatalf("PSID=%q want 200", conversations[0].ExternalUserID)
+	}
+}
+
+// An error that is logged or shown must not carry the Page's token.
+func TestFacebookErrorsKeepTheToken(t *testing.T) {
+	adapter := NewFacebookAdapter(FacebookCredentials{PageID: "100", AccessToken: "secret-token"})
+	adapter.client = &http.Client{Transport: facebookConversationRoundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection reset")
+	})}
+	_, err := adapter.FetchRecentConversations(t.Context(), time.Now(), 10)
+	if err == nil || strings.Contains(err.Error(), "secret-token") || !strings.Contains(err.Error(), "connection reset") {
+		t.Errorf("error = %v", err)
 	}
 }

@@ -89,7 +89,7 @@ export default {
   guide_messages_title: 'Mọi hội thoại trong một danh sách',
   guide_messages_text: 'Tin mới của mọi kênh tự hiện lên đây. Bấm Chưa đọc hoặc Chờ trả lời để biết ai đang cần bạn, rồi bấm một dòng để mở.',
   guide_messages_reply_title: 'Trả lời khách ngay tại đây',
-  guide_messages_reply_text: 'Mở một hội thoại, gõ ở ô dưới cùng rồi bấm Gửi. Khách nhận tin trên Zalo từ tài khoản của kênh, không thấy tên bạn. Riêng Messenger thì vẫn trả lời bên Messenger.',
+  guide_messages_reply_text: 'Mở một hội thoại, gõ ở ô dưới cùng rồi bấm Gửi. Khách nhận tin trên Zalo hoặc Messenger từ tài khoản của kênh, không thấy tên bạn.',
   guide_messages_work_title: 'Nhờ agent làm song song',
   guide_messages_work_text: 'Gõ {\'@\'} trong ô trả lời, hoặc bấm Luồng việc, để giao tra cứu và soạn sẵn cho agent trong lúc bạn vẫn chat với khách. Khách không thấy gì trong luồng.',
   guide_crm_groups_title: 'Nhóm và khách hàng',

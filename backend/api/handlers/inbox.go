@@ -41,6 +41,9 @@ func NewInbox(cfg *config.Config) *inbox.Service {
 	return inbox.New(db.DB, map[string]inbox.Route{
 		"personal_zalo_import": inbox.PersonalZalo{GatewayURL: cfg.PersonalZaloGatewayBaseURL},
 		"zalo_oa":              inbox.ZaloOA{EncryptionKey: cfg.EncryptionKey},
+		"facebook":             inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
+		"instagram":            inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
+		"shopee":               inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
 	})
 }
 

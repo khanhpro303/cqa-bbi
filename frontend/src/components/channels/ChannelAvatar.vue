@@ -111,7 +111,7 @@ const altText = computed(() => {
   if (isZaloOa.value) return 'Zalo OA'
   if (type.value === 'personal_zalo_import') return 'Zalo cá nhân'
   if (type.value === 'facebook') return 'Messenger'
-  return type.value
+  return ({ instagram: 'Instagram', shopee: 'Shopee' } as Record<string, string>)[type.value] ?? type.value
 })
 
 const numericSize = computed(() => {

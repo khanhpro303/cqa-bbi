@@ -233,6 +233,20 @@ func (s *Scheduler) Stop() {
 	log.Println("[scheduler] stopped")
 }
 
+// pancakeSyncTime bounds the turn of a channel read through Pancake, whose pace
+// is slow: a shop with a week of many conversations leaves time for the others
+// and goes on at its next turn.
+const pancakeSyncTime = 3 * time.Minute
+
+func (s *Scheduler) syncDue(ctx context.Context, channel models.Channel) error {
+	if channels.IsPancake(channel.ChannelType) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, pancakeSyncTime)
+		defer cancel()
+	}
+	return s.syncEngine.SyncChannel(ctx, channel)
+}
+
 func (s *Scheduler) syncAllChannelsTask() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -274,7 +288,7 @@ func (s *Scheduler) syncAllChannelsTask() {
 			continue
 		}
 
-		if err := s.syncEngine.SyncChannel(ctx, ch); err != nil {
+		if err := s.syncDue(ctx, ch); err != nil {
 			log.Printf("[scheduler] sync channel %s failed: %v", ch.Name, err)
 		} else {
 			synced++
