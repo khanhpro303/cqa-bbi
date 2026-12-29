@@ -137,6 +137,9 @@ export default {
   msg_open_original: 'Open original image',
   msg_sticker_note: '[Sticker]',
   msg_image_note: '[Image]',
+  msg_video_note: '[Video]',
+  msg_play_video: 'Play video',
+  msg_video_failed: 'This video cannot play here. Download it to watch.',
   msg_file_note: '[Attached file]',
   msg_recalled_note: 'This message was taken back',
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,12 +22,14 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/appchat"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 // The Messages page as an inbox: what is unread or waits for an answer, and
@@ -351,7 +354,53 @@ type inboxQuote struct {
 	ID         string `json:"id"`
 	SenderName string `json:"sender_name"`
 	Text       string `json:"text"`
+	// File is what that message carried, to show small beside its words.
+	File *inboxQuoteFile `json:"file,omitempty"`
 }
+
+type inboxQuoteFile struct {
+	Kind    string `json:"kind"` // image, video or file
+	Name    string `json:"name,omitempty"`
+	Preview string `json:"preview,omitempty"` // the address of a picture of it
+}
+
+// inboxFile reads the first attachment of a message, or what its content says
+// when an older import kept only Zalo's own object; nil for words alone.
+func inboxFile(m models.Message) *inboxQuoteFile {
+	var files []channels.Attachment
+	_ = json.Unmarshal([]byte(m.Attachments), &files)
+	var first channels.Attachment
+	if len(files) > 0 {
+		first = files[0]
+	}
+	kind := strings.ToLower(cmp.Or(first.Type, m.ContentType))
+	var object struct {
+		Thumb string `json:"thumb"`
+	}
+	_ = json.Unmarshal([]byte(m.Content), &object)
+	https := func(addresses ...string) string {
+		for _, address := range addresses {
+			if strings.HasPrefix(address, "https://") {
+				return address
+			}
+		}
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(kind, "image") || kind == "photo" || kind == "gif" || kind == "sticker":
+		if first.LocalPath != "" {
+			return &inboxQuoteFile{Kind: "image", Preview: "/api/v1/files/" + first.LocalPath}
+		}
+		return &inboxQuoteFile{Kind: "image", Preview: https(first.URL, zaloimage.PersonalPhotoPreviewURL(m.Content), object.Thumb)}
+	case strings.HasPrefix(kind, "video") || !strings.HasPrefix(kind, "audio") && kind != "voice" && (inboxVideoName.MatchString(first.Name) || inboxVideoName.MatchString(first.LocalPath)):
+		return &inboxQuoteFile{Kind: "video", Name: first.Name, Preview: https(object.Thumb)}
+	case kind == "file" || len(files) > 0:
+		return &inboxQuoteFile{Kind: "file", Name: first.Name}
+	}
+	return nil
+}
+
+var inboxVideoName = regexp.MustCompile(`(?i)\.(mp4|mov|webm)$`)
 
 type inboxSentBy struct {
 	ID   string `json:"id"`
@@ -390,7 +439,7 @@ func inboxMessages(ctx context.Context, conversation models.Conversation, messag
 	}
 	for part := range slices.Chunk(ids, 500) {
 		var originals []models.Message
-		if err := db.DB.WithContext(ctx).Select("id", "external_message_id", "sender_name", inboxContent, "content_type").
+		if err := db.DB.WithContext(ctx).Select("id", "external_message_id", "sender_name", inboxContent, "content_type", "attachments").
 			Where("tenant_id = ? AND conversation_id = ? AND external_message_id IN ?", conversation.TenantID, conversation.ID, part).Find(&originals).Error; err != nil {
 			return out, err
 		}
@@ -400,7 +449,7 @@ func inboxMessages(ctx context.Context, conversation models.Conversation, messag
 				text = "[" + original.ContentType + "]"
 			}
 			for _, id := range quotes[original.ExternalMessageID] {
-				*out[id].Quote = inboxQuote{ID: original.ID, SenderName: original.SenderName, Text: text}
+				*out[id].Quote = inboxQuote{ID: original.ID, SenderName: original.SenderName, Text: text, File: inboxFile(original)}
 			}
 		}
 	}

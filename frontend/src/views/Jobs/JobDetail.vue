@@ -1608,7 +1608,8 @@ function parseImagePayloadCached(content: string): ImageMessageView | null {
 
 function displayMessageImage(msg: any): ImageMessageView | null {
   const content = typeof msg?.content === 'string' ? msg.content : ''
-  if (!content || archivedMediaCaption(content, msg.content_type, msg.attachments) !== undefined) return null
+  // A native video keeps its card here: this view has no player.
+  if (!content || (msg.content_type !== 'video' && archivedMediaCaption(content, msg.content_type, msg.attachments) !== undefined)) return null
   return parseImagePayloadCached(content)
 }
 

@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Xem video và ảnh được trích dẫn trong Tin nhắn
+
+- Video khách gửi phát ngay trong khung chat, kể cả video gửi dạng file trên Zalo cá nhân. Trước đây tin hiện một đoạn mã và một nút file.
+- Tin trả lời hiện ảnh nhỏ của ảnh được trích dẫn, biểu tượng cho video và file, giống ứng dụng Zalo. Trích dẫn chỉ có trên Zalo cá nhân và Zalo OA.
+- Chỉ đổi phần hiển thị. Quyền và chatbot không đổi.
+
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 
 - **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.

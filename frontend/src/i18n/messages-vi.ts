@@ -137,6 +137,9 @@ export default {
   msg_open_original: 'Mở ảnh gốc',
   msg_sticker_note: '[Sticker]',
   msg_image_note: '[Ảnh]',
+  msg_video_note: '[Video]',
+  msg_play_video: 'Phát video',
+  msg_video_failed: 'Không phát được video ở đây, hãy tải về để xem.',
   msg_file_note: '[File đính kèm]',
   msg_recalled_note: 'Tin nhắn đã được thu hồi',
 

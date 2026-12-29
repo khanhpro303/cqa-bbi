@@ -207,6 +207,14 @@ func TestInboxMessagesMySQL(t *testing.T) {
 	if fmt.Sprint(m["quote"]) != fmt.Sprint(map[string]any{"id": ids[0], "sender_name": "customer", "text": "tin 0"}) || m["sent_by"].(map[string]any)["name"] != "Lan" || m["client_id"] != "c9" {
 		t.Errorf("message = %v", m)
 	}
+
+	// The picture it answers comes along, from our copy of it.
+	db.DB.Model(&models.Message{}).Where("id = ?", ids[0]).Updates(map[string]any{"content": "", "content_type": "image", "attachments": `[{"type":"image","local_path":"t/c/personal-zalo/a.jpg"}]`})
+	_, answer = read("limit=1")
+	quote := answer["messages"].([]any)[0].(map[string]any)["quote"].(map[string]any)
+	if fmt.Sprint(quote["file"]) != fmt.Sprint(map[string]any{"kind": "image", "preview": "/api/v1/files/t/c/personal-zalo/a.jpg"}) {
+		t.Errorf("quote = %v", quote)
+	}
 }
 
 // Who may answer is the app's own right to change conversations; what is on
