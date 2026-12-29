@@ -78,7 +78,7 @@ export default {
   kd_people_none: 'Không có ai.',
 
   kd_train: 'Train bằng chat',
-  kd_train_hint: 'Nhắn điều cần nhớ cho Hỏi CQA (trong app, Telegram) hoặc chatbot Zalo. Bot làm theo AGENTS.md của thư mục, soạn bản ghi, và chỉ ghi khi người nhắn xác nhận.',
+  kd_train_hint: 'Nhắn điều cần nhớ, hoặc gửi file và nhờ “nạp vào tri thức”, cho Hỏi CQA (trong app, Telegram) hoặc chatbot Zalo. Bot làm theo AGENTS.md của thư mục, soạn bản ghi, và chỉ ghi khi người nhắn xác nhận.',
   kd_train_failed: 'Chưa xem được phần này.',
   kd_train_ready: 'Sẵn sàng',
   kd_train_missing: 'Chưa có',

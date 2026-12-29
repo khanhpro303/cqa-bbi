@@ -37,7 +37,7 @@ func LoggedToolArgs(tool string, args map[string]json.RawMessage) map[string]jso
 		return args
 	}
 	kept := map[string]json.RawMessage{}
-	for _, name := range []string{"file", "note_id", "draft_id", "discard", "from"} {
+	for _, name := range []string{"file", "note_id", "draft_id", "discard", "from", "file_id", "page"} {
 		if value, ok := args[name]; ok && len(value) <= 200 {
 			kept[name] = value
 		}
@@ -45,29 +45,37 @@ func LoggedToolArgs(tool string, args map[string]json.RawMessage) map[string]jso
 	return kept
 }
 
-// TurnSecondBrain is the grant of a turn on Zalo to train the vault; nil
-// without the right to, without a connected folder, or while the company has
-// its agents switched off. texts are the messages of the turn as they were
-// typed, the first of them sent at first. As for TurnAssistants the caller has
-// proven that they come from chat, and that its user is a current member.
-func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, first time.Time) (*engine.SecondBrainGrant, error) {
-	if chat.UserID == "" {
-		return nil, nil
-	}
+// trainsVault reports whether the user of c may train the vault now: they have
+// the right to, the company's agents are switched on, and a folder is connected.
+func (c PersonalChat) trainsVault(ctx context.Context) (bool, error) {
 	// Nearly everyone stops here, before anything else is read.
-	may, err := MemberRights(ctx, chat.TenantID, chat.UserID)
+	may, err := MemberRights(ctx, c.TenantID, c.UserID)
 	if err != nil || !may(models.PermSecondBrain, "w") {
-		return nil, err
+		return false, err
 	}
 	d, err := database(ctx)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	if on, err := agentswitch.Enabled(d, chat.TenantID); err != nil || !on {
-		return nil, err
+	if on, err := agentswitch.Enabled(d, c.TenantID); err != nil || !on {
+		return false, err
 	}
 	var folders int64
-	if err := d.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ? AND enabled = ?", chat.TenantID, true).Count(&folders).Error; err != nil || folders == 0 {
+	err = d.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ? AND enabled = ?", c.TenantID, true).Count(&folders).Error
+	return err == nil && folders > 0, err
+}
+
+// TurnSecondBrain is the grant of a turn on Zalo to train the vault; nil
+// without the right to, without a connected folder, or while the company has
+// its agents switched off. texts are the messages of the turn as they were
+// typed, the first of them sent at first and the last at last. As for
+// TurnAssistants the caller has proven that they come from chat, and that its
+// user is a current member.
+func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, first, last time.Time) (*engine.SecondBrainGrant, error) {
+	if chat.UserID == "" {
+		return nil, nil
+	}
+	if trains, err := chat.trainsVault(ctx); err != nil || !trains {
 		return nil, err
 	}
 	since, err := chat.linkedSince(ctx)
@@ -75,7 +83,7 @@ func TurnSecondBrain(ctx context.Context, chat PersonalChat, texts []string, fir
 		return nil, err
 	}
 	all := strings.Join(texts, "\n")
-	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyNotes(all), Turn: uuid.NewString(), At: first}, nil
+	return &engine.SecondBrainGrant{UserID: chat.UserID, Codes: saveCodes(texts), Answered: len(ordersIn(all)) > 0, OnlyNote: onlyNotes(all), Turn: uuid.NewString(), At: first, Last: last}, nil
 }
 
 // AnswersNoteDraft reports whether text has the code of a draft that waits for

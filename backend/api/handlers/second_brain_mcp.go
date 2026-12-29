@@ -101,8 +101,9 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 	if err == nil {
 		chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
 		b := secondBrain{vault: vault, person: person, inZalo: true, codes: p.SecondBrain.Codes, turn: p.SecondBrain.Turn,
-			page: agenttask.NoteDraftLink(p.TenantID, "") != "",
-			told: func(ctx context.Context) string { return agents.Told(ctx, chat, p.SecondBrain) }}
+			page:  agenttask.NoteDraftLink(p.TenantID, "") != "",
+			told:  func(ctx context.Context) string { return agents.Told(ctx, chat, p.SecondBrain) },
+			files: &zaloVaultFiles{chat: chat, p: p}}
 		switch name {
 		case agents.ToolSecondBrainRead:
 			body, err = b.read(ctx, args)
@@ -119,6 +120,9 @@ func handleSecondBrainTool(ctx context.Context, tenantID, agentType string, p *e
 	}
 	if err != nil {
 		return erpMCPResult([]byte(vaultJSON(secondBrainError(tenantID, err))), true)
+	}
+	if read, ok := body.(agenttask.Result); ok { // a page of a sent file
+		return erpMCPResult([]byte(read.Text), read.IsError)
 	}
 	return erpMCPResult([]byte(vaultJSON(body)), false)
 }

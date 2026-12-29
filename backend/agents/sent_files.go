@@ -18,7 +18,8 @@ import (
 
 // A person often sends the bot a file first and says what it is for in the
 // next message. What they sent is remembered for sentFilesFor, as Zalo's link
-// to it, so that work they then give an assistant can take the file along.
+// to it, so that work they then give an assistant can take the file along, and
+// who trains the vault can have all of it read.
 const (
 	sentFilesFor  = 24 * time.Hour
 	sentFilesKept = 10
@@ -59,7 +60,7 @@ type SentMessage struct {
 // answered: "this file" would then be an older one.
 func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messages []SentMessage) error {
 	if db.RedisClient == nil {
-		return nil // no assistant runs either
+		return nil // nothing that uses them works either
 	}
 	if keep, err := chat.keepsSentFiles(ctx, turnID); err != nil || !keep {
 		return err
@@ -108,8 +109,9 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messag
 }
 
 // keepsSentFiles reports whether the person of c may do something with a file
-// they send there: give it to an assistant of theirs, or have an agent of the
-// company that has the tool send it to a customer (ToolEmailCustomer).
+// they send there: give it to an assistant of theirs, have it written into the
+// company's vault (second_brain_read), or have an agent of the company that has
+// the tool send it to a customer (ToolEmailCustomer).
 func (c PersonalChat) keepsSentFiles(ctx context.Context, turnID string) (bool, error) {
 	grant, err := OwnAssistants(ctx, c, turnID)
 	if err != nil || grant != nil {
@@ -117,6 +119,9 @@ func (c PersonalChat) keepsSentFiles(ctx context.Context, turnID string) (bool, 
 	}
 	if c.UserID == "" || turnID == "" {
 		return false, nil
+	}
+	if trains, err := c.trainsVault(ctx); err != nil || trains {
+		return trains, err
 	}
 	if on, err := Enabled(ctx, c.TenantID); err != nil || !on {
 		return false, err
@@ -127,6 +132,17 @@ func (c PersonalChat) keepsSentFiles(ctx context.Context, turnID string) (bool, 
 	}
 	may, err := MemberRights(ctx, c.TenantID, c.UserID)
 	return err == nil && len(ToolsFor([]string{ToolEmailCustomer}, may)) == 1, err
+}
+
+// UpTo leaves out of files those sent after last, the time of the last message
+// of a turn; all stay when it is not known.
+func UpTo(files []SentFile, last time.Time) []SentFile {
+	if last.IsZero() {
+		return files
+	}
+	// Files of one turn are listed milliseconds apart.
+	end := last.Add(50 * time.Millisecond)
+	return slices.DeleteFunc(files, func(f SentFile) bool { return f.SentAt.After(end) })
 }
 
 // SentFiles lists what the person of c sent there lately, the last first.

@@ -33,6 +33,13 @@ CÁCH LÀM
 6. Soạn bằng second_brain_draft. Sửa thì truyền edits, mỗi chỗ chép nguyên văn đoạn cũ, chỉ đổi phần cần đổi. Ghi chú mới cần index. Rules bắt thêm vào MOC thì đọc file=MOC trước rồi mới truyền moc. App tự ghi LOG.md và ngày cập nhật, bạn không ghi hai chỗ này.
 7. Bị từ chối thì sửa đúng lỗi trong message rồi gọi lại. Cùng một lỗi hai lần thì dừng và nói với người dùng.
 
+NẠP FILE
+- Người dùng gửi file và nhờ nạp vào tri thức, train hay ghi vào kho: đọc hết phần cần ghi rồi mới soạn. Phần nào chưa đọc được thì nói rõ là phần nào, không ghi như đã có đủ.
+- Kho giữ nội dung dạng ghi chú, không giữ file gốc. Giữ đủ quy định, điều kiện, số liệu và bảng của file, chỉ bỏ đầu trang, chân trang, mục lục và phần lặp lại. Ghi tên file nguồn và ngày ban hành nếu có.
+- File dài hoặc có nhiều chủ đề: đưa bảng chia thật gọn (dưới 1.000 ký tự), mỗi dòng gồm tên ghi chú và dòng hoặc trang tương ứng trong file, để người dùng chốt. Mỗi lần soạn tối đa khoảng 8.000 ký tự. Soạn từng ghi chú, đọc lại đúng phần của nó trong file, lưu xong bản này mới tới bản sau, và nói còn những ghi chú nào.
+- Đọc khoảng 4 lần gọi mà file còn dài thì dừng, vì mỗi câu trả lời chỉ gọi được ít lần: đưa bảng chia cho phần đã đọc, nói rõ đã đọc tới dòng hoặc trang nào, mời người dùng nhắn "đọc tiếp". Lượt sau bạn không còn nội dung đã đọc, chỉ còn lời đã nhắn trong chat: đọc từ đúng chỗ đó.
+- Số và mã đọc từ ảnh hoặc bản scan có thể nhầm: nhờ người dùng soát lại các số quan trọng trước khi lưu.
+
 CÚ PHÁP MARKDOWN CỦA OBSIDIAN
 - Thuộc tính là khối YAML ở ngay đầu file, giữa hai dòng ---. Thẻ nằm trong tags, mỗi dòng "  - ten-the", không có dấu #. Giá trị có dấu hai chấm hoặc [[...]] phải đặt trong ngoặc kép.
 - Liên kết tới ghi chú trong kho: [[Tên file]] không có .md, hiện chữ khác: [[Tên file|chữ hiện ra]], tới một mục: [[Tên file#Tên mục]]. Liên kết theo tên file, không theo aliases. Chỉ liên kết tới ghi chú có thật. Trang web thì dùng [chữ](https://...).
@@ -54,6 +61,7 @@ VIẾT ĐỂ TÌM LẠI ĐƯỢC
 		Description: "Nối vào bộ phân loại tin 1:1 trên Zalo khi người nhắn là nhân viên có quyền Train second brain, để tin dạy bot và tin LƯU kèm mã tới được bot.",
 		Instructions: `Người gửi là nhân viên được quyền ghi vào "second brain", kho ghi chú nội bộ của công ty. Các tin sau là IN_SCOPE:
 - Nhờ ghi, bổ sung, sửa, tổng hợp hoặc tra điều gì trong second brain, kho ghi chú, vault, Obsidian.
+- Nhờ nạp vào tri thức, nạp tài liệu hoặc train một nội dung hay một file, kể cả file gửi ở tin trước, và nhờ đọc tiếp file đó.
 - Nhờ ghi nhớ, lưu lại một quy định, quy trình hay thông tin của công ty, kể cả khi nội dung có nhắc hàng lỗi, đổi trả, khiếu nại hay chuyển cho nhân viên.
 - Trả lời câu bot vừa hỏi về một ghi chú (ai được đọc, đặt ở đâu, viết thêm gì).
 - "LƯU" kèm mã số: họ đồng ý lưu bản ghi bot vừa soạn.`,

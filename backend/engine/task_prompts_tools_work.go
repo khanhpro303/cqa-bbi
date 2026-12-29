@@ -83,9 +83,13 @@ const (
 	toolEndsTurn     = "Sau khi gọi, dừng lượt."
 	toolTaskDraft    = "Chỉ là BẢN NHÁP: người giao việc xem và duyệt trên trang thì hệ thống mới làm. Sau khi gọi, dừng lượt; đừng nói là đã làm khi chưa có kết quả."
 	toolAppCard      = "Công cụ chỉ soạn sẵn: ứng dụng hiện thẻ để người dùng xem và bấm xác nhận."
-	toolReadFilePage = "Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page)."
+	toolReadFilePage = "Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. " + ToolFileCaveats + " Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page)."
 	toolDriveMore    = "gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ."
 	toolWebPage      = "gọi lại với page là page_id của trang đó để đọc cả trang"
+
+	// ToolFileCaveats is what to know of the text of a file, on every channel
+	// where the bot reads one a person sent.
+	ToolFileCaveats = "Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản."
 )
 
 // DriveNotesKeep is the rule that keeps the company's Drive notes from people
@@ -101,8 +105,10 @@ const (
 	toolBrainDraftHead = "theo skill và rules của second_brain_read đã gọi trong lượt này. Công cụ chỉ soạn, chưa ghi gì vào kho. "
 	ToolBrainAgreeZalo = toolBrainDraftHead + "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu. Bản dài, bản cho khách hàng đọc hoặc đổi quyền đọc thì app gửi liên kết để họ xem và bấm Lưu trên trình duyệt; công ty chưa đặt URL ứng dụng thì công cụ từ chối và nói mời họ sang Hỏi CQA."
 	ToolBrainAgreeApp  = toolBrainDraftHead + "Người dùng xem trên thẻ rồi mới bấm lưu."
-	ToolBrainNoteApp   = "Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa."
-	toolBrainNoteZalo  = "Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. " + ToolBrainNoteApp
+	toolBrainNote      = "Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa."
+	ToolBrainNoteApp   = "Người dùng nhờ ghi nội dung một file họ gửi thì đọc hết phần cần ghi bằng read_file trước khi soạn. " + toolBrainNote
+	toolBrainNoteZalo  = "Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. " +
+		"File họ gửi vào chat này nằm trong sent_files: nhờ ghi nội dung file nào thì đọc hết phần cần ghi bằng file_id trước khi soạn, vì phần có sẵn trong cuộc chat có thể chỉ là phần đầu hoặc bản tóm tắt. " + toolBrainNote
 )
 
 const (
@@ -205,10 +211,10 @@ var workToolPrompts = []TaskPrompt{
 
 	toolText(PromptToolBrainRead, "second_brain_read", "Đọc second brain",
 		"Mở kho ghi chú Google Drive để ghi, sửa hay tổng hợp.",
-		`Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN {cach_goi}. Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. {ket_qua} Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. {doc_ghi_chu} Người dùng chỉ hỏi để biết, không nhờ ghi, thì {chi_hoi}.`,
+		`Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN {cach_goi}. Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. "Nạp vào tri thức", "nạp tài liệu", "train file này" cũng vậy, kể cả khi tin chỉ có mấy chữ đó kèm một file: đừng chỉ tóm tắt file rồi dừng. Họ gửi file mà không nhờ gì thì hỏi họ cần làm gì. Họ nói rõ là Tài liệu chatbot, hoặc muốn chatbot trả lời khách bằng nội dung đó, thì đó là kho khác: nói rõ, không ghi vào đây. remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. {ket_qua} Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. {doc_ghi_chu} Người dùng chỉ hỏi để biết, không nhờ ghi, thì {chi_hoi}.`,
 		fixedText("cach_goi", "Cách gọi lần đầu", "và không tham số"),
 		fixedText("ket_qua", "Kết quả gồm những gì của kho", "Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn."),
-		fixedText("doc_ghi_chu", "Cách đọc lại tin đã nhắn (Zalo) và một ghi chú trước khi sửa", toolBrainNoteZalo),
+		fixedText("doc_ghi_chu", "Cách đọc lại tin đã nhắn (Zalo), file họ gửi, và một ghi chú trước khi sửa", toolBrainNoteZalo),
 		fixedText("chi_hoi", "Công cụ tìm khi chỉ hỏi, khác nhau giữa Zalo và app", ToolBrainAskZalo),
 	),
 	toolText(PromptToolBrainDraft, "second_brain_draft", "Soạn ghi chú cho second brain",

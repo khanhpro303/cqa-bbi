@@ -122,14 +122,18 @@ func appChatFileNote(files []models.AppChatFile, messageID string) string {
 	return b.String()
 }
 
+// readPageCaveats is what to know of the pages a model copied out, on every
+// channel where the bot reads a file a person sent (agenttask.FileReader).
+const readPageCaveats = "Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người dùng. cut là true: trang quá dài, chỉ chép được phần đầu. " +
+	"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "
+
 // appChatFileMCPTool is read_file as this chat has it.
 func appChatFileMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	tool := appChatTaskTool(agents.ToolReadFile)
 	tool.Description = texts.Text(engine.PromptToolReadFileApp, nil)
 	describeProperty(tool.Parameters, "file_id", "Mã file trong <file_trong_chat>. Để trống để xem danh sách file của cuộc chat.")
 	describeProperty(tool.Parameters, "page", fmt.Sprintf("Trang của ảnh hoặc pdf để AI nhìn rồi chép lại, mỗi lần tối đa %d trang kể từ trang này; còn next_page thì gọi lại với page=next_page. ", fileread.MaxPictures)+
-		"Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người dùng. cut là true: trang quá dài, chỉ chép được phần đầu. "+
-		"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "+
+		readPageCaveats+
 		fmt.Sprintf("Mỗi câu trả lời xem được tối đa %d trang kiểu này: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh.", appChatMaxLooks))
 	return tool
 }

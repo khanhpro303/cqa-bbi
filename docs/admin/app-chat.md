@@ -50,6 +50,7 @@ Hỏi về quy định, quy trình, quy chuẩn hay tài liệu của công ty t
 
 Nhắn điều cần nhớ, trợ lý soạn ghi chú cho [kho Google Drive](./drive-knowledge.md#train-bang-chat) theo `AGENTS.md` của kho rồi đưa thẻ cho bạn xem trước. Thẻ ghi rõ ghi chú nào, ai đọc được, phần thêm hoặc bớt, và dòng sẽ ghi vào INDEX, MOC, LOG. Bấm **Lưu vào second brain** thì app mới ghi lên Drive. Dùng được cả trên Telegram.
 
+- Có sẵn văn bản thì gửi file rồi nhắn “nạp vào tri thức”: trợ lý đọc file rồi soạn ghi chú, file dài thì chia thành nhiều ghi chú để bạn duyệt từng thẻ. Xem [Nạp từ file](./drive-knowledge.md#train-file).
 - Cần Owner cấp quyền **Train second brain** ở trang **Người dùng**, và quản trị viên đã nối thư mục.
 - Muốn sửa bản soạn thì nhắn tiếp, trợ lý soạn thẻ mới và thẻ cũ tự bỏ.
 - Trợ lý không xoá, đổi tên hay chuyển ghi chú.

@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Nạp file vào second brain qua chat
+
+- Gửi file rồi nhắn “nạp vào tri thức”: bot hiểu là ghi vào second brain, ở Hỏi CQA, Telegram và Zalo. Xem [Nạp từ file](/admin/drive-knowledge#train-file).
+- Trên **Zalo OA** và **Zalo cá nhân**, bot đọc được cả phần sau của file mà người có quyền **Train second brain** vừa gửi. Trước đây bot chỉ thấy khoảng 8.000 ký tự đầu và 2 trang scan.
+- File dài được chia thành nhiều ghi chú, mỗi ghi chú xác nhận một lần. Quyền và cách xác nhận không đổi, bot trả lời khách không đổi.
+
 ## 29/12/2026 · Trang Tin nhắn: chuyển nhanh giữa các loại nhóm, dòng thời gian dễ đọc
 
 - Đầu danh sách có thêm **[Mọi chat, Nội bộ, Khách CRM, Khác](/usage/messages#tim-va-loc)** kèm số chưa đọc, dựa theo cách nhóm được phân loại trong CRM. Hỏi CQA cũng tìm hội thoại theo các loại nhóm này.

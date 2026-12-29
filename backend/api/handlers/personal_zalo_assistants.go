@@ -55,7 +55,7 @@ func personalZaloSecondBrain(ctx context.Context, req personalZaloChatbotRequest
 		texts[i] = message.Text
 	}
 	grant, err := agents.TurnSecondBrain(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID},
-		texts, messages[0].SentAt)
+		texts, messages[0].SentAt, req.SentAt)
 	if err != nil {
 		log.Printf("[second-brain] channel %s: read the sender's rights: %v", req.ChannelID, err)
 	}

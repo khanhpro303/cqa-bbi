@@ -237,6 +237,8 @@ type SecondBrainGrant struct {
 	Turn string `json:"turn"`
 	// At is when the first message of this turn was sent (agents.Told).
 	At time.Time `json:"at,omitzero"`
+	// Last is when the last one was: the turn does not read files sent after it.
+	Last time.Time `json:"last,omitzero"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

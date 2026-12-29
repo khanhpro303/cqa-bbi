@@ -78,7 +78,7 @@ export default {
   kd_people_none: 'Nobody here.',
 
   kd_train: 'Train by chat',
-  kd_train_hint: 'Tell Ask CQA (in the app, on Telegram) or the Zalo chatbot what to remember. The bot follows the folder’s AGENTS.md, drafts the note and writes it only when the sender confirms.',
+  kd_train_hint: 'Tell Ask CQA (in the app, on Telegram) or the Zalo chatbot what to remember, or send a file and ask to add it. The bot follows the folder’s AGENTS.md, drafts the note and writes it only when the sender confirms.',
   kd_train_failed: 'This part could not be loaded.',
   kd_train_ready: 'Ready',
   kd_train_missing: 'Not yet',

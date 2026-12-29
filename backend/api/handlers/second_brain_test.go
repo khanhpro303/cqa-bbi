@@ -155,6 +155,9 @@ func TestSecondBrainToolsSayWhenToUseThem(t *testing.T) {
 		if read := tools[0].Description; !strings.Contains(read, `Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty`) || !strings.Contains(read, "không gọi remember") || !strings.Contains(read, "khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty") {
 			t.Errorf("on Zalo %t: %s", inZalo, read)
 		}
+		if read := tools[0].Description; !strings.Contains(read, `"Nạp vào tri thức"`) || strings.Contains(read, "read_file") == inZalo || strings.Contains(read, "sent_files") != inZalo || strings.Contains(vaultJSON(tools), "file_id") != inZalo {
+			t.Errorf("on Zalo %t, a file: %s", inZalo, read)
+		}
 		if draft := tools[1].Description; !strings.Contains(draft, "Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi") {
 			t.Errorf("on Zalo %t: %s", inZalo, draft)
 		}
@@ -440,6 +443,10 @@ func TestSecondBrainSavesByCode(t *testing.T) {
 func TestSecondBrainKeepsNotesOutOfTheLog(t *testing.T) {
 	args := map[string]json.RawMessage{"note_id": json.RawMessage(`"n1"`), "content": json.RawMessage(`"bí mật"`), "edits": json.RawMessage(`[]`), "name": json.RawMessage(`"Giá"`)}
 	if kept := agents.LoggedToolArgs(agents.ToolSecondBrainDraft, args); len(kept) != 1 || kept["note_id"] == nil {
+		t.Errorf("kept %v", kept)
+	}
+	read := map[string]json.RawMessage{"file_id": json.RawMessage(`"z1"`), "page": json.RawMessage(`4`), "sheet": json.RawMessage(`"Lương"`)}
+	if kept := agents.LoggedToolArgs(agents.ToolSecondBrainRead, read); len(kept) != 2 || kept["sheet"] != nil {
 		t.Errorf("kept %v", kept)
 	}
 	if kept := agents.LoggedToolArgs("search_products", args); len(kept) != len(args) {
