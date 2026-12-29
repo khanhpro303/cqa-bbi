@@ -10,6 +10,36 @@ Agent có thể mở trang web, đọc thông tin và đề xuất thao tác tr�
 4. Vào **Agents AI → Phiên agent → Giao việc trình duyệt**. Chọn agent, trang đích và mô tả mục tiêu, ví dụ “Đọc bảng thời gian giao hàng và tóm tắt theo từng vùng”.
 5. Theo dõi từng bước trong [Phiên agent](./agent-sessions.md). Trước khi duyệt, kiểm tra đúng website, tài khoản và nội dung thao tác. Khi cho phép mở một website mới, quyền áp dụng trên cả website cho tác vụ đó. Nếu trạng thái yêu cầu kiểm tra, đối chiếu kết quả thực tế trước khi quyết định tiếp tục.
 
+## Chạy trình duyệt ở Steel
+
+[Steel](https://steel.dev) cho thuê trình duyệt trên máy chủ của họ, nên trang web không chạy trên máy chủ CQA. Máy chủ chỉ tốn thêm khoảng 200 MB RAM khi có tác vụ và trả lại sau khoảng 10 phút không dùng.
+
+1. Tạo tài khoản tại [app.steel.dev](https://app.steel.dev) và lấy API key.
+2. Mở **Thiết lập dùng chung** của **Trình duyệt MCP**, dán key vào thẻ **Steel** rồi bấm **Lưu**. Chỉ **Owner** thêm, đổi hoặc gỡ được key, vì mọi đăng nhập nằm trong tài khoản Steel của key đó.
+3. Thêm website, bật **Browser MCP** và lưu như phần trên.
+
+### Website cần đăng nhập
+
+Owner hoặc Admin có quyền sửa **AI Engines** làm được các bước này.
+
+1. Trong thẻ **Steel**, bấm **Thêm đăng nhập**. Nhập tên, trang đăng nhập, và trang làm việc nếu nằm ở địa chỉ khác.
+2. Bấm **Đăng nhập**. Cửa sổ Steel mở trong tab mới, bạn tự nhập tài khoản, mật khẩu và mã OTP. CQA và agent không thấy mật khẩu.
+3. Quay lại CQA và bấm **Đã đăng nhập xong**. Steel lưu đăng nhập trong khoảng một phút.
+4. Mở **Trình duyệt MCP** của agent, chọn đăng nhập ở **Đăng nhập được dùng** rồi lưu quyền. Agent chưa được chọn thì mở website như khách.
+
+CQA dùng đăng nhập có website trùng với trang bắt đầu của tác vụ. Mỗi đăng nhập phục vụ một tác vụ tại một thời điểm, tác vụ khác xếp hàng chờ. Cửa sổ đăng nhập chỉ dành cho người mở nó. Người khác bấm **Đăng nhập lại** thì bắt đầu từ đầu, không vào được tài khoản của người trước.
+
+::: warning Trước khi dùng
+- Agent làm được mọi việc mà tài khoản đó làm được trên website, nên dùng tài khoản phụ có ít quyền. Mỗi lần bấm hoặc gõ vẫn phải có người duyệt.
+- Người có quyền sửa **AI Agents** chọn được đăng nhập đã lưu cho agent.
+- Nội dung trang và đăng nhập đã lưu nằm ở Steel. CQA tắt tính năng quay lại màn hình của Steel. Xóa một đăng nhập thì CQA xóa cả bản lưu ở Steel. Nếu lúc đó chưa có API key, Steel tự xóa sau 30 ngày không dùng.
+- Steel tính tiền theo thời gian mở trình duyệt, kể cả lúc chờ người duyệt. Mỗi phiên dài nhất 1 giờ. Duyệt sau 1 giờ thì agent mở lại trang và có thể xin duyệt lại.
+- Website tự đăng xuất, hoặc đăng nhập không dùng trong 30 ngày, thì phải đăng nhập lại.
+- Website chống bot mạnh hoặc bắt giải captcha có thể chặn trình duyệt của Steel.
+:::
+
+Đổi hoặc gỡ API key thì CQA đóng các trình duyệt đang mở bằng key cũ. Key của tài khoản Steel khác thì phải đăng nhập lại các website.
+
 ## Ghi chú kỹ thuật cho người vận hành
 
 Phần dưới dùng tên cấu hình và trạng thái tiếng Anh như trong dịch vụ trình duyệt.
@@ -25,9 +55,19 @@ new tasks are refused. They continue when the switch is on again.
 
 ## Configure the runner
 
-Browser Tasks is enabled when `BROWSER_TASK_RUNNER_URL` is set. The optional
-`docker-compose.browser-tasks.yml` overlay provides the isolated runner and
-an HTTPS CONNECT proxy. CQA workers need MySQL and `REDIS_URL`. Chromium runs
+Browser Tasks needs `REDIS_URL` and one of two runners:
+
+- **Embedded, Steel only.** The app image contains `browser-mcp-runner` without
+  Chromium and sets `BROWSER_MCP_EMBEDDED_DIR`. CQA starts it as the
+  unprivileged `node` user on loopback when the first Steel browser opens and
+  stops it after 10 quiet minutes. It holds 2 active and 4 parked browsers. A
+  workspace needs a Steel API key. No other setting is needed.
+- **Separate, with its own Chromium.** Set `BROWSER_TASK_RUNNER_URL`, which takes
+  precedence. Workspaces without a Steel key use this Chromium. Workspaces with
+  a key open their browsers at Steel through the same runner.
+
+The optional `docker-compose.browser-tasks.yml` overlay provides the separate
+runner and an HTTPS CONNECT proxy. CQA workers need MySQL and `REDIS_URL`. Chromium runs
 as a non-root user with its sandbox active. Set the following values before
 starting the overlay.
 
@@ -45,6 +85,31 @@ Compose mounts the task artifacts read-only in CQA. Keep the runner and proxy
 ports private. Use one runner for each persistent profile volume. Each task has
 its own Chromium user-data directory. Use a dedicated browser account and
 restrict profile volume access according to the site's data retention policy.
+
+### How Steel browsers work
+
+CQA creates and releases each Steel browser. The runner receives only its
+DevTools address and connects Playwright MCP to it. The proxy and
+`BROWSER_MCP_ALLOWED_ORIGINS` can't see a remote browser, so the runner blocks
+page navigation inside the browser instead, including redirects, popups and
+frames, and bypasses service workers. Only the task's approved websites and the
+sign-in page's website open, and CQA withholds a snapshot of any other page. An
+approved page can still load files from other websites and send data to them.
+
+The API key is encrypted in `app_settings`. `browser_logins` stores the name,
+addresses, Steel profile ID and state of each saved sign-in, never cookies or
+passwords. A task keeps its Steel browser while it waits for approval, also
+across a CQA restart, and releases it when the task ends. If that fails, the
+worker's 15-second poll tries again until the browser's hour is over. After a
+browser with a sign-in ends, the next one waits until Steel reports the save as
+done, at most 3 minutes, so that it never starts with older cookies. A task that
+finds no free Steel browser, or whose sign-in is in use or being saved, stays
+queued with `runner_busy`. A task ends at once with one of these codes when a
+person must change the setup: `steel_not_configured`, `steel_key_invalid`,
+`steel_no_credit`, `browser_login_required`, `browser_runner_outdated`.
+
+The network must allow HTTPS and WebSocket connections from CQA, or from the
+separate runner, to Steel's hosts under `steel.dev`.
 
 ## Configure a workspace
 
@@ -184,12 +249,17 @@ Base path `/api/v1/tenants/{tenantId}/browser-tasks`. Tenant owners can view,
 create and approve tasks. Tenant admins need the corresponding AI Agent
 Management read or write permission. Sales agents also require the corresponding
 Sales Agent Management permission. Workspace settings require AI Engines read
-or write permission. Without the runner URL these routes are unavailable.
+or write permission. Without a runner these routes are unavailable.
 
 | Method and path | Request or response |
 | --- | --- |
-| `GET /settings`, `PUT /settings` | Version, enabled, sites, max_tokens and max_seconds. The response includes runner health |
-| `GET /agents/{agentId}`, `PUT /agents/{agentId}` | Version, enabled, runtime, entries, tools and flow_id |
+| `GET /settings`, `PUT /settings` | Version, enabled, sites, max_tokens and max_seconds. The response includes runner health and `steel` with `has_key` and `required` |
+| `PUT /settings/steel` | Owner only. `api_key`, checked with Steel before it is saved, or `clear_key`. Never returns the key |
+| `GET /settings/logins`, `POST /settings/logins` | Saved sign-ins with their state. Create with `name`, `login_url` and optional `site_url` |
+| `DELETE /settings/logins/{loginId}` | Deletes the sign-in and its Steel profile. Returns `409` while it is in use |
+| `POST /settings/logins/{loginId}/session` | Opens the sign-in browser for 15 minutes. Returns `view_url`, which gives full control of it, only to the person who opened it. Others get `409` |
+| `POST /settings/logins/{loginId}/finish`, `DELETE /settings/logins/{loginId}/session` | Saves the sign-in, for the person who opened it, or closes the browser without using it |
+| `GET /agents/{agentId}`, `PUT /agents/{agentId}` | Version, enabled, runtime, entries, tools, flow_id and logins |
 | `POST /agents/{agentId}/test` | Saved entry_url. Returns page and interaction_allowed |
 | `GET /` | Up to 100 tasks with pending approvals and manual reviews first, plus available agents and entries |
 | `POST /` | JSON `agent_id`, `goal`, `entry_url`. Returns `202` with the task ID and runtime |
@@ -219,5 +289,5 @@ From `browser-mcp-runner/`, run `npm ci`, `npm test`, and
 Set `BROWSER_MCP_RUN_GO_SMOKE=1` to exercise Go MCP and snapshot parsing in the
 same real browser fixture. Include `CQA_TEST_MYSQL_DSN` for a real Chromium
 approval and resume test using a scripted model. From `frontend/`, run
-`npx vitest run src/__tests__/browser-settings.spec.ts src/__tests__/browser-tasks-panel.spec.ts`
+`npx vitest run src/__tests__/browser-settings.spec.ts src/__tests__/browser-task-create.spec.ts`
 and `npm run build`.

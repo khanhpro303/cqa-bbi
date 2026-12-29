@@ -29,6 +29,7 @@ var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
 type Client struct {
 	endpoint string
 	http     *http.Client
+	embedded *embedded // set when CQA runs the runner itself
 }
 
 // NewClient only accepts an operator-configured runner endpoint.
@@ -75,6 +76,15 @@ type Lease struct {
 	LeaseID  string `json:"lease_id"`
 	// Origins are the task's approved websites, added to the runner's own list.
 	Origins []string `json:"origins,omitempty"`
+	// Remote is a browser that already runs somewhere else. Without it the
+	// runner starts its own Chromium.
+	Remote *Remote `json:"remote,omitempty"`
+}
+
+type Remote struct {
+	ID        string `json:"id"`
+	Endpoint  string `json:"endpoint"`
+	ExpiresAt int64  `json:"expires_at"` // Unix milliseconds
 }
 
 type Result struct {
@@ -95,6 +105,11 @@ func (c *Client) Open(ctx context.Context, lease Lease) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.embedded != nil {
+		if err := c.embedded.start(ctx); err != nil {
+			return nil, err
+		}
+	}
 	res, err := c.request(ctx, http.MethodPost, "/sessions", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -107,10 +122,16 @@ func (c *Client) Open(ctx context.Context, lease Lease) (*Session, error) {
 		return nil, fmt.Errorf("browser runner could not open session (HTTP %d)", res.StatusCode)
 	}
 	var opened struct {
-		ID string `json:"session_id"`
+		ID     string `json:"session_id"`
+		Remote bool   `json:"remote"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 2048)).Decode(&opened); err != nil || !idPattern.MatchString(opened.ID) {
 		return nil, errors.New("invalid browser runner session")
+	}
+	if lease.Remote != nil && !opened.Remote {
+		// An older runner ignores the field and starts its own Chromium.
+		c.discard(ctx, opened.ID)
+		return nil, errors.New("browser runner does not support remote browsers")
 	}
 	transport := &sessionTransport{base: c.http.Transport}
 	httpClient := *c.http
@@ -124,12 +145,16 @@ func (c *Client) Open(ctx context.Context, lease Lease) (*Session, error) {
 		MaxEventSize:         256 << 10,
 	}, nil)
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = c.closeRunner(cleanup, opened.ID)
+		c.discard(ctx, opened.ID)
 		return nil, fmt.Errorf("connect browser MCP: %w", err)
 	}
 	return &Session{client: c, runnerID: opened.ID, session: s, transport: transport}, nil
+}
+
+func (c *Client) discard(ctx context.Context, id string) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = c.closeRunner(cleanup, id)
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
@@ -144,6 +169,9 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 }
 
 func (c *Client) closeRunner(ctx context.Context, id string) error {
+	if c.idle() {
+		return nil
+	}
 	res, err := c.request(ctx, http.MethodDelete, "/sessions/"+id, nil)
 	if err != nil {
 		return err

@@ -7,7 +7,7 @@ RUN npm ci --omit=dev --ignore-scripts \
     && chmod -R a+rX /opt/playwright \
     && mkdir -p /var/lib/cqa-browser-mcp/artifacts \
     && chown -R node:node /var/lib/cqa-browser-mcp
-COPY server.mjs playwright.mjs ./
+COPY server.mjs playwright.mjs remote-guard.cjs ./
 USER node
 ENV BROWSER_MCP_DATA_DIR=/var/lib/cqa-browser-mcp
 EXPOSE 8080

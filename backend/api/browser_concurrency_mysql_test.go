@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/browseragent"
@@ -109,12 +110,15 @@ func TestBrowserTasksConcurrentMixedRuntimesExactlyOnce(t *testing.T) {
 		sql, _ := database.DB()
 		_ = sql.Close()
 	})
-	if err := database.AutoMigrate(&models.AIAgent{}, &models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
+	if err := database.AutoMigrate(&models.AIAgent{}, &models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 
 	const taskCount = 8
 	tenant := uuid.NewString()
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	agentIDs := make([]string, taskCount)
 	grants := make(map[string]browseragent.Grant, taskCount)
 	for i := range taskCount {

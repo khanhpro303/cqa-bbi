@@ -6,7 +6,7 @@ Trang **AI Engines** gom các kết nối và hướng dẫn mà chatbot, agent 
 
 - Cần quyền **AI Engines — Xem** để mở trang.
 - Cần quyền **AI Engines — Sửa** để lưu prompt và các cấu hình được phép.
-- Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser và Firecrawl, đồng thời chạy kiểm tra kết nối Langflow.
+- Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser, Firecrawl và Steel, đồng thời chạy kiểm tra kết nối Langflow.
 - **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Browser MCP.
 
 Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công ty đang mở](../admin/users.md) trước khi yêu cầu thay đổi.
@@ -19,7 +19,7 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 | --- | --- | --- |
 | **Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ trạng thái phía trên cho biết chatbot đang sẵn sàng hay thiếu cấu hình. | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
 | **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ. Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
-| **Browser MCP** | Cấu hình trình duyệt dùng chung khi người quản lý chỉ có quyền AI Engines. Nếu có quyền sửa AI Agents, cấu hình và cấp quyền cho từng agent nằm ở **Agents AI**. | Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
+| **Browser MCP** | Cấu hình trình duyệt dùng chung, API key Steel và đăng nhập website đã lưu, khi người quản lý chỉ có quyền AI Engines. Nếu có quyền sửa AI Agents, cấu hình và cấp quyền cho từng agent nằm ở **Agents AI**. | Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 
 Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent Native nằm ở [Agents AI](../admin/agents.md).
 

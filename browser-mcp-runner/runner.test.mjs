@@ -26,6 +26,9 @@ test('runner config requires explicit site origins and production egress proxy',
     assert.throws(() => readConfig({ ...config, BROWSER_MCP_ALLOWED_ORIGINS: origin }))
   }
   assert.throws(() => readConfig({ ...config, BROWSER_MCP_PROXY_URL: '' }), /egress proxy/)
+  const remote = readConfig({ BROWSER_MCP_RUNNER_TOKEN: token, BROWSER_MCP_DATA_DIR: '/runner/data', BROWSER_MCP_REMOTE_ONLY: '1' })
+  assert.equal(remote.remoteOnly, true)
+  assert.deepEqual(remote.origins, [])
 })
 
 test('session auth, path validation, capacity, and generation fencing', { timeout: 10000 }, async (t) => {
@@ -389,4 +392,51 @@ test('a task adds its approved websites to its own browser and to egress', { tim
   assert.equal((await egress('vendor.example.com:443', approved)).status, 403)
   assert.equal((await fetch(base + '/sessions/' + second.session_id, { method: 'DELETE', headers })).status, 204)
   assert.equal((await egress('vendor.example.com:443', approved)).status, 403)
+})
+
+test('a remote-only runner needs a remote browser and lets go of an expired one', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-remote-unit-'))
+  const launches = []
+  let stops = 0
+  const runner = createRunner({ dataDir, token, maxSessions: 1, maxParked: 1, remoteOnly: true, idleMs: 60 }, async (config) => {
+    launches.push([config.remote, config.origins])
+    return { exited: new Promise(() => {}), stop: async () => { stops++ } }
+  })
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  const url = 'http://127.0.0.1:' + runner.server.address().port
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+  const origins = ['https://erp.example.com']
+  const open = async (remote) => {
+    const response = await fetch(url + '/sessions', {
+      method: 'POST', headers, body: JSON.stringify({ tenant_id: 'A', task_id: 'one', lease_id: '1', origins, remote }),
+    })
+    return [response.status, await response.json()]
+  }
+  const remote = { id: 'browser-1', endpoint: 'wss://connect.vendor.example/?token=1', expires_at: Date.now() + 250 }
+  assert.deepEqual(await open(), [400, { error: 'remote_browser_required' }])
+  for (const invalid of [
+    null, { ...remote, id: '../x' }, { ...remote, expires_at: '1' }, { ...remote, endpoint: 'ws://connect.vendor.example/' },
+    { ...remote, endpoint: 'wss://10.0.0.1/' }, { ...remote, endpoint: 'https://connect.vendor.example/' },
+  ]) {
+    assert.deepEqual(await open(invalid), [400, { error: 'invalid_remote_browser' }])
+  }
+  const [status, first] = await open(remote)
+  assert.equal(status, 201)
+  assert.equal(first.remote, true)
+  assert.deepEqual(launches, [[{ id: 'browser-1', endpoint: remote.endpoint, expiresAt: remote.expires_at }, origins]])
+  // The same browser may come back with a new address.
+  assert.equal((await open({ ...remote, endpoint: 'wss://connect.vendor.example/?token=2' }))[1].session_id, first.session_id)
+  assert.equal((await fetch(url + '/sessions/' + first.session_id + '/park', { method: 'POST', headers })).status, 204)
+  const health = async () => (await fetch(url + '/health', { headers })).json()
+  assert.deepEqual(await health(), {
+    active: 0, parked: 1, capacity: 1, parked_capacity: 1, task_origins: true, remote_browsers: true, remote_only: true,
+  })
+  while ((await health()).parked) await delay(30)
+  assert.ok(Date.now() >= remote.expires_at)
+  assert.equal(stops, 1)
 })

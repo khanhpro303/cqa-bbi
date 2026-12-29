@@ -275,7 +275,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
 		var sessionProviders []agentsession.Provider
+		var forgetBrowsers *handlers.BrowserTaskAPI
 		if len(browser) > 0 && browser[0] != nil {
+			forgetBrowsers = browser[0]
 			browser[0].Register(tenant)
 			sessionProviders = append(sessionProviders, browser[0].SessionProvider())
 		}
@@ -290,7 +292,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("", handlers.GetTenant)
 			tenant.GET("/me", handlers.GetTenantMe)
 			tenant.PUT("", middleware.RequireRole("owner", "admin"), handlers.UpdateTenant)
-			tenant.DELETE("", middleware.RequireRole("owner"), handlers.DeleteTenant)
+			tenant.DELETE("", middleware.RequireRole("owner"), forgetBrowsers.ForgetTenant, handlers.DeleteTenant)
 
 			// Banner photos: every member sees them, settings editors change them
 			tenant.GET("/banners/:bannerId/:size", handlers.GetTenantBannerImage)

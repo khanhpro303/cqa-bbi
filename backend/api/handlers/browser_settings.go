@@ -53,6 +53,15 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 		return
 	}
 	status, healthErr := a.Client.Health(ctx)
+	steelKey := false
+	if a.Browsers != nil {
+		key, err := a.Browsers.Logins.Key(ctx, tenant)
+		if err != nil {
+			browserTaskError(c, err)
+			return
+		}
+		steelKey = key != ""
+	}
 	if c.Request.Method == http.MethodPut {
 		var next browseragent.Policy
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 65536)
@@ -64,7 +73,17 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 			configError(c, 503, "Chưa kết nối được với runner. Kiểm tra dịch vụ và token nội bộ.")
 			return
 		}
-		if err := next.Validate(status.Origins, status.TaskOrigins); err != nil {
+		if next.Enabled && status.RemoteOnly && !steelKey {
+			configError(c, 400, "Hãy lưu API key Steel trước khi bật Browser MCP.")
+			return
+		}
+		origins := status.Origins
+		if steelKey {
+			// Steel opens the websites of each task. The runner's own list
+			// applies only to its own Chromium.
+			origins = next.Origins()
+		}
+		if err := next.Validate(origins, status.TaskOrigins); err != nil {
 			configError(c, 400, err.Error())
 			return
 		}
@@ -88,8 +107,12 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 	if healthErr == nil {
 		health = gin.H{"active": status.Active, "parked": status.Parked, "capacity": status.Capacity, "parked_capacity": status.ParkedCapacity, "task_origins": status.TaskOrigins}
 	}
+	var steel any
+	if a.Browsers != nil {
+		steel = gin.H{"has_key": steelKey, "required": healthErr == nil && status.RemoteOnly}
+	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "open_sites": policy.OpenSites, "sites": policy.Sites, "health": health})
+	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "open_sites": policy.OpenSites, "sites": policy.Sites, "health": health, "steel": steel})
 }
 
 func (a BrowserTaskAPI) grant(c *gin.Context) {
@@ -128,6 +151,14 @@ func (a BrowserTaskAPI) grant(c *gin.Context) {
 			configError(c, 400, err.Error())
 			return
 		}
+		if err := a.checkLogins(ctx, tenant, &grant); err != nil {
+			if errors.Is(err, errDuplicateLogin) {
+				configError(c, 400, "Mỗi website chỉ chọn một đăng nhập cho agent.")
+				return
+			}
+			browserTaskError(c, err)
+			return
+		}
 		if grant.Enabled && agent.Runtime == agents.RuntimeLangflow {
 			lf, err := engine.LoadBrowserLangflowConfig(ctx, tenant, a.Config)
 			if err != nil || lf.APIURL == "" {
@@ -148,8 +179,16 @@ func (a BrowserTaskAPI) grant(c *gin.Context) {
 			return
 		}
 	}
+	logins, err := a.loginOptions(c)
+	if err != nil {
+		browserTaskError(c, err)
+		return
+	}
+	grant.Logins = slices.DeleteFunc(slices.Clone(grant.Logins), func(id string) bool {
+		return !slices.ContainsFunc(logins, func(login gin.H) bool { return login["id"] == id })
+	})
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, gin.H{"version": p.Version, "enabled": grant.Enabled, "runtime": agent.Runtime, "entries": append([]string{}, grant.Entries...), "tools": append([]string{}, grant.Tools...), "flow_id": grant.FlowID, "sites": p.Sites, "tenant_enabled": p.Enabled, "open_sites": p.OpenSites})
+	c.JSON(200, gin.H{"logins": append([]string{}, grant.Logins...), "login_options": logins, "version": p.Version, "enabled": grant.Enabled, "runtime": agent.Runtime, "entries": append([]string{}, grant.Entries...), "tools": append([]string{}, grant.Tools...), "flow_id": grant.FlowID, "sites": p.Sites, "tenant_enabled": p.Enabled, "open_sites": p.OpenSites})
 }
 
 func (a BrowserTaskAPI) test(c *gin.Context) {
@@ -184,13 +223,18 @@ func (a BrowserTaskAPI) test(c *gin.Context) {
 		configError(c, 400, "Không khởi tạo được model. Kiểm tra agent, API key và Flow ID.")
 		return
 	}
-	session, err := a.Client.Open(ctx, playwright.Lease{TenantID: tenant, TaskID: task.ID, LeaseID: "1"})
+	session, err := a.open(ctx, task)
+	var setup browseragent.SetupError
+	if errors.As(err, &setup) {
+		steelError(c, err)
+		return
+	}
 	if errors.Is(err, playwright.ErrCapacity) {
 		configError(c, 429, "Runner đang bận. Vui lòng thử lại.")
 		return
 	}
 	if err != nil {
-		configError(c, 503, "Không mở được phiên Chromium.")
+		configError(c, 503, "Không mở được trình duyệt. Vui lòng thử lại.")
 		return
 	}
 	defer session.Close()
@@ -211,6 +255,15 @@ func (a BrowserTaskAPI) test(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"ok": true, "page": page, "interaction_allowed": allowed})
+}
+
+// open starts the browser for a connection test, the way a task gets one.
+func (a BrowserTaskAPI) open(ctx context.Context, task models.BrowserTask) (browseragent.Browser, error) {
+	lease := playwright.Lease{TenantID: task.TenantID, TaskID: task.ID, LeaseID: "1", Origins: browseragent.TaskOrigins(task)}
+	if a.Browsers != nil {
+		return a.Browsers.Open(ctx, task, lease)
+	}
+	return a.Client.Open(ctx, lease)
 }
 
 func (a BrowserTaskAPI) list(c *gin.Context) {

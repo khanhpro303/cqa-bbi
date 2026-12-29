@@ -171,4 +171,6 @@ Kiểm tra mã khách và kỳ nhận diện được trên tệp mẫu trước
 
 `.env.example` còn có các nhóm cho Browser MCP runner, nguồn khuyến mãi chỉ đọc, Dropship, ảnh xác nhận đơn, giới hạn Cloudify và gửi đối soát. Chỉ bật khi đã đọc tài liệu của tính năng và có tài khoản dịch vụ với quyền tối thiểu.
 
+**Browser MCP** chạy qua Steel không cần biến nào: image của app đặt sẵn `BROWSER_MCP_EMBEDDED_DIR`, còn API key Steel lưu theo từng công ty trong app. Chỉ đặt `BROWSER_TASK_RUNNER_URL` khi dùng runner riêng có Chromium. Xem [Tác vụ trình duyệt](/admin/browser-tasks#configure-the-runner).
+
 Không sao chép endpoint, tenant ID hoặc credential từ một môi trường khác chỉ vì chúng xuất hiện trong file ví dụ cũ. Mỗi môi trường phải có giá trị riêng được chủ hệ thống xác nhận.

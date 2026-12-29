@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -115,6 +116,7 @@ test('Chromium headless isolates live and parked profiles and clicks after resum
   assert.match(await navigate(four, '/check'), /Fixture clean profile/)
   assert.deepEqual(await (await fetch(base + '/health', { headers: auth })).json(), {
     active: 2, parked: 2, capacity: 2, parked_capacity: 2, origins: [origin], task_origins: true,
+    remote_browsers: true, remote_only: false,
   })
   await Promise.all([three.close(), four.close()])
   const [liveOne, liveTwo] = await Promise.all([open('one', '1'), open('two', '1')])
@@ -147,4 +149,117 @@ test('Chromium headless isolates live and parked profiles and clicks after resum
       },
     })
   }
+})
+
+test('a remote browser stays on the task websites and keeps its page', { timeout: 60000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-remote-'))
+  const token = randomBytes(32).toString('hex')
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+  const visits = []
+  async function site(body) {
+    const server = createServer((request, response) => {
+      visits.push(request.headers.host + request.url)
+      body(request, response.setHeader('content-type', 'text/html; charset=utf-8'))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+    return 'http://127.0.0.1:' + server.address().port
+  }
+  const other = await site((_request, response) => response.end('<h1>Other website</h1>'))
+  // A website whose service worker came with a saved sign-in: it can answer for
+  // its pages without a request.
+  const worker = await site((request, response) => {
+    if (request.url !== '/worker.js') return response.end('<h1>Worker website</h1>')
+    response.setHeader('content-type', 'text/javascript').end(`
+      self.addEventListener('activate', (event) => event.waitUntil(clients.claim()))
+      self.addEventListener('fetch', (event) => event.respondWith(new Response('<h1>Page of the worker</h1>', { headers: { 'content-type': 'text/html' } })))`)
+  })
+  const own = await site((request, response) => {
+    if (request.url === '/redirect') return response.writeHead(302, { location: other + '/redirected' }).end()
+    if (request.url === '/worker') return response.writeHead(302, { location: worker + '/page' }).end()
+    if (request.url === '/frame') return response.end('<h1>With frame</h1><iframe src="' + other + '/framed"></iframe><script src="' + other + '/script"></script>')
+    if (request.url === '/popup') return response.end('<h1>Popup page</h1><a href="/redirect" target="_blank">Open popup</a>')
+    response.end('<h1>Own website</h1>')
+  })
+
+  // A Chromium outside the runner stands in for the vendor's browser.
+  const { chromium } = createRequire(import.meta.url)('playwright-core')
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const { port } = probe.address()
+  await new Promise((resolve) => probe.close(resolve))
+  const vendor = await chromium.launchPersistentContext(join(dataDir, 'vendor'), {
+    executablePath: process.env.BROWSER_MCP_TEST_EXECUTABLE_PATH, args: ['--remote-debugging-port=' + port],
+  })
+  const person = vendor.pages()[0]
+  await person.goto(worker + '/')
+  await person.evaluate(async () => {
+    await navigator.serviceWorker.register('/worker.js')
+    await navigator.serviceWorker.ready
+  })
+  await person.goto(worker + '/again')
+  assert.match(await person.content(), /Page of the worker/)
+  await person.goto('about:blank')
+  const { webSocketDebuggerUrl: endpoint } = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json()
+  const runner = createRunner({ dataDir, token, allowLocalTest: true, remoteOnly: true, origins: [], maxSessions: 1, maxParked: 1 })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  const base = 'http://127.0.0.1:' + runner.server.address().port
+  t.after(async () => {
+    await runner.close()
+    await vendor.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  async function open(origins) {
+    const response = await fetch(base + '/sessions', {
+      method: 'POST', headers, body: JSON.stringify({
+        tenant_id: 'tenant', task_id: 'remote', lease_id: '1', origins,
+        remote: { id: 'vendor-session', endpoint, expires_at: Date.now() + 600000 },
+      }),
+    })
+    const created = await response.json()
+    assert.equal(response.status, 201, JSON.stringify(created))
+    assert.equal(created.remote, true)
+    let mcpID
+    async function rpc(method, params) {
+      const result = await fetch(base + '/sessions/' + created.session_id + '/mcp', {
+        method: 'POST',
+        headers: { ...headers, accept: 'application/json, text/event-stream', ...(mcpID ? { 'mcp-session-id': mcpID } : {}) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      })
+      mcpID ??= result.headers.get('mcp-session-id')
+      return result.text()
+    }
+    await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'cqa-runner-smoke', version: '1' } })
+    return (name, args = {}) => rpc('tools/call', { name, arguments: args })
+  }
+
+  let call = await open([own])
+  assert.match(await call('browser_navigate', { url: own + '/' }), /Own website|Page URL/)
+  await call('browser_navigate', { url: own + '/redirect' })
+  await call('browser_navigate', { url: other + '/direct' })
+  await call('browser_navigate', { url: own + '/worker' })
+  assert.doesNotMatch(await call('browser_snapshot'), /Page of the worker/)
+  await call('browser_navigate', { url: own + '/frame' })
+  assert.match(await call('browser_snapshot'), /With frame/)
+  // A newly approved website restarts the connection, not the browser.
+  await call('browser_navigate', { url: own + '/last' })
+  call = await open([own, 'http://127.0.0.1:1'])
+  assert.match(await call('browser_snapshot'), /Own website/)
+  await call('browser_navigate', { url: own + '/popup' })
+  const target = /link \\"Open popup\\" \[ref=([^\]]+)\]/.exec(await call('browser_snapshot'))?.[1]
+  assert.ok(target)
+  await call('browser_click', { target, element: 'Open popup' })
+  assert.equal(visits.filter((visit) => visit.endsWith('/redirect')).length, 2)
+  // Pages of the other website never load. A script of an approved page does.
+  assert.deepEqual(visits.filter((visit) => 'http://' + visit.split('/')[0] === other), [other.slice(7) + '/script'])
+
+  call = await open([own, other])
+  await call('browser_navigate', { url: own + '/redirect' })
+  assert.ok(visits.includes(other.slice(7) + '/redirected'))
 })
