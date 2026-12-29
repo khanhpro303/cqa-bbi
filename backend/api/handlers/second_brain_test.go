@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
@@ -31,6 +33,15 @@ type vaultStub struct {
 	saved []string
 	shown []string
 	who   []drivekb.Trainer
+	// page answers for a draft behind a link.
+	page func(who drivekb.Trainer, id string) (drivekb.Draft, error)
+}
+
+func (v *vaultStub) DraftOnPage(_ context.Context, _ string, who drivekb.Trainer, id string) (drivekb.Draft, error) {
+	if v.page == nil {
+		return drivekb.Draft{}, gorm.ErrRecordNotFound
+	}
+	return v.page(who, id)
 }
 
 func (v *vaultStub) Vault(_ context.Context, _ string, who drivekb.Trainer) (drivekb.Vault, error) {
@@ -433,5 +444,34 @@ func TestSecondBrainKeepsNotesOutOfTheLog(t *testing.T) {
 	}
 	if kept := agents.LoggedToolArgs("search_products", args); len(kept) != len(args) {
 		t.Errorf("another tool keeps %v", kept)
+	}
+}
+
+// What the person wrote before this turn is in the first answer on Zalo, whole
+// or with the way to the rest, and nowhere in the app.
+func TestSecondBrainReadsWhatWasToldBefore(t *testing.T) {
+	v := &vaultStub{vault: drivekb.Vault{Rules: "x", RulesVersion: "abc"}}
+	told := strings.Repeat("Đổi trả trong 7 ngày. ", 400)
+	b := secondBrain{vault: v, inZalo: true, told: func(context.Context) string { return told }}
+	body, err := b.read(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := body.(vaultOpening)
+	if out.Told == "" || !strings.HasPrefix(told, out.Told) || out.ToldNext == 0 || !strings.Contains(out.Next, fmt.Sprintf("file=MESSAGES, from=%d", out.ToldNext)) {
+		t.Fatalf("told %d letters, next %d: %s", len(out.Told), out.ToldNext, out.Next)
+	}
+	rest, err := b.read(t.Context(), map[string]json.RawMessage{"file": json.RawMessage(`"MESSAGES"`), "from": json.RawMessage(fmt.Sprint(out.ToldNext))})
+	if err != nil || !strings.Contains(vaultJSON(rest), "Đổi trả trong 7 ngày") {
+		t.Errorf("the rest: %v, %v", rest, err)
+	}
+	if out, _ := openVault(t, v); out.Told != "" || strings.Contains(vaultJSON(out), "recent_messages") {
+		t.Errorf("in the app: %q", out.Told)
+	}
+	if _, err := (secondBrain{vault: v}).read(t.Context(), map[string]json.RawMessage{"file": json.RawMessage(`"MESSAGES"`)}); err == nil {
+		t.Error("the app has a file of messages")
+	}
+	if tools := vaultJSON(secondBrainTools(false)); strings.Contains(tools, "MESSAGES") || strings.Contains(tools, "recent_messages") || strings.Contains(tools, "discard") {
+		t.Error("the app is told of what only Zalo has")
 	}
 }

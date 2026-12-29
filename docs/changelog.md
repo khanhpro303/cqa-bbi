@@ -1,5 +1,22 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Train second brain trên Zalo gần như trong app
+
+- **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.
+- Bot không còn mất chữ khi bạn gửi nội dung dài rồi mới trả lời câu bot hỏi.
+- Tin `LƯU` kèm mã được làm ngay, không phải chờ. Nói “bỏ bản đó đi” thì bot bỏ bản đang chờ.
+- Bot chạy quá giờ hoặc AI lỗi thì vẫn gửi bản đã soạn kịp, hoặc báo để bạn nhắn lại, thay vì im lặng.
+- Zalo OA không còn cần mã ERP nội bộ để train.
+- Trả lời "ok" khi nhiều việc cùng chờ (duyệt giá, gửi mail cho khách, lưu ghi chú) chỉ tính cho đúng việc bạn trả lời.
+- Quyền **Train second brain** không đổi. Chatbot trả lời khách không đổi.
+
+## 29/12/2026 · Thiết lập trình duyệt Steel gom về một chỗ
+
+- **[Trình duyệt MCP (Steel)](/admin/browser-tasks#chuan-bi-va-theo-doi)** nằm hẳn ở **AI Engines**, xếp theo từng bước: API key Steel, website, bật dịch vụ, cấp quyền cho agent. Trang ghi rõ bước nào còn thiếu.
+- Một nút **Lưu** cho cả key lẫn cấu hình, bên cạnh ghi phần nào chưa lưu.
+- Trong **Agents AI**, sửa agent chỉ còn quyền của riêng agent đó và lưu cùng nút **Lưu** của agent.
+- Chỉ đổi giao diện. Cấu hình đã lưu, quyền từng người, bước duyệt thao tác và chatbot không đổi.
+
 ## 29/12/2026 · Cấu hình báo đơn qua Zalo chia mục rõ hơn
 
 - **[Cấu hình chi tiết](/admin/cloudify-order-notify#cac-muc-trong-cau-hinh-chi-tiet)** của Báo đơn qua Zalo chia thành 7 mục có danh sách bên cạnh, thay cho một bảng hẹp phải cuộn dài. Trên điện thoại, chọn mục ở ô đầu bảng.
@@ -30,7 +47,7 @@
 
 ## 29/12/2026 · Agent điều khiển trình duyệt qua Steel
 
-- **[Tác vụ trình duyệt](/admin/browser-tasks#chay-trinh-duyet-o-steel)** chạy được trên trình duyệt thuê của Steel, máy chủ không cần cài Chromium. Owner dán API key Steel trong **Thiết lập dùng chung** của **Trình duyệt MCP**.
+- **[Tác vụ trình duyệt](/admin/browser-tasks#chay-trinh-duyet-o-steel)** chạy được trên trình duyệt thuê của Steel, máy chủ không cần cài Chromium. Owner dán API key Steel ở **AI Engines → Trình duyệt MCP (Steel)**.
 - **Website cần đăng nhập**: người quản lý tự đăng nhập một lần trong cửa sổ Steel, rồi chọn agent nào được dùng lại. CQA và agent không thấy mật khẩu. Mỗi lần bấm hoặc gõ vẫn phải có người duyệt.
 - Chưa có API key thì tính năng này chưa chạy. Chatbot trả lời khách và Hỏi CQA không đổi.
 

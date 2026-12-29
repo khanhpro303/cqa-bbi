@@ -324,7 +324,7 @@ func TestOpeningMySQL(t *testing.T) {
 	readOpeningChoice = func(_ context.Context, _ models.SalesMission, got models.SalesMissionQuestion, text string) (openingChoice, error) {
 		return openingChoice{Reply: "Anh/chị muốn em nhắn ở đâu ạ?"}, nil
 	}
-	reply := HandleManagerReply(ctx, tenant, "owner-1", "ừm để xem")
+	reply := HandleManagerReply(ctx, tenant, "owner-1", "ừm để xem", Chat{})
 	if !reply.Handled || reply.Ack != "Anh/chị muốn em nhắn ở đâu ạ?" {
 		t.Fatalf("unclear answer: %+v", reply)
 	}
@@ -337,7 +337,7 @@ func TestOpeningMySQL(t *testing.T) {
 		}
 		return openingChoice{Option: "1", Greeting: greeting, Reply: "Dạ em nhắn trong nhóm S084 ngay ạ."}, nil
 	}
-	reply = HandleManagerReply(ctx, tenant, "owner-1", "nhắn trong nhóm đi em, chào anh Thuần lô FF800 về rồi nè")
+	reply = HandleManagerReply(ctx, tenant, "owner-1", "nhắn trong nhóm đi em, chào anh Thuần lô FF800 về rồi nè", Chat{})
 	if !reply.Handled || reply.Ack != "Dạ em nhắn trong nhóm S084 ngay ạ." {
 		t.Fatalf("answer: %+v", reply)
 	}
@@ -378,7 +378,7 @@ func TestOpeningMySQL(t *testing.T) {
 	readOpeningChoice = func(context.Context, models.SalesMission, models.SalesMissionQuestion, string) (openingChoice, error) {
 		return openingChoice{Option: "4"}, nil
 	}
-	reply = HandleManagerReply(ctx, tenant, "owner-1", "thôi chờ khách nhắn đi")
+	reply = HandleManagerReply(ctx, tenant, "owner-1", "thôi chờ khách nhắn đi", Chat{})
 	reply.FollowUp(ctx)
 	row = models.SalesMission{}
 	must(db.DB.Where("id = ?", m3.ID).Take(&row).Error)

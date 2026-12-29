@@ -33,7 +33,7 @@
       </v-card-text>
 
       <div style="overflow-x: auto;">
-      <v-table density="compact">
+      <v-table density="compact" class="cost-table">
         <thead>
           <tr>
             <th>{{ $t('sent_at') }}</th>
@@ -147,5 +147,30 @@ function providerMeta(provider: string) {
 @media (max-width: 600px) {
   .cost-filters > .v-text-field { flex: 1 1 11rem; }
   .cost-filters > .v-select { flex-basis: 100%; }
+}
+/* On a phone a call is three short lines: who and how much, the model, when and how many tokens. */
+@media (max-width: 599.98px) {
+  .cost-table.v-table :deep(tbody tr) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; align-items: center; padding: 10px 12px; }
+  .cost-table.v-table :deep(tbody td) { min-height: 0; padding: 2px 0 !important; }
+  .cost-table.v-table :deep(tbody td + td) { border-top: 0 !important; }
+  .cost-table.v-table :deep(tbody td[data-label] > *) { max-width: 100%; }
+  .cost-table.v-table :deep(tbody td::before) { display: none; }
+  .cost-table.v-table :deep(tbody td:nth-child(-n+3)) { justify-content: flex-start; text-align: start; }
+  .cost-table.v-table :deep(tbody td:nth-child(2)) { grid-area: 1 / 1; }
+  .cost-table.v-table :deep(tbody td:nth-child(6)) { grid-area: 1 / 2 / auto / -1; font-weight: 600; }
+  .cost-table.v-table :deep(tbody td:nth-child(3)) { grid-area: 2 / 1; }
+  .cost-table.v-table :deep(tbody td:nth-child(7)) { grid-area: 2 / 2 / auto / -1; }
+  .cost-table.v-table :deep(tbody td:nth-child(1)) { grid-area: 3 / 1; }
+  .cost-table.v-table :deep(tbody td:is(:nth-child(1), :nth-child(4), :nth-child(5))) { color: var(--cqa-muted); font-size: 0.75rem; }
+  .cost-table.v-table :deep(tbody td:nth-child(4)) { grid-area: 3 / 2; }
+  .cost-table.v-table :deep(tbody td:nth-child(5)) { grid-area: 3 / 3; }
+  .cost-table.v-table :deep(tbody td:is(:nth-child(4), :nth-child(5))) { gap: 4px; }
+  .cost-table.v-table :deep(tbody td:is(:nth-child(4), :nth-child(5))::before) { display: block; flex: none; max-width: none; margin: 0; }
+  .cost-table.v-table :deep(tbody td:nth-child(4)::before) { content: 'in'; }
+  .cost-table.v-table :deep(tbody td:nth-child(5)::before) { content: 'out'; }
+  .cost-table.v-table :deep(tfoot) { display: block; }
+  .cost-table.v-table :deep(tfoot tr) { display: flex; gap: 16px; padding: 4px 12px 8px; }
+  .cost-table.v-table :deep(tfoot td) { height: auto; padding: 0; border: 0; }
+  .cost-table.v-table :deep(tfoot td:first-child) { margin-inline-end: auto; }
 }
 </style>

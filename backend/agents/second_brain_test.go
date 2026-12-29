@@ -65,6 +65,18 @@ func TestSaveCodes(t *testing.T) {
 	}
 }
 
+// A message about nothing but the drafts, a bare yes beside it aside.
+func TestOnlyNotes(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Ok lưu 4821": true, "lưu 4821\n\nLƯU 5932 nhé": true, "Ok rồi lưu 4821": true, "Duyệt, LƯU 4821": true, "ok\nLƯU 4821": true, "LƯU 4821\nok em": true,
+		"lưu 4821\nvà gửi mail luôn": false, "ok": false, "": false, "ok gửi đi": false, "lưu ý khách 4821 nhé": false,
+	} {
+		if got := onlyNotes(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
 // Whoever takes it back in the same turn has nothing saved, whether they send
 // one message or several. What they agree to after that counts.
 func TestSaveCodesTakenBack(t *testing.T) {

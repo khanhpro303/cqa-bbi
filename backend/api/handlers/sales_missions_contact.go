@@ -68,5 +68,5 @@ func personalZaloSalesManagerReply(ctx context.Context, req personalZaloChatbotR
 	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.StaffUserID == "" || db.DB == nil {
 		return salesmissions.ManagerReply{}
 	}
-	return salesmissions.HandleManagerReply(ctx, req.TenantID, identity.StaffUserID, req.Text)
+	return salesmissions.HandleManagerReply(ctx, req.TenantID, identity.StaffUserID, req.Text, salesmissions.Chat{ChannelID: req.ChannelID, SenderID: req.SenderID})
 }

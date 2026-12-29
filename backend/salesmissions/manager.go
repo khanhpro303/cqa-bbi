@@ -275,6 +275,9 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 	// Read while this question waits, which holds the assistants' next message.
 	needsCode, err := agenttask.MayAnswerByChat(ctx, m.TenantID, q.OwnerUserID, assistantNews)
 	if err == nil && !needsCode {
+		needsCode, err = emailWaits(ctx, m.TenantID, q.OwnerUserID, nil)
+	}
+	if err == nil && !needsCode {
 		err = conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", false).Error
 	}
 	if err != nil {
@@ -447,9 +450,43 @@ const assistantNews = 12 * time.Hour
 // notRecorded asks for an answer again that could not be kept.
 const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
 
+// Chat is where an employee writes to a bot: one Zalo account on one channel.
+type Chat struct{ ChannelID, SenderID string }
+
+// emailWaits reports whether an email to a customer waits for the yes of the
+// employee userID, which their "ok" may be: in any chat of theirs, or one that
+// they were shown in this one.
+func emailWaits(ctx context.Context, tenantID, userID string, in *Chat) (bool, error) {
+	var n int64
+	q := conn(ctx).Model(&models.CustomerEmail{}).Where("tenant_id = ? AND actor_user_id = ? AND status = ? AND expires_at > ?", tenantID, userID, models.WorkNoticeDraft, now())
+	if in != nil {
+		q = q.Where("source_channel_id = ? AND sender_zalo_id = ? AND shown_at IS NOT NULL", in.ChannelID, in.SenderID)
+	}
+	err := q.Count(&n).Error
+	return n > 0, err
+}
+
+// Asked lists the codes of the questions that the employee userID has not
+// answered: those asked by that time, and those asked after it.
+func Asked(ctx context.Context, tenantID, userID string, at time.Time) (before, after []string, err error) {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	for _, q := range waiting {
+		if q.AskedAt.After(at) {
+			after = append(after, q.Code)
+		} else {
+			before = append(before, q.Code)
+		}
+	}
+	return before, after, err
+}
+
 // noteNotSaved ends the acknowledgement of a message that also answered a note
 // draft: only the bot saves those, and this message did not reach it.
 const noteNotSaved = "Ghi chú trong tin này chưa được lưu: anh/chị nhắn riêng dòng LƯU kèm mã số nhé."
+
+// notWaiting answers a code that nothing waits for, while an email waits for a
+// yes: the bot would take the rest of the message for that.
+const notWaiting = "Câu hỏi %s không còn chờ trả lời nên em chưa ghi gì. Mail đang chờ duyệt thì anh/chị nhắn riêng, không kèm mã này."
 
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
@@ -457,25 +494,30 @@ var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 // to their waiting question, when they have one: with one question waiting
 // any message answers it; with several, or with one that says so (NeedsCode),
 // the message must carry the code. "Ok lưu 4821" answers a note draft instead,
-// and must not approve a price: only what else it says next to a code does.
-func HandleManagerReply(ctx context.Context, tenantID, userID, text string) ManagerReply {
+// and must not approve a price: only what else it says next to a code does. An
+// "ok" while an email to a customer waits for one in that chat is not taken
+// either.
+func HandleManagerReply(ctx context.Context, tenantID, userID, text string, in Chat) ManagerReply {
 	text = strings.TrimSpace(text)
 	if userID == "" || text == "" || conn(ctx) == nil {
 		return ManagerReply{}
 	}
 	waiting, err := waitingFor(ctx, tenantID, userID)
-	if err != nil || len(waiting) == 0 {
+	if err != nil || (len(waiting) == 0 && !codeInText.MatchString(text)) {
 		return ManagerReply{}
+	}
+	if len(waiting) == 0 {
+		return otherReply(ctx, tenantID, userID, codeInText.FindString(text), nil, in)
 	}
 	text, note := agents.WithoutNoteAnswer(ctx, tenantID, userID, text)
 	if !note {
-		return takeReply(ctx, tenantID, userID, text, waiting)
+		return takeReply(ctx, tenantID, userID, text, waiting, in)
 	}
 	if !codeInText.MatchString(text) {
 		needCode(ctx, waiting)
 		return ManagerReply{}
 	}
-	reply := takeReply(ctx, tenantID, userID, text, waiting)
+	reply := takeReply(ctx, tenantID, userID, text, waiting, in)
 	if reply.Ack != "" {
 		reply.Ack += "\n\n" + noteNotSaved
 	}
@@ -495,11 +537,32 @@ func needCode(ctx context.Context, waiting []models.SalesMissionQuestion) {
 	}
 }
 
+// otherReply is for a message that answers none of the waiting questions while
+// an email may wait for a yes in that chat: the bot takes it, and tells which of
+// the two they mean. The code of a question that was settled is no yes to it.
+func otherReply(ctx context.Context, tenantID, userID, code string, waiting []models.SalesMissionQuestion, in Chat) ManagerReply {
+	email, err := emailWaits(ctx, tenantID, userID, &in)
+	if err != nil {
+		log.Printf("[sales-missions] tenant %s: read the emails that wait: %v", tenantID, err)
+	}
+	if email && code != "" {
+		var asked int64
+		if err := conn(ctx).Model(&models.SalesMissionQuestion{}).Where("tenant_id = ? AND owner_user_id = ? AND code = ?", tenantID, userID, strings.ToUpper(code)).Count(&asked).Error; err != nil || asked > 0 {
+			return ManagerReply{Handled: true, Ack: fmt.Sprintf(notWaiting, strings.ToUpper(code))}
+		}
+	}
+	if len(waiting) > 0 {
+		needCode(ctx, waiting)
+	}
+	return ManagerReply{}
+}
+
 // takeReply is HandleManagerReply for a message about nothing else, with the
 // questions that wait for them.
-func takeReply(ctx context.Context, tenantID, userID, text string, waiting []models.SalesMissionQuestion) ManagerReply {
+func takeReply(ctx context.Context, tenantID, userID, text string, waiting []models.SalesMissionQuestion, in Chat) ManagerReply {
 	var picked *models.SalesMissionQuestion
-	if code := strings.ToUpper(codeInText.FindString(text)); code != "" {
+	code := strings.ToUpper(codeInText.FindString(text))
+	if code != "" {
 		for i := range waiting {
 			if waiting[i].Code == code {
 				picked = &waiting[i]
@@ -508,6 +571,11 @@ func takeReply(ctx context.Context, tenantID, userID, text string, waiting []mod
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
 	}
 	if picked == nil {
+		if email, err := emailWaits(ctx, tenantID, userID, &in); err != nil {
+			return ManagerReply{Handled: true, Ack: notRecorded}
+		} else if email {
+			return otherReply(ctx, tenantID, userID, code, waiting, in)
+		}
 		needsCode := slices.ContainsFunc(waiting, func(q models.SalesMissionQuestion) bool { return q.NeedsCode })
 		if needsCode {
 			// Maybe what their own assistant asked them.

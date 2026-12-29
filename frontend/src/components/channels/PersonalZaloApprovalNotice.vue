@@ -1,25 +1,17 @@
 <template>
-  <v-alert v-if="channels.length" type="warning" variant="tonal" class="mb-4 elevation-2 cqa-notice-bar" border="start">
-    <template #prepend>
-      <slot name="icon" :count="pendingCount" />
-    </template>
-    <div class="d-flex align-center justify-space-between flex-wrap ga-3">
-      <span class="text-subtitle-2 font-weight-bold">
-        {{ t('personal_zalo_approval_notice', { count: pendingCount }) }}
-      </span>
-      <div class="d-flex flex-wrap ga-2">
-        <v-btn
-          v-for="channel in channels" :key="channel.channel_id"
-          :to="{ name: 'channel-detail', params: { tenantId, channelId: channel.channel_id }, hash: '#personal-zalo-approvals' }"
-          color="warning" variant="flat" class="text-none"
-        >
-          <ChannelLabel :channel-id="channel.channel_id" channel-type="personal_zalo_import" :name="channel.name" size="22">
-            {{ t('personal_zalo_approval_open_channel', { name: channel.name, count: channel.count }) }}
-          </ChannelLabel>
-        </v-btn>
-      </div>
-    </div>
-  </v-alert>
+  <NoticeBar v-if="channels.length" :text="t('personal_zalo_approval_notice', { count: pendingCount })" :count="pendingCount" :many="channels.length > 1" data-testid="personal-zalo-notice">
+    <v-btn
+      v-for="channel in channels" :key="channel.channel_id"
+      :to="{ name: 'channel-detail', params: { tenantId, channelId: channel.channel_id }, hash: '#personal-zalo-approvals' }"
+      :aria-label="t('personal_zalo_approval_open_channel', { name: channel.name, count: channel.count })"
+      color="warning" variant="flat" class="text-none cqa-notice__way"
+    >
+      <ChannelLabel :channel-id="channel.channel_id" channel-type="personal_zalo_import" :name="channel.name" size="20">
+        <span class="cqa-notice-long">{{ t('personal_zalo_approval_open_channel', { name: channel.name, count: channel.count }) }}</span>
+        <span class="cqa-notice-short">{{ channels.length > 1 ? `${channel.name} (${channel.count})` : t('notice_review') }}</span>
+      </ChannelLabel>
+    </v-btn>
+  </NoticeBar>
 </template>
 
 <script setup lang="ts">
@@ -27,6 +19,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
+import NoticeBar from '../NoticeBar.vue'
 import ChannelLabel from './ChannelLabel.vue'
 
 interface PendingChannel {

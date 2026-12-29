@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { fitsInternbotTurn, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
+import { fitsInternbotTurn, isOversizedChatbotText, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
 import { logger } from '../logger.js';
 import { isAccountOwner } from '../zalo/global-id.js';
 import type {
@@ -444,6 +444,7 @@ export class GatewayStore {
       if (captured?.status !== 'captured') return null;
       const now = Date.now();
       for (const [turnKey, turn] of Object.entries(turns)) {
+        if (isOversizedChatbotText(message)) break;
         if (turn.status !== 'collecting' || turn.message.threadType !== message.threadType ||
             turn.message.threadId !== message.threadId || turn.message.senderUid !== message.senderUid ||
             !turn.internbotCollectBy || !turn.internbotCollectUntil || !turn.internbotTurnMessages) continue;
@@ -494,7 +495,8 @@ export class GatewayStore {
       for (const [candidateKey, candidate] of Object.entries(turns)) {
         if (candidate.status !== 'pending' || candidate.internbotTurnMessages ||
             candidate.message.threadType !== turn.message.threadType || candidate.message.threadId !== turn.message.threadId ||
-            candidate.message.senderUid !== turn.message.senderUid || Date.parse(candidate.createdAt) > collectBy) continue;
+            candidate.message.senderUid !== turn.message.senderUid || Date.parse(candidate.createdAt) > collectBy ||
+            isOversizedChatbotText(candidate.message)) continue;
         if (isImmediateTurnMessage(turn, candidate.message) || !fitsInternbotTurn(turn.internbotTurnMessages, candidate.message)) {
           flush = true;
           break;

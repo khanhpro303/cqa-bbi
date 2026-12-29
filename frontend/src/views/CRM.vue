@@ -349,7 +349,7 @@
                 <td>
                   <code class="text-caption bg-grey-lighten-3 px-1 rounded">{{ c.zalo_user_id }}</code>
                 </td>
-                <td class="text-caption">{{ new Date(c.updated_at).toLocaleString() }}</td>
+                <td class="text-caption">{{ formatTime(c.updated_at, locale) }}</td>
                 <td>
                   <v-btn
                     v-if="isOwnerOrAdmin && canEditCRM"
@@ -887,7 +887,7 @@
               Chưa có hồ sơ thành viên nào để hiển thị.
             </div>
             <div v-if="personalMembersDetail.captured_at" class="text-caption text-grey mt-3">
-              Cập nhật: {{ new Date(personalMembersDetail.captured_at).toLocaleString() }}
+              Cập nhật: {{ formatTime(personalMembersDetail.captured_at, locale) }}
             </div>
           </template>
         </v-card-text>
@@ -1375,6 +1375,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from 'vue'
+import { formatTime } from '../components/agent-sessions/sessionFormat'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../stores/users'
@@ -1416,7 +1417,7 @@ import BotWaiting from '../components/BotWaiting.vue'
 import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const userStore = useUserStore()
 const authStore = useAuthStore()
 const channelStore = useChannelStore()
