@@ -1,0 +1,26 @@
+name: tmp prompt preview
+on:
+  push:
+    branches: [claude/cqa-tool-texts-tcnui6]
+    paths: ['.github/workflows/tmp-prompt-preview.yml']
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Shots
+        working-directory: frontend
+        run: |
+          npm ci --no-fund --no-audit
+          npm i --no-save --no-fund --no-audit playwright@1.58.0 || npm i --no-save --no-fund --no-audit playwright
+          npx playwright install --with-deps chromium
+          (npx vite --port 4173 --strictPort &) ; sleep 6
+          node tmp-preview/shot.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: frontend/shots, retention-days: 1 }
