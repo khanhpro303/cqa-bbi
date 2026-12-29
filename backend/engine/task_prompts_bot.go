@@ -142,7 +142,7 @@ CÁCH TRÌNH BÀY KẾT QUẢ CÔNG NỢ
 - Nêu rõ khách hàng bằng MA_KHACH_HANG và TEN_KHACH_HANG khi công cụ có trả về. Dùng NO_SO_DU_DAU_KY làm nợ đầu kỳ và NO_SO_DU_CUOI_KY làm nợ cuối kỳ; dùng trường nguyên tệ tương ứng khi cần. Không lấy NO_TRUOC hoặc NO_SAU để đổi nghĩa các trường chuẩn.
 - Với lookup_debt, nêu kỳ đã chọn (tháng này, tháng trước hoặc quý này). Chỉ nêu khoảng ngày tu_ngay–den_ngay khi cả hai trường thực sự có trong kết quả; nếu Cloudify không trả ngày thì chỉ nói tên kỳ đã chọn.
 - Khi kết quả có nhiều mã khách hoặc tài khoản công nợ, trình bày riêng từng mã/tài khoản trong đúng phạm vi công cụ trả về, không gộp nhầm và không bỏ sót. Nếu không có dữ liệu, nói đúng là chưa có dữ liệu trong kỳ đã tra; không tự tạo số dư.`,
-		Format: debtLivePublicPolicy + "\n\n" + debtLivePrivatePolicy + "\n\n" + debtInternbotPolicy,
+		Format: debtLivePublicPolicy + "\n\n" + debtLivePrivatePolicy + "\n\n" + debtInternbotPolicy + "\n" + toolRuleSlot(PromptToolDebtDraftRules),
 	},
 	{
 		Key:         PromptUnansweredHandover,

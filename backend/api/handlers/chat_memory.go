@@ -303,8 +303,9 @@ func SaveTaskPrompt(c *gin.Context) {
 	}
 	// The code reads these markers in the bot's answer: an edit without one
 	// would quietly switch off what the marker drives (handover, images...).
-	// The text in use may lack one the app gained since: it can be kept.
-	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 && !inUse(tenantID, p, value) {
+	// A tool text in use may lack a part the app gained since: the bot reads it
+	// after the text, so the text can be kept.
+	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 && !(p.Kind == engine.TaskKindTool && inUse(tenantID, p, value)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_missing_required", "missing": missing})
 		return
 	}

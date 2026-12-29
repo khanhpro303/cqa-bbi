@@ -67,21 +67,28 @@ func (p TaskPrompt) ToolRules() []string {
 	return keys
 }
 
+// readToolRules reads the company's edits when p holds tool texts.
+func (p TaskPrompt) readToolRules(ctx context.Context, tenantID string) (ToolTexts, error) {
+	if len(p.ToolRules()) == 0 {
+		return nil, nil
+	}
+	return readToolTexts(ctx, tenantID)
+}
+
 // withToolRules adds the tool texts that stand in the fixed part of p to the
 // values that fill it. All go in together, so a company's words are never read
 // as a template.
-func withToolRules(ctx context.Context, tenantID string, p TaskPrompt, vars map[string]string) map[string]string {
+func (t ToolTexts) withToolRules(p TaskPrompt, vars map[string]string) map[string]string {
 	keys := p.ToolRules()
 	if len(keys) == 0 {
 		return vars
 	}
-	texts := LoadToolTexts(ctx, tenantID)
 	out := maps.Clone(vars)
 	if out == nil {
 		out = map[string]string{}
 	}
 	for _, key := range keys {
-		out[key] = texts.Text(key, nil)
+		out[key] = t.Text(key, nil)
 	}
 	return out
 }

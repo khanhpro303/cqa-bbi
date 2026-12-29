@@ -632,7 +632,11 @@ func PreviewTaskPrompt(ctx context.Context, tenantID string, p TaskPrompt) (stri
 	if err != nil {
 		return "", err
 	}
-	return ComposeTaskPrompt(instructions, p.Format, withToolRules(ctx, tenantID, p, nil)), nil
+	texts, err := p.readToolRules(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	return ComposeTaskPrompt(instructions, p.Format, texts.withToolRules(p, nil)), nil
 }
 
 func loadTaskPromptInstructions(ctx context.Context, tenantID string, p TaskPrompt) (string, error) {
@@ -706,7 +710,11 @@ func (p TaskPrompt) MissingRequired(instructions string) []string {
 // the format filled from vars.
 func BuildTaskPrompt(tenantID, key string, vars map[string]string) string {
 	p, _ := LookupTaskPrompt(key)
-	return ComposeTaskPrompt(TaskPromptInstructions(tenantID, key), p.Format, withToolRules(context.Background(), tenantID, p, vars))
+	texts, err := p.readToolRules(context.Background(), tenantID)
+	if err != nil {
+		log.Printf("[task-prompts] tool rules of %s tenant=%s: %v; using the defaults", key, tenantID, err)
+	}
+	return ComposeTaskPrompt(TaskPromptInstructions(tenantID, key), p.Format, texts.withToolRules(p, vars))
 }
 
 // ComposeTaskPrompt joins instructions and format and fills placeholders.

@@ -122,7 +122,7 @@ func TestToolRulesStandInTheFixedPart(t *testing.T) {
 		t.Error("no prompt holds a tool rule")
 	}
 	p, _ := LookupTaskPrompt(PromptOrderCart)
-	vars := withToolRules(t.Context(), "", p, map[string]string{"cart": "2 nón FF800"})
+	vars := ToolTexts{}.withToolRules(p, map[string]string{"cart": "2 nón FF800"})
 	vars[PromptToolCartRules] = "Chốt giỏ {{cart}} khi khách nói xong."
 	if got := ComposeTaskPrompt("Lên đơn.", p.Format, vars); got != "Lên đơn.\n\nChốt giỏ {{cart}} khi khách nói xong.\n\nGIỎ HÀNG CỦA CUỘC CHAT NÀY:\n2 nón FF800" {
 		t.Errorf("cart prompt = %q", got)

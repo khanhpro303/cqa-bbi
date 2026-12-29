@@ -176,7 +176,9 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 		{Name: "past-work", Description: texts.Text(engine.PromptToolPastWorkRules, nil)}, {Name: "kiotviet", Description: texts.Text(engine.PromptToolKiotVietRule, nil)},
 	}
 	for _, p := range engine.TaskPrompts() {
-		if len(p.ToolRules()) > 0 {
+		// The fixed part of the debt prompt is only shown: its lookup builds
+		// its own rules, above.
+		if len(p.ToolRules()) > 0 && p.Key != engine.PromptDebtLookup {
 			surfaces["prompt/ai-engine"] = append(surfaces["prompt/ai-engine"], toolText{Name: p.Key, Description: digest(engine.TaskPromptText(tenant, p.Key))})
 		}
 	}

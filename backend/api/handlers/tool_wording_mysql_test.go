@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -277,5 +278,32 @@ func TestChangedDefaultIsShownMySQL(t *testing.T) {
 	db.DB.Model(&models.AppSetting{}).Where("tenant_id = ?", page.tenant).Count(&left)
 	if left != 0 {
 		t.Errorf("%d settings left", left)
+	}
+}
+
+// The rule of a turn that may only reconcile KiotViet stands in its prompt.
+func TestKiotVietRuleEditReachesTheTurnMySQL(t *testing.T) {
+	page := openPromptPage(t)
+	prompt := func() string {
+		t.Helper()
+		var read string
+		flow := sePayFixtureFlow(func(_ context.Context, _, _, _, _, _, _, _, _, _, prompt string) (engine.LangflowResult, error) {
+			read = prompt
+			return engine.LangflowResult{Text: "Dạ."}, nil
+		})
+		grant := personalZaloDirectGrant{flow: engine.LangflowConfig{APIURL: "http://flow.test", PublicFlowID: "flow"}, flowID: "flow", prompt: "nền", kiotViet: true, skipStockPick: true}
+		if _, _, err := grant.run(t.Context(), flow, models.Channel{TenantID: page.tenant}, personalZaloChatbotRequest{TenantID: page.tenant, Text: "đối soát"}); err != nil {
+			t.Fatal(err)
+		}
+		return read
+	}
+	rule, _ := engine.LookupTaskPrompt(engine.PromptToolKiotVietRule)
+	before := prompt()
+	if !strings.Contains(before, " "+engine.DefaultToolText(rule.Key, nil)) {
+		t.Fatalf("the turn reads %s", before)
+	}
+	page.save(rule.Key, rule.Instructions+" [sửa thử]")
+	if after := prompt(); after != strings.Replace(before, engine.DefaultToolText(rule.Key, nil), engine.DefaultToolText(rule.Key, nil)+" [sửa thử]", 1) {
+		t.Errorf("with the edit the turn reads %s", after)
 	}
 }

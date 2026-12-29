@@ -44,7 +44,7 @@ Prompt bạn đã chỉnh luôn được giữ nguyên khi app cập nhật. N�
 - **Giữ bản của tôi**: hệ thống tiếp tục dùng bản của bạn, thông báo tắt cho tới lần đổi sau.
 - **Dùng bản mặc định mới**: đưa bản mặc định mới vào ô soạn, bấm **Lưu** để áp dụng. Đổi ý thì bấm **Quay lại bản của tôi**.
 
-Bạn chưa chọn thì hệ thống vẫn dùng bản của bạn. Bản mặc định mới có thêm phần hệ thống tự điền thì bot đọc phần đó ở cuối bản của bạn, cho tới khi bạn chèn ô vào chỗ mong muốn. Với prompt có mã bắt buộc như mã chuyển nhân viên, phần dùng mã mới chỉ chạy khi bản của bạn có mã đó. Trang ghi rõ mã còn thiếu.
+Bạn chưa chọn thì hệ thống vẫn dùng bản của bạn. Bản mặc định mới có thêm phần hệ thống tự điền thì bot đọc phần đó ở cuối bản của bạn, cho tới khi bạn chèn ô vào chỗ mong muốn. Riêng prompt có mã bắt buộc, như mã chuyển nhân viên: bản của bạn thiếu mã mới thì hệ thống đọc bản mặc định, cho tới khi bạn chèn mã rồi lưu. Trang ghi rõ mã còn thiếu.
 
 Prompt chỉnh từ trước ngày 29/12/2026 được so với bản mặc định của ngày đó trở đi, nên không báo các thay đổi cũ hơn. Hai prompt hệ thống của CRM chưa có thông báo này.
 

@@ -217,6 +217,7 @@
             >
               <code>{{ r }}</code>
             </v-chip>
+            <div v-if="unusedMarkers.length && !editing.changed_base" class="text-caption text-error mt-1" data-testid="task-prompt-unused">{{ $t('task_prompt_unused', { markers: unusedMarkers.join(', ') }) }}</div>
             <div class="text-caption text-medium-emphasis mt-1">{{ isMessage ? $t('task_prompt_message_required_hint') : $t('task_prompt_required_hint') }}</div>
           </div>
           <div v-if="isMessage && editing.placeholders?.length" class="mb-3" data-testid="task-prompt-placeholders">
@@ -1266,8 +1267,8 @@ const draftState = computed(() => draft.value === editing.value?.value ? 'mine' 
 const addedParts = computed(() => isTool.value
   ? (editing.value?.placeholders || []).filter(p => !editing.value!.value.includes(`{${p.name}}`)).map(p => p.description) : [])
 
-// The markers of any other prompt that the company's text does not hold: what
-// reads them does not run.
+// The markers of any other prompt that the company's text does not hold: the
+// bot reads the default instead (engine.loadTaskPromptInstructions).
 const unusedMarkers = computed(() => isTool.value ? [] : (editing.value?.required || []).filter(r => !editing.value!.value.includes(r)))
 
 // Keeping the company's text saves the text in use, never what the editor

@@ -11,7 +11,7 @@ func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
 		t.Fatal("product advice task prompt missing")
 	}
 	style := "Xưng em và trả lời ngắn gọn."
-	prompt := ComposeTaskPrompt(style, rule.Format, withToolRules(t.Context(), "", rule, nil))
+	prompt := ComposeTaskPrompt(style, rule.Format, ToolTexts{}.withToolRules(rule, nil))
 	for _, want := range []string{style, "Giữ nguyên tên bộ phận", "căn cứ", "đúng mẫu", "thiết kế chờ lắp", "Dùng ERP",
 		"đọc toàn bộ bài gốc", "không gọi tìm kiếm vector", "khách hỏi một tính năng cụ thể", "bài gốc còn thiếu ngữ cảnh",
 		"Nếu phiên không nhận được bài gốc, dùng nguồn tài liệu được phép của phiên"} {
@@ -69,7 +69,7 @@ func TestDealerOrderRulesSurviveTenantOrderInstructions(t *testing.T) {
 	if !ok {
 		t.Fatal("order request prompt missing")
 	}
-	prompt := ComposeTaskPrompt("Dùng giọng thân thiện khi hỗ trợ khách đặt hàng.", rule.Format, withToolRules(t.Context(), "", rule, nil))
+	prompt := ComposeTaskPrompt("Dùng giọng thân thiện khi hỗ trợ khách đặt hàng.", rule.Format, ToolTexts{}.withToolRules(rule, nil))
 	for _, want := range []string{
 		"https://dealers.bbi.vn/", "số lượng theo từng size", `intent="sku"`, "include_stock=false",
 		"Nếu khách đồng ý tự đặt", ZaloQuietReply, "Nếu khách từ chối tự đặt", "ứng viên gần nhất đáng tin",

@@ -244,7 +244,7 @@ describe('a default that changed after an edit', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts/tool_lookup_order', { value: 'Tra đơn.' })
   })
 
-  it('says what an edit still lacks, and what a kept text switches off', async () => {
+  it('says what an edit still lacks, and that the bot reads the default meanwhile', async () => {
     const wrapper = await mountCard([{ ...delivery, required: ['[ẢNH]'] }])
     const vm = wrapper.vm as any
     vm.openEditor(vm.prompts[0])
@@ -254,6 +254,17 @@ describe('a default that changed after an edit', () => {
     vm.draft = 'Bản của công ty. [ẢNH]'
     await flushPromises()
     expect(panel.props()).toMatchObject({ unused: ['[ẢNH]'], missing: [], draft: 'typed' })
+  })
+
+  it('offers nothing to keep while the bot reads the default', () => {
+    const wrapper = shallowMount(ChangedDefault, {
+      props: { before: 'Cũ.', after: 'Mới.', canWrite: true, saving: false, draft: 'mine', added: [], unused: ['[ẢNH]'], missing: ['[ẢNH]'] },
+      global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
+    })
+    expect(wrapper.text()).toContain('task_prompt_unused')
+    expect(wrapper.text()).not.toContain('task_prompt_new_default_in_use')
+    expect(wrapper.find('[data-testid="changed-default-keep"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="changed-default-take"]').exists()).toBe(true)
   })
 
   it('keeps numbered steps whole and names a change of layout', () => {
