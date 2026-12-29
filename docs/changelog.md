@@ -8,6 +8,12 @@
 - Hỏi CQA và Telegram theo cùng quyền, thẻ gửi tin có thêm dòng **Gửi bằng**.
 - Chưa gắn Zalo nào thì mọi kênh vẫn như cũ. Cách bot trả lời không đổi.
 
+## 29/12/2026 · Cấu hình báo đơn qua Zalo chia mục rõ hơn
+
+- **[Cấu hình chi tiết](/admin/cloudify-order-notify#cac-muc-trong-cau-hinh-chi-tiet)** của Báo đơn qua Zalo chia thành 7 mục có danh sách bên cạnh, thay cho một bảng hẹp phải cuộn dài. Trên điện thoại, chọn mục ở ô đầu bảng.
+- Mỗi mốc gửi tin (Đơn mới, TB1, TB2, TB3.1, TB3.2, TB4…) nằm trên một dòng, có công tắc và mẫu tin đi cùng. Cuối bảng ghi rõ mục nào chưa lưu.
+- Chỉ đổi giao diện. Thiết lập đã lưu, quyền và tin gửi khách không đổi.
+
 ## 28/12/2026 · Khách chốt đơn mới là bot tạo đơn mới
 
 - Bot tạo tiếp đơn mới trong ngày với mã kế tiếp, ví dụ `DH0001-2`, dù đơn trước đang chờ duyệt, đã duyệt, đã huỷ hay đã xoá trên Cloudify. Trước đây đơn trước chưa duyệt thì bot chưa ghi đơn mới, và đơn đã huỷ có lúc cũng làm bot báo "chưa ghi được đơn". Xem [cách cấp mã đơn](/admin/order-drafts).
