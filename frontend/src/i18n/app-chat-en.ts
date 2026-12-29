@@ -220,6 +220,7 @@ export default {
   // Labels on the cards
   apc_f_shipment: 'Shipment',
   apc_f_customer: 'Customer',
+  apc_f_conversation: 'Conversation',
   apc_f_group: 'Zalo group',
   apc_f_order: 'Order',
   apc_f_current_customer: 'Current customer',

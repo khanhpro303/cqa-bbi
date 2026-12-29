@@ -97,7 +97,7 @@ func chatSessionTranscript(messages []models.Message, personal bool, laterRecall
 				_ = json.Unmarshal([]byte(message.Attachments), &line.Attachments)
 			}
 			if line.ContentType == "image" || line.ContentType == "file" || line.ContentType == "video" || (personal && line.ContentType == "rich") {
-				line.Content = chatSessionMediaCaption(line.Content)
+				line.Content = zaloimage.Caption(line.Content)
 			}
 		}
 		lines = append(lines, line)
@@ -124,22 +124,6 @@ func personalZaloMessageDeleted(raw string) bool {
 		Deleted bool `json:"deleted"`
 	}
 	return json.Unmarshal([]byte(raw), &data) == nil && data.Deleted
-}
-
-func chatSessionMediaCaption(content string) string {
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(content), &payload); err != nil {
-		return content
-	}
-	for _, key := range []string{"description", "title"} {
-		var value string
-		_ = json.Unmarshal(payload[key], &value)
-		value = strings.TrimSpace(value)
-		if value != "" && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://") {
-			return value
-		}
-	}
-	return ""
 }
 
 func chatSessionImagePreview(content string) []channels.Attachment {

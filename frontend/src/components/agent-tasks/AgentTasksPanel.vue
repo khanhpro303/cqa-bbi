@@ -40,7 +40,7 @@
               :aria-current="task.id === selectedId || undefined" :data-testid="`tasks-row-${task.id}`" @click="select(task.id)">
               <AgentTile :name="nameOf(task.agent)" :status="stateOf(task)" />
               <span class="atp-item-body">
-                <span class="atp-item-title">{{ task.title || $t('at_private_title') }}</span>
+                <span class="atp-item-title">{{ task.title || $t(unnamedTask(task)) }}</span>
                 <span class="atp-item-meta">
                   <span class="cqa-state" :class="`is-${STATUS_COLOR[stateOf(task)]}`">{{ $t(shown === 'personal' && stateOf(task) === 'waiting_human' ? 'at_waiting_owner' : `at_status_${stateOf(task)}`) }}</span>
                   <span :class="{ 'text-truncate': shown !== 'personal' }">· <template v-if="shown === 'personal'">{{ nameOf(task.assigner) }} · </template>{{ nameOf(task.agent) }}</span>
@@ -85,7 +85,7 @@
                 <span class="atp-ask-who"><button type="button" class="atp-link" @click="select(task.root_id)">{{ task.title }}</button><span>{{ nameOf(task.agent) }}</span></span>
                 <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question?.kind || 'question'}`) }}</span>
               </header>
-              <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="answered" @notify="notify" @taught="emit('live')" />
+              <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="answered" @stale="refreshAll" @notify="notify" @taught="emit('live')" />
             </article>
           </TransitionGroup>
           <v-btn v-if="!allAsks && inbox.length > ASKS" variant="text" size="small" class="text-none" data-testid="tasks-inbox-more" @click="allAsks = true">{{ $t('at_inbox_more', { n: inbox.length - ASKS }) }}</v-btn>
@@ -112,6 +112,7 @@
             @notify="notify"
             @changed="() => { loadList(); loadInbox() }"
             @answered="answered"
+            @stale="refreshAll"
             @again="again"
             @taught="emit('live')"
             @deleted="removed"
@@ -139,7 +140,7 @@ import AgentTaskDetail from './AgentTaskDetail.vue'
 import AgentTaskLimitsDialog from './AgentTaskLimitsDialog.vue'
 import AgentTaskSession from './AgentTaskSession.vue'
 import AgentTile from './AgentTile.vue'
-import { STATUS_COLOR, formatUSD } from './types'
+import { STATUS_COLOR, formatUSD, unnamedTask } from './types'
 import type { AgentTask, TaskAgent, TaskDraft, TaskLimitsView, TaskRef, TaskScope } from './types'
 
 // Live event the server sends when any task of the tenant changes.

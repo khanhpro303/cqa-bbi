@@ -1,5 +1,14 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Giao việc cho AI trên mọi kênh
+
+- Agent công ty, trợ lý riêng và agent được chia việc con [đọc được hội thoại và file của mọi kênh](/admin/agent-tasks#hoi-thoai-moi-kenh): Zalo OA, Zalo cá nhân, Messenger, Instagram, Shopee. Lọc được khách đang chờ trả lời.
+- Agent soạn tin trả lời tối đa 10 hội thoại một lần. Bạn sửa lời, bỏ bớt rồi bấm **Duyệt và gửi** một lần. Khách vừa nhắn thêm thì app cho xem tin mới trước khi gửi.
+- Agent hỏi hay chờ duyệt thì trả lời ngay trong **Hỏi CQA**, trên web và điện thoại, không phải mở trang khác.
+- Giao việc từ Hỏi CQA cạnh một hội thoại thì việc gắn sẵn với hội thoại đó.
+- Quyền: theo quyền **Hội thoại** của người giao (xem để đọc, sửa để trả lời; tin từ Zalo công ty cần thêm **Nhắn bằng Zalo công ty**). Chỉ người giao duyệt được tin, vì tin đi dưới tên họ.
+- Để dùng: tick **Đọc hội thoại mọi kênh** và **Soạn tin trả lời mọi kênh** ở agent hoặc trợ lý. Chưa tick thì agent chỉ đọc và soạn trả lời được hội thoại gắn với việc. Chatbot trên các kênh không đổi.
+
 ## 29/12/2026 · Chi phí AI: biết tiền đi vào việc gì
 
 - **[Nhật ký chi phí](/usage/cost-logs)** có thêm cột **Dùng cho**: mỗi lượt gọi AI ghi rõ tác vụ và nhóm việc.

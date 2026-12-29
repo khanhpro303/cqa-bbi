@@ -3,7 +3,10 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -11,6 +14,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
+	"gorm.io/gorm"
 )
 
 var (
@@ -42,14 +47,19 @@ var tools = []tool{
 	},
 	{
 		name: "cqa_list_conversations", title: "Cuộc hội thoại", needs: []string{"messages:r"},
-		description: "List conversations, latest first, optionally by channel, customer name or date of the last message.",
+		description: "List conversations of every channel, latest first, optionally by channel, customer name or code, date of the last message, " +
+			"or only those waiting for an answer. kind is crm (a customer with a code in CRM), internal (colleagues) or other (not sorted in CRM, so a customer or a colleague).",
 		params: []param{channelParam, {"customer_name", "string", "Part of the customer's name"},
+			{"customer_code", "string", "ERP customer code: their conversations on Zalo OA and personal Zalo, groups too. Other channels are not linked to codes"},
+			{"waiting", "boolean", "Only conversations of the last 30 days whose last message is the customer's, without internal ones. A page may then hold fewer than limit"},
+			{"latest", "integer", "Also return this many latest messages of each conversation, at most 3, clipped. Then limit is at most 20"},
 			sinceParam, pageParam, limitParam("20", "100")},
 		run: listConversations,
 	},
 	{
 		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", needs: []string{"messages:r"},
-		description: "Read a conversation: its latest messages, oldest first. To read further back, pass the first message's id as before.",
+		description: "Read a conversation: its latest messages, oldest first, with their files by name. To read further back while has_older is true, " +
+			"pass the first message's id as before. Long messages make a page shorter than limit.",
 		params: []param{{"conversation_id", "string", "Conversation id"},
 			{"before", "string", "Message id: return the messages before it"}, limitParam("50", "100")},
 		required: []string{"conversation_id"},
@@ -159,14 +169,36 @@ func listChannels(ctx context.Context, by caller, _ arguments) (any, error) {
 	return rows, nil
 }
 
+type conversationRow struct {
+	ID            string     `json:"id"`
+	ChannelID     string     `json:"channel_id"`
+	ChannelName   string     `json:"channel_name"`
+	ChannelType   string     `json:"channel_type"`
+	CustomerName  string     `json:"customer_name"`
+	Kind          string     `gorm:"-" json:"kind"`
+	CustomerCodes []string   `gorm:"-" json:"customer_codes,omitempty"`
+	MessageCount  int        `json:"message_count"`
+	LastMessageAt *time.Time `json:"last_message_at"`
+	Latest        []message  `gorm:"-" json:"latest_messages,omitempty"`
+}
+
+// seesCodes: CRM's pages show whose customer code is whose.
+func (by caller) seesCodes() bool { return by.can(models.PermCRM + ":r") }
+
 func listConversations(ctx context.Context, by caller, args arguments) (any, error) {
 	since, err := args.since()
 	if err != nil {
 		return nil, err
 	}
-	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 100)
-	query := db.DB.WithContext(ctx).Model(&models.Conversation{}).
-		Select(`conversations.id, conversations.channel_id, channels.name AS channel_name, channels.channel_type,
+	conn, waiting := db.DB.WithContext(ctx), args.flag("waiting")
+	latest, page, most := args.number("latest", 0, 3), args.number("page", 1, 1000), 100
+	if latest > 0 {
+		most = 20
+	}
+	limit := args.number("limit", 20, most)
+	// MySQL itself stops a slow list: it would go on after this request is gone.
+	query := conn.Model(&models.Conversation{}).
+		Select(`/*+ MAX_EXECUTION_TIME(5000) */ conversations.id, conversations.channel_id, channels.name AS channel_name, channels.channel_type,
 			conversations.customer_name, conversations.message_count, conversations.last_message_at`).
 		Joins("LEFT JOIN channels ON channels.id = conversations.channel_id").
 		Where("conversations.tenant_id = ?", by.TenantID)
@@ -176,54 +208,152 @@ func listConversations(ctx context.Context, by caller, args arguments) (any, err
 	if name := args.text("customer_name"); name != "" {
 		query = query.Where("conversations.customer_name LIKE ? ESCAPE '!'", containing(name))
 	}
+	if code := args.text("customer_code"); code != "" {
+		if !by.seesCodes() {
+			return nil, refusal("access denied: missing permission " + models.PermCRM + ":r for customer_code")
+		}
+		ids, err := conversationsOf(conn, by.TenantID, code)
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("conversations.id IN ?", append(ids, ""))
+	}
 	if !since.IsZero() {
 		query = query.Where("conversations.last_message_at >= ?", since)
 	}
-	rows := []struct {
-		ID            string     `json:"id"`
-		ChannelID     string     `json:"channel_id"`
-		ChannelName   string     `json:"channel_name"`
-		ChannelType   string     `json:"channel_type"`
-		CustomerName  string     `json:"customer_name"`
-		MessageCount  int        `json:"message_count"`
-		LastMessageAt *time.Time `json:"last_message_at"`
-	}{}
+	if waiting {
+		query = db.WaitingConversations(query)
+	}
+	rows := []conversationRow{}
 	if err := query.Order("conversations.last_message_at DESC, conversations.id DESC").
 		Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	rows, more := firstPage(rows, limit)
+	ids := make([]string, len(rows))
 	for i := range rows {
-		inVN(rows[i].LastMessageAt)
+		ids[i] = rows[i].ID
+	}
+	links, err := conversationLinks(conn, by.TenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	if waiting { // colleagues write to each other there: nobody waits for the company
+		rows = slices.DeleteFunc(rows, func(row conversationRow) bool { return links[row.ID].Kind == kindInternal })
+	}
+	for i := range rows {
+		row := &rows[i]
+		inVN(row.LastMessageAt)
+		row.Kind = links[row.ID].Kind
+		if by.seesCodes() {
+			row.CustomerCodes = links[row.ID].Codes
+		}
+		if latest > 0 {
+			if row.Latest, err = newestOf(conn, by.TenantID, row.ID, latest); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return gin.H{"conversations": rows, "page": page, "has_more": more}, nil
 }
 
 // message is a chat message without the provider's payload, ids or file links.
 type message struct {
-	ID          string    `json:"id"`
-	SenderType  string    `json:"sender_type"`
-	SenderName  string    `json:"sender_name"`
-	Content     string    `json:"content"`
-	ContentType string    `json:"content_type"`
-	Attachments int       `json:"attachments"`
-	SentAt      time.Time `json:"sent_at"`
+	ID          string        `json:"id"`
+	SenderType  string        `json:"sender_type"`
+	SenderName  string        `json:"sender_name"`
+	Content     string        `json:"content"`
+	ContentType string        `json:"content_type"`
+	Attachments int           `json:"attachments"`
+	Files       []messageFile `gorm:"-" json:"files,omitempty"`
+	Stored      string        `gorm:"column:attachment_list" json:"-"`
+	SentAt      time.Time     `json:"sent_at"`
+}
+
+// messageFile is a file of a message, without where it is kept.
+type messageFile struct {
+	// ID opens it in the app's own tools (MessageFileID).
+	ID   string `json:"file_id"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type"`
 }
 
 // A message without files may store JSON null, whose JSON_LENGTH is 1.
 const messageColumns = `messages.id, messages.sender_type, messages.sender_name, messages.content, messages.content_type,
-	IF(JSON_TYPE(messages.attachments) = 'ARRAY', JSON_LENGTH(messages.attachments), 0) AS attachments, messages.sent_at`
+	IF(JSON_TYPE(messages.attachments) = 'ARRAY', JSON_LENGTH(messages.attachments), 0) AS attachments,
+	IF(JSON_TYPE(messages.attachments) = 'ARRAY', messages.attachments, '') AS attachment_list, messages.sent_at`
+
+const (
+	messageRunes = 4000
+	previewRunes = 240
+	// pageRunes keeps a page of messages whole in what an agent of the app
+	// reads of one answer (agents/native, maxToolResultChars).
+	pageRunes = 34000
+)
+
+// ready is the message as an AI reads it.
+func (m *message) ready(runes int) {
+	if slices.Contains([]string{"image", "file", "video"}, m.ContentType) && strings.HasPrefix(strings.TrimSpace(m.Content), "{") {
+		// Personal Zalo keeps a picture or file as Zalo's own object, of which
+		// only the caption is for people. A link, a contact card or a place has
+		// what was sent in there: it stays.
+		if m.Content = zaloimage.Caption(m.Content); strings.HasPrefix(m.Content, "{") {
+			m.Content = ""
+		}
+	}
+	m.Content = quote(m.Content, runes)
+	var stored []struct{ Type, Name string }
+	_ = json.Unmarshal([]byte(m.Stored), &stored)
+	for i, file := range stored {
+		m.Files = append(m.Files, messageFile{ID: MessageFileID(m.ID, i), Name: clip(file.Name, 160), Type: file.Type})
+	}
+	inVN(&m.SentAt)
+}
+
+const messageFilePrefix = "msg:"
+
+// MessageFileID names the i-th file of a message.
+func MessageFileID(messageID string, i int) string {
+	return fmt.Sprintf("%s%s:%d", messageFilePrefix, messageID, i+1)
+}
+
+// ParseMessageFileID reads what MessageFileID wrote.
+func ParseMessageFileID(id string) (messageID string, i int, ok bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(id), messageFilePrefix)
+	messageID, number, named := strings.Cut(rest, ":")
+	n, err := strconv.Atoi(number)
+	return messageID, n - 1, ok && named && err == nil && n > 0 && messageID != ""
+}
+
+func conversationLinks(conn *gorm.DB, tenantID string, ids []string) (map[string]conversationLink, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var refs []conversationRef
+	if err := conn.Model(&models.Conversation{}).Select(conversationRefColumns).Joins("JOIN channels ON channels.id = conversations.channel_id").
+		Where("conversations.tenant_id = ? AND conversations.id IN ?", tenantID, ids).Scan(&refs).Error; err != nil {
+		return nil, err
+	}
+	return linksOf(conn, tenantID, refs)
+}
 
 func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
 	conn, conversationID := db.DB.WithContext(ctx), args.text("conversation_id")
-	var conversation models.Conversation
-	found := conn.Select("id", "customer_name", "message_count").
-		Where("id = ? AND tenant_id = ?", conversationID, by.TenantID).Limit(1).Find(&conversation)
+	var conversation conversationRow
+	found := conn.Model(&models.Conversation{}).
+		Select(`conversations.id, conversations.channel_id, channels.name AS channel_name, channels.channel_type,
+			conversations.customer_name, conversations.message_count, conversations.last_message_at`).
+		Joins("LEFT JOIN channels ON channels.id = conversations.channel_id").
+		Where("conversations.id = ? AND conversations.tenant_id = ?", conversationID, by.TenantID).Limit(1).Scan(&conversation)
 	if found.Error != nil {
 		return nil, found.Error
 	}
 	if found.RowsAffected == 0 {
 		return nil, refusal("conversation not found")
+	}
+	links, err := conversationLinks(conn, by.TenantID, []string{conversation.ID})
+	if err != nil {
+		return nil, err
 	}
 	limit := args.number("limit", 50, 100)
 	query := conn.Model(&models.Message{}).Select(messageColumns).
@@ -244,13 +374,24 @@ func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
 		return nil, err
 	}
 	rows, more := firstPage(rows, limit)
-	slices.Reverse(rows)
-	for i := range rows {
-		rows[i].Content = quote(rows[i].Content, 4000)
-		inVN(&rows[i].SentAt)
+	size := 0
+	for i := range rows { // newest first: what does not fit is the oldest
+		rows[i].ready(messageRunes)
+		written, _ := json.Marshal(rows[i])
+		size += utf8.RuneCount(written)
+		if i > 0 && size > pageRunes {
+			rows, more = rows[:i], true
+			break
+		}
 	}
-	return gin.H{"conversation_id": conversation.ID, "customer_name": conversation.CustomerName,
-		"message_count": conversation.MessageCount, "messages": rows, "has_older": more}, nil
+	slices.Reverse(rows)
+	out := gin.H{"conversation_id": conversation.ID, "customer_name": conversation.CustomerName, "channel_name": conversation.ChannelName,
+		"channel_type": conversation.ChannelType, "kind": links[conversation.ID].Kind,
+		"message_count": conversation.MessageCount, "messages": rows, "has_older": more}
+	if codes := links[conversation.ID].Codes; len(codes) > 0 && by.seesCodes() {
+		out["customer_codes"] = codes
+	}
+	return out, nil
 }
 
 func searchMessages(ctx context.Context, by caller, args arguments) (any, error) {
@@ -288,8 +429,7 @@ func searchMessages(ctx context.Context, by caller, args arguments) (any, error)
 	}
 	rows, more := firstPage(rows, limit)
 	for i := range rows {
-		rows[i].Message.Content = quote(rows[i].Message.Content, 1000)
-		inVN(&rows[i].Message.SentAt)
+		rows[i].Message.ready(1000)
 	}
 	return gin.H{"since": pkg.ToVN(since), "results": rows, "has_more": more}, nil
 }

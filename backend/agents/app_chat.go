@@ -162,6 +162,11 @@ var appChatRules = map[string]AppChatRule{
 	// An add-on of the agents it is ticked on, not an ability of this chat.
 	ToolEmailCustomer: appNo("Chỉ agent hoặc trợ lý riêng được gắn công cụ này mới soạn mail cho khách; giao việc bằng give_agent_work hoặc my_assistant_work."),
 
+	// This chat has the Messages page's own: cqa_list_conversations,
+	// cqa_get_messages, cqa_search_messages, and app_do to answer.
+	ToolReadConversations: appNo("Đọc hội thoại bằng cqa_list_conversations, cqa_get_messages và cqa_search_messages."),
+	ToolProposeReply:      appNo("Trả lời khách bằng app_do ở trang Tin nhắn."),
+
 	ToolRecallMemory: appRead(),
 	ToolRemember:     appConfirm(),
 	ToolForgetMemory: appConfirm(),

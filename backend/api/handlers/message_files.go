@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -13,11 +15,14 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/artifactview"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/fileread"
+	"github.com/vietbui/chat-quality-agent/mcp"
 	"gorm.io/gorm"
 )
 
@@ -92,6 +97,64 @@ func serveMessageFile(c *gin.Context, base string) {
 	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	c.DataFromReader(http.StatusOK, info.Size(), "application/octet-stream", io.LimitReader(file, info.Size()), nil)
 }
+
+var (
+	errMessageFileGone  = &fileread.Refusal{Code: "not_found", Message: "không có file này trong tin nhắn: lấy file_id từ files của tin nhắn"}
+	errMessageFileAway  = &fileread.Refusal{Code: "not_kept", Message: "CQA không còn giữ file này hoặc chưa lưu bản sao: mở ở trang Tin nhắn hoặc ứng dụng chat gốc"}
+	errMessageFileHeavy = &fileread.Refusal{Code: "size", Message: fmt.Sprintf("file lớn hơn %d MB nên AI chưa đọc được: mở ở trang Tin nhắn", agenttask.MaxFileBytes>>20)}
+)
+
+// openMessageFile reads a file that came with a message, by the file_id the
+// message tools give (mcp.MessageFileID), for an AI to read or send on. A
+// *fileread.Refusal says why it cannot. Whoever calls checked that the person
+// may read messages.
+func openMessageFile(ctx context.Context, base, tenantID, id string) (agenttask.ConversationFile, error) {
+	var file agenttask.ConversationFile
+	messageID, i, ok := mcp.ParseMessageFileID(id)
+	if !ok {
+		return file, errMessageFileGone
+	}
+	var message models.Message
+	err := db.DB.WithContext(ctx).Select("id", "conversation_id", "attachments").Where("tenant_id = ? AND id = ?", tenantID, messageID).Take(&message).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return file, errMessageFileGone
+	}
+	if err != nil {
+		return file, err
+	}
+	var list []channels.Attachment
+	if json.Unmarshal([]byte(message.Attachments), &list) != nil || i >= len(list) {
+		return file, errMessageFileGone
+	}
+	localPath := list[i].LocalPath
+	rel, inTenant := strings.CutPrefix(localPath, tenantID+"/")
+	conversationID, subdirectory, ok := messageFilePath(rel)
+	if !inTenant || !ok || conversationID != message.ConversationID {
+		return file, errMessageFileAway
+	}
+	opened, err := channels.OpenConversationAttachment(base, tenantID, conversationID, filepath.FromSlash(localPath), subdirectory, messageFileBytes)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, channels.ErrPersonalZaloAttachmentUnavailable) {
+		return file, errMessageFileAway
+	}
+	if err != nil {
+		return file, err
+	}
+	defer opened.Close()
+	data, err := io.ReadAll(io.LimitReader(opened, agenttask.MaxFileBytes+1))
+	if err != nil {
+		return file, err
+	}
+	if len(data) > agenttask.MaxFileBytes {
+		return file, errMessageFileHeavy
+	}
+	name := messageFileName(message.Attachments, localPath)
+	if ext := pictureTypes[http.DetectContentType(data)]; ext != "" && !fileread.IsPicture(name) {
+		name += ext // a channel's pictures often come without a name
+	}
+	return agenttask.ConversationFile{ConversationID: conversationID, Name: name, Data: data}, nil
+}
+
+var pictureTypes = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 
 // messageFilePath splits {conversation}/[personal-zalo/]{file}.
 func messageFilePath(rel string) (conversationID, subdirectory string, ok bool) {

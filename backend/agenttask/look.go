@@ -58,7 +58,7 @@ func (r FileReader) lookAt(ctx context.Context, name string, data []byte, page i
 		return refuse("unavailable", errFileLater)
 	}
 	var kept map[int]Seen
-	if question == "" {
+	if question == "" && r.Kept != nil {
 		if kept, err = r.Kept(ctx); err != nil {
 			return refuse("unavailable", errFileLater)
 		}
@@ -84,7 +84,7 @@ func (r FileReader) lookAt(ctx context.Context, name string, data []byte, page i
 					pages[i] = seenPage{Page: p.Page, Error: failures[i].Error()}
 					return
 				}
-				if question == "" {
+				if question == "" && r.Keep != nil {
 					r.Keep(ctx, p.Page, seen)
 				}
 			}

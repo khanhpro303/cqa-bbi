@@ -15,6 +15,7 @@ export interface TaskPayload {
   expected: string
   budget_usd: number
   again_of?: string
+  conversation_id?: string
 }
 
 // UnreadableFile is a file the browser can no longer read: it was changed or
@@ -62,6 +63,7 @@ export async function giveTask(tenantId: string, payload: TaskPayload, files: Fi
 }
 
 const ERRORS: Record<string, string> = {
+  agent_task_conversation_refused: 'at_err_conversation',
   ai_agents_off: 'ag_off_error',
   agent_cannot_run_tasks: 'at_err_agent',
   agent_task_too_many_open: 'at_err_too_many_open',

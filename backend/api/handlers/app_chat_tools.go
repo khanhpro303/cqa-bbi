@@ -172,6 +172,9 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
 		case agents.ToolMyAssistantWork:
 			describeProperty(spec.Parameters, "files", "give: file_id trong <file_trong_chat> của các file mà việc này cần. Trợ lý chỉ thấy file được truyền ở đây.")
+			describeWorkConversation(spec.Parameters)
+		case agents.ToolGiveAgentWork:
+			describeWorkConversation(spec.Parameters)
 		}
 	}
 	return append(out, mcp.AppTools(models.UserTenant{Role: s.person.role, Permissions: s.person.permissions}, texts)...), nil

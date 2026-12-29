@@ -104,12 +104,13 @@ func (r Runner) Run(ctx context.Context, tenantID, id string) error {
 	}
 	run := agent
 	run.Tools = agent.TaskTools()
+	withConversation(t, &run)
 	run.Options.MaxToolCalls = limits.RunToolCalls
 	prompt := strings.TrimSpace(agents.Selection{Agent: agent}.SystemPrompt() + "\n\n" + Guide(ctx, tenantID))
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, runErr := r.Exec(runCtx, Turn{
-		Task: t, Agent: run, SystemPrompt: prompt, Input: Brief(t, root, events, children, files, limits, now), Deadline: now.Add(timeout),
+		Task: t, Agent: run, SystemPrompt: prompt, Input: Brief(t, root, events, children, files, limits, now) + conversationBrief(t, agent), Deadline: now.Add(timeout),
 	})
 	after := context.WithoutCancel(ctx)
 	if err := r.Store.AddSpend(after, t, out.CostUSD); err != nil {

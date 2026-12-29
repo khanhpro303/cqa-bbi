@@ -8,7 +8,6 @@ import (
 	"html"
 	"net/mail"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
 // ToolSpec is a tool as the MCP server lists it.
@@ -75,6 +73,8 @@ func Specs() []ToolSpec {
 				"goal":     field("string", "Mục tiêu cụ thể, đủ để làm mà không cần hỏi lại."),
 				"expected": field("string", "Kết quả cần trả về (dạng, nội dung)."),
 				"inputs":   map[string]any{"type": "object", "description": "Dữ liệu đồng nghiệp cần (JSON)."},
+				"conversation_id": field("string", "Mã hội thoại khách mà việc con này xử lý: đồng nghiệp đọc được hội thoại đó và soạn được tin trả lời. "+
+					"Để trống thì theo hội thoại của việc này, nếu có. Hội thoại khác chỉ truyền được khi bạn có công cụ read_conversations cho mọi hội thoại."),
 			})},
 		{agents.ToolCreateFile, worded(engine.PromptToolCreateFile),
 			schema([]string{"name", "format"}, map[string]any{
@@ -122,6 +122,7 @@ func Specs() []ToolSpec {
 			})},
 		{agents.ToolPastWork, worded(engine.PromptToolPastWork),
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
+		conversationsSpec(),
 	}, proposalSpecs()...)
 }
 
@@ -156,6 +157,8 @@ type Toolbox struct {
 	Web Web
 	// Proposer serves the tools that propose a change; nil: refused.
 	Proposer Proposer
+	// Conversations serves read_conversations; nil: refused.
+	Conversations Conversations
 }
 
 // Caller is the run that calls: from the signed permission token.
@@ -298,9 +301,16 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		if i < 0 {
 			return refuse("not_a_teammate", ErrAgentRefused)
 		}
+		about := str("conversation_id")
+		if about != "" {
+			if err := b.mayPass(ctx, t, agent, about); err != nil {
+				return refuse("conversation_refused", err)
+			}
+		}
 		limits, _, _ := LoadLimits(ctx, b.Store.DB, t.TenantID)
 		child, err := b.Store.Delegate(ctx, t.ID, NewTask{
 			TenantID: t.TenantID, AgentID: mates[i].ID, Title: str("title"), Goal: str("goal"), Expected: str("expected"), Inputs: args["inputs"],
+			ConversationID: about,
 		}, limits)
 		if err != nil {
 			return refuse("delegate_refused", err)
@@ -333,13 +343,10 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 	case agents.ToolSendEmail:
 		return b.draftEmail(ctx, t, actor, str("subject"), str("body"), list("to"), list("file_ids"))
 	case agents.ToolReadFile:
-		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
-		var sheet string // as it is: "Tháng 1" and "Tháng 1 " may both be there
-		if str("sheet") != "" {
-			_ = json.Unmarshal(args["sheet"], &sheet)
-		}
-		page, _ := strconv.Atoi(strings.Trim(string(args["page"]), `"`))
-		return b.readFile(ctx, t, c, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from}, page, str("question"))
+		q, page, question := fileQuery(args)
+		return b.readFile(ctx, t, c, str("file_id"), q, page, question)
+	case agents.ToolReadConversations:
+		return b.readConversations(ctx, t, agent, c, args)
 	case agents.ToolSearchDrive:
 		return b.searchDrive(ctx, t, args)
 	case agents.ToolSearchWeb:

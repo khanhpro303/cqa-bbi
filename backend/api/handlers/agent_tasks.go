@@ -259,9 +259,20 @@ type agentTaskView struct {
 	CanDecide bool `json:"can_decide"`
 	// CanAnswer: the viewer may answer what the task asks (agentTaskNames.may).
 	CanAnswer bool `json:"can_answer"`
+	// AboutConversation: company work about a customer conversation, which is
+	// Conversation for a viewer who may read it.
+	AboutConversation bool                   `json:"about_conversation,omitempty"`
+	Conversation      *agentTaskConversation `json:"conversation,omitempty"`
 	// Restricted: the viewer may not read what the tree holds
 	// (agentTaskNames.sees), so only restrictedView is here.
 	Restricted bool `json:"restricted,omitempty"`
+}
+
+type agentTaskConversation struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ChannelName string `json:"channel_name"`
+	ChannelType string `json:"channel_type"`
 }
 
 type agentTaskEventView struct {
@@ -290,6 +301,16 @@ type agentTaskNames struct {
 // not send in that person's place.
 func agentTaskDecides(t models.AgentTask, userID, role string) bool {
 	return userID != "" && (role == "owner" || t.CreatedBy == userID)
+}
+
+// agentTaskApproves is who decides on the action a task waits with. An answer
+// to a customer goes out in the name of the person who gave the work, from
+// their own Zalo too: nobody approves that one in their place.
+func agentTaskApproves(t models.AgentTask, action *agenttask.Action, userID, role string) bool {
+	if action != nil && action.Tool == agents.ToolProposeReply {
+		return userID != "" && t.CreatedBy == userID
+	}
+	return agentTaskDecides(t, userID, role)
 }
 
 // forViewer names who reads the views.
@@ -344,7 +365,8 @@ func (n agentTaskNames) sees(root models.AgentTask) bool {
 // restrictedView is a tree for a colleague who may not see its data: the
 // task as it was given, and how it goes. What someone asks their own
 // assistant is theirs too: of that, only the task's name is left, none when it
-// is the request's own first line.
+// is the request's own first line. Of work about a customer's conversation
+// nothing is left of what was asked.
 func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
 	v := n.view(root)
 	v.Result, v.Error, v.Question, v.Restricted = "", "", nil, true
@@ -353,6 +375,9 @@ func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
 			v.Title = ""
 		}
 		v.Goal, v.Expected, v.Inputs = "", "", nil
+	}
+	if root.ConversationID != "" {
+		v.Title, v.Goal, v.Expected, v.Inputs = "", "", "", nil
 	}
 	return v
 }
@@ -405,9 +430,11 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 		Agent: n.ref(agenttask.AssignerAgent, t.AgentID), Assigner: n.ref(t.AssignerKind, t.AssignerID),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, EndedAt: t.EndedAt,
 		CanDecide: agentTaskDecides(t, n.viewer, n.viewerRole), CanAnswer: n.may(t, agentTaskAnswer),
+		AboutConversation: t.ConversationID != "" && t.OwnerUserID == "",
 	}
 	if q, ok := questionView(t.Question); ok {
 		v.Question = &q
+		v.CanDecide = agentTaskApproves(t, q.Action, n.viewer, n.viewerRole)
 	}
 	return v
 }
@@ -417,9 +444,39 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 func questionView(raw []byte) (agenttask.Question, bool) {
 	q, ok := agenttask.ReadQuestion(raw)
 	if ok && q.Action != nil {
-		q.Action = &agenttask.Action{ID: q.Action.ID, Tool: q.Action.Tool, Summary: q.Action.Summary}
+		q.Action = &agenttask.Action{ID: q.Action.ID, Tool: q.Action.Tool, Summary: q.Action.Summary, Items: q.Action.Items}
 	}
 	return q, ok
+}
+
+// now adds to the views of tasks what is read from the Messages page as it is
+// now: the conversation each is about, and what came there after an answer was
+// drafted. Only someone who may open that page gets it.
+func (n agentTaskNames) now(ctx context.Context, tenantID string, tasks []models.AgentTask, views []agentTaskView) {
+	if !n.viewerHas(models.PermMessages, "r") {
+		return
+	}
+	var ids []string
+	for i, t := range tasks {
+		showNewer(ctx, tenantID, views[i].Question)
+		if t.ConversationID != "" {
+			ids = append(ids, t.ConversationID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var found []models.Conversation
+	if err := db.DB.WithContext(ctx).Preload("Channel").Select("id", "channel_id", "customer_name").Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&found).Error; err != nil {
+		log.Printf("[agent-tasks] conversations of tasks: %v", err)
+	}
+	for _, c := range found {
+		for i, t := range tasks {
+			if t.ConversationID == c.ID {
+				views[i].Conversation = &agentTaskConversation{ID: c.ID, Name: c.CustomerName, ChannelName: c.Channel.Name, ChannelType: c.Channel.ChannelType}
+			}
+		}
+	}
 }
 
 func agentTaskUserIDs(tasks []models.AgentTask, events []models.AgentTaskEvent) []string {
@@ -448,6 +505,9 @@ func agentTaskUserIDs(tasks []models.AgentTask, events []models.AgentTaskEvent) 
 var (
 	errPermissionDenied  = errors.New("tài khoản chưa có quyền làm việc này")
 	errAgentTaskDecision = errors.New("Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này.")
+	errAgentTaskReply    = errors.New("Chỉ người giao việc duyệt được: tin gửi khách đi dưới tên họ.")
+	// errConversationMoved: a message came that the approver has not read.
+	errConversationMoved = errors.New("Hội thoại vừa có tin mới. Đọc tin mới rồi bấm duyệt lại.")
 	// errAlreadyAnswered: the message being processed again has answered this
 	// task; what the task asks now is a new question.
 	errAlreadyAnswered = errors.New("tin nhắn này đã trả lời việc đó rồi")
@@ -475,11 +535,15 @@ func agentTaskError(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &file):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_task_file_refused", "file": file.Name, "reason": file.Reason.Code, "message": err.Error()})
+	case errors.Is(err, errNoConversation):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_task_conversation_refused", "message": err.Error()})
 	case errors.Is(err, agenttask.ErrFilesRefused):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_task_files_refused", "message": err.Error()})
 	case errors.Is(err, errAgentTaskRestricted):
 		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_restricted", "message": err.Error()})
-	case errors.Is(err, errAgentTaskDecision):
+	case errors.Is(err, errConversationMoved):
+		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_conversation_moved", "message": err.Error()})
+	case errors.Is(err, errAgentTaskDecision), errors.Is(err, errAgentTaskReply):
 		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden", "message": err.Error()})
 	case errors.Is(err, errPermissionDenied):
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
@@ -590,12 +654,13 @@ func (a AgentTasksAPI) inbox(c *gin.Context) {
 		roots[r.ID] = r
 	}
 	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
-	out := []agentTaskView{}
+	out, seen := []agentTaskView{}, []models.AgentTask{}
 	for _, t := range tasks {
 		if root, ok := roots[t.RootID]; ok && names.sees(root) {
-			out = append(out, names.view(t))
+			out, seen = append(out, names.view(t)), append(seen, t)
 		}
 	}
+	names.now(c.Request.Context(), tenantID, seen, out)
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"tasks": out})
 }
@@ -644,6 +709,8 @@ type agentTaskInput struct {
 	Expected  string          `json:"expected"`
 	Inputs    json.RawMessage `json:"inputs"`
 	BudgetUSD float64         `json:"budget_usd"`
+	// ConversationID is the customer conversation the task is about, if any.
+	ConversationID string `json:"conversation_id"`
 	// AgainOf is the task whose words the page put in the form.
 	AgainOf string `json:"again_of"`
 	// once names the task when it may be given again (a chat message that is
@@ -754,6 +821,11 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 	if len(in.files) > 0 && agent.OwnerUserID == "" {
 		return models.AgentTask{}, agenttask.ErrFilesRefused
 	}
+	if in.ConversationID != "" {
+		if _, err := conversationToGive(ctx, person, in.ConversationID); err != nil {
+			return models.AgentTask{}, err
+		}
+	}
 	reading := ctx
 	if !in.filesBy.IsZero() {
 		var cancel context.CancelFunc
@@ -766,13 +838,13 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 	}
 	t, err := AgentTaskStore().CreateRoot(ctx, agenttask.NewTask{
 		ID: in.once, TenantID: person.tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, Title: in.Title, Goal: in.Goal, Expected: in.Expected,
-		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD), Files: files,
+		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD), Files: files, ConversationID: in.ConversationID,
 	}, person.userID, limits)
 	if err != nil {
 		return t, err
 	}
 	title := t.Title
-	if t.OwnerUserID != "" {
+	if t.OwnerUserID != "" || t.ConversationID != "" {
 		title = "" // the activity log is open to colleagues
 	}
 	person.log("agent_tasks.create", "agent_task", t.ID, title)
@@ -780,6 +852,23 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 		agentTaskWake(t)
 	}
 	return t, nil
+}
+
+// errNoConversation: the conversation a task would be about is not there, or
+// not for the person who gives it.
+var errNoConversation = errors.New("Hội thoại này không còn, hoặc bạn chưa có quyền xem tin nhắn.")
+
+// conversationToGive reads the conversation a person gives work about.
+func conversationToGive(ctx context.Context, person workspacePerson, id string) (models.Conversation, error) {
+	var conversation models.Conversation
+	if !person.may(models.PermMessages, "r") {
+		return conversation, errNoConversation
+	}
+	err := db.DB.WithContext(ctx).Preload("Channel").Where("id = ? AND tenant_id = ?", id, person.tenantID).Take(&conversation).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = errNoConversation
+	}
+	return conversation, err
 }
 
 // get returns the whole tree of the task: its tasks, history and files.
@@ -844,6 +933,7 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		x.Result = byID[x.ID]
 		views[i] = names.view(x)
 	}
+	names.now(ctx, tenantID, tree, views)
 	eventViews := make([]agentTaskEventView, len(events))
 	for i, e := range events {
 		if q, ok := questionView(e.Data); ok && e.Kind == agenttask.EventAsked {
@@ -980,6 +1070,8 @@ type agentTaskAnswerInput struct {
 	Decision   string  `json:"decision"`
 	ApprovalID string  `json:"approval_id"`
 	BudgetUSD  float64 `json:"budget_usd"`
+	// Items, with an approval of several things, are the ones to do.
+	Items []agenttask.ItemChoice `json:"items"`
 	// message is the chat message that brings the answer: it answers a task
 	// once, however often it is processed. "" on the page.
 	message string
@@ -1016,7 +1108,11 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if err != nil {
 		return err
 	}
-	if in.Decision != "" && !agentTaskDecides(t, userID, person.role) {
+	held, _ := agenttask.ReadQuestion(t.Question)
+	if in.Decision != "" && !agentTaskApproves(t, held.Action, userID, person.role) {
+		if agentTaskDecides(t, userID, person.role) {
+			return errAgentTaskReply
+		}
 		return errAgentTaskDecision
 	}
 	viewer := agentTaskNames{}.forPerson(person)
@@ -1030,8 +1126,17 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if in.Decision == "approve" {
 		box := agentTaskToolbox
 		box.Store = store
-		if _, err = open(ctx, store); err == nil {
+		_, err = open(ctx, store)
+		var chosen []agenttask.ItemChoice
+		if err == nil && held.Action != nil && held.Action.Tool == agents.ToolProposeReply && held.Action.ID == in.ApprovalID {
+			var moved bool
+			if chosen, moved, err = replyChoices(ctx, tenantID, *held.Action, in.Items); moved {
+				err = errConversationMoved // the approval still waits
+			}
+		}
+		if err == nil {
 			err = store.ApproveAction(ctx, tenantID, id, userID, in.ApprovalID, text, func(ctx context.Context, t models.AgentTask, action agenttask.Action) (string, error) {
+				action.Chosen = chosen
 				// The rest of the tree may have read more since.
 				if _, err := open(ctx, store); err != nil {
 					return "", err

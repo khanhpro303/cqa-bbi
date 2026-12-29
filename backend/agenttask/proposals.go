@@ -18,7 +18,7 @@ import (
 
 // A proposal is a change outside the task that an agent only prepares: an
 // order, a complaint, a message to a customer (personal assistants), an email
-// to a customer (any agent with the tool). Like an email
+// to a customer or answers to conversations (any agent with the tool). Like an email
 // (draftEmail), it waits until a person approves it on the app, and is then
 // carried out once.
 
@@ -28,6 +28,8 @@ type Proposal struct {
 	Args any
 	// Summary says it in a line, Text in full.
 	Summary, Text string
+	// Items are its parts, when the approver decides on each.
+	Items []ActionItem
 }
 
 // ProposalRefused is why a change is not proposed or, once approved, not
@@ -55,7 +57,7 @@ var (
 	errProposeLater = errors.New("chưa kiểm tra được dữ liệu lúc này, thử lại sau; vẫn không được thì nói rõ với người giao")
 )
 
-var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage, agents.ToolEmailCustomer}
+var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage, agents.ToolEmailCustomer, agents.ToolProposeReply}
 
 func proposes(tool string) bool { return slices.Contains(proposingTools, tool) }
 
@@ -87,7 +89,7 @@ func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool st
 		return refuse("unavailable", errProposeLater)
 	}
 	limits, _, _ := LoadLimits(ctx, b.Store.DB, t.TenantID)
-	q := Question{Kind: AskApproval, Text: strings.TrimSpace(p.Summary + "\n\n" + p.Text), Action: &Action{Tool: tool, Args: data, Summary: p.Summary}}
+	q := Question{Kind: AskApproval, Text: strings.TrimSpace(p.Summary + "\n\n" + p.Text), Action: &Action{Tool: tool, Args: data, Summary: p.Summary, Items: p.Items}}
 	if _, err := b.Store.Ask(ctx, t.TenantID, t.ID, actor, q, limits.HumanWait()); err != nil {
 		return refuse("task_unavailable", err)
 	}
@@ -152,6 +154,15 @@ func proposalSpecs() []ToolSpec {
 				"body":          field("string", "Nguyên văn nội dung email, tối đa 5000 ký tự, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên."),
 				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
 					"description": fmt.Sprintf("File kèm: file_id của file trong việc này hoặc file tìm bằng action=drive, hay nguyên link Google Drive người giao đưa (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
+			})},
+		{agents.ToolProposeReply, worded(engine.PromptToolProposeReply),
+			schema([]string{"replies"}, map[string]any{
+				"replies": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxReplies, "items": schema(nil, map[string]any{
+					"conversation_id": field("string", "Mã hội thoại nhận tin. Để trống là hội thoại gắn với việc này."),
+					"last_message_id": field("string", "id của tin mới nhất bạn đã đọc trong hội thoại đó: tin cuối trong messages của action=read, hoặc trong latest_messages của action=list. Có tin mới hơn thì phải đọc lại rồi mới soạn được."),
+					"text":            field("string", "Nguyên văn tin khách sẽ đọc, văn bản thường, không Markdown, dài tối đa max_text trong reply của read_conversations. Để trống nếu chỉ gửi file."),
+					"file_ids":        stringList("File gửi kèm: file_id của file trong việc này, hoặc file_id trong files của tin nhắn. Loại và cỡ file theo reply của read_conversations."),
+				})},
 			})},
 	}
 }
