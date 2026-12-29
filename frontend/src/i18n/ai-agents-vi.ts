@@ -244,7 +244,7 @@ export default {
   ag_tool_second_brain_read: 'Đọc second brain',
   ag_tool_help_second_brain_read: 'Mở kho ghi chú Google Drive để train: quy tắc AGENTS, MEMORY, mục lục và ghi chú người nhắn được đọc. Cần quyền Train second brain, ở Hỏi CQA hoặc chat riêng với chatbot Zalo. Tự có, không cần chọn.',
   ag_tool_second_brain_draft: 'Soạn ghi chú cho second brain',
-  ag_tool_help_second_brain_draft: 'Soạn ghi chú mới hoặc phần sửa theo AGENTS của kho, rồi cho xem trước. Chưa ghi gì lên Google Drive. Ở Hỏi CQA là thẻ xác nhận. Trên Zalo là mã để nhắn LƯU, bản dài, bản cho khách hoặc đổi quyền đọc thì là liên kết để xem và bấm lưu.',
+  ag_tool_help_second_brain_draft: 'Soạn ghi chú mới hoặc phần sửa theo AGENTS của kho, rồi cho xem trước, chưa ghi lên Google Drive. Ở Hỏi CQA là thẻ xác nhận. Trên Zalo là mã để nhắn LƯU; bản dài, cho khách hoặc đổi quyền đọc thì là liên kết.',
   ag_tool_second_brain_save: 'Lưu vào second brain',
   ag_tool_help_second_brain_save: 'Chỉ có trên Zalo: ghi bản đã soạn lên Google Drive khi chính người đó nhắn LƯU kèm mã, rồi cập nhật INDEX và LOG. Cũng bỏ bản đang chờ khi người đó nói không lưu nữa.',
   ag_tool_search_web: 'Tìm trên web',
