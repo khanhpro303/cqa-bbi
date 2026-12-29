@@ -116,4 +116,3 @@ func TestRankProductWebGroupsAcceptsLowerCaseKeysAndMaFallback(t *testing.T) {
 		t.Fatalf("expected MA fallback to populate ParentCodes, got %#v", groups[0])
 	}
 }
-

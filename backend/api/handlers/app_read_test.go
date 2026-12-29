@@ -296,7 +296,7 @@ func TestAppReadModulesServedElsewhere(t *testing.T) {
 				grants[resource] = action
 			}
 			raw, _ := json.Marshal(grants)
-			if !slices.ContainsFunc(mcp.AppTools(models.UserTenant{Role: "member", Permissions: string(raw)}), func(spec ai.ToolSpec) bool { return spec.Name == m.servedBy }) {
+			if !slices.ContainsFunc(mcp.AppTools(models.UserTenant{Role: "member", Permissions: string(raw)}, nil), func(spec ai.ToolSpec) bool { return spec.Name == m.servedBy }) {
 				t.Errorf("%s: people who may read it are not given %s", m.key, m.servedBy)
 			}
 		default:

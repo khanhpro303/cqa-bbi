@@ -50,12 +50,9 @@ var orderDraftItemsSchema = map[string]any{
 	},
 }
 
-const orderDraftDescriptionSuffix = " Tool chỉ tạo BẢN NHÁP: hệ thống tự gửi tóm tắt cho người dùng và chỉ ghi lên ERP khi chính họ nhắn XÁC NHẬN. Khi kết quả có message=zalo_rich_message_sent_directly, chỉ trả lời đúng [RICH_MESSAGE_SENT]. Không tự báo đơn đã tạo/sửa/huỷ."
-
 var erpMCPOrderTools = []erpMCPTool{
-	{
-		Name:        "draft_order_create",
-		Description: "Tạo nháp đơn đặt hàng khi người dùng muốn đặt hàng. Khi khách chỉ rõ đơn muốn đặt thêm, truyền parent_order_code. Trước đó phải xác định đúng SKU (màu, size) bằng search_product_variants. customer_code chỉ cần cho nhân viên đặt hộ khách; khách hàng tự đặt thì bỏ trống. Giá do hệ thống lấy từ ERP." + orderDraftDescriptionSuffix,
+	worded(toolWords(engine.PromptToolOrderCreate, nil), erpMCPTool{
+		Name: "draft_order_create",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -68,10 +65,9 @@ var erpMCPOrderTools = []erpMCPTool{
 			"additionalProperties": false,
 		},
 		resource: resourceOrderCreate,
-	},
-	{
-		Name:        "draft_order_update",
-		Description: "Tạo nháp sửa trực tiếp một đơn đặt hàng đã có khi khách muốn sửa đúng đơn đó (đổi số lượng, thêm hoặc bỏ dòng, thêm hoặc sửa ghi chú; nhân viên có thể đổi trạng thái). items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). Ghi chú mặc định được thêm vào sau ghi chú đang có. Yêu cầu đặt thêm một đơn mới cùng mã gốc dùng order_cart_checkout với parent_order_code." + orderDraftDescriptionSuffix,
+	}),
+	worded(toolWords(engine.PromptToolOrderUpdate, nil), erpMCPTool{
+		Name: "draft_order_update",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -85,10 +81,9 @@ var erpMCPOrderTools = []erpMCPTool{
 			"additionalProperties": false,
 		},
 		resource: resourceOrderUpdate,
-	},
-	{
-		Name:        "draft_order_cancel",
-		Description: "Tạo nháp huỷ một đơn đặt hàng (chuyển trạng thái sang Hủy, không xoá đơn)." + orderDraftDescriptionSuffix,
+	}),
+	worded(toolWords(engine.PromptToolOrderCancel, nil), erpMCPTool{
+		Name: "draft_order_cancel",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -99,12 +94,12 @@ var erpMCPOrderTools = []erpMCPTool{
 			"additionalProperties": false,
 		},
 		resource: resourceOrderCancel,
-	},
+	}),
 	newERPMCPTool(agents.ToolDraftOrderApprove,
-		"Chỉ dùng khi nhân viên yêu cầu duyệt một đơn trên Cloudify. order_code là mã đơn đầy đủ, kể cả hậu tố nếu có. Hệ thống gửi bản nháp và chờ chính người yêu cầu nhắn XÁC NHẬN. Khi message=zalo_rich_message_sent_directly, chỉ trả [RICH_MESSAGE_SENT].",
+		toolWords(engine.PromptToolOrderApprove, nil),
 		resourceOrderUpdate, []string{"order_code"}, "order_code"),
 	newERPMCPTool(agents.ToolDraftOrderUnapprove,
-		"Chỉ dùng khi nhân viên yêu cầu hủy duyệt một đơn trên Cloudify để đưa về trạng thái chưa duyệt. order_code là mã đơn đầy đủ, kể cả hậu tố nếu có. Hệ thống gửi bản nháp và chờ chính người yêu cầu nhắn XÁC NHẬN. Khi message=zalo_rich_message_sent_directly, chỉ trả [RICH_MESSAGE_SENT].",
+		toolWords(engine.PromptToolOrderUnapprove, nil),
 		resourceOrderUpdate, []string{"order_code"}, "order_code"),
 }
 

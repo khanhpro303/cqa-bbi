@@ -494,7 +494,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		if plan.UsesRule(engine.PromptProductAdvice) && !plan.GuidesOnDemand() {
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}
-		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(input, prompt)
+		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(req.TenantID, input, prompt)
 		response, err := runner.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
 			input, flow.APIURL, flow.APIKey, flowID, "", permission, agentToken, prompt)
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)

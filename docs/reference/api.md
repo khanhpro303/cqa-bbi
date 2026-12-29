@@ -126,6 +126,7 @@ Các lỗi quyền thường gặp:
 | Method | Path | Quyền chính |
 |---|---|---|
 | `GET` | `/tenants/:tenantId/dashboard` | Thành viên workspace |
+| `GET` | `/tenants/:tenantId/dashboard/services` | Thành viên workspace; số kênh lỗi cần **AI Engines · Xem** |
 | `GET` | `/tenants/:tenantId/activity-logs` | `logs:r` |
 | `GET` | `/tenants/:tenantId/cost-logs` | `logs:r` |
 | `GET` | `/tenants/:tenantId/analytics/ai-cost` | `logs:r` |

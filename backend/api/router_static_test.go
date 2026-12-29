@@ -94,6 +94,7 @@ func TestSecurityHeadersAllowFacebookLoginSDK(t *testing.T) {
 	policy := response.Header().Get("Content-Security-Policy")
 	for _, requiredSource := range []string{
 		"https://connect.facebook.net",
+		"media-src 'self' blob: https:",
 		"frame-src https://www.facebook.com https://web.facebook.com",
 	} {
 		if !strings.Contains(policy, requiredSource) {

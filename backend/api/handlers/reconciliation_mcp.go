@@ -21,10 +21,8 @@ func reconciliationMCPTools() []erpMCPTool {
 		}
 	}
 	return []erpMCPTool{
-		{Name: reconciliation.SummaryToolName, InputSchema: schema(),
-			Description: "Đọc các chỉ tiêu tổng quan được phép dùng để trả lời câu hỏi về một kỳ đối soát. Dùng khi khách hỏi số tiền, số liệu hoặc nội dung đối soát."},
-		{Name: reconciliation.ToolName, InputSchema: schema(),
-			Description: "Gửi PDF đối soát vào cuộc trò chuyện đang yêu cầu. Dùng khi khách muốn nhận file. Công cụ tự kiểm tra khách, nhóm và nơi nhận."},
+		worded(toolWords(engine.PromptToolReconSummary, nil), erpMCPTool{Name: reconciliation.SummaryToolName, InputSchema: schema()}),
+		worded(toolWords(engine.PromptToolReconSend, nil), erpMCPTool{Name: reconciliation.ToolName, InputSchema: schema()}),
 	}
 }
 

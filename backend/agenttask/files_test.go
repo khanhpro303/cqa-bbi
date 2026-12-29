@@ -73,8 +73,9 @@ func TestHistoryNamesTheFileIDOfAFile(t *testing.T) {
 }
 
 func TestGuideAsksForAnArtifactWhenTheResultIsAFile(t *testing.T) {
+	guide := Guide(t.Context(), "")
 	for _, want := range []string{"create_file", "artifact", "xlsx", "md", "html", "finish_task"} {
-		if !strings.Contains(Guide, want) {
+		if !strings.Contains(guide, want) {
 			t.Errorf("guide lacks %q", want)
 		}
 	}

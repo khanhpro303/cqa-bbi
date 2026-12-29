@@ -37,11 +37,8 @@ func assistantMCPTools() []erpMCPTool {
 		return gin.H{"type": "string", "description": description}
 	}
 	return []erpMCPTool{
-		{
+		worded(toolWords(engine.PromptToolAssistants, nil), erpMCPTool{
 			Name: agents.ToolMyAssistants,
-			Description: "Xem đội trợ lý AI riêng của người đang chat và việc của đội. Không truyền gì: danh sách trợ lý, việc đang làm và vừa xong, các lịch đã đặt. " +
-				"assistant: chi tiết một trợ lý, gồm lời hướng dẫn đang dùng; previous là bản trước lần sửa cuối. task_id: tiến độ, câu đang hỏi và kết quả của một việc. " +
-				"options=true: thêm các công cụ, nhà cung cấp AI và hạn mức để tạo hoặc sửa trợ lý.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -51,11 +48,9 @@ func assistantMCPTools() []erpMCPTool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolSaveAssistant, nil), erpMCPTool{
 			Name: agents.ToolSaveMyAssistant,
-			Description: "Tạo trợ lý riêng mới cho người đang chat, hoặc sửa một trợ lý họ đã có (truyền assistant). " +
-				"Khi sửa chỉ truyền phần cần đổi, phần còn lại giữ nguyên; previous trong kết quả là bản trước khi sửa. Trợ lý nhận việc ngay sau khi lưu.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -72,12 +67,9 @@ func assistantMCPTools() []erpMCPTool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolAssistantWork, nil), erpMCPTool{
 			Name: agents.ToolMyAssistantWork,
-			Description: "Giao việc cho trợ lý riêng của người đang chat, hoặc trả lời và dừng việc đã giao. Việc chạy nền, kết quả xem bằng my_assistants. " +
-				"give: giao việc mới (assistant, goal); mỗi tin nhắn giao cho một trợ lý tối đa một việc. answer: trả lời câu trợ lý hỏi (task_id, text). " +
-				"raise_budget: nâng ngân sách việc đang chờ (task_id, budget_usd). reject: không cho làm việc đang chờ duyệt, như gửi email, ghi đơn, nhắn khách (task_id, text là lý do). stop: dừng việc (task_id).",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -94,11 +86,9 @@ func assistantMCPTools() []erpMCPTool {
 				},
 				"required": []string{"action"}, "additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolAssistantPlan, nil), erpMCPTool{
 			Name: agents.ToolSaveMyAssistantSchedule,
-			Description: "Đặt lịch để trợ lý riêng của người đang chat tự làm một việc vào giờ định sẵn (một lần, hằng ngày, hằng tuần, hằng tháng), hoặc sửa, bật, tắt một lịch họ đã có (truyền schedule_id trong my_assistants). " +
-				"Khi sửa chỉ truyền phần cần đổi. Tới giờ thì lịch giao việc cho trợ lý và bot báo kết quả vào đoạn chat này. Nhiều việc cho một trợ lý vào cùng giờ thì gộp vào một lịch. Không dùng để nhắc người dùng hay nhắc nhân viên làm gì; việc cần làm ngay thì dùng my_assistant_work.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -119,7 +109,7 @@ func assistantMCPTools() []erpMCPTool {
 				},
 				"additionalProperties": false,
 			},
-		},
+		}),
 	}
 }
 

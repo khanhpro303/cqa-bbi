@@ -105,12 +105,11 @@ func appChatMentionNote(raw []byte) string {
 	return b.String()
 }
 
-func appChatGiveMCPTool() ai.ToolSpec {
+func appChatGiveMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	text := func(description string) gin.H { return gin.H{"type": "string", "description": description} }
 	return ai.ToolSpec{
-		Name: agents.ToolGiveAgentWork,
-		Description: "Giao việc cho một agent của công ty (không phải trợ lý riêng của người dùng: trợ lý riêng thì dùng my_assistant_work). " +
-			"Việc chạy nền, agent tự báo kết quả vào cuộc chat này. Agent của công ty không nhận file. Ai có quyền Agents AI cũng đọc được việc và kết quả." + appChatCardSuffix,
+		Name:        agents.ToolGiveAgentWork,
+		Description: texts.Text(engine.PromptToolGiveAgentWork, nil),
 		Parameters: gin.H{
 			"type": "object",
 			"properties": gin.H{

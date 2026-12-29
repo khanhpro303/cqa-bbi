@@ -104,7 +104,7 @@ func TestDebtLookupDefaultAnswerIsEditable(t *testing.T) {
 			t.Errorf("editable debt prompt lacks %q:\n%s", want, common)
 		}
 	}
-	for _, mode := range []string{debtFixedPolicy, debtLivePublicPolicy, debtLivePrivatePolicy, debtInternbotPolicy} {
+	for _, mode := range []string{DefaultToolText(PromptToolDebtRules, nil), debtLivePublicPolicy, debtLivePrivatePolicy, debtInternbotPolicy} {
 		if strings.Contains(mode, "mặc định tháng này") || strings.Contains(mode, "closing_balance") {
 			t.Errorf("fixed policy still decides the default answer:\n%s", mode)
 		}
@@ -146,7 +146,7 @@ func TestDebtLookupEmptySystemPromptKeepsLangflowBase(t *testing.T) {
 
 func TestDebtLookupFixedPolicyFollowsEditableBlock(t *testing.T) {
 	_, prompt := AddDebtLookupInstruction("question", "old base says default any period", debtPermission("public"), false)
-	common := TaskPromptText("tenant", PromptDebtLookup)
+	common := TaskPromptInstructions("tenant", PromptDebtLookup)
 	commonAt := strings.Index(prompt, common)
 	fixedAt := strings.Index(prompt, "CHÍNH SÁCH CỐ ĐỊNH CỦA HỆ THỐNG")
 	if commonAt < 0 || fixedAt < 0 || fixedAt <= commonAt {

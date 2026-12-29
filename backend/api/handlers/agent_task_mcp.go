@@ -65,7 +65,7 @@ func authorizeAgentTaskERP(ctx context.Context, tenantID, wrapped, permissionTok
 }
 
 func agentTaskMCPTool(spec agenttask.ToolSpec) erpMCPTool {
-	return erpMCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Schema, resource: "agent_task"}
+	return worded(spec.Words, erpMCPTool{Name: spec.Name, InputSchema: spec.Schema, resource: "agent_task"})
 }
 
 // visibleAgentTaskMCPTools are the task tools of a task run.
@@ -76,10 +76,11 @@ func visibleAgentTaskMCPTools(turn mcpTurn) []erpMCPTool {
 	var out []erpMCPTool
 	for _, spec := range agenttask.Specs() {
 		if turn.permissions.ToolAllowed(spec.Name) {
+			tool := agentTaskMCPTool(spec)
 			if spec.Name == agents.ToolEmailCustomer {
-				spec.Description += "\n" + engine.TaskPromptInstructions(turn.permissions.TenantID, engine.PromptCustomerEmailTool)
+				tool = tool.and("\n" + engine.TaskPromptInstructions(turn.permissions.TenantID, engine.PromptCustomerEmailTool))
 			}
-			out = append(out, agentTaskMCPTool(spec))
+			out = append(out, tool)
 		}
 	}
 	return out

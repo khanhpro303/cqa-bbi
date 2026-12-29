@@ -53,6 +53,12 @@ func TestEveryTaskPromptIsClassified(t *testing.T) {
 		}
 	}
 	for _, p := range engine.TaskPrompts() {
+		if p.Kind == engine.TaskKindTool {
+			mark(p.Key, "tool text")
+			if len(p.DescribesTools) == 0 {
+				t.Errorf("tool text %s names no tool", p.Key)
+			}
+		}
 		if _, ok := seen[p.Key]; !ok {
 			t.Errorf("task prompt %s (%s) is not classified in agents/rules.go", p.Key, p.Title)
 		}
@@ -296,5 +302,25 @@ func TestTaskPromptScope(t *testing.T) {
 	if !sales.HasAnyTool(nil) || !sales.HasAnyTool([]string{"lookup_debt", ToolSalesMissionOffer}) || sales.HasAnyTool([]string{"lookup_debt"}) ||
 		(Plan{Mode: ModeSilent}).HasAnyTool([]string{"lookup_debt"}) {
 		t.Fatal("HasAnyTool")
+	}
+}
+
+// The AI Engine page files a tool text under the group its tools are in.
+func TestToolTextGroup(t *testing.T) {
+	for want, tools := range map[string][]string{
+		ToolGroupOrders:          {"lookup_order"},
+		ToolGroupProducts:        {"search_products", "inventory_by_sku"},
+		ToolGroupInternalFinance: {"sepay_list_transactions", "sepay_render_report_png"},
+		ToolGroupApp:             {"cqa_get_stats"},
+		"":                       {"lookup_order", "search_products"},
+	} {
+		if got := ToolTextGroup(tools); got != want {
+			t.Errorf("%v: %q, want %q", tools, got, want)
+		}
+	}
+	for _, p := range engine.TaskPrompts() {
+		if p.Kind == engine.TaskKindTool && ToolTextGroup(p.DescribesTools) == "" && p.Key != engine.PromptToolRouting {
+			t.Errorf("%s has no group on the AI Engine page", p.Key)
+		}
 	}
 }

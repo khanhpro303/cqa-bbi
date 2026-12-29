@@ -44,7 +44,13 @@ export interface Message {
   sent_at: string
   mentions?: MessageMention[]
   /** The message it answers; `id` is empty when that one is not kept here. */
-  quote?: { id: string; sender_name: string; text: string } | null
+  quote?: {
+    id: string
+    sender_name: string
+    text: string
+    /** What that message carried; `preview` is a picture of it. */
+    file?: { kind: 'image' | 'video' | 'file'; name?: string; preview?: string }
+  } | null
   /** The member of staff who wrote it here, in the name of the account. */
   sent_by?: { id: string; name: string } | null
   /** Given by the page that sent it: its bubble stays the same one from the first moment on. */

@@ -20,19 +20,19 @@ import (
 
 func customerDebtLookupTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolLookupCustomerDebt,
-		"Tra công nợ cuối kỳ hiện tại (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), số đã đến hạn hôm nay, quá hạn và chưa rõ hạn của đúng một tài khoản. Truyền mã khách Cloudify chính xác từ ngữ cảnh hoặc find_customer. Chỉ báo số theo mốc ngày trong kết quả.",
+		toolWords(engine.PromptToolCustomerDebt, nil),
 		"debt", []string{"customer_code"}, "customer_code")
 }
 
 func customerDebtPublicLookupTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolLookupCustomerDebt,
-		"Tra công nợ hiện tại của các mã khách đã xác thực trong phiên: công nợ cuối kỳ (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), đến hạn hôm nay và quá hạn. Gọi không tham số. Chỉ báo số theo mốc ngày trong kết quả. Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ.",
+		toolWords(engine.PromptToolCustomerDebtPublic, nil),
 		"debt", nil)
 }
 
 func customerDebtReminderTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolDraftDebtReminder,
-		"Soạn bản nháp nhắc công nợ của đúng một khách bằng mẫu đã cấu hình trong Tác vụ AI và số liệu mới nhất Cloudify. Truyền mã khách chính xác. Trả lời nhân viên bằng bản nháp và hướng dẫn xem trước, gửi kèm Excel tại tác vụ Báo cáo công nợ. Không nói đã gửi.",
+		toolWords(engine.PromptToolDebtReminder, nil),
 		"debt", []string{"customer_code"}, "customer_code")
 }
 

@@ -89,7 +89,14 @@ Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi
 
   **Quy tắc đi theo quyền đã ký** (`Plan.ForGrant`): lượt bị thu hẹp quyền (khách chưa xác thực, nhóm Zalo cá nhân chưa gắn khách, nhóm nội bộ trên Zalo OA) chỉ đọc quy tắc gắn với công cụ mà lượt đó được ký. Các lượt này không đọc được cẩm nang nên quy tắc được nối thẳng vào prompt, không có mục lục cẩm nang. Thường chỉ có `search_knowledge`; kênh Zalo cá nhân bật tiếp nhận khiếu nại có thêm `complaint_record` cho khách nhắn riêng. Trên Zalo OA, kênh chưa bật chuyển câu hỏi cho nhân viên có thêm câu dặn bot không hứa chuyển (`GuestNoHandoverGuide`). Quy tắc không gắn công cụ áp dụng cho cả khách lạ: quy tắc chỉ dành cho đại lý thì ghi rõ điều đó trong nội dung hoặc gắn công cụ tương ứng.
 
-  Các prompt còn lại (phân loại tin, Bộ điều phối, xã giao, đọc ảnh, tóm tắt, khớp mã ERP, quyết định khiếu nại cũ hay mới...) chạy bằng lượt gọi AI riêng, không nối vào prompt của agent. Test `TestEveryTaskPromptIsClassified` bắt mọi prompt tác vụ mới phải được xếp vào một trong ba loại này. Với khách chưa xác thực, Bộ điều phối chọn agent có `search_knowledge` để tư vấn từ tài liệu. Kênh Zalo cá nhân có bật tiếp nhận khiếu nại cũng có thể chọn agent có `complaint_record`.
+  **Lời dặn về công cụ** (`engine/tool_texts.go`, các file `engine/task_prompts_tools_*.go`): mô tả các công cụ của MCP server CQA mà agent đọc cũng là prompt tác vụ, nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu). Quy tắc tra cứu đứng trong prompt hoặc cẩm nang (`task_prompts_tools_rules.go`) và công cụ của AI đọc tin trả lời báo tiền về cũng vậy. Người dùng sửa phần nghiệp vụ. Phần kỹ thuật (tham số, trường kết quả, giới hạn, quy tắc an toàn) nằm trong code, đứng trong câu dưới dạng ô `{ten}` và được điền lúc liệt kê công cụ. Mỗi danh sách công cụ đọc bản sửa của công ty bằng một câu truy vấn. Bản sửa thiếu một ô (code thêm ô đó sau khi công ty sửa) vẫn chạy, phần thiếu được nối vào cuối. Vài khối chỉ nói cách truyền tham số hoặc trả lời câu hỏi của ERP (`orderChatQuestions`, `debtLivePublicPolicy`...) ở lại trong code và hiện ở phần cố định của prompt tương ứng. Mô tả từng tham số trong schema ở lại trong code.
+
+  - Thêm công cụ mới: thêm một mục `toolText`. `TestEveryToolIsWordedInAIEngine` báo lỗi nếu công cụ chưa có lời dặn, `TestToolTextsNameWhatTheCodeHas` báo lỗi nếu lời dặn nhắc tham số hay trường không còn trong code.
+  - `api/handlers/testdata/tool_texts.json` là nguyên văn lời dặn mặc định mà từng loại bot đọc. Đổi chữ mặc định thì chạy `go test ./api/handlers -run TestToolTexts -update-tool-texts` và xem lại phần khác biệt.
+  - Cổng MCP cho [AI bên ngoài](./mcp.md) giữ mô tả riêng trong code, vì một kết nối có thể đọc nhiều công ty.
+  - `sepay/replies.go`, `agenttask.Guide` và phần tra hàng mới về trong `workers/arrival_lookup.go` đọc cùng kho lời dặn này.
+
+  Các prompt còn lại (phân loại tin, Bộ điều phối, xã giao, đọc ảnh, tóm tắt, khớp mã ERP, quyết định khiếu nại cũ hay mới...) chạy bằng lượt gọi AI riêng, không nối vào prompt của agent. Test `TestEveryTaskPromptIsClassified` bắt mọi prompt tác vụ mới phải được xếp vào một trong các loại này. Với khách chưa xác thực, Bộ điều phối chọn agent có `search_knowledge` để tư vấn từ tài liệu. Kênh Zalo cá nhân có bật tiếp nhận khiếu nại cũng có thể chọn agent có `complaint_record`.
 
 ## Runtime native (không qua Langflow)
 
@@ -157,7 +164,7 @@ hướng dẫn của chủ đề được gửi kèm kết quả.
 - Mỗi chủ đề lưu `tools`, `tools_source` (`ai` hoặc `manual`) và
   `tools_fingerprint` (dấu của nội dung và danh sách công cụ lúc gắn).
 - Khi thêm, bớt công cụ của agent, hoặc mô tả công cụ MCP đổi (ví dụ sau khi
-  thêm tool MCP mới), dấu không còn khớp: lượt chat kế tiếp tự gắn lại trong nền,
+  thêm tool MCP mới, hoặc khi công ty sửa lời dặn ở AI Engines), dấu không còn khớp: lượt chat kế tiếp tự gắn lại trong nền,
   không chặn lượt chat. Chủ đề `manual` không bị đổi.
 - Sửa danh sách công cụ trên giao diện thì chủ đề chuyển sang `manual`. Nút
   **AI gắn lại** giao lại cho AI.

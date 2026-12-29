@@ -18,9 +18,7 @@ import (
 func kiotVietReconcileMCPTool() erpMCPTool {
 	return newERPMCPTool(
 		agents.ToolReconcileKiotVietInvoices,
-		"Đối soát hóa đơn KiotViet trong chi nhánh đã gán cho khách hàng được xác thực và có nhãn Cần quản lý. "+
-			"Dùng invoice_code khi khách đưa mã hóa đơn, hoặc from_date/to_date theo YYYY-MM-DD cho tối đa 31 ngày. "+
-			"Nếu không có tham số, tra 7 ngày gần nhất. Luôn tra lại cho lượt hiện tại và chỉ báo số liệu trả về. Thiếu số liệu thì nói rõ. Khi truncated=true, báo kết quả chưa đầy đủ và đề nghị thu hẹp khoảng ngày.",
+		toolWords(engine.PromptToolKiotVietReconcile, nil),
 		"kiotviet_invoices", nil, "invoice_code", "from_date", "to_date",
 	)
 }

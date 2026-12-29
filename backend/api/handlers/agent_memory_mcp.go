@@ -25,16 +25,8 @@ func agentMemoryMCPTools() []erpMCPTool {
 		return gin.H{"type": "array", "items": gin.H{"type": "string"}, "description": description}
 	}
 	return []erpMCPTool{
-		{
+		worded(toolWords(engine.PromptToolRemember, nil), erpMCPTool{
 			Name: agents.ToolRemember,
-			Description: "Ghi nhớ lâu dài điều người dùng dạy (trí nhớ dài hạn của trợ lý). Gọi khi người dùng nhờ nhớ, dạy, lưu ý để lần sau làm theo, " +
-				"ví dụ \"nhớ giúp anh chị Thuần S084 không thích bị nhắc nợ lúc 9h sáng\" hay \"từ nay báo giá thì gửi kèm link catalog\". " +
-				"Tự xếp ghi nhớ vào đúng chỗ: customer_codes khi ghi nhớ về khách cụ thể; chưa chắc mã thì truyền customer_hints (tên, cách gọi hoặc số điện thoại khách), " +
-				"hệ thống tự tra khách trong CRM và danh sách khách ERP rồi trả customer_candidates, không hỏi lại người dùng trước khi tra. " +
-				"topics bằng mã chủ đề trong HƯỚNG DẪN NGHIỆP VỤ khi ghi nhớ bổ sung cách làm của chủ đề đó, để trống cả hai khi là cách làm việc chung. " +
-				"guards_actions=true khi ghi nhớ giới hạn việc hệ thống tự gửi tin, nhắc nợ, chào hàng (giờ giấc, cách thức, có hay không). " +
-				"scope mặc định personal: chỉ áp dụng khi làm việc với người này; company chỉ khi người dùng muốn áp dụng cho cả công ty. " +
-				"Ghi nhớ mới thay ghi nhớ cũ thì truyền replaces. Lưu xong, xác nhận ngắn đã nhớ gì và phạm vi nào; kết quả có ghi nhớ liên quan thì kiểm tra có mâu thuẫn không.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -50,11 +42,9 @@ func agentMemoryMCPTools() []erpMCPTool {
 				},
 				"required": []string{"content"}, "additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolRecallMemory, nil), erpMCPTool{
 			Name: agents.ToolRecallMemory,
-			Description: "Tra những điều trợ lý đã được dạy: ghi nhớ của người đang chat và của toàn công ty. Dùng khi cần xem lại ghi nhớ về một khách hay một chủ đề, " +
-				"hoặc khi người dùng hỏi em đã nhớ gì. Ghi nhớ chung đã có trong prompt; ghi nhớ về khách tự đi kèm kết quả công cụ tra đúng khách đó.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -64,18 +54,16 @@ func agentMemoryMCPTools() []erpMCPTool {
 				},
 				"additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolForgetMemory, nil), erpMCPTool{
 			Name: agents.ToolForgetMemory,
-			Description: "Bỏ một ghi nhớ khi người dùng nói nó sai hoặc hết hiệu lực. memory_id là mã 8 ký tự trong ngoặc vuông của ghi nhớ. " +
-				"Người dùng chỉ bỏ được ghi nhớ của chính họ; ghi nhớ toàn công ty chỉ chủ hoặc người có quyền Cấu hình AI bỏ được.",
 			InputSchema: gin.H{
 				"type":                 "object",
 				"properties":           gin.H{"memory_id": gin.H{"type": "string"}},
 				"required":             []string{"memory_id"},
 				"additionalProperties": false,
 			},
-		},
+		}),
 	}
 }
 
