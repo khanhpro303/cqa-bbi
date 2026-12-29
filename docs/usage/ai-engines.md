@@ -18,10 +18,29 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 | Mục | Dùng để làm gì | Kiểm tra sau khi đổi |
 | --- | --- | --- |
 | **Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ trạng thái phía trên cho biết chatbot đang sẵn sàng hay thiếu cấu hình. | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
-| **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ. Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
+| **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ, và [lời dặn bot về từng công cụ](#loi-dan-ve-cong-cu). Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
 | **Browser MCP** | Cấu hình trình duyệt dùng chung, API key Steel và đăng nhập website đã lưu, khi người quản lý chỉ có quyền AI Engines. Nếu có quyền sửa AI Agents, cấu hình và cấp quyền cho từng agent nằm ở **Agents AI**. | Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 
 Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent Native nằm ở [Agents AI](../admin/agents.md).
+
+#### Lời dặn về công cụ của bot {#loi-dan-ve-cong-cu}
+
+Nhóm **Công cụ của bot** có lời dặn của mọi công cụ mà bot dùng: khi nào gọi, trả lời ra sao. Các mục xếp theo loại công cụ (sản phẩm, đơn hàng, công nợ, việc nội bộ, SePay...). Tìm được bằng tên hoặc mã công cụ, ví dụ `lookup_order`.
+
+- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo.
+- **Ô trong ngoặc nhọn** như `{gioi_han_ngay}` là phần hệ thống tự điền: tham số, giới hạn, quy tắc an toàn mà công cụ đang chạy theo. Đặt ô ở đâu trong câu cũng được, nhưng phải giữ đủ các ô thì mới lưu được. Phần **Bot sẽ đọc** hiện câu hoàn chỉnh.
+- Vài công cụ có hai lời dặn, một cho khách và một cho nhân viên, hoặc một cho Zalo và một cho chat trên app. Tên mục ghi rõ dùng ở đâu.
+- Lời dặn của công cụ giao hàng, vận chuyển, mail cho khách, tài liệu, gợi ý sản phẩm, số tài khoản nhận tiền và khuyến mãi vẫn ở nhóm cũ. Nhóm **Công cụ của bot** có dòng dẫn tới từng mục đó.
+- Lời dặn chỉ thay đổi cách bot dùng công cụ, không mở thêm quyền: bot vẫn chỉ đọc được dữ liệu mà lượt chat được phép.
+
+#### Khi bản gốc có bản mới {#ban-goc-moi}
+
+Prompt bạn đã chỉnh luôn được giữ nguyên khi app cập nhật. Nếu bản cập nhật đổi bản gốc của prompt đó, trang hiện thông báo và nhãn **Có bản gốc mới**. Mở prompt để xem dòng nào đã đổi, rồi chọn:
+
+- **Giữ bản của tôi**: bot tiếp tục đọc bản của bạn, thông báo tắt cho tới lần đổi sau.
+- **Dùng bản gốc mới**: đưa bản gốc mới vào ô soạn, bấm **Lưu** để áp dụng.
+
+Bạn chưa chọn thì bot vẫn đọc bản của bạn.
 
 ### Dữ liệu
 

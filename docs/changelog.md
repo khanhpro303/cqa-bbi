@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Sửa lời dặn về công cụ của bot ngay trong app
+
+- **[Công cụ của bot](/usage/ai-engines#loi-dan-ve-cong-cu)** là nhóm mới ở **AI Engines → Prompt tác vụ**: lời dặn khi nào dùng công cụ và trả lời ra sao, trước đây nằm trong code. Bạn lưu là bot đọc bản mới từ lượt chat kế tiếp, ở mọi kênh.
+- Phần kỹ thuật như tham số, giới hạn và quy tắc an toàn do hệ thống tự điền vào các ô trong ngoặc nhọn, nên lời dặn không lệch với cách công cụ chạy.
+- **[Báo khi bản gốc có bản mới](/usage/ai-engines#ban-goc-moi)**: prompt bạn đã chỉnh vẫn giữ nguyên. Khi app đổi bản gốc, trang cho xem dòng nào đã đổi để bạn giữ bản của mình hoặc dùng bản mới.
+- Chữ mặc định giữ nguyên từng chữ, nên bot trả lời như trước. Quyền không đổi: cần **AI Engines — Sửa** để lưu.
+
 ## 29/12/2026 · Cấu hình báo đơn qua Zalo chia mục rõ hơn
 
 - **[Cấu hình chi tiết](/admin/cloudify-order-notify#cac-muc-trong-cau-hinh-chi-tiet)** của Báo đơn qua Zalo chia thành 7 mục có danh sách bên cạnh, thay cho một bảng hẹp phải cuộn dài. Trên điện thoại, chọn mục ở ô đầu bảng.

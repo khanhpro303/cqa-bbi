@@ -223,6 +223,8 @@ type taskPromptView struct {
 	// unlock a "tool" prompt.
 	Scope string   `json:"scope"`
 	Tools []string `json:"tools,omitempty"`
+	// ToolGroup files a prompt that words MCP tools under their group.
+	ToolGroup string `json:"tool_group,omitempty"`
 }
 
 func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
@@ -230,7 +232,7 @@ func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
 	return taskPromptView{
 		TaskPrompt: prompt, Value: prompt.Instructions,
 		RuleEligible: prompt.AllowsCustomRules(), RunWhen: agents.TaskPromptRunWhen(prompt),
-		Scope: scope, Tools: tools,
+		Scope: scope, Tools: tools, ToolGroup: agents.ToolTextGroup(prompt.DescribesTools),
 	}
 }
 
