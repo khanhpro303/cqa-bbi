@@ -171,12 +171,8 @@ func appReadMCPTool(modules []appReadModule) erpMCPTool {
 		}
 	}
 	text := func(description string) gin.H { return gin.H{"type": "string", "description": description} }
-	return erpMCPTool{
+	return worded(toolWords(engine.PromptToolAppRead, map[string]string{"cac_trang": "Các module:" + index.String()}), erpMCPTool{
 		Name: agents.ToolAppRead,
-		Description: "Đọc số liệu và danh sách của các trang trong app cho nhân viên đang chat, đúng phần họ được xem. Chỉ đọc, không sửa hay gửi gì. " +
-			"Dùng khi họ hỏi số lượng, tình hình, thống kê theo kỳ, kể cả khi có công cụ khác cũng đếm được. " +
-			"Tra một đơn, công nợ, tồn kho hay một khách cụ thể thì dùng công cụ riêng của việc đó. " +
-			"Nêu số kèm đơn vị và khoảng thời gian trong kết quả, không tự cộng các mục khác loại. Các module:" + index.String(),
 		InputSchema: gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -191,7 +187,7 @@ func appReadMCPTool(modules []appReadModule) erpMCPTool {
 			},
 			"required": []string{"module"}, "additionalProperties": false,
 		},
-	}
+	})
 }
 
 // visibleAppReadMCPTools lists the tool in the turn of a staff member who may

@@ -16,15 +16,21 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
 // ToolSpec is a tool as the MCP server lists it.
 type ToolSpec struct {
-	Name        string
-	Description string
-	Schema      map[string]any
+	Name string
+	// Words is the tool's description as a company words it
+	// (engine/tool_texts.go).
+	Words  engine.ToolWords
+	Schema map[string]any
 }
+
+// worded words a tool with one tool text.
+func worded(key string) engine.ToolWords { return engine.ToolTextWords(key, nil) }
 
 func field(typ, description string) map[string]any {
 	return map[string]any{"type": typ, "description": description}
@@ -46,23 +52,23 @@ var stringList = func(description string) map[string]any {
 // them; the descriptions document arguments and results.
 func Specs() []ToolSpec {
 	return append([]ToolSpec{
-		{agents.ToolFinishTask, "Kết thúc việc đang làm và trả kết quả cho người (hoặc agent) đã giao. Sau khi gọi, dừng lượt.",
+		{agents.ToolFinishTask, worded(engine.PromptToolFinishTask),
 			schema([]string{"result"}, map[string]any{
 				"result": field("string", "Kết quả đầy đủ: tóm tắt, số liệu chính, tên file đã tạo. Khi status=failed: lý do không làm được."),
 				"status": map[string]any{"type": "string", "enum": []string{Succeeded, Failed}, "description": "succeeded (mặc định) hoặc failed."},
 			})},
-		{agents.ToolAskAssigner, "Hỏi người giao việc khi thiếu thông tin hoặc cần quyết định. Việc tạm dừng tới khi có trả lời; sau khi gọi, dừng lượt.",
+		{agents.ToolAskAssigner, worded(engine.PromptToolAskAssigner),
 			schema([]string{"question"}, map[string]any{
 				"question": field("string", "Câu hỏi ngắn, đủ ý."),
 				"options":  stringList("Các lựa chọn gợi ý (tối đa 4), nếu có."),
 			})},
-		{agents.ToolCheckTask, "Xem trạng thái và kết quả các việc con bạn đã giao.",
+		{agents.ToolCheckTask, worded(engine.PromptToolCheckTask),
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc con. Để trống để xem tất cả.")})},
-		{agents.ToolWaitForTasks, "Tạm dừng việc tới khi mọi việc con đang mở kết thúc; bạn sẽ được gọi lại với kết quả. Sau khi gọi, dừng lượt.",
+		{agents.ToolWaitForTasks, worded(engine.PromptToolWaitForTasks),
 			schema(nil, map[string]any{})},
-		{agents.ToolListTeammates, "Danh sách đồng nghiệp (agent) bạn được giao việc, kèm mô tả việc họ làm.",
+		{agents.ToolListTeammates, worded(engine.PromptToolListTeammates),
 			schema(nil, map[string]any{})},
-		{agents.ToolDelegateTask, "Giao một việc con cho một đồng nghiệp trong list_teammates. Trả mã việc con; việc chạy nền.",
+		{agents.ToolDelegateTask, worded(engine.PromptToolDelegateTask),
 			schema([]string{"agent", "goal"}, map[string]any{
 				"agent":    field("string", "key của đồng nghiệp."),
 				"title":    field("string", "Tên việc ngắn."),
@@ -70,9 +76,7 @@ func Specs() []ToolSpec {
 				"expected": field("string", "Kết quả cần trả về (dạng, nội dung)."),
 				"inputs":   map[string]any{"type": "object", "description": "Dữ liệu đồng nghiệp cần (JSON)."},
 			})},
-		{agents.ToolCreateFile, "Tạo artifact: file kết quả lưu vào việc, người giao mở xem ngay trên app (khung xem bên phải) và tải về. " +
-			"Bảng số liệu: xlsx hoặc csv (columns + rows). Báo cáo, biên bản, kế hoạch: md. Báo cáo cần trình bày (bố cục, màu, biểu đồ SVG): html tự chứa, CSS inline, không script, không tải tài nguyên ngoài. " +
-			"Trả file_id (gửi kèm email) và artifact.",
+		{agents.ToolCreateFile, worded(engine.PromptToolCreateFile),
 			schema([]string{"name", "format"}, map[string]any{
 				"name":    field("string", "Tên file ngắn, rõ nội dung và kỳ, ví dụ Doi-soat-cong-no-thang-12."),
 				"format":  map[string]any{"type": "string", "enum": []string{"xlsx", "csv", "md", "html", "txt"}},
@@ -81,21 +85,16 @@ func Specs() []ToolSpec {
 				"rows":    map[string]any{"type": "array", "items": map[string]any{"type": "array"}, "description": "Các dòng, mỗi dòng là mảng giá trị theo thứ tự cột (csv, xlsx). Số để dạng số."},
 				"content": field("string", "Nội dung (md, html, txt). md: tiêu đề #, bảng |, danh sách -. html: một trang đầy đủ."),
 			})},
-		{agents.ToolFindPeople, "Tìm người trong công ty (tên, email, vai trò) để gửi email.",
+		{agents.ToolFindPeople, worded(engine.PromptToolFindPeople),
 			schema(nil, map[string]any{"query": field("string", "Tên hoặc email, một phần cũng được. Để trống để xem tất cả.")})},
-		{agents.ToolSendEmail, "Soạn email gửi người trong công ty (lấy email bằng find_people), có thể kèm file của việc. Email chỉ gửi sau khi người giao việc duyệt; sau khi gọi, dừng lượt.",
+		{agents.ToolSendEmail, worded(engine.PromptToolSendEmail),
 			schema([]string{"to", "subject", "body"}, map[string]any{
 				"to":       stringList("Email người nhận (1-10), phải là người trong công ty."),
 				"subject":  field("string", "Tiêu đề."),
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
 			})},
-		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html, ảnh jpg, png, webp). " +
-			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. " +
-			"Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-			"Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. " +
-			"Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page). Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+		{agents.ToolReadFile, worded(engine.PromptToolReadFile),
 			schema(nil, map[string]any{
 				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
 				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
@@ -108,26 +107,20 @@ func Specs() []ToolSpec {
 					"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh."),
 				"question": field("string", "Đi với page hoặc với ảnh: điều cần tìm mà bản chép đầy đủ còn thiếu. Lần đầu để trống để chép đầy đủ."),
 			})},
-		{agents.ToolSearchDrive, "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive (quy trình, quy định, giá nội bộ, hướng dẫn...), chỉ trong phần người giao việc được xem. " +
-			"Khác search_knowledge (tài liệu của chatbot) và read_file (file của việc này). " +
-			"Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. " +
-			"Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. " +
-			"outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link.",
+		{agents.ToolSearchDrive, worded(engine.PromptToolSearchDrive),
 			schema(nil, map[string]any{
 				"query":   field("string", "Điều cần tìm, viết đủ ý như một câu hỏi. Không ra thì thử thêm một lần với cách gọi khác."),
 				"exact":   field("string", "Chữ phải có nguyên văn, như mã hàng, số văn bản, tên riêng. Dùng kèm query."),
 				"note_id": field("string", "Mã hoặc link của ghi chú: đọc theo thứ tự, thay vì tìm."),
 				"from":    field("integer", "Đi với note_id: đọc từ đoạn số mấy (từ 0)."),
 			})},
-		{agents.ToolSearchWeb, "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. " +
-			"Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. " +
-			"query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. " +
-			"Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: việc đã đọc dữ liệu khách hàng thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
+		{agents.ToolSearchWeb, engine.ToolTextWords(engine.PromptToolSearchWeb, map[string]string{
+			"gioi_han": fmt.Sprintf("Cả việc chỉ được tìm và đọc tổng cộng %d lần.", webCalls)}),
 			schema(nil, map[string]any{
 				"query": field("string", "Điều cần tìm, như gõ vào Google; thêm tên hãng, năm, nơi chốn cho đúng ý."),
 				"page":  field("string", "page_id trong kết quả tìm, hoặc link do chính người giao việc gửi: đọc trang đó, thay vì tìm."),
 			})},
-		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
+		{agents.ToolPastWork, worded(engine.PromptToolPastWork),
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
 	}, proposalSpecs()...)
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/appchat"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // draw_chart puts a chart in an answer of the in-app chat. The agent decides
@@ -18,18 +19,8 @@ import (
 func chartMCPTool() erpMCPTool {
 	text := func(description string) gin.H { return gin.H{"type": "string", "description": description} }
 	number := func(description string) gin.H { return gin.H{"type": "number", "description": description} }
-	return erpMCPTool{
+	return worded(toolWords(engine.PromptToolDrawChart, nil), erpMCPTool{
 		Name: agents.ToolDrawChart,
-		Description: "Vẽ một biểu đồ, ứng dụng hiện ngay dưới câu trả lời. " +
-			"Dùng khi người dùng muốn xem biểu đồ, đồ thị, hoặc khi so sánh, xu hướng, tỷ trọng của nhiều số nhìn bằng hình dễ hiểu hơn. " +
-			"Đây là cách duy nhất để vẽ: không viết mã Mermaid, không vẽ bằng ký tự. " +
-			"Chỉ dùng số có trong kết quả công cụ hoặc trong cuộc trò chuyện, không ước lượng, không bịa. Thiếu số thì tra trước. " +
-			"Sau khi vẽ, trả lời ngắn điều đáng chú ý, không chép lại cả bảng số: người dùng xem được bảng số trên biểu đồ.\n" +
-			"Chọn type: column so sánh theo mục hoặc theo kỳ; bar so sánh khi có nhiều mục hoặc tên dài; line xu hướng theo thời gian; area xu hướng của tổng; " +
-			"combo cột và đường có cùng đơn vị; pie, doughnut tỷ trọng, hợp nhất khi không quá 8 phần; polar_area so sánh ít mục; radar so sánh nhiều tiêu chí cùng thang điểm; " +
-			"scatter tương quan hai số; bubble thêm số thứ ba là size; funnel các bước giảm dần; waterfall các khoản cộng trừ, app tự thêm cột tổng; " +
-			"heatmap mật độ theo hàng (series) và cột (labels), ví dụ thứ và giờ. " +
-			"Người dùng nêu loại nào thì dùng loại đó. Hai số khác đơn vị thì vẽ hai biểu đồ.",
 		InputSchema: gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -56,7 +47,7 @@ func chartMCPTool() erpMCPTool {
 			},
 			"required": []string{"type", "title", "series"}, "additionalProperties": false,
 		},
-	}
+	})
 }
 
 func chartTurn(turn mcpTurn) bool {

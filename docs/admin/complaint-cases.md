@@ -56,7 +56,7 @@ Hồ sơ khách (tab Hồ sơ khách) cũng liệt kê các case của khách đ
 ## Bật lên sau khi deploy
 
 1. Deploy bản mới (bảng `customer_cases`, `customer_case_events` được tạo tự động).
-2. Trong Langflow, trên node **MCP Tools** của cả hai flow v2, bấm làm mới danh sách tool để agent thấy `complaint_record`.
+2. Lượt chạy theo agent tự nhận danh sách công cụ. Chỉ với flow Langflow cũ chạy không theo agent, trên node **MCP Tools** của cả hai flow v2, bấm làm mới danh sách tool để agent thấy `complaint_record`.
 3. Agent trả lời phải có system prompt thì phần hướng dẫn khiếu nại mới được nối vào. Không có system prompt thì kênh chạy như khi tắt.
 4. Kênh → Nhóm Zalo: chọn nhóm cảnh báo handover, rồi **bật** công tắc **Ghi khiếu nại thành case** (mặc định tắt). Công tắc được kiểm tra cả khi bot gọi công cụ: tắt rồi thì bot không ghi case được nữa.
 5. Ảnh chỉ được tải từ máy chủ ảnh của Zalo (https, không trỏ về địa chỉ nội bộ); ảnh từ nơi khác không được lưu hay hiện cho nhân viên. Model AI của tenant phải đọc được ảnh (OpenAI gpt-4o-mini/gpt-4o, Gemini, Claude có vision). Nếu không đọc được, bot nhận `[Ảnh khách gửi: chưa đọc được nội dung ảnh]` và ảnh vẫn được gắn vào case.

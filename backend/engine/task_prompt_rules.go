@@ -82,10 +82,11 @@ func normalizeRuleTools(tools []string) []string {
 	return out
 }
 
-// AllowsCustomRules excludes literal messages, machine-readable outputs and
+// AllowsCustomRules excludes literal messages, tool texts (edited as a whole),
+// machine-readable outputs and
 // instructions that a classifier uses. Required markers also drive runtime actions.
 func (p TaskPrompt) AllowsCustomRules() bool {
-	if p.Kind == TaskKindMessage || len(p.Required) != 0 {
+	if p.Kind != "" || len(p.Required) != 0 {
 		return false
 	}
 	switch p.Key {

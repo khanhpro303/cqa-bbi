@@ -66,7 +66,7 @@ func TestIncomingStockViaSharedMCP(t *testing.T) {
 			}
 			auth := sign(p)
 			listed, err := client.ListTools(ctx, stockFixtureTenant, auth)
-			if err != nil || len(listed) != 1 || listed[0].Name != engine.ToolLookupIncomingStock || !strings.Contains(listed[0].Description, engine.IncomingStockGuard) {
+			if err != nil || len(listed) != 1 || listed[0].Name != engine.ToolLookupIncomingStock || !strings.Contains(listed[0].Description, engine.IncomingStockGuide(nil)) {
 				t.Fatalf("unexpected incoming stock tool: %v %v", listed, err)
 			}
 			const sku = `{"sku":"TAIDAT-RED-3XL"}`

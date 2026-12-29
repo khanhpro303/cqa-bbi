@@ -221,3 +221,42 @@ describe('the parts beside the messages', () => {
     expect(messageFileUrl({ url: 'https://example.com/a.jpg' })).toBe('https://example.com/a.jpg')
   })
 })
+
+describe('videos and quoted files', () => {
+  const href = 'https://file-stal-2.dlfl.vn/gr/abc/def'
+  const zalo = JSON.stringify({ title: '810a.mp4', description: '', href, params: '{"fileExt":"mp4"}' })
+
+  it('plays a video sent as a file instead of writing out what Zalo keeps about it', async () => {
+    const wrapper = thread([message({ content: zalo, content_type: 'file', attachments: JSON.stringify([{ type: 'video', url: href, name: '810a.mp4' }]) })])
+    expect(wrapper.find('.message-text').exists()).toBe(false)
+    expect(wrapper.find('video').exists()).toBe(false)
+    await wrapper.find('button.message-video__frame').trigger('click')
+    expect(wrapper.find('video').attributes('src')).toBe(href)
+    wrapper.unmount()
+  })
+
+  it('keeps a voice note and a file still being sent as they were, and a quoted sticker', () => {
+    const wrapper = thread([
+      message({ attachments: JSON.stringify([{ type: 'audio', url: 'https://a.example/audioclip.mp4' }]) }),
+      message({ attachments: JSON.stringify([{ type: 'file', name: 'clip.mp4' }]) }),
+      message({ quote: { id: 'a', sender_name: 'Tít', text: '[sticker]', file: { kind: 'image' } } }),
+    ], { platform: 'zalo' })
+    expect(wrapper.find('.message-video').exists()).toBe(false)
+    expect(wrapper.find('.message-quote__words').text()).toBe('msg_sticker_note')
+    wrapper.unmount()
+  })
+
+  it('shows the quoted picture small beside its kind, and marks a quoted video', () => {
+    const picture = 'https://photo.zdn.vn/a.jpg'
+    const wrapper = thread([
+      message({ quote: { id: 'a', sender_name: 'Tít', text: '[image]', file: { kind: 'image', preview: picture } } }),
+      message({ quote: { id: 'b', sender_name: 'Tít', text: '810a.mp4', file: { kind: 'video', name: '810a.mp4' } } }),
+    ], { platform: 'zalo' })
+    const [image, video] = wrapper.findAll('.message-quote')
+    expect(image!.find('img').attributes('src')).toBe(picture)
+    expect(image!.find('.message-quote__words').text()).toBe('msg_image_note')
+    expect(video!.find('img').exists()).toBe(false)
+    expect(video!.find('.message-quote__words').text()).toBe('msg_video_note')
+    wrapper.unmount()
+  })
+})

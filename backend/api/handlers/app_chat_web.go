@@ -3,9 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"slices"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -35,13 +35,10 @@ func appChatWebOn(ctx context.Context, tenantID string) (bool, error) {
 }
 
 // appChatWebMCPTool is search_web as this chat has it.
-func appChatWebMCPTool() ai.ToolSpec {
+func appChatWebMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	tool := appChatTaskTool(agents.ToolSearchWeb)
-	tool.Description = "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. " +
-		"Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. " +
-		"query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file, ghi chú nội bộ. " +
-		"Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: cuộc chat đã đọc dữ liệu khách hàng thì không ra web được nữa. " +
-		"Mỗi câu trả lời chỉ được tìm và đọc tổng cộng " + strconv.Itoa(agenttask.ChatWebCalls) + " lần."
+	tool.Description = texts.Text(engine.PromptToolSearchWebApp, map[string]string{
+		"gioi_han": fmt.Sprintf("Mỗi câu trả lời chỉ được tìm và đọc tổng cộng %d lần.", agenttask.ChatWebCalls)})
 	describeProperty(tool.Parameters, "page", "page_id trong kết quả tìm của cuộc chat này, hoặc link do chính người dùng gửi: đọc trang đó, thay vì tìm.")
 	return tool
 }

@@ -27,6 +27,8 @@ export function useAuthImages(messages: () => readonly Message[]) {
   }
   watch(messages, now => {
     for (const message of now) {
+      const preview = message.quote?.file?.preview
+      if (preview) void load(preview)
       for (const file of messageFiles(message.attachments)) {
         const url = isImageFile(file) && messageFileUrl(file)
         if (url) void load(url)

@@ -22,6 +22,18 @@ export function isImageFile({ type }: MessageFile): boolean {
   return kind.startsWith('image') || kind === 'photo' || kind === 'gif' || kind === 'sticker'
 }
 
+export function isVideoFile(file: MessageFile): boolean {
+  const kind = String(file.type || '').toLowerCase()
+  // A voice note can come in an .mp4 too.
+  if (isImageFile(file) || kind.startsWith('audio') || kind === 'voice') return false
+  if (kind.startsWith('video')) return true
+  return [file.name, file.local_path, file.url?.split(/[?#]/)[0]].some(isVideoName)
+}
+
+export function isVideoName(name: unknown): boolean {
+  return typeof name === 'string' && /\.(mp4|mov|webm)$/i.test(name)
+}
+
 /** Where the file is read from: our copy first, the original address otherwise. */
 export function messageFileUrl(file: MessageFile): string {
   return file.local_path ? `/api/v1/files/${file.local_path}` : file.url || ''

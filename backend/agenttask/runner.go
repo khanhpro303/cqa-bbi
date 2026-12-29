@@ -105,7 +105,7 @@ func (r Runner) Run(ctx context.Context, tenantID, id string) error {
 	run := agent
 	run.Tools = agent.TaskTools()
 	run.Options.MaxToolCalls = limits.RunToolCalls
-	prompt := strings.TrimSpace(agents.Selection{Agent: agent}.SystemPrompt() + "\n\n" + Guide)
+	prompt := strings.TrimSpace(agents.Selection{Agent: agent}.SystemPrompt() + "\n\n" + Guide(ctx, tenantID))
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, runErr := r.Exec(runCtx, Turn{

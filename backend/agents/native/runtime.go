@@ -148,10 +148,11 @@ func (r *Runtime) run(ctx context.Context, in agents.RunInput, rec *agentsession
 		return agents.RunResult{}, err
 	}
 	if agent.Runtime == agents.RuntimeNative && r.sepayAuthorized(ctx, in) {
-		in.SystemPrompt += agents.SePayPrompt(started)
+		texts := engine.LoadToolTexts(ctx, agent.TenantID)
+		in.SystemPrompt += agents.SePayPrompt(texts, started)
 		if r.sepayConnected(ctx, agent.TenantID) {
-			tools = append(tools, sepay.Tools()...)
-			tools = append(tools, agents.SePayReportToolSpec())
+			tools = append(tools, sepay.Tools(texts)...)
+			tools = append(tools, agents.SePayReportToolSpec(texts))
 		}
 	}
 	allowed := make(map[string]bool, len(tools))

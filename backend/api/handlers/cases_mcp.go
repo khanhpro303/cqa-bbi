@@ -35,9 +35,8 @@ const (
 // complaint_bot_guide.
 func complaintMCPTool() erpMCPTool {
 	str := func(desc string) gin.H { return gin.H{"type": "string", "description": desc} }
-	return erpMCPTool{
-		Name:        complaintMCPToolName,
-		Description: "Ghi nhận vấn đề hoặc khiếu nại người đang chat báo (kể cả khi họ hỏi lại vấn đề cũ) để nhân viên xử lý. Hệ thống tự quyết định đây là vấn đề cũ hay mới và báo nhân viên. Kết quả: action là created (vấn đề mới), followup (vấn đề cũ đang xử lý) hoặc reopened (vấn đề đã xử lý nhưng vẫn còn). Không bao giờ đưa mã hay số nào của hồ sơ cho khách.",
+	return worded(toolWords(engine.PromptToolComplaintRecord, nil), erpMCPTool{
+		Name: complaintMCPToolName,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -52,7 +51,7 @@ func complaintMCPTool() erpMCPTool {
 			"additionalProperties": false,
 		},
 		resource: resourceComplaints,
-	}
+	})
 }
 
 type complaintArgs struct {

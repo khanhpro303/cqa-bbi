@@ -23,9 +23,10 @@ func OrderLookupGuide(permissions *GroupPermissionContext, draft bool) string {
 // ProductLookupGuide is the block AddProductLookupInstruction adds for
 // permissions, with the incoming stock rules when that tool is allowed.
 func ProductLookupGuide(permissions *GroupPermissionContext, draft bool) string {
-	parts := []string{ruleBlock(func(in, p string) (string, string) { return AddProductLookupInstruction(in, p, permissions, draft) })}
+	texts := toolTextsFor(permissions)
+	parts := []string{ruleBlock(func(in, p string) (string, string) { return addProductLookup(in, p, permissions, draft, texts) })}
 	if IncomingStockToolAllowed(permissions) {
-		parts = append(parts, IncomingStockGuard)
+		parts = append(parts, IncomingStockGuide(texts))
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }

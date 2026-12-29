@@ -193,7 +193,7 @@ func (s Selection) SystemPrompt() string {
 		prompt = persona + "\n\n" + prompt
 	}
 	if s.Agent.GuidesOnDemand() && strings.TrimSpace(prompt) != "" {
-		prompt = agentCorePrompt + "\n\n" + prompt
+		prompt = corePrompt(s.Agent.TenantID) + "\n\n" + prompt
 	}
 	return prompt
 }

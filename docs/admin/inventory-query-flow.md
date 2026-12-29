@@ -8,7 +8,7 @@ Nếu khách hỏi thiếu dòng, màu hoặc size, trợ lý có thể hỏi ch
 
 ## Prompt tra giá, mã SKU và tồn kho
 
-Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho**. CQA ghép quy tắc sau prompt nền dựa trên quyền ERP và các công cụ được cấp cho lượt chat. Hai mục xử lý ERP thiếu dữ liệu và cách báo tồn cho khách vẫn dùng khóa cũ và được ghép cùng quy tắc mới.
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho**. Khi nào bot tra và cách tra sửa ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu), mục **Sản phẩm và tồn kho**. CQA ghép quy tắc sau prompt nền dựa trên quyền ERP và các công cụ được cấp cho lượt chat. Hai mục xử lý ERP thiếu dữ liệu và cách báo tồn cho khách vẫn dùng khóa cũ và được ghép cùng quy tắc mới.
 
 - **Zalo OA** giữ thứ tự danh sách do ERP trả. Lượt chọn số có thể trả giá cả dòng hoặc mở bước hỏi tồn dòng/SKU. Nếu lượt ban đầu đã có màu, size hoặc nhãn hiệu, lựa chọn dòng giữ các thuộc tính đó cho lượt tra tiếp theo.
 - **Chatbot Zalo cá nhân** xử lý trực tiếp danh sách tồn theo dòng khi có menu được ký. Với câu hỏi giá hoặc màu/size qua hội thoại, trợ lý dùng tên dòng đã chọn cùng thuộc tính còn hiệu lực.

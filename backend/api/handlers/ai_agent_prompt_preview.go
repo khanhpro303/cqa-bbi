@@ -84,7 +84,7 @@ func AIAgentPromptPreview(c *gin.Context) {
 	}
 	tenantID := middleware.GetTenantID(c)
 	ctx := c.Request.Context()
-	agent := agents.Agent{Key: "preview", Kind: req.Kind, Audience: req.Audience, SystemPrompt: strings.TrimSpace(req.SystemPrompt)}
+	agent := agents.Agent{TenantID: tenantID, Key: "preview", Kind: req.Kind, Audience: req.Audience, SystemPrompt: strings.TrimSpace(req.SystemPrompt)}
 	for _, t := range req.Tools {
 		if _, ok := agents.LookupTool(t); ok && !slices.Contains(agent.Tools, t) {
 			agent.Tools = append(agent.Tools, t)

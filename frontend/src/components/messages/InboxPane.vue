@@ -59,7 +59,7 @@
           <span v-if="mark" class="inbox-mark" :class="{ 'is-still': !gliding }" :style="{ height: `${mark.height}px`, transform: `translateY(${mark.top}px)` }" aria-hidden="true" />
           <TransitionGroup :name="gliding ? 'row' : 'still'" tag="ul" @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)" @after-enter="place" @after-leave="place">
             <li v-for="row in rows" :key="row.id">
-              <InboxRow :row="row" :open="row.id === openId" :avatar-url="avatarOf(row)" :verdict="evaluated[row.id]" :draft="store.drafts[row.id]" :folded="folded && !peeking" @open="emit('open', row.id, $event)" />
+              <InboxRow :row="row" :open="row.id === openId" :avatar-url="avatarOf(row)" :photo="photoOf?.(row.id)" :verdict="evaluated[row.id]" :draft="store.drafts[row.id]" :folded="folded && !peeking" @open="emit('open', row.id, $event)" />
             </li>
           </TransitionGroup>
           <div v-if="store.cursor" class="inbox-more"><BotWaiting v-if="loadingMore" /></div>
@@ -101,6 +101,8 @@ const props = defineProps<{
   channels: { title: string; value: string; channel_type: string; avatar_url: string }[]
   evaluated: Record<string, string>
   avatarOf: (row: Conversation) => string
+  /** The photo of who a conversation is with; '' when there is none. */
+  photoOf?: (id: string) => string
   loading: boolean
   loadingMore: boolean
   failed: boolean

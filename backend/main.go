@@ -89,6 +89,10 @@ func main() {
 	if err := engine.MigrateNamingModel(context.Background()); err != nil {
 		log.Fatalf("Failed to give naming its own AI model: %v", err)
 	}
+	// Only what the AI Engine page compares: a failure is retried on the next start.
+	if err := engine.NoteTaskPromptBases(context.Background()); err != nil {
+		log.Printf("Failed to note the defaults of edited prompts: %v", err)
+	}
 	// Only photos: a failure is retried on the next start.
 	if err := handlers.AdoptBundledBanners(context.Background()); err != nil {
 		log.Printf("Failed to store the bundled banner photos: %v", err)

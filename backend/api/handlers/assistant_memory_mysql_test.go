@@ -224,7 +224,7 @@ func TestCompanyAgentsHaveNoAssistantMemoryMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, toolsAgain := run()
-	if want := strings.TrimSpace(agents.Selection{Agent: saved}.SystemPrompt() + "\n\n" + agenttask.Guide); !strings.HasPrefix(prompt, want) || strings.Contains(prompt, "viec_truoc") || strings.Contains(prompt, "tri_nho") || again != prompt {
+	if want := strings.TrimSpace(agents.Selection{Agent: saved}.SystemPrompt() + "\n\n" + agenttask.Guide(t.Context(), "")); !strings.HasPrefix(prompt, want) || strings.Contains(prompt, "viec_truoc") || strings.Contains(prompt, "tri_nho") || again != prompt {
 		t.Errorf("the prompt = %s\n\nthe second time = %s", prompt, again)
 	}
 	if slices.Contains(tools, agents.ToolPastWork) || !slices.Equal(tools, toolsAgain) {

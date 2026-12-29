@@ -11,7 +11,7 @@ func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
 		t.Fatal("product advice task prompt missing")
 	}
 	style := "Xưng em và trả lời ngắn gọn."
-	prompt := ComposeTaskPrompt(style, rule.Format, nil)
+	prompt := ComposeTaskPrompt(style, rule.Format, ToolTexts{}.withToolRules(rule, nil))
 	for _, want := range []string{style, "Giữ nguyên tên bộ phận", "căn cứ", "đúng mẫu", "thiết kế chờ lắp", "Dùng ERP",
 		"đọc toàn bộ bài gốc", "không gọi tìm kiếm vector", "khách hỏi một tính năng cụ thể", "bài gốc còn thiếu ngữ cảnh",
 		"Nếu phiên không nhận được bài gốc, dùng nguồn tài liệu được phép của phiên"} {
@@ -69,7 +69,7 @@ func TestDealerOrderRulesSurviveTenantOrderInstructions(t *testing.T) {
 	if !ok {
 		t.Fatal("order request prompt missing")
 	}
-	prompt := ComposeTaskPrompt("Dùng giọng thân thiện khi hỗ trợ khách đặt hàng.", rule.Format, nil)
+	prompt := ComposeTaskPrompt("Dùng giọng thân thiện khi hỗ trợ khách đặt hàng.", rule.Format, ToolTexts{}.withToolRules(rule, nil))
 	for _, want := range []string{
 		"https://dealers.bbi.vn/", "số lượng theo từng size", `intent="sku"`, "include_stock=false",
 		"Nếu khách đồng ý tự đặt", ZaloQuietReply, "Nếu khách từ chối tự đặt", "ứng viên gần nhất đáng tin",
@@ -194,11 +194,11 @@ func TestMissingRequired(t *testing.T) {
 func TestTurnRuleDefaults(t *testing.T) {
 	checks := map[string][]string{
 		PromptMissingDataRules:   {"QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU", "lookup_outcome=no_visible_match"},
-		PromptPublicOrderLookup:  {"lookup_order", `search="đơn hàng"`},
+		PromptPublicOrderLookup:  {"lookup_order", "is_orders_prompt=true"},
 		PromptUnansweredHandover: {"chỉ trả nguyên văn " + HumanReviewMarker + " trên một dòng"},
 		PromptBusinessScope:      {"OUT_OF_SCOPE", "Bitcoin"},
-		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker, zaloProductPhotoGrounding},
-		PromptZaloFollowUp:       {zaloProductPhotoGrounding, "state=no_visible_match và handover_required=true", "Giữ nguyên công dụng trong truy vấn", "dùng tín hiệu chuyển nhân viên theo đúng định dạng của lượt để hệ thống bàn giao và báo khách"},
+		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker, DefaultToolText(PromptToolPhotoRules, nil)},
+		PromptZaloFollowUp:       {DefaultToolText(PromptToolPhotoRules, nil), "state=no_visible_match và handover_required=true", "Giữ nguyên công dụng trong truy vấn", "dùng tín hiệu chuyển nhân viên theo đúng định dạng của lượt để hệ thống bàn giao và báo khách"},
 		PromptImageReader:        {"Giữ đúng chú thích và câu hỏi liên quan đọc được trong ảnh"},
 		PromptPZHandover:         {"trả đúng " + HumanReviewMarker + " ở dòng đầu", "thêm một dòng ngắn nêu việc nhân viên cần làm"},
 		PromptPZStaffNoCode:      {"Chỉ trả " + ComplaintCodeMarker + "."},
@@ -242,7 +242,7 @@ func TestFillMessageTemplate(t *testing.T) {
 // one the default uses is documented for the AI Engine page.
 func TestMessageTemplatesDocumentTheirPlaceholders(t *testing.T) {
 	for _, p := range TaskPrompts() {
-		if p.Kind != TaskKindMessage {
+		if p.Kind != TaskKindMessage && p.Kind != TaskKindTool {
 			if len(p.Placeholders) > 0 {
 				t.Errorf("%s: placeholders on a prompt", p.Key)
 			}

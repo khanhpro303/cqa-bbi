@@ -142,13 +142,5 @@ func PrepareTurn(ctx context.Context, cfg *config.Config, perm *engine.GroupPerm
 		defer cancel()
 		_ = cache.Del(cleanCtx, key).Err()
 	}
-	return "\n\n" + Guide + "\n<anh_co_the_tra_catalog>\n" + strings.Join(lines, "\n") + "\n</anh_co_the_tra_catalog>", cleanup
+	return "\n\n" + engine.TenantToolText(ctx, perm.TenantID, engine.PromptToolCatalogImageRules, nil) + "\n<anh_co_the_tra_catalog>\n" + strings.Join(lines, "\n") + "\n</anh_co_the_tra_catalog>", cleanup
 }
-
-const Guide = "Chỉ gọi search_product_by_image khi cần xác định sản phẩm hoặc dòng hàng từ ảnh để trả lời câu hỏi hiện tại. " +
-	"Chọn image_ref trong danh sách bên dưới theo đúng ảnh khách hoặc nhân viên đang nhắc, kể cả ảnh ở lượt trước. " +
-	"Với ảnh chỉ cần đọc chữ, xem tình trạng, ghi nhận hoặc lưu, dùng nội dung ảnh đã đọc nếu có và bỏ qua tra catalog. " +
-	"Ảnh tương tự chỉ gợi ý sản phẩm. Chỉ số độ giống không xác minh size, tồn kho hoặc lựa chọn của khách. " +
-	"Khi khách hỏi còn mẫu nào theo một thuộc tính, dùng mã cha đã xác định để tra các biến thể cả dòng theo thuộc tính và tồn khả dụng. " +
-	"Khi liệt kê các lựa chọn còn hàng, giữ nguyên phần tên hoặc mã phiên bản phân biệt từng biến thể mà ERP trả về. " +
-	"Có thể ghi thêm cách gọi màu quen thuộc để khách dễ chọn."

@@ -60,12 +60,9 @@ var cartItemSchema = map[string]any{
 	},
 }
 
-const cartRichMessageNote = " Khi kết quả có message=zalo_rich_message_sent_directly, chỉ trả lời đúng [RICH_MESSAGE_SENT]. Không tự báo đơn đã được tạo."
-
 var erpMCPCartTools = []erpMCPTool{
-	{
-		Name:        "order_cart_update",
-		Description: "Ghi giỏ hàng của cuộc chat khi người dùng đặt hàng hoặc sửa đơn đang lên: thêm sản phẩm, đổi số lượng, bỏ sản phẩm, trả lời câu hỏi chọn sản phẩm. Gửi mọi sản phẩm của một tin nhắn trong một lần gọi. Kết quả trả về cả giỏ: stage (needs_choice, stock_short, ready, empty), lines, pending (câu cần hỏi người dùng, có options đánh số), changes, problems. Giá do hệ thống lấy từ ERP.",
+	worded(toolWords(engine.PromptToolCartUpdate, nil), erpMCPTool{
+		Name: "order_cart_update",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -77,16 +74,14 @@ var erpMCPCartTools = []erpMCPTool{
 			"additionalProperties": false,
 		},
 		resource: resourceOrderCreate,
-	},
-	{
+	}),
+	worded(toolWords(engine.PromptToolCartView, nil), erpMCPTool{
 		Name:        "order_cart_view",
-		Description: "Xem giỏ hàng đang lên của cuộc chat (sản phẩm, số lượng, câu hỏi đang chờ, tạm tính).",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		resource:    resourceOrderCreate,
-	},
-	{
-		Name:        "order_cart_checkout",
-		Description: "Kiểm tra ý định chốt cả giỏ từ tin nhắn thật của khách. Gọi khi khách nói gom xong, làm rõ mục chờ sau khi đã yêu cầu chốt, hoặc dặn khoan chốt giỏ đang chờ làm rõ. Có mục chưa rõ thì hỏi gộp trước khi gửi bản xác nhận. Hệ thống chỉ ghi ERP sau khi chính khách xác nhận bản đã nhận." + cartRichMessageNote,
+	}),
+	worded(toolWords(engine.PromptToolCartCheckout, nil), erpMCPTool{
+		Name: "order_cart_checkout",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -98,13 +93,12 @@ var erpMCPCartTools = []erpMCPTool{
 			"additionalProperties": false,
 		},
 		resource: resourceOrderCreate,
-	},
-	{
+	}),
+	worded(toolWords(engine.PromptToolCartClear, nil), erpMCPTool{
 		Name:        "order_cart_clear",
-		Description: "Huỷ giỏ hàng đang lên khi người dùng nói không đặt nữa.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		resource:    resourceOrderCreate,
-	},
+	}),
 }
 
 func findCartTool(name string) (erpMCPTool, bool) {

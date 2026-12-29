@@ -116,7 +116,7 @@ Hai công cụ cho nhân viên (lượt nhân viên có quyền ghi đơn hàng,
 - **Soạn sẵn vận đơn** (`draft_shipment`): trợ lý gửi link mở form **Tạo vận đơn** đã điền sẵn người nhận, hàng và mã đơn. Nhân viên mở link, kiểm tra, chọn giá cước rồi tự bấm Tạo; trợ lý không tạo vận đơn thật. Thông tin nằm sau dấu `#` của link nên không đi qua máy chủ. Cần cài **app_url** trong Cài đặt. Mã đơn in trên vận đơn phải là chữ không dấu (DH000016, không phải ĐH000016) như form Tạo vận đơn yêu cầu; nguồn đặt trong link chưa bật thì form báo để nhân viên chọn lại.
 - Mô tả hai công cụ sửa ở **AI Engines** (`chatbot_shipment_assign_tool`, `chatbot_shipment_draft_tool`).
 
-Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ để thấy `lookup_shipment`.
+Lượt chạy theo agent tự nhận danh sách công cụ. Chỉ với flow Langflow cũ chạy không theo agent, bấm làm mới danh sách trên node **MCP Tools** để thấy `lookup_shipment`.
 
 ## 6. Bản đồ theo dõi và báo khách
 

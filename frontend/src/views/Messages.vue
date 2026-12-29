@@ -28,6 +28,7 @@
         :channels="channelOptions"
         :evaluated="evaluated"
         :avatar-of="row => avatarOf(row.channel_id, row.channel_type)"
+        :photo-of="photoOf"
         :loading="loading"
         :loading-more="loadingMore"
         :failed="listFailed"
@@ -49,6 +50,7 @@
         :tenant-id="tenantId"
         :conversation-id="openId"
         :customer="customer"
+        :photo="photoOf(openId)"
         :group="shownConversation?.thread_type === 'group'"
         :channel="channel"
         :platform="platform"
@@ -157,6 +159,7 @@ import { qcDeltaLabel, qcVerdictLabel } from '../components/messages/qcLabels'
 import { saveText } from '../components/messages/saveText'
 import { messageWords } from '../components/messages/sendWords'
 import { useAuthImages } from '../components/messages/useAuthImages'
+import { useConversationPhotos } from '../components/messages/useConversationPhotos'
 import { NEW_THREAD, useWorkThread } from '../components/messages/useWorkThread'
 import type { LaneTab } from '../components/messages/lane'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
@@ -273,6 +276,7 @@ const channel = computed(() => {
 const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger' : isZaloOaChannel(channel.value.type) || channel.value.type === 'personal_zalo_import' ? 'zalo' : 'default'))
 /** A conversation that a link led to stands on top of the list when that does not hold it, but not among what was searched or the groups of one kind. */
 const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search || filters.value.group ? undefined : row.value))
+const photoOf = useConversationPhotos(() => tenantId.value, () => [...store.conversations.map(item => item.id), ...(openId.value && !listed.value ? [openId.value] : [])])
 const findRow = () => (openId.value && !listed.value ? store.fetchLinked(tenantId.value, openId.value).catch(() => { /* Its header does without the channel. */ }) : undefined)
 const images = useAuthImages(() => store.messages)
 

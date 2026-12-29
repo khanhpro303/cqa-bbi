@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // The in-app chat (handlers.AppChatAPI) reads the app with these same tools.
@@ -26,8 +27,10 @@ var notInApp = map[string]string{
 // appRunning keeps the chat from waiting behind outside AIs, or they behind it.
 var appRunning = make(chan struct{}, 4)
 
-// AppTools lists the tools of the in-app chat for what a member may do.
-func AppTools(member models.UserTenant) []ai.ToolSpec {
+// AppTools lists the tools of the in-app chat for what a member may do, as the
+// company words them. The gateway keeps the words of the table below: a person
+// it serves may ask about several companies in one conversation.
+func AppTools(member models.UserTenant, texts engine.ToolTexts) []ai.ToolSpec {
 	by := caller{Role: member.Role, Permissions: member.Permissions}
 	var out []ai.ToolSpec
 	for _, t := range tools {
@@ -38,7 +41,7 @@ func AppTools(member models.UserTenant) []ai.ToolSpec {
 		for _, p := range t.params {
 			properties[p.name] = gin.H{"type": p.kind, "description": p.description}
 		}
-		out = append(out, ai.ToolSpec{Name: t.name, Description: t.title + ". " + t.description,
+		out = append(out, ai.ToolSpec{Name: t.name, Description: texts.Text(engine.ToolTextKey(t.name), nil),
 			Parameters: map[string]any{"type": "object", "properties": properties, "required": required}})
 	}
 	return out
