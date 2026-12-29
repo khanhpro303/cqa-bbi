@@ -6,6 +6,31 @@
 - Tin trả lời hiện ảnh nhỏ của ảnh được trích dẫn, biểu tượng cho video và file, giống ứng dụng Zalo. Trích dẫn chỉ có trên Zalo cá nhân và Zalo OA.
 - Chỉ đổi phần hiển thị. Quyền và chatbot không đổi.
 
+## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
+
+- Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.
+- Owner hoặc Admin gắn Zalo với nhân viên ở **Kênh chat → Nhân viên và khách → [Zalo này của ai?](/usage/personal-zalo#zalo-nay-cua-ai)**. Zalo riêng của ai thì chỉ người đó nhắn được, và không bật bot được trên đó.
+- Quyền mới **[Nhắn bằng Zalo công ty](/admin/users)**: tự nhắn khách bằng bot Zalo và Zalo OA của công ty. Ai đang trả lời được khách thì giữ quyền này, Owner hoặc Admin bỏ của từng người ở trang **Người dùng**.
+- Hỏi CQA và Telegram theo cùng quyền, thẻ gửi tin có thêm dòng **Gửi bằng**.
+- Chưa gắn Zalo nào thì bot, tin nhắn và báo cáo vẫn như cũ. Cách bot trả lời không đổi.
+- Khác ngay khi cập nhật:
+  - Chỉ Owner và Admin đổi được chủ của Zalo cá nhân. Trước đây ai có quyền Sửa **Kênh chat** cũng đổi được.
+  - Thẻ này chỉ còn chọn chủ cho Zalo đang nối ở kênh, không nhập tay mã Zalo khác. Các dòng đã lưu trước đây vẫn giữ.
+  - Kênh có chủ đã rời workspace nhập tin lại bình thường. Trước đây bị dừng.
+
+## 29/12/2026 · Gọn giao diện điện thoại, avatar và thanh cuộn
+
+- Trên điện thoại, hai dải báo chờ duyệt (khách Zalo OA và bạn bè, nhóm Zalo cá nhân) gom thành một biểu tượng có số trên thanh đầu. Máy tính vẫn giữ hai dải.
+- Mục **Ai được train** ở tab Google Drive hiện ảnh đại diện từng người.
+- Các khung cuộn còn dùng thanh cuộn của trình duyệt đã chuyển sang thanh cuộn của app.
+- Chỉ đổi giao diện. Quyền và chatbot không đổi.
+
+## 29/12/2026 · Zalo OA báo sớm khi AI lỗi
+
+- Khách nhắn nhiều tin liền nhau (hệ thống gộp thành một lượt) mà AI lỗi kéo dài: bot thử lại 3 lần, khoảng 1 đến 4 phút cộng thời gian AI chạy, rồi xin lỗi khách và chuyển nhân viên nếu kênh có bật. Trước đây lượt gộp thử lại tới 25 lần nên khách có thể không nhận được phản hồi nào.
+- Tin lẻ vốn đã thử lại 3 lần, không đổi. Cách bot trả lời, quyền và cấu hình không đổi.
+
+
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 
 - **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.

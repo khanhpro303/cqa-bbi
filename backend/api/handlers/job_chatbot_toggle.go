@@ -18,7 +18,8 @@ func togglePersonalChatbot(ctx context.Context, ch models.Channel, enabled bool)
 	if err != nil {
 		return false, err
 	}
-	if !ch.IsActive || cfg.Mode == personalZaloInternbotMode || ch.PersonalZaloAutoReplyEnabled == enabled {
+	// "Every Zalo account" of a schedule are the company's.
+	if !ch.IsActive || ch.StaffZalo() || cfg.Mode == personalZaloInternbotMode || ch.PersonalZaloAutoReplyEnabled == enabled {
 		return false, nil
 	}
 	_, err = updatePersonalZaloAutoReply(ctx, ch, map[string]any{"personal_zalo_auto_reply_enabled": enabled}, personalZaloInternbotPatch{})

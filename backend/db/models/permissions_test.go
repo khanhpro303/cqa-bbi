@@ -49,6 +49,23 @@ func TestExpandLegacyIgnoresEmptyAndInvalid(t *testing.T) {
 	}
 }
 
+func TestExpandCompanyZaloPermission(t *testing.T) {
+	for _, tc := range []struct {
+		legacy, want string
+		changed      bool
+	}{
+		{`{"messages":"rw"}`, `{"company_zalo":"rw","messages":"rw"}`, true},
+		{`{"messages":"r"}`, `{"company_zalo":"","messages":"r"}`, true},
+		{`{"jobs":"rw"}`, `{"company_zalo":"","jobs":"rw"}`, true},
+		{`{"company_zalo":"","messages":"rw"}`, `{"company_zalo":"","messages":"rw"}`, false},
+		{"", "", false}, {"null", "null", false}, {"{", "{", false},
+	} {
+		if got, changed := ExpandCompanyZaloPermission(tc.legacy); got != tc.want || changed != tc.changed {
+			t.Errorf("ExpandCompanyZaloPermission(%s) = %s, %t; want %s, %t", tc.legacy, got, changed, tc.want, tc.changed)
+		}
+	}
+}
+
 func TestExpandServiceQualityPermission(t *testing.T) {
 	for _, tc := range []struct {
 		legacy, want string

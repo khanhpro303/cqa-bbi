@@ -28,7 +28,11 @@
           </button>
         </div>
         <div class="inbox-kinds" role="group" :aria-label="t('channel_type')">
-          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, channel: '' })">
+          <button v-if="store.ownZalo || filters.own" type="button" class="inbox-kind" :title="t('msg_zalo_mine_hint')" :aria-pressed="filters.own" data-testid="inbox-own" @click="set({ own: !filters.own, kind: '', channel: '' })">
+            <ChannelAvatar channel-type="zalo_oa" size="18" aria-hidden="true" />
+            <span class="inbox-kind__name">{{ t('msg_zalo_mine') }}</span>
+          </button>
+          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, own: false, channel: '' })">
             <ChannelAvatar :channel-type="kind.value" size="18" aria-hidden="true" />
             <span class="inbox-kind__name">{{ kind.title }}</span>
           </button>
@@ -36,7 +40,7 @@
         <v-expand-transition>
           <div v-show="showFilters" id="messages-filters">
             <div class="inbox-filters">
-              <ChannelSelect :model-value="filters.channel || null" :items="channels" :label="t('msg_channel')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ channel: $event || '' })" />
+              <ChannelSelect :model-value="filters.channel || null" :items="channels" :label="t('msg_channel')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ channel: $event || '', own: filters.own && !$event })" />
               <v-select :model-value="filters.verdict || null" :items="verdicts" :label="t('evaluate')" clearable density="compact" variant="outlined" hide-details @update:model-value="set({ verdict: $event || '' })" />
             </div>
           </div>
@@ -82,7 +86,7 @@ import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import InboxRow from './InboxRow.vue'
 
-export interface InboxFilters { view: InboxView; kind: string; channel: string; verdict: string; search: string }
+export interface InboxFilters { view: InboxView; kind: string; /** Only the chats of the person's own Zalo. */ own: boolean; channel: string; verdict: string; search: string }
 
 const props = defineProps<{
   openId: string
@@ -128,8 +132,8 @@ const verdicts = computed(() => [
 ])
 const rows = computed(() => (props.extra ? [props.extra, ...store.conversations] : store.conversations))
 const empty = computed(() => {
-  const { view, kind, search: words } = filters.value
-  if (kind || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
+  const { view, kind, own, search: words } = filters.value
+  if (kind || own || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !own && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
   if (view !== 'all') return { icon: 'mdi-check-circle-outline', text: `msg_empty_${view}`, connect: false }
   return { icon: 'mdi-message-text-outline', text: 'msg_empty_desc', connect: !!props.channelsPage }
 })
@@ -218,7 +222,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-filters { display: grid; gap: 10px; padding: 4px 14px 14px; }
 .inbox-filters > * { min-inline-size: 0; }
 
-.inbox-list { position: relative; flex: 1 1 0; inline-size: var(--inbox-wide); max-inline-size: 100%; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.inbox-list { position: relative; flex: 1 1 0; inline-size: var(--inbox-wide); max-inline-size: 100%; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; }
 .is-folded .inbox-list { scrollbar-width: none; }
 .is-folded .inbox-list::-webkit-scrollbar { display: none; }
 .inbox-progress.v-progress-linear { position: sticky; inset-block-start: 0; z-index: 2; margin-block-end: -2px; }

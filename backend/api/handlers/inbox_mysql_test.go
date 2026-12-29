@@ -49,7 +49,7 @@ func newInboxPage(t *testing.T) *inboxPageFixture {
 	t.Helper()
 	f := &inboxPageFixture{appPagesFixture: newAppPagesFixture(t), huy: pkg.NewUUID(), nhom: pkg.NewUUID(), at: time.Now().UTC().Truncate(time.Second).Add(-time.Hour)}
 	before := inboxSender
-	SetInbox(inbox.New(db.DB, map[string]inbox.Route{"zalo_oa": openRoute{}}))
+	SetInbox(inbox.New(db.DB, map[string]inbox.Route{"zalo_oa": openRoute{}, "personal_zalo_import": openRoute{}}))
 	inboxSender.FilesRoot = t.TempDir()
 	t.Cleanup(func() {
 		inboxSender = before
@@ -221,7 +221,7 @@ func TestInboxMessagesMySQL(t *testing.T) {
 // its way is there for all who read, and only its sender drops it.
 func TestInboxSendMySQL(t *testing.T) {
 	f := newInboxPage(t)
-	lan, minh, guest := f.member(t, "Lan", "member", `{"messages":"rw"}`), f.member(t, "Minh", "member", `{"messages":"r"}`), f.member(t, "Khách", "member", `{}`)
+	lan, minh, guest := f.member(t, "Lan", "member", `{"messages":"rw","company_zalo":"rw"}`), f.member(t, "Minh", "member", `{"messages":"r"}`), f.member(t, "Khách", "member", `{}`)
 	path := "/conversations/" + f.huy + "/messages"
 	body := gin.H{"client_id": "c1", "text": "Dạ còn ạ"}
 	minh.page(http.MethodPost, path, body, 403)
@@ -333,7 +333,7 @@ func TestInboxThreadsMySQL(t *testing.T) {
 // card, and the route asks for the right to answer.
 func TestAppChatSendsToACustomerMySQL(t *testing.T) {
 	f := newInboxPage(t)
-	lan, minh := f.member(t, "Lan", "member", `{"messages":"rw"}`), f.member(t, "Minh", "member", `{"messages":"r"}`)
+	lan, minh := f.member(t, "Lan", "member", `{"messages":"rw","company_zalo":"rw"}`), f.member(t, "Minh", "member", `{"messages":"r"}`)
 	f.says(t, f.huy, "customer", 1, "Còn hàng không?")
 	found, raw := lan.find(gin.H{"module": "conversations", "query": "Huy", "status": "waiting"})
 	if items, _ := found["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != f.huy {

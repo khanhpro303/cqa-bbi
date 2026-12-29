@@ -148,7 +148,7 @@ const zaloWebhookDedupeWindow = 2 * time.Hour
 // payload carries a message ID the task gets a deterministic account-scoped
 // TaskID retained for zaloWebhookDedupeWindow after completion.
 func zaloTaskOptions(payload workers.ZaloWebhookPayload) []asynq.Option {
-	opts := []asynq.Option{asynq.MaxRetry(3)}
+	opts := []asynq.Option{asynq.MaxRetry(workers.ZaloWebhookMaxRetry)}
 	msgID := strings.TrimSpace(payload.Message.MsgID)
 	if msgID == "" {
 		msgID = strings.TrimSpace(payload.Message.AlternateID)
