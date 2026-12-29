@@ -19,7 +19,7 @@ Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất
 
 Ảnh đại diện trên mỗi dòng và đầu hội thoại là ảnh của khách hoặc của nhóm, lấy từ kênh nguồn (Messenger, Zalo OA, Zalo cá nhân); góc dưới là biểu tượng hoặc ảnh của kênh. Ảnh hiện sau danh sách một chút. Khi kênh không cho ảnh, dòng hiện chữ cái đầu của tên:
 
-- **Messenger**: Meta chỉ cho ảnh khách khi ứng dụng Facebook được duyệt quyền **Business Asset User Profile Access** (Advanced Access).
+- **Messenger**: Page đã lưu token Pancake lấy ảnh khách từ Pancake. Page khác lấy từ Meta, và Meta chỉ cho khi ứng dụng Facebook được duyệt quyền **Business Asset User Profile Access** (Advanced Access).
 - **Zalo OA**: khách chưa quan tâm OA hoặc gói OA không cho đọc hồ sơ thì không có ảnh. Khi OA hết hạn mức API, CQA ngừng hỏi ảnh một giờ.
 - **Zalo cá nhân**: cần tài khoản đang đăng nhập ở gateway.
 

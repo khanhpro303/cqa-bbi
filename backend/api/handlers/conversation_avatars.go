@@ -67,9 +67,9 @@ type peerPhotoSpent struct {
 type peerPhotoCache struct {
 	mu      sync.Mutex
 	entries map[peerPhotoKey]peerPhotoEntry
-	// paused holds the channels not to be asked until then: out of quota, or
-	// not allowed to read profiles. A key is the channel and its credentials,
-	// so connecting it again ends the pause.
+	// paused holds what is not to be asked until then: out of quota, or not
+	// allowed to read profiles. A key is a provider, the channel and its
+	// credentials, so connecting it again ends the pause.
 	paused map[string]time.Time
 	// spent counts the reads of a channel in the hour that began at since.
 	spent map[string]peerPhotoSpent
@@ -131,23 +131,30 @@ func (cache *peerPhotoCache) put(key peerPhotoKey, url string, ttl time.Duration
 	cache.entries[key] = peerPhotoEntry{url: url, expiresAt: now.Add(ttl)}
 }
 
-func pauseKey(channel models.Channel) string {
+// The providers a channel's photos come from; each is paused on its own.
+const (
+	photosFromZaloOA  = "zalo_oa"
+	photosFromGraph   = "graph"
+	photosFromPancake = "pancake"
+)
+
+func pauseKey(channel models.Channel, provider string) string {
 	hash := sha256.Sum256(channel.CredentialsEncrypted)
-	return channel.ID + "|" + string(hash[:])
+	return provider + "|" + channel.ID + "|" + string(hash[:])
 }
 
-func (cache *peerPhotoCache) isPaused(channel models.Channel) bool {
+func (cache *peerPhotoCache) isPaused(channel models.Channel, provider string) bool {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	return time.Now().Before(cache.paused[pauseKey(channel)])
+	return time.Now().Before(cache.paused[pauseKey(channel, provider)])
 }
 
-func (cache *peerPhotoCache) pause(channel models.Channel, reason error) {
+func (cache *peerPhotoCache) pause(channel models.Channel, provider string, reason error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	key := pauseKey(channel)
+	key := pauseKey(channel, provider)
 	if !time.Now().Before(cache.paused[key]) {
-		log.Printf("[conversation-avatar] channel %s paused for %s: %v", channel.ID, peerPhotoCooldown, reason)
+		log.Printf("[conversation-avatar] %s of channel %s paused for %s: %v", provider, channel.ID, peerPhotoCooldown, reason)
 	}
 	cache.paused[key] = time.Now().Add(peerPhotoCooldown)
 }
@@ -429,7 +436,7 @@ func zaloOAPeerPhotos(ctx context.Context, cfg *config.Config, channel models.Ch
 			unknown = append(unknown, peer)
 		}
 	}
-	if len(unknown) == 0 || !channel.IsActive || peerPhotos.isPaused(channel) {
+	if len(unknown) == 0 || !channel.IsActive || peerPhotos.isPaused(channel, photosFromZaloOA) {
 		return
 	}
 	reader, err := openZaloOAPhotoReader(channel, cfg.EncryptionKey)
@@ -441,7 +448,7 @@ func zaloOAPeerPhotos(ctx context.Context, cfg *config.Config, channel models.Ch
 	reads.SetLimit(conversationAvatarReads)
 	for _, peer := range unknown {
 		reads.Go(func() error {
-			if ctx.Err() != nil || peerPhotos.isPaused(channel) || !peerPhotos.spend(channel.ID, peerPhotoOAHourlyRead) {
+			if ctx.Err() != nil || peerPhotos.isPaused(channel, photosFromZaloOA) || !peerPhotos.spend(channel.ID, peerPhotoOAHourlyRead) {
 				return nil
 			}
 			var url string
@@ -457,7 +464,7 @@ func zaloOAPeerPhotos(ctx context.Context, cfg *config.Config, channel models.Ch
 			var refused *channels.ZaloAPIError
 			switch {
 			case channels.IsZaloQuotaError(err) || errors.Is(err, channels.ErrZaloReauthRequired):
-				peerPhotos.pause(channel, err)
+				peerPhotos.pause(channel, photosFromZaloOA, err)
 			case ctx.Err() != nil:
 				// Out of time: ask again with the next request.
 			case err != nil && !errors.As(err, &refused):

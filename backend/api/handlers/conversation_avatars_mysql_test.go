@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -38,7 +39,7 @@ func (f fakeZaloOAPhotos) FetchGMFGroupAvatar(_ context.Context, id string) (str
 func TestConversationAvatarsPerChannel(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.Conversation{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{},
-		&models.CRMGroup{}, &models.CRMGroupZaloMember{}); err != nil {
+		&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.PancakeLabelState{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB := db.DB
@@ -59,6 +60,7 @@ func TestConversationAvatarsPerChannel(t *testing.T) {
 		{ID: "fb", TenantID: "tenant-a", ChannelType: "facebook", Name: "Page", ExternalID: "500", IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted(`{"access_token":"page-token"}`)},
 		{ID: "oa", TenantID: "tenant-a", ChannelType: "zalo_oa", Name: "OA", ExternalID: "600", IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted(`{}`)},
 		{ID: "personal", TenantID: "tenant-a", ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: "900", IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted(`{}`)},
+		{ID: "fb-pancake", TenantID: "tenant-a", ChannelType: "facebook", Name: "In Pancake", ExternalID: "550", IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted(`{"access_token":"page-token"}`)},
 		{ID: "fb-b", TenantID: "tenant-b", ChannelType: "facebook", Name: "Other", ExternalID: "501", IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted(`{"access_token":"other-token"}`)},
 	}
 	if err := database.Create(&records).Error; err != nil {
@@ -70,6 +72,8 @@ func TestConversationAvatarsPerChannel(t *testing.T) {
 	conversations := []models.Conversation{
 		conversation("fb-1", "tenant-a", "fb", "t_1", "801", "{}"),
 		conversation("fb-none", "tenant-a", "fb", "t_2", "802", "{}"),
+		conversation("pancake-1", "tenant-a", "fb-pancake", "t_3", "803", "{}"),
+		conversation("pancake-none", "tenant-a", "fb-pancake", "t_4", "804", "{}"),
 		conversation("oa-saved", "tenant-a", "oa", "701", "701", "{}"),
 		conversation("oa-unfollowed", "tenant-a", "oa", "702", "702", "{}"),
 		conversation("oa-read", "tenant-a", "oa", "703", "703", "{}"),
@@ -87,9 +91,30 @@ func TestConversationAvatarsPerChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var facebookReads, gatewayReads, oaPeople, oaGroups atomic.Int32
+	for _, record := range records {
+		if record.ID == "fb-pancake" {
+			if err := pancakelabels.SavePageToken(database, record, "pancake-token", key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var facebookReads, pancakeReads, gatewayReads, oaPeople, oaGroups atomic.Int32
 	previousClient := facebookPageAvatars.client
-	facebookPageAvatars.client = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+	// The real client follows no redirect either.
+	facebookPageAvatars.client = &http.Client{CheckRedirect: previousClient.CheckRedirect, Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "pages.fm" {
+			pancakeReads.Add(1)
+			// Only the Page in Pancake is asked about, and without its token.
+			if !strings.HasPrefix(r.URL.Path, "/api/v1/pages/550/avatar/") || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected pancake request %s", r.URL)
+			}
+			if strings.HasSuffix(r.URL.Path, "/803") {
+				header := http.Header{"Location": {"https://content.pancake.vn/2.1/avatars/abc"}}
+				return &http.Response{StatusCode: http.StatusMovedPermanently, Header: header, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody}, nil
+		}
 		facebookReads.Add(1)
 		if r.Header.Get("Authorization") != "Bearer page-token" || r.URL.Query().Get("fields") != "profile_pic" {
 			t.Errorf("unexpected facebook request %s", r.URL)
@@ -150,6 +175,7 @@ func TestConversationAvatarsPerChannel(t *testing.T) {
 	}
 	want := map[string]string{
 		"fb-1":            "https://platform-lookaside.fbsbx.com/801.jpg",
+		"pancake-1":       "https://content.pancake.vn/2.1/avatars/abc",
 		"oa-saved":        "https://img.example/saved.jpg",
 		"oa-read":         "https://img.example/oa-703.jpg",
 		"oa-group":        "https://img.example/oa-group-abc.jpg",
@@ -169,8 +195,8 @@ func TestConversationAvatarsPerChannel(t *testing.T) {
 		}
 	}
 	// The second round is answered from what is kept.
-	if facebookReads.Load() != 2 || oaPeople.Load() != 2 || oaGroups.Load() != 2 {
-		t.Errorf("reads: facebook=%d oa people=%d oa groups=%d", facebookReads.Load(), oaPeople.Load(), oaGroups.Load())
+	if facebookReads.Load() != 3 || pancakeReads.Load() != 2 || oaPeople.Load() != 2 || oaGroups.Load() != 2 {
+		t.Errorf("reads: facebook=%d pancake=%d oa people=%d oa groups=%d", facebookReads.Load(), pancakeReads.Load(), oaPeople.Load(), oaGroups.Load())
 	}
 	if reads := gatewayReads.Load(); reads > 4 {
 		t.Errorf("gateway asked %d times", reads)
@@ -185,7 +211,11 @@ func TestConversationAvatarsPauseARefusedPage(t *testing.T) {
 		reads.Add(1)
 		return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":190}}`))}, nil
 	})}
-	t.Cleanup(func() { facebookPageAvatars.client, peerPhotos = previousClient, previousCache })
+	previousPage := pancakeAvatarPage
+	pancakeAvatarPage = func(context.Context, *config.Config, models.Channel) string { return "" }
+	t.Cleanup(func() {
+		facebookPageAvatars.client, peerPhotos, pancakeAvatarPage = previousClient, previousCache, previousPage
+	})
 
 	const key = "0123456789abcdef0123456789abcdef"
 	credentials, err := pkg.Encrypt([]byte(`{"access_token":"page-token"}`), key)
@@ -202,7 +232,7 @@ func TestConversationAvatarsPauseARefusedPage(t *testing.T) {
 	facebookPeerPhotos(context.Background(), cfg, channel, peers, keep)
 	first := reads.Load()
 	facebookPeerPhotos(context.Background(), cfg, channel, peers, keep)
-	if first > conversationAvatarReads || reads.Load() != first {
+	if first > 2 || reads.Load() != first {
 		t.Fatalf("a refused Page was asked %d then %d times", first, reads.Load())
 	}
 }
