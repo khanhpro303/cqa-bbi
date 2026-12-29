@@ -218,7 +218,7 @@ func TestReviewDescribesGuestRunsAsGuestsMySQL(t *testing.T) {
 		if reads(got[i], engine.PromptGuestKnowledge) != (i < 2) || reads(got[i], engine.PromptPZGuestComplaint) != (i == 1) ||
 			reads(got[i], engine.PromptZaloStockFollowUp) != (i == 2) || reads(got[i], engine.PromptComplaintBot) != (i > 0) ||
 			reads(got[i], engine.PromptPZKnowledgeImages) != (i == 1) || reads(got[i], engine.PromptKnowledgeImages) != (i != 1) ||
-			reads(got[i], engine.PromptGroupAssistant) != (i == 2) || strings.Contains(fmt.Sprint(got[i].Parts), engine.GuestPromotionGuide()) != (i < 2) {
+			reads(got[i], engine.PromptGroupAssistant) != (i == 2) || strings.Contains(fmt.Sprint(got[i].Parts), engine.GuestPromotionGuide("")) != (i < 2) {
 			t.Errorf("run %d is described with %+v", i, got[i].Parts)
 		}
 	}

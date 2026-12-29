@@ -45,7 +45,7 @@ Phạm vi áp dụng lấy từ WordPress. Danh sách đối tượng trống �
 
 ## Quyền và dữ liệu AI
 
-**AI Engines → Prompt cho các tác vụ AI → Tra cứu khuyến mãi B2B** là nguồn quy tắc chung cho Zalo OA, Chatbot Zalo cá nhân và Internbot. CQA ghép quy tắc khi nguồn, quyền ERP và công cụ của agent cho phép. Phần quy tắc mã đại lý đi theo vai trò của lượt chat.
+**AI Engines → Prompt cho các tác vụ AI → Tra cứu khuyến mãi B2B** là nguồn quy tắc chung cho Zalo OA, Chatbot Zalo cá nhân và Internbot. CQA ghép quy tắc khi nguồn, quyền ERP và công cụ của agent cho phép. Phần riêng cho nhân viên, cho khách và câu trả lời khi chưa tra được sửa ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu), mục **Sản phẩm và tồn kho**.
 
 Vào **Agents AI**, mở từng agent rồi chọn hoặc bỏ chọn **Tra khuyến mãi B2B** trong danh sách công cụ. Muốn chỉ bật ở một số kênh, gán cho kênh đó một đội có agent được chọn công cụ này. CQA kiểm tra công cụ của agent và phạm vi sản phẩm trong mỗi lượt tra cứu. Khi kiểm tra ưu đãi theo đại lý, yêu cầu mã khách đã xác minh. Bot tự dùng mã liên kết nếu khách chỉ có một mã, và hỏi chọn đại lý nếu có nhiều mã. `lookup_b2b_promotions` có thể tra từng nguồn bằng `source=mini_app` hoặc `source=web_dealer`. Khi bỏ trống, kết quả ghi rõ nguồn cho từng chương trình.
 

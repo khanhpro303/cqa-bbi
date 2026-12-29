@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // did has a do goal to its end: it asks question (when set), the owner
@@ -131,8 +132,23 @@ func TestPastWorkBlockMySQL(t *testing.T) {
 	block := f.block(t, running)
 	wants(t, "the block", block, []string{latest.ID, "đã làm 3 lần", "42 cái", "Đếm kho nào?", "Chỉ kho Quận 7", "Tuần 51"},
 		[]string{"40 cái", "41 cái", "xong báo cáo", "Dừng", "Câu của chính", "Trả lời của chính", running.ID})
+	// The rules before the list are the company's, once it words them.
+	rules, _ := engine.LookupTaskPrompt(engine.PromptToolPastWorkRules)
+	head, body, _ := strings.Cut(block, "\n<viec_truoc>")
+	if head != engine.DefaultToolText(rules.Key, nil) {
+		t.Errorf("the block opens with %s", head)
+	}
+	edit := rules.Instructions + "\n- Kho đã đóng thì hỏi lại."
+	if err := engine.SaveTaskPromptEdit(t.Context(), f.tenant, rules, edit); err != nil {
+		t.Fatal(err)
+	}
+	if head, _, _ := strings.Cut(f.block(t, running), "\n<viec_truoc>"); !strings.HasSuffix(head, "\n- Kho đã đóng thì hỏi lại.") {
+		t.Errorf("with the company's rules the block opens with %s", head)
+	}
+	if err := engine.SaveTaskPromptEdit(t.Context(), f.tenant, rules, ""); err != nil {
+		t.Fatal(err)
+	}
 	// Old text closes no tag, and only the owner's answers are in theirs.
-	_, body, _ := strings.Cut(block, "\n<viec_truoc>")
 	if strings.Count(body, "</viec_truoc>") != 1 || strings.Count(body, "<nguoi_giao_dap>") != 2 || strings.Count(body, "</nguoi_giao_dap>") != 2 {
 		t.Errorf("old text made tags of its own: %s", body)
 	}

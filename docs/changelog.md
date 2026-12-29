@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Sửa lời dặn về công cụ của bot ngay trong app
+
+- **[Công cụ của bot](/usage/ai-engines#loi-dan-ve-cong-cu)** là nhóm mới ở **AI Engines → Prompt tác vụ**: lời dặn khi nào dùng công cụ và trả lời ra sao, trước đây nằm trong code. Bạn lưu là bot đọc bản mới từ lượt chat kế tiếp.
+- Quy tắc tra sản phẩm, đơn hàng, công nợ, tư vấn qua ảnh, đặt hàng khi chưa chốt được mã và chốt giỏ trước đây bị khóa giờ cũng sửa được ở nhóm này.
+- Phần kỹ thuật như tham số, giới hạn và quy tắc an toàn do hệ thống tự điền vào các ô trong ngoặc nhọn, nên lời dặn không lệch với cách công cụ chạy.
+- **[Báo khi có bản mặc định mới](/usage/ai-engines#ban-mac-dinh-moi)**: prompt bạn đã chỉnh vẫn giữ nguyên. Khi app đổi bản mặc định, trang cho xem câu nào đã đổi để bạn giữ bản của mình hoặc dùng bản mới.
+- Chữ mặc định giữ nguyên từng chữ, nên bot trả lời như trước. Quyền không đổi: cần **AI Engines — Sửa** để lưu.
+
 ## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
 
 - Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.

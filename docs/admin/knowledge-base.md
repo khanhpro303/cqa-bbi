@@ -37,7 +37,8 @@ Agent Native hoặc Langflow có thể tra cứu qua công cụ `search_knowledg
   nội bộ (token private) thấy cả tài liệu **Chỉ nhân viên**.
 - Mô tả công cụ (đoạn văn bản agent đọc để biết khi nào tra) là prompt
   **"Tra tài liệu nghiệp vụ (search_knowledge)"** trong AI Engines → Prompt cho
-  các tác vụ AI, sửa được, không hard-code.
+  các tác vụ AI, sửa được, không hard-code. Mô tả của các công cụ khác nằm ở nhóm
+  [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu).
 
 - **Nhãn chủ đề** (ví dụ `công nợ`, `bảo hành`): mỗi tài liệu có thể gắn tối đa
   20 nhãn khi thêm, bằng nút "Gắn nhãn" ở từng dòng của bảng tài liệu, hoặc

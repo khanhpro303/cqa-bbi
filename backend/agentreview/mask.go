@@ -104,7 +104,9 @@ func newMasker(runs []Run) masker {
 func instructionText(runs []Run) string {
 	var b strings.Builder
 	for _, p := range engine.TaskPrompts() {
-		b.WriteString(p.Instructions + "\n")
+		if p.Kind != engine.TaskKindTool { // about a tool, not how to talk to people
+			b.WriteString(p.Instructions + "\n")
+		}
 	}
 	var seen []*Setup
 	var past []*agents.Setup

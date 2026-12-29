@@ -91,7 +91,7 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 			}
 			// The prompt follows the core prompt of an agent that reads its
 			// guides on demand.
-			if got := plan.BasePrompt(); got != agentCorePrompt+"\n\n"+want.prompt {
+			if got := plan.BasePrompt(); got != corePrompt("")+"\n\n"+want.prompt {
 				t.Errorf("%s prompt changed by the copy: %q", tier, got)
 			}
 			if len(plan.Selection.Agent.Tools) != len(AllToolNames()) || plan.Selection.Agent.LangflowFlowID != "" {
@@ -117,7 +117,7 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 
 	plan, err := PlanTurn(ctx, tenantID, personal, TierPublic)
 	if err != nil || plan.Mode != ModeAgent || plan.Selection.Agent.Key != "cong-no" ||
-		plan.BasePrompt() != agentCorePrompt+"\n\nXưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
+		plan.BasePrompt() != corePrompt("")+"\n\nXưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
 		t.Errorf("debt plan = %+v %v", plan, err)
 	}
 	// The debt team has no staff agent: staff on that account get people.

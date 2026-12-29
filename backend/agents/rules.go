@@ -10,7 +10,7 @@ import (
 )
 
 // Every task prompt in the AI Engine registry (engine.TaskPrompts) falls in
-// one of four kinds, and a test keeps the lists below complete:
+// one of five kinds, and a test keeps the lists below complete:
 //
 //   - standalonePrompts run their own AI call (classifiers, summaries,
 //     matchers). Agents do not change them.
@@ -19,6 +19,8 @@ import (
 //     (handover, group, customer card, session), not about a tool.
 //   - toolRules are added only when the answering agent has a tool they
 //     are about, so a debt agent is not taught stock rules it cannot use.
+//   - tool texts (engine.TaskKindTool) word an MCP tool in a tool list, for
+//     the agents that have it. Each names its tools itself (toolNeed).
 //   - messageTemplates are not prompts: the code sends them to people as is
 //     (engine.TaskKindMessage), so agents never add them to a prompt.
 
@@ -221,11 +223,21 @@ var standalonePrompts = []string{
 	engine.PromptAgentMemoryGuard,
 }
 
+// toolNeed is the tools that make a task prompt relevant: a tool rule's, or
+// the tools a tool text describes.
+func toolNeed(prompt engine.TaskPrompt) (ruleNeed, bool) {
+	if prompt.Kind == engine.TaskKindTool {
+		return ruleNeed{tools: prompt.DescribesTools}, true
+	}
+	need, ok := toolRules[prompt.Key]
+	return need, ok
+}
+
 // TaskPromptRunWhen describes the task's existing runtime conditions for the
 // AI Engine prompt editor, using the same tool requirements as Plan.UsesRule.
 func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
-	need, ok := toolRules[prompt.Key]
-	if !ok {
+	need, ok := toolNeed(prompt)
+	if !ok || prompt.Kind == engine.TaskKindTool { // its own words say who reads it
 		return prompt.Description
 	}
 	names := slices.Concat(need.tools, need.groups)
@@ -426,7 +438,8 @@ func ruleTools(need ruleNeed) []string {
 // agent has one of tools), "standalone" (its own AI call) or "message"
 // (text sent to people as is).
 func TaskPromptScope(key string) (scope string, tools []string) {
-	if need, ok := toolRules[key]; ok {
+	prompt, _ := engine.LookupTaskPrompt(key)
+	if need, ok := toolNeed(prompt); ok {
 		return "tool", ruleTools(need)
 	}
 	switch {
@@ -439,12 +452,15 @@ func TaskPromptScope(key string) (scope string, tools []string) {
 }
 
 // ToolRules maps each tool to the AI Engine rules it adds to an agent's
-// prompt, for the agent editor.
+// prompt, for the agent editor. The texts that word the tool itself are not
+// among them.
 func ToolRules() map[string][]string {
 	out := map[string][]string{}
-	for key, need := range toolRules {
-		for _, t := range ruleTools(need) {
-			out[t] = append(out[t], key)
+	for _, prompt := range engine.TaskPrompts() {
+		if need, ok := toolRules[prompt.Key]; ok {
+			for _, t := range ruleTools(need) {
+				out[t] = append(out[t], prompt.Key)
+			}
 		}
 	}
 	for t := range out {
@@ -530,7 +546,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			out.Rules.Prompt += "\n\n" + read(engine.PromptProductAdvice)
 		}
 	case g.Complaints:
-		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt
+		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt(g.TenantID)
 		rules = append(rules, PromptPart{Key: "guest_complaint_only", Title: "Chỉ tiếp nhận khiếu nại (agent không có tài liệu)", Source: "shared", Text: out.Rules.Prompt})
 	}
 	if g.Complaints {
@@ -547,7 +563,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			images = engine.PromptPZKnowledgeImages
 		}
 		out.Rules.Images = read(images)
-		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide()})
+		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide(g.TenantID)})
 	}
 	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, rules)
 	out.Setup.Guest = true

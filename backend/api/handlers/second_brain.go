@@ -114,32 +114,21 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 		"draft_id": text("Xem lại một bản đang soạn trong recent_drafts."),
 		"from":     gin.H{"type": "integer", "minimum": 0, "description": "Đọc tiếp file, note_id hoặc draft_id từ next_from của lần trước."},
 	}
-	saved := ""
-	ask, agree := "Người dùng chỉ hỏi để biết, không nhờ ghi, thì dùng search_drive.", "Người dùng xem trên thẻ rồi mới bấm lưu."
+	ask := map[string]string{"chi_hoi": engine.ToolBrainAskApp, "doc_ghi_chu": engine.ToolBrainNoteApp}
+	agree := map[string]string{"cach_luu": engine.ToolBrainAgreeApp}
 	if inZalo {
 		read["query"] = text("Tìm ghi chú theo ý, chỉ trong các ghi chú mở cho mọi nhân viên.")
 		read["exact"] = text("Mã hoặc tên phải có nguyên văn trong ghi chú, đi kèm hoặc thay cho query.")
-		ask = "Người dùng chỉ hỏi để biết, không nhờ ghi, thì gọi thẳng với query."
-		agree = "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu. Bản dài, bản cho khách hàng đọc hoặc đổi quyền đọc thì app gửi liên kết để họ xem và bấm Lưu trên trình duyệt; công ty chưa đặt URL ứng dụng thì công cụ từ chối và nói mời họ sang Hỏi CQA."
-		saved = "Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. "
 		read["file"] = gin.H{"type": "string", "enum": []string{"AGENTS", "MEMORY", "INDEX", "MOC", "MESSAGES"}, "description": "Đọc tiếp một file nguyên tắc hoặc mục lục của kho. MESSAGES là các tin dài người dùng đã nhắn trước lượt này, nguyên văn."}
+		ask, agree = nil, nil
 	}
 	tools := []erpMCPTool{
-		{
-			Name: agents.ToolSecondBrainRead,
-			Description: "Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN và không tham số. " +
-				"Người dùng nhờ \"ghi nhớ\", \"nhớ giúp\", \"lưu lại\" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. " +
-				"remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. " +
-				"Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. " + saved +
-				"Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa. " + ask,
+		worded(toolWords(engine.PromptToolBrainRead, ask), erpMCPTool{
+			Name:        agents.ToolSecondBrainRead,
 			InputSchema: gin.H{"type": "object", "properties": read, "additionalProperties": false},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolBrainDraft, agree), erpMCPTool{
 			Name: agents.ToolSecondBrainDraft,
-			Description: "Soạn một ghi chú mới hoặc một lần sửa trong second brain, theo skill và rules của second_brain_read đã gọi trong lượt này. Công cụ chỉ soạn, chưa ghi gì vào kho. " + agree + " " +
-				"Chưa rõ ai được đọc mà rules bắt phải hỏi thì hỏi trước. Từ hai ghi chú trở lên thì gửi một bảng để người dùng chốt trước, rồi gọi mỗi lần một ghi chú. " +
-				"Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi: bản soạn sau của cùng ghi chú thay bản trước. " +
-				"Ghi chú mới: folder, name, content, index. Sửa ghi chú: note_id, edits. Sửa bản đang soạn: draft_id và phần cần đổi. Luôn có rules_version, và work ở lần soạn đầu.",
 			InputSchema: gin.H{"type": "object", "properties": gin.H{
 				"rules_version": text("rules_version trong kết quả của second_brain_read."),
 				"note_id":       text("Ghi chú cần sửa."),
@@ -155,18 +144,15 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 				"index": line("INDEX.md"),
 				"moc":   line("MOC.md"),
 			}, "required": []string{"rules_version"}, "additionalProperties": false},
-		},
+		}),
 	}
 	if inZalo {
-		tools = append(tools, erpMCPTool{
+		tools = append(tools, worded(toolWords(engine.PromptToolBrainSave, nil), erpMCPTool{
 			Name: agents.ToolSecondBrainSave,
-			Description: "Lưu vào second brain các bản mà người dùng vừa đồng ý bằng cách nhắn LƯU kèm mã số. Để lưu thì gọi không tham số, mã lấy từ chính tin nhắn của họ. " +
-				"Tin có LƯU và mã số thì gọi ngay rồi báo đúng kết quả nhận được. Tin không có mã thì công cụ không lưu gì. " +
-				"Người dùng nói bỏ, huỷ hay không lưu một bản đang chờ thì gọi với discard để bỏ bản đó, kho không thay đổi. Chỉ muốn sửa thì không bỏ, dùng second_brain_draft với draft_id.",
 			InputSchema: gin.H{"type": "object", "properties": gin.H{
 				"discard": text("draft_id của bản đang chờ mà người dùng vừa nói bỏ, có trong recent_drafts của second_brain_read."),
 			}, "additionalProperties": false},
-		})
+		}))
 	}
 	return tools
 }

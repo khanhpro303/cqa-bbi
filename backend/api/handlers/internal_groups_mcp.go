@@ -26,22 +26,18 @@ const (
 func internalGroupMCPTools() []erpMCPTool {
 	return []erpMCPTool{
 		dongNghiepMCPTool(agents.ToolInternalGroups,
-			"Tra các nhóm Zalo nội bộ của công ty đang quản lý trong CRM mà người nhắn được dùng: tên nhóm, kênh Zalo, nhân viên trong nhóm. "+
-				"can_receive_work là giao việc vào nhóm được hay không; can_notice là gửi được một tin chung cho cả nhóm hay không; problem là lý do nhóm chưa dùng được. Thiếu trường nào thì lượt này không làm được việc đó. "+
-				"Không gồm nhóm khách hàng.",
+			toolWords(engine.PromptToolStaffGroups, nil),
 			nil, map[string]any{
 				"query": dongNghiepField("string", "Tên nhóm hoặc một phần tên. Để trống để xem danh sách nhóm; có tên thì kết quả kèm nhân viên trong nhóm."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalNoticeDraft,
-			"Soạn một tin báo chung cho cả một nhóm Zalo nội bộ, chưa gửi gì. Tin không gắn người phụ trách, không theo dõi xong hay chưa; cần theo dõi thì dùng internal_work_plan. "+
-				"ready=true kèm notice_id và text là nguyên văn tin sẽ gửi; ready=false kèm problems. Soạn lại để sửa; bản mới thay bản cũ. Báo nhiều nhóm thì soạn mỗi nhóm một bản trong cùng lượt.",
+			toolWords(engine.PromptToolNoticeDraft, nil),
 			[]string{"group", "text"}, map[string]any{
 				"group": dongNghiepField("string", "Tên nhóm như người nhắn viết, hoặc id trong groups của lần soạn trước."),
 				"text":  dongNghiepField("string", "Nội dung báo cho cả nhóm, giữ nguyên giờ, ngày, số liệu người nhắn đưa. Hệ thống tự thêm tên người gửi ở đầu tin."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalNoticeSend,
-			"Gửi tin đã soạn bằng internal_work_notice_draft vào nhóm, sau khi người nhắn đồng ý ở tin nhắn sau tin đã soạn. Mỗi bản soạn chỉ gửi một lần. "+
-				"status=sent là đã vào nhóm; failed là chắc chắn chưa gửi, kèm reason; unconfirmed là chưa rõ đã vào nhóm hay chưa: nhờ người nhắn xem trong nhóm, không gửi lại.",
+			toolWords(engine.PromptToolNoticeSend, nil),
 			nil, map[string]any{
 				"notice_id": dongNghiepField("string", "notice_id của lần soạn gần nhất. Không còn thấy trong hội thoại thì để trống: kết quả trả lại các tin đang chờ để đối chiếu, hoặc tin vừa gửi gần đây."),
 			}),

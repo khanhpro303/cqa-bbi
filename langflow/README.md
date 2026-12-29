@@ -111,13 +111,17 @@ the typed tools exported by CQA and chooses between them from their schemas:
 - `lookup_delivery` for orders on a Cloudify delivery list (bảng kê giao hàng),
   which means the goods are on their way. Same customer scope as
   `lookup_order`. Its description is the editable AI Engine task prompt
-  `chatbot_delivery_tool`; refresh the MCP Tools node after deploying or
-  editing it.
+  `chatbot_delivery_tool`.
 - `search_knowledge` for business documents (policies, warranty, shipping,
   guides) managed on the CQA "Tài liệu chatbot" page. The public agent token
   only sees documents marked for customers. Its description is the editable
-  AI Engine task prompt `chatbot_knowledge_tool`; refresh the MCP Tools node
-  after changing it. See `docs/admin/knowledge-base.md`.
+  AI Engine task prompt `chatbot_knowledge_tool`. See
+  `docs/admin/knowledge-base.md`.
+
+What the bot reads about every tool of this server is edited in AI Engine
+(group "Công cụ của bot"). A turn that runs as an agent reads an edit at its
+next message: CQA clears the tool table saved in the flow for it. Only a flow
+that still runs without an agent needs its MCP Tools node refreshed.
 
 The Agent must copy identifiers returned by tools. It must not invent parent
 codes, SKUs, customer codes, endpoint paths, HTTP methods, warehouse names, or
