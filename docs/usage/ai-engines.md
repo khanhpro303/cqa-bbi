@@ -34,7 +34,7 @@ Nhóm **Công cụ của bot** có lời dặn của các công cụ mà CQA đ�
 - Vài công cụ có nhiều lời dặn: cho khách, cho nhân viên, cho chat Zalo, cho Hỏi CQA hoặc cho việc được giao. Tên mục hoặc dòng mô tả ghi rõ dùng ở đâu.
 - Lời dặn của công cụ giao hàng, vận chuyển, tìm tài liệu, gợi ý sản phẩm, lịch sử nhập hàng, số tài khoản nhận tiền, cách viết mail cho khách và cách tra khuyến mãi vẫn ở nhóm cũ. Nhóm **Công cụ của bot** có dòng dẫn tới từng mục đó.
 - Công cụ của [trình duyệt MCP](../admin/browser-tasks.md) do bên cung cấp trình duyệt mô tả, nên không sửa ở đây. Cổng MCP cho [AI bên ngoài](../admin/mcp.md) dùng mô tả riêng.
-- Sau khi bạn sửa một lời dặn, AI [tự gắn lại công cụ](../admin/agents.md#ai-tu-gan-cong-cu-cho-chu-de) cho các hướng dẫn nghiệp vụ có liên quan ở **Agents AI**, chạy nền ở lượt chat kế tiếp. Chủ đề bạn đã tự chọn công cụ thì giữ nguyên.
+- Sau khi bạn sửa một lời dặn, AI [tự gắn lại công cụ](../admin/agents.md#ai-tu-gan-cong-cu-cho-chu-đe) cho các hướng dẫn nghiệp vụ có liên quan ở **Agents AI**, chạy nền ở lượt chat kế tiếp. Chủ đề bạn đã tự chọn công cụ thì giữ nguyên.
 - Lời dặn chỉ thay đổi cách bot dùng công cụ, không mở thêm quyền: bot vẫn chỉ đọc được dữ liệu mà lượt chat được phép.
 
 #### Khi có bản mặc định mới {#ban-mac-dinh-moi}
