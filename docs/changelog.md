@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Xem video và ảnh được trích dẫn trong Tin nhắn
+
+- Video khách gửi phát ngay trong khung chat, kể cả video gửi dạng file trên Zalo cá nhân. Trước đây tin hiện một đoạn mã và một nút file.
+- Tin trả lời hiện ảnh nhỏ của ảnh được trích dẫn, biểu tượng cho video và file, giống ứng dụng Zalo. Trích dẫn chỉ có trên Zalo cá nhân và Zalo OA.
+- Chỉ đổi phần hiển thị. Quyền và chatbot không đổi.
+
 ## 29/12/2026 · Sửa lời dặn về công cụ của bot ngay trong app
 
 - **[Công cụ của bot](/usage/ai-engines#loi-dan-ve-cong-cu)** là nhóm mới ở **AI Engines → Prompt tác vụ**: lời dặn khi nào dùng công cụ và trả lời ra sao, trước đây nằm trong code. Bạn lưu là bot đọc bản mới từ lượt chat kế tiếp.
@@ -31,6 +37,7 @@
 
 - Khách nhắn nhiều tin liền nhau (hệ thống gộp thành một lượt) mà AI lỗi kéo dài: bot thử lại 3 lần, khoảng 1 đến 4 phút cộng thời gian AI chạy, rồi xin lỗi khách và chuyển nhân viên nếu kênh có bật. Trước đây lượt gộp thử lại tới 25 lần nên khách có thể không nhận được phản hồi nào.
 - Tin lẻ vốn đã thử lại 3 lần, không đổi. Cách bot trả lời, quyền và cấu hình không đổi.
+
 
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 

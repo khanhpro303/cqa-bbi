@@ -42,7 +42,7 @@ Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loạ
 
 ## Đọc một hội thoại
 
-- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, sticker, file và link mà hệ thống đã lưu được. Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
+- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, video, sticker, file và link mà hệ thống đã lưu được. Video phát ngay trong khung chat khi bạn bấm vào; tin trả lời có kèm ảnh nhỏ hoặc biểu tượng của ảnh, video, file được trích dẫn (trên Zalo). Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
 - **Luồng việc**: xem [Nhờ agent ngay cạnh hội thoại](#luong-tro-ly).
 - **Đánh giá** hiển thị lần QC mới nhất, điểm, thay đổi so với lần trước và lịch sử đánh giá. Khi chưa có tác vụ QC, mục này trống.
 - **Phân loại** hiển thị nhãn và tóm tắt từ các tác vụ phân loại đã chạy.

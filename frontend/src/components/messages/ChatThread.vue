@@ -92,15 +92,21 @@
                 </div>
 
                 <div v-else class="message-bubble">
-                  <component :is="msg.quote.id ? 'button' : 'div'" v-if="msg.quote" :type="msg.quote.id ? 'button' : undefined" class="message-quote" :title="msg.quote.id ? t('msg_quote_open') : undefined" @click="msg.quote.id && emit('open', msg.quote.id)">
+                  <component :is="msg.quote.id ? 'button' : 'div'" v-if="msg.quote" :type="msg.quote.id ? 'button' : undefined" class="message-quote" :class="{ 'has-thumb': msg.quote.file }" :title="msg.quote.id ? t('msg_quote_open') : undefined" @click="msg.quote.id && emit('open', msg.quote.id)">
+                    <span v-if="msg.quote.file" class="message-quote__thumb" aria-hidden="true">
+                      <img v-if="quoteThumb(msg.quote)" :src="quoteThumb(msg.quote)" alt="" @error="failedImages.add(quoteThumb(msg.quote))">
+                      <v-icon v-else-if="msg.quote.file.kind !== 'video'" :icon="QUOTE_ICONS[msg.quote.file.kind]" size="20" />
+                      <v-icon v-if="msg.quote.file.kind === 'video'" class="message-quote__play" icon="mdi-play-circle" size="18" />
+                    </span>
                     <strong v-if="msg.quote.sender_name">{{ msg.quote.sender_name }}</strong>
-                    <span>{{ lastWords(msg.quote, t) }}</span>
+                    <span class="message-quote__words">{{ quoteWords(msg.quote, t) }}</span>
                   </component>
                   <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
                   <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
-                    <template v-for="({ file, image, url }, i) in body.files" :key="i">
-                      <template v-if="image">
+                    <template v-for="({ file, image, video, url }, i) in body.files" :key="i">
+                      <MessageVideo v-if="video" :file="file" :poster="body.poster" />
+                      <template v-else-if="image">
                         <button
                           v-if="images[url] && images[url] !== 'loading' && !failedImages.has(images[url])"
                           type="button"
@@ -179,6 +185,7 @@ import {
   parseReminderPayload,
   parseStructuredMessageText,
   parseThirdPartyLinkMessagePayload,
+  videoPoster,
   type ImageMessageView,
   type ReminderMessageView,
   type ThirdPartyLinkMessageView,
@@ -189,8 +196,9 @@ import BotWaiting from '../BotWaiting.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
-import { lastWords } from './sendWords'
-import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
+import { quoteWords } from './sendWords'
+import MessageVideo from './MessageVideo.vue'
+import { isImageFile, isVideoFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = withDefaults(defineProps<{
@@ -235,8 +243,10 @@ interface MessageBody {
   text: string
   /** Text key that stands for a message without words. */
   note: string
-  files: { file: MessageFile; image: boolean; url: string }[]
-  /** Only pictures: shown without a bubble, as the apps do. */
+  files: { file: MessageFile; image: boolean; video: boolean; url: string }[]
+  /** The still picture of its video. */
+  poster?: string
+  /** Only pictures and videos: shown without a bubble, as the apps do. */
   bare: boolean
 }
 
@@ -245,8 +255,9 @@ function bodyOf(msg: Message): MessageBody {
   if (isRecalledMessage(content)) return { text: '', note: 'msg_recalled_note', files: [], bare: false }
   const caption = archivedMediaCaption(msg.content, msg.content_type, msg.attachments)
   const text = caption ?? (parseStructuredMessageText(content) || content)
-  const files = messageFiles(msg.attachments).map(file => ({ file, image: isImageFile(file), url: messageFileUrl(file) }))
+  const files = messageFiles(msg.attachments).map(file => ({ file, image: isImageFile(file), video: !!(file.local_path || file.url) && isVideoFile(file), url: messageFileUrl(file) }))
   const body: MessageBody = { text, note: '', files, bare: false }
+  if (files.some(file => file.video)) body.poster = videoPoster(content)
   if (caption === undefined) {
     const reminder = parseReminderPayload(content)
     if (reminder) return { ...body, reminder }
@@ -256,9 +267,10 @@ function bodyOf(msg: Message): MessageBody {
     if (image) return { ...body, image }
   }
   const pictures = files.some(file => file.image)
+  const media = files.some(file => file.image || file.video)
   if (msg.content_type === 'sticker' && !pictures) body.note = 'msg_sticker_note'
   else if (!msg.content && msg.content_type === 'attachment' && !files.length) body.note = 'msg_file_note'
-  body.bare = !text && !body.note && pictures && files.every(file => file.image)
+  body.bare = !text && !body.note && media && files.every(file => file.image || file.video)
   return body
 }
 
@@ -324,6 +336,14 @@ const rows = computed(() => {
 // ---------- Pictures ----------
 const failedImages = ref(new Set<string>())
 watch(() => props.messages, () => failedImages.value.clear())
+
+const QUOTE_ICONS = { image: 'mdi-image-outline', video: '', file: 'mdi-paperclip' }
+/** The quoted picture as an <img> can show it; empty while it loads or when there is none. */
+function quoteThumb({ file }: NonNullable<Message['quote']>): string {
+  const preview = file?.preview ?? ''
+  const shown = preview.startsWith('/api/') ? props.images[preview] : preview
+  return shown && shown !== 'loading' && !failedImages.value.has(shown) ? shown : ''
+}
 
 const lightboxSrc = ref('')
 let lightboxTrigger: HTMLElement | null = null
@@ -602,8 +622,13 @@ defineExpose({ showWorkMessage, showMessage, toLatest, scroller, list })
 button.message-quote { cursor: pointer; transition: background-color 0.2s ease; }
 button.message-quote:hover { background: color-mix(in srgb, currentcolor 14%, transparent); }
 button.message-quote:focus-visible { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
+.message-quote.has-thumb { grid-template-columns: 40px minmax(0, 1fr); column-gap: 8px; align-content: center; }
+.message-quote__thumb { display: grid; grid-row: span 2; align-self: center; place-items: center; inline-size: 40px; block-size: 40px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, currentcolor 10%, transparent); }
+.message-quote__thumb > * { grid-area: 1 / 1; }
+.message-quote__thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.message-quote__play { color: #fff; filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.6)); }
 .message-quote strong { font-weight: 650; }
-.message-quote span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; opacity: 0.85; }
+.message-quote__words { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; opacity: 0.85; }
 
 /* ---------- Written here: on its way, with the customer, or not ---------- */
 .message-stack { transition: opacity 0.3s ease; }
