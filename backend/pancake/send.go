@@ -25,7 +25,7 @@ const (
 // RefusedError is Pancake's own answer that it did not do what was asked.
 type RefusedError struct {
 	Status int
-	// Codes are the numeric codes of the answer, Facebook's among them.
+	// Codes are the codes of the answer, Facebook's among them.
 	Codes []string
 	// Reason is Pancake's sentence, cut short. It is for the log.
 	Reason string
@@ -135,13 +135,17 @@ func (id *givenID) UnmarshalJSON(raw []byte) error {
 
 // SendInbox answers the customer of an inbox conversation as the Page, with a
 // text or with uploaded files, and returns Pancake's ID of the message, "" when
-// it gives none.
-func (c *Client) SendInbox(ctx context.Context, conversationID, text string, contentIDs []string) (string, error) {
+// it gives none. fileName is the name a document arrives with, "Document"
+// without one; it is "" for anything else.
+func (c *Client) SendInbox(ctx context.Context, conversationID, text string, contentIDs []string, fileName string) (string, error) {
 	in := map[string]any{"action": "reply_inbox"}
 	if len(contentIDs) > 0 {
 		in["content_ids"] = contentIDs
 	} else {
 		in["message"] = text
+	}
+	if fileName != "" {
+		in["filename"] = fileName
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

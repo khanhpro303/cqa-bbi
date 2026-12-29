@@ -22,12 +22,17 @@ func TestPancakeRouteMySQL(t *testing.T) {
 	f := newInbox(t)
 	const key = "12345678901234567890123456789012"
 	status, sent, upload, asked := 200, `{"success":true,"id":"m_1"}`, `{"success":true,"id":"c1"}`, []string{}
+	tags := `{"tags":[]}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.URL.Path+" "+string(body))
 		w.WriteHeader(status)
 		if strings.HasSuffix(r.URL.Path, "/upload_contents") {
 			_, _ = io.WriteString(w, upload)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/tags") {
+			_, _ = io.WriteString(w, tags)
 			return
 		}
 		_, _ = io.WriteString(w, sent)
@@ -75,6 +80,10 @@ func TestPancakeRouteMySQL(t *testing.T) {
 		len(asked) != 2 || !strings.HasPrefix(asked[0], "/v1/pages/100/upload_contents ") || !strings.Contains(asked[1], "/conversations/100_201/") || !strings.Contains(asked[1], `"content_ids":["c1"]`) {
 		t.Errorf("a picture: %v, asked %q", err, asked)
 	}
+	asked = nil
+	if _, err := route.Send(t.Context(), channel, chat, Outgoing{Kind: File, FileName: "báo giá.pdf", Data: []byte("%PDF")}); err != nil || len(asked) != 2 || !strings.Contains(asked[1], `"filename":"báo giá.pdf"`) {
+		t.Errorf("a file: %v, asked %q", err, asked)
+	}
 	sent = `{"success":true,"id":"another-kind-of-id"}`
 	if id, err := route.Send(t.Context(), channel, chat, Outgoing{Kind: Text, Text: "a"}); id != "" || err != nil {
 		t.Errorf("an ID that is not Facebook's: %q %v", id, err)
@@ -89,6 +98,7 @@ func TestPancakeRouteMySQL(t *testing.T) {
 	}{
 		{200, `{"success":false,"e_code":10,"e_subcode":2018278}`, "", text, Refused{CodeWindowClosed}},
 		{200, `{"success":false,"message":"no"}`, "", text, Refused{CodeRejected}},
+		{200, `{"success":false,"message_code":"invalid_upload_fb_attachments_result"}`, `{"success":true,"id":"c1"}`, picture, Refused{CodeFile}},
 		{401, "", "", text, Refused{CodeNoAccess}},
 		{429, "", "", text, ErrUnavailable},
 		{200, "", `{"success":false,"message":"no"}`, picture, Refused{CodeRejected}},
@@ -98,6 +108,10 @@ func TestPancakeRouteMySQL(t *testing.T) {
 		if _, err := route.Send(t.Context(), channel, chat, c.out); !errors.Is(err, c.want) {
 			t.Errorf("%+v = %v", c, err)
 		}
+	}
+	status, sent, tags = 200, `{"success":false,"error_code":1}`, `{"success":false}`
+	if _, err := route.Send(t.Context(), channel, chat, text); !errors.Is(err, Refused{CodeNoAccess}) {
+		t.Errorf("a dead token = %v", err)
 	}
 	status = 502
 	if _, err := route.Send(t.Context(), channel, chat, text); err == nil || errors.Is(err, ErrUnavailable) || errors.As(err, new(Refused)) {

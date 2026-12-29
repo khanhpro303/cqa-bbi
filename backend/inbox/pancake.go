@@ -79,6 +79,7 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 	// Two calls for a file, of the five a second a Page has.
 	client.MinInterval = 250 * time.Millisecond
 	var contents []string
+	fileName := ""
 	if out.Kind != Text {
 		name, data := out.FileName, out.Data
 		if out.Kind == Image {
@@ -90,10 +91,12 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 				name = "image.jpg"
 			}
 			data = picture
+		} else {
+			fileName = name
 		}
 		content, err := client.Upload(ctx, name, data)
 		if err != nil {
-			if refused := pancakeRefusal(err); refused != nil {
+			if refused := pancakeRefusal(ctx, client, err); refused != nil {
 				return "", refused
 			}
 			// Nothing reached the customer yet.
@@ -101,9 +104,9 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 		}
 		contents = []string{content}
 	}
-	id, err := client.SendInbox(ctx, r.conversationID(ctx, channel, conversation, pageID), out.Text, contents)
+	id, err := client.SendInbox(ctx, r.conversationID(ctx, channel, conversation, pageID), out.Text, contents, fileName)
 	if err != nil {
-		if refused := pancakeRefusal(err); refused != nil {
+		if refused := pancakeRefusal(ctx, client, err); refused != nil {
 			return "", refused
 		}
 		return "", err
@@ -128,7 +131,7 @@ func (Pancake) conversationID(ctx context.Context, channel models.Channel, conve
 
 // pancakeRefusal is what the page tells of an answer that says nothing was
 // sent, or nil when it may have been.
-func pancakeRefusal(err error) error {
+func pancakeRefusal(ctx context.Context, client *pancake.Client, err error) error {
 	var answered *pancake.APIError
 	var refused *pancake.RefusedError
 	switch {
@@ -139,6 +142,14 @@ func pancakeRefusal(err error) error {
 		// Facebook's code for a message outside the time a Page may write in.
 		if slices.Contains(refused.Codes, "2018278") {
 			return Refused{CodeWindowClosed}
+		}
+		if slices.Contains(refused.Codes, "invalid_upload_fb_attachments_result") {
+			return Refused{CodeFile}
+		}
+		// Pancake says so of a dead token too, with a code it does not document:
+		// one that cannot read either is dead.
+		if _, err := client.FetchTags(ctx); errors.As(err, &answered) && (answered.Kind == "auth" || answered.Kind == "permission") {
+			return Refused{CodeNoAccess}
 		}
 		return Refused{CodeRejected}
 	case errors.As(err, &answered):

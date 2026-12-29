@@ -24,28 +24,28 @@ func TestSendInbox(t *testing.T) {
 	client := NewClient("100", "secret-token")
 	client.BaseURL, client.MinInterval = server.URL, 0
 
-	id, err := client.SendInbox(t.Context(), "100_200", "Dạ có ạ", nil)
+	id, err := client.SendInbox(t.Context(), "100_200", "Dạ có ạ", nil, "")
 	if err != nil || id != "m_1" || asked.Method != http.MethodPost || asked.URL.Path != "/v1/pages/100/conversations/100_200/messages" || asked.URL.Query().Get("page_access_token") != "secret-token" {
 		t.Fatalf("id %q, err %v, asked %s", id, err, asked.URL.Path)
 	}
 	var in map[string]any
-	if json.Unmarshal(body, &in) != nil || in["action"] != "reply_inbox" || in["message"] != "Dạ có ạ" || in["content_ids"] != nil {
+	if json.Unmarshal(body, &in) != nil || in["action"] != "reply_inbox" || in["message"] != "Dạ có ạ" || in["content_ids"] != nil || in["filename"] != nil {
 		t.Errorf("text body = %s", body)
 	}
-	if _, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}); err != nil {
+	if _, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}, "báo giá.pdf"); err != nil {
 		t.Fatal(err)
+	}
+	in = nil
+	if json.Unmarshal(body, &in) != nil || in["message"] != nil || in["filename"] != "báo giá.pdf" || len(in["content_ids"].([]any)) != 1 {
+		t.Errorf("file body = %s", body)
 	}
 	for given, want := range map[string]string{`{"success":true,"id":77}`: "77", `{"success":true,"id":null}`: "", `{"success":true}`: "", `{"success":true,"id":{"a":1}}`: ""} {
 		answer = given
-		if id, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}); err != nil || id != want {
+		if id, err := client.SendInbox(t.Context(), "100_200", "", []string{"c1"}, ""); err != nil || id != want {
 			t.Errorf("%s = %q, %v", given, id, err)
 		}
 	}
 	answer = `{"success":true,"id":"m_1"}`
-	in = nil
-	if json.Unmarshal(body, &in) != nil || in["message"] != nil || len(in["content_ids"].([]any)) != 1 {
-		t.Errorf("file body = %s", body)
-	}
 	if _, err := client.Upload(t.Context(), "báo giá.pdf", []byte("%PDF")); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestSendInbox(t *testing.T) {
 		{200, `<html>`, false, "invalid_response"},
 	} {
 		status, answer = c.status, c.answer
-		_, err := client.SendInbox(t.Context(), "100_200", "a", nil)
+		_, err := client.SendInbox(t.Context(), "100_200", "a", nil, "")
 		var no *RefusedError
 		var api *APIError
 		if errors.As(err, &no) != c.refused || !c.refused && (!errors.As(err, &api) || api.Kind != c.kind) {
@@ -80,7 +80,7 @@ func TestSendInbox(t *testing.T) {
 		}
 	}
 	server.Close()
-	if _, err := client.SendInbox(t.Context(), "100_200", "a", nil); !errors.Is(err, ErrUnreachable) {
+	if _, err := client.SendInbox(t.Context(), "100_200", "a", nil, ""); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("a closed server = %v", err)
 	}
 }
