@@ -14,8 +14,16 @@
 
     <div class="text-subtitle-2 mb-1">Phần báo cáo</div>
     <div class="d-flex flex-wrap ga-4 mb-2">
-      <v-checkbox v-model="config.sections" value="zalo" label="Zalo: từng nhóm khách" hide-details density="compact" @update:model-value="save" />
-      <v-checkbox v-model="config.sections" value="messenger" label="Messenger: chart + nhận xét" hide-details density="compact" @update:model-value="save" />
+      <v-checkbox v-model="config.sections" value="zalo" hide-details density="compact" @update:model-value="save">
+        <template #label>
+          <span><img :src="ZALO_LOGO_URL" width="16" height="16" alt="" class="mr-1 align-middle" />Zalo: từng nhóm khách</span>
+        </template>
+      </v-checkbox>
+      <v-checkbox v-model="config.sections" value="messenger" hide-details density="compact" @update:model-value="save">
+        <template #label>
+          <span><ChannelAvatar channel-type="facebook" variant="bare" size="16" class="mr-1" aria-hidden="true" />Messenger: chart + nhận xét</span>
+        </template>
+      </v-checkbox>
     </div>
 
     <v-text-field
@@ -32,12 +40,21 @@
     />
     <v-switch
       v-model="config.chart_image"
+      :disabled="!includeMessenger"
       color="primary"
-      label="Gửi kèm ảnh chart Messenger vào nhóm Zalo"
       hide-details
       class="mt-2"
       @update:model-value="save"
-    />
+    >
+      <template #label>
+        <span>
+          Gửi kèm ảnh biểu đồ
+          <span class="text-no-wrap"><ChannelAvatar channel-type="facebook" variant="bare" size="16" class="mr-1" aria-hidden="true" />Messenger</span>
+          vào nhóm
+          <span class="text-no-wrap"><img :src="ZALO_LOGO_URL" width="16" height="16" alt="" class="mr-1 align-middle" />Zalo</span>
+        </span>
+      </template>
+    </v-switch>
 
     <v-alert type="info" variant="tonal" density="compact" class="mt-4">
       Nội dung AI viết sửa ở <b>AI Engine › Prompt cho các tác vụ AI › Báo cáo</b>; model chọn ở
@@ -47,7 +64,9 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
+import { ZALO_LOGO_URL } from '../../utils/channel'
 
 const form = defineModel<Record<string, any>>('form', { required: true })
 
@@ -66,8 +85,12 @@ function parse(raw: unknown): OpsConfig {
 }
 
 const config = reactive(parse(form.value.rules_config))
+const includeMessenger = computed(() => config.sections.includes('messenger'))
 
 function save() {
+  if (!includeMessenger.value) {
+    config.chart_image = false
+  }
   form.value.rules_config = JSON.stringify({ ...config, zalo_chats_in_message: Math.min(100, Math.max(1, Number(config.zalo_chats_in_message) || 15)) })
 }
 save()
