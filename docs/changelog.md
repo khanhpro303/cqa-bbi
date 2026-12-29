@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Nạp file vào second brain qua chat
+
+- Gửi file rồi nhắn “nạp vào tri thức”: bot hiểu là ghi vào second brain, ở Hỏi CQA, Telegram và Zalo. Xem [Nạp từ file](/admin/drive-knowledge#train-file).
+- Trên **Zalo OA** và **Zalo cá nhân**, bot đọc được cả phần sau của file mà người có quyền **Train second brain** vừa gửi. Trước đây bot chỉ thấy khoảng 8.000 ký tự đầu và 2 trang scan.
+- File dài được chia thành nhiều ghi chú, mỗi ghi chú xác nhận một lần. Quyền và cách xác nhận không đổi, bot trả lời khách không đổi.
+
 ## 29/12/2026 · Trạng thái dịch vụ kiểm tra thật
 
 - Thẻ **[Trạng thái dịch vụ](/usage/dashboard#trang-thai-dich-vu)** ở Trang chủ trước đây luôn báo "Bình thường" mà không kiểm tra gì. Giờ thẻ kiểm tra database, hàng đợi tin nhắn, bộ xử lý, lịch chạy và lần đồng bộ gần nhất của các kênh chat.

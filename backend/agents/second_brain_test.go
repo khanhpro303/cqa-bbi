@@ -177,12 +177,12 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 	chat := PersonalChat{TenantID: tenant, ChannelID: channels[0], SenderID: "10001", UserID: lan}
 	turn := func(at time.Time) *engine.SecondBrainGrant {
 		t.Helper()
-		grant, err := TurnSecondBrain(t.Context(), chat, []string{"lưu 4821"}, at)
+		grant, err := TurnSecondBrain(t.Context(), chat, []string{"lưu 4821"}, at, at)
 		must(t, err)
 		return grant
 	}
 	grant := turn(time.Now())
-	if grant == nil || grant.UserID != lan || !slices.Equal(grant.Codes, []string{"4821"}) || !grant.Answered {
+	if grant == nil || grant.UserID != lan || !slices.Equal(grant.Codes, []string{"4821"}) || !grant.Answered || !grant.Last.Equal(grant.At) {
 		t.Fatalf("grant = %+v", grant)
 	}
 	if turn(linked.Add(-time.Minute)) != nil {
@@ -206,7 +206,7 @@ func TestTurnSecondBrainMySQL(t *testing.T) {
 	if turn(time.Now()) != nil {
 		t.Error("granted while the agents are off")
 	}
-	if grant, err := TurnSecondBrain(t.Context(), PersonalChat{TenantID: tenant, ChannelID: channels[0], SenderID: "1"}, nil, time.Now()); grant != nil || err != nil {
+	if grant, err := TurnSecondBrain(t.Context(), PersonalChat{TenantID: tenant, ChannelID: channels[0], SenderID: "1"}, nil, time.Now(), time.Now()); grant != nil || err != nil {
 		t.Errorf("a stranger: %+v, %v", grant, err)
 	}
 

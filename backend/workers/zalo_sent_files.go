@@ -9,7 +9,7 @@ import (
 )
 
 // noteZaloOASentFiles remembers the files of a verified 1:1 message from
-// staffUser for their assistants (agents.NoteSentFiles).
+// staffUser for what they may do with them (agents.NoteSentFiles).
 func noteZaloOASentFiles(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, staffUser, messageID string, sentAt time.Time) error {
 	files := zaloOAWorkAttachments(payload)
 	if len(files) == 0 {

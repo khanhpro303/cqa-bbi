@@ -351,7 +351,7 @@ Cách hoạt động:
 Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". File phải
 tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nhau được bot đọc chung một lượt).
 
-- Bot nhớ 10 file mới nhất trong 24 giờ. Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
+- Bot nhớ 10 file mới nhất trong 24 giờ, dùng chung với [nạp file vào second brain](./drive-knowledge.md#train-file). Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
   cái sau có thể không tới bot: hãy gửi từng đợt. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
   gì thì bot không tự giao việc.
 - Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc

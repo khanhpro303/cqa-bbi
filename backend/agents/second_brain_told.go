@@ -101,14 +101,15 @@ func Told(ctx context.Context, chat PersonalChat, grant *engine.SecondBrainGrant
 	return strings.Join(parts, "\n\n")
 }
 
-// ForgetTold drops what a person wrote who left the workspace.
+// ForgetTold drops what a person wrote who left the workspace, and what was
+// read of their files.
 func ForgetTold(ctx context.Context, tenantID, userID string) {
 	if db.RedisClient == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, toldWait)
 	defer cancel()
-	if err := db.RedisClient.Del(ctx, toldKey(tenantID, userID)).Err(); err != nil {
+	if err := db.RedisClient.Del(ctx, toldKey(tenantID, userID), filePagesKey(tenantID, userID)).Err(); err != nil {
 		log.Printf("[second-brain] tenant %s: forget what a person wrote: %v", tenantID, err)
 	}
 }

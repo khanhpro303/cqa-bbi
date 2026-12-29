@@ -359,7 +359,7 @@ export default {
   ag_tool_search_drive: 'Search the Google Drive library',
   ag_tool_help_search_drive: 'Personal assistants and Ask CQA find and read internal notes in the company’s Google Drive library, only those you may read. On the tasks page, only you and the workspace owner can read the result. It is built into Ask CQA, so there is nothing to select there.',
   ag_tool_second_brain_read: 'Read the second brain',
-  ag_tool_help_second_brain_read: 'Opens the Google Drive notes for training: the AGENTS rules, MEMORY, the index and notes the sender may read. Needs the Train second brain permission, in Ask CQA or a private Zalo chat. Nothing to select.',
+  ag_tool_help_second_brain_read: 'Opens the Google Drive notes for training: the AGENTS rules, MEMORY, the index and notes the sender may read; on Zalo also files they just sent. Needs the Train second brain permission, in Ask CQA or a private Zalo chat. Nothing to select.',
   ag_tool_second_brain_draft: 'Draft a note for the second brain',
   ag_tool_help_second_brain_draft: 'Drafts a new note or a change by the AGENTS rules of the library and shows a preview. Nothing is written to Google Drive yet. Ask CQA shows a card to confirm. Zalo gives a code to send back with LƯU, or a link to read and save when the note is long, for customers, or changes who reads it.',
   ag_tool_second_brain_save: 'Save to the second brain',

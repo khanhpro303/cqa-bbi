@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
 // Training the second brain by chat: a member has the bot write into the
@@ -90,6 +91,8 @@ type secondBrain struct {
 	page bool
 	// told is what the person wrote there before this turn (agents.Told).
 	told func(context.Context) string
+	// files are what the person sent there; nil in the app, which has read_file.
+	files *zaloVaultFiles
 }
 
 func (b secondBrain) trainer(ctx context.Context) drivekb.Trainer {
@@ -119,6 +122,10 @@ func secondBrainTools(inZalo bool) []erpMCPTool {
 	if inZalo {
 		read["query"] = text("Tìm ghi chú theo ý, chỉ trong các ghi chú mở cho mọi nhân viên.")
 		read["exact"] = text("Mã hoặc tên phải có nguyên văn trong ghi chú, đi kèm hoặc thay cho query.")
+		read["file_id"] = text("Đọc một file hoặc ảnh người dùng đã gửi vào chat này (pdf, docx, xlsx, csv, txt, md, html, ảnh jpg, png, webp): mã trong sent_files. Mỗi dòng trả về là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). partial: file quá dài, chỉ đọc được phần đầu. " + engine.ToolFileCaveats)
+		read["sheet"] = text("Đi kèm file_id của file xlsx: tên sheet, để trống là sheet đầu. Các sheet nằm trong sheets.")
+		read["page"] = gin.H{"type": "integer", "minimum": 1, "description": fmt.Sprintf("Đi kèm file_id của ảnh hoặc pdf: trang để AI nhìn rồi chép lại, mỗi lần tối đa %d trang kể từ trang này, mỗi câu trả lời tối đa %d trang. Còn next_page thì gọi lại với page=next_page. "+readPageCaveats+"AI có thể đọc nhầm số và mã trên ảnh.", fileread.MaxPictures, appChatMaxLooks)}
+		read["from"] = gin.H{"type": "integer", "minimum": 0, "description": "Đọc tiếp file, note_id, draft_id hoặc file_id từ next_from của lần trước."}
 		read["file"] = gin.H{"type": "string", "enum": []string{"AGENTS", "MEMORY", "INDEX", "MOC", "MESSAGES"}, "description": "Đọc tiếp một file nguyên tắc hoặc mục lục của kho. MESSAGES là các tin dài người dùng đã nhắn trước lượt này, nguyên văn."}
 		ask, agree = nil, nil
 	}
@@ -167,9 +174,13 @@ func (b secondBrain) read(ctx context.Context, args map[string]json.RawMessage) 
 		Query   string `json:"query"`
 		Exact   string `json:"exact"`
 		From    int    `json:"from"`
+		fileArguments
 	}
 	if !decodeToolArgs(args, &in) || in.From < 0 {
 		return nil, errSecondBrainArguments
+	}
+	if in.FileID != "" { // knows itself how long it may take
+		return b.sentFile(ctx, in.fileArguments, in.From)
 	}
 	ctx, cancel := context.WithTimeout(ctx, secondBrainReads)
 	defer cancel()
@@ -202,16 +213,18 @@ type vaultOpening struct {
 	AccessTags   []vaultTag `json:"access_tags"`
 	CanCreate    bool       `json:"can_create"`
 	Drafts       []gin.H    `json:"recent_drafts,omitempty"`
-	Next         string     `json:"next"`
-	Told         string     `json:"recent_messages,omitempty"`
-	ToldNext     int        `json:"recent_messages_next_from,omitempty"`
-	Rules        string     `json:"rules"`
-	RulesNext    int        `json:"rules_next_from,omitempty"`
-	Memory       string     `json:"memory,omitempty"`
-	MemoryNext   int        `json:"memory_next_from,omitempty"`
-	Index        string     `json:"index"`
-	IndexNext    int        `json:"index_next_from,omitempty"`
-	IndexHidden  int        `json:"index_hidden,omitempty"`
+	// Files are what the person sent in this chat, on Zalo.
+	Files       []sentVaultFile `json:"sent_files,omitempty"`
+	Next        string          `json:"next"`
+	Told        string          `json:"recent_messages,omitempty"`
+	ToldNext    int             `json:"recent_messages_next_from,omitempty"`
+	Rules       string          `json:"rules"`
+	RulesNext   int             `json:"rules_next_from,omitempty"`
+	Memory      string          `json:"memory,omitempty"`
+	MemoryNext  int             `json:"memory_next_from,omitempty"`
+	Index       string          `json:"index"`
+	IndexNext   int             `json:"index_next_from,omitempty"`
+	IndexHidden int             `json:"index_hidden,omitempty"`
 }
 
 type vaultTag struct {
@@ -274,6 +287,9 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 	for _, d := range drafts {
 		out.Drafts = append(out.Drafts, b.draftState(d))
 	}
+	if b.files != nil {
+		out.Files = b.files.list(ctx)
+	}
 	// The texts take what room the rest leaves, the most needed first.
 	room := func(most int) int { return max(minVaultPart, min(most, maxVaultAnswer-maxVaultNext-jsonLetters(out))) }
 	out.Rules, out.RulesNext = partOf(vault.Rules, 0, room(maxRulesPart))
@@ -298,6 +314,9 @@ func (b secondBrain) open(ctx context.Context) (any, error) {
 			text += fmt.Sprintf(" Còn phần sau: file=MESSAGES, from=%d.", out.ToldNext)
 		}
 		next = append(next, text)
+	}
+	if len(out.Files) > 0 {
+		next = append(next, nextWithFiles)
 	}
 	if out.RulesNext == 0 && out.MemoryNext == 0 {
 		next = append(next, "Bạn đã có đủ kỹ năng và nguyên tắc để làm việc với kho.")

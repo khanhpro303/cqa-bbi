@@ -359,7 +359,7 @@ export default {
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
   ag_tool_help_search_drive: 'Trợ lý riêng và Hỏi CQA tìm, đọc ghi chú nội bộ trong kho Google Drive của công ty, chỉ những ghi chú bạn được đọc. Kết quả trên trang việc chỉ bạn và chủ tài khoản đọc được. Hỏi CQA có sẵn, không cần chọn.',
   ag_tool_second_brain_read: 'Đọc second brain',
-  ag_tool_help_second_brain_read: 'Mở kho ghi chú Google Drive để train: quy tắc AGENTS, MEMORY, mục lục và ghi chú người nhắn được đọc. Cần quyền Train second brain, ở Hỏi CQA hoặc chat riêng với chatbot Zalo. Tự có, không cần chọn.',
+  ag_tool_help_second_brain_read: 'Mở kho ghi chú Google Drive để train: quy tắc AGENTS, MEMORY, mục lục, ghi chú người nhắn được đọc; trên Zalo đọc cả file họ vừa gửi. Cần quyền Train second brain, ở Hỏi CQA hoặc chat riêng trên Zalo. Tự có.',
   ag_tool_second_brain_draft: 'Soạn ghi chú cho second brain',
   ag_tool_help_second_brain_draft: 'Soạn ghi chú mới hoặc phần sửa theo AGENTS của kho, rồi cho xem trước, chưa ghi lên Google Drive. Ở Hỏi CQA là thẻ xác nhận. Trên Zalo là mã để nhắn LƯU; bản dài, cho khách hoặc đổi quyền đọc thì là liên kết.',
   ag_tool_second_brain_save: 'Lưu vào second brain',
