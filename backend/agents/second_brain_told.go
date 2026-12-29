@@ -87,7 +87,7 @@ func Told(ctx context.Context, chat PersonalChat, grant *engine.SecondBrainGrant
 	var parts []string
 	for _, member := range kept {
 		at := time.UnixMilli(int64(member.Score))
-		if !at.Before(grant.At) || grant.At.Sub(at) > toldFor {
+		if at.UnixMilli() >= grant.At.UnixMilli() || grant.At.Sub(at) > toldFor {
 			continue
 		}
 		var told toldText
