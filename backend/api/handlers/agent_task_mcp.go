@@ -76,6 +76,9 @@ func visibleAgentTaskMCPTools(turn mcpTurn) []erpMCPTool {
 	var out []erpMCPTool
 	for _, spec := range agenttask.Specs() {
 		if turn.permissions.ToolAllowed(spec.Name) {
+			if spec.Name == agents.ToolEmailCustomer {
+				spec.Description += "\n" + engine.TaskPromptInstructions(turn.permissions.TenantID, engine.PromptCustomerEmailTool)
+			}
 			out = append(out, agentTaskMCPTool(spec))
 		}
 	}
@@ -85,6 +88,10 @@ func visibleAgentTaskMCPTools(turn mcpTurn) []erpMCPTool {
 func handleAgentTaskMCPTool(ctx context.Context, tenantID string, permission *engine.GroupPermissionContext, name string, args map[string]json.RawMessage) gin.H {
 	if permission == nil || permission.AgentTaskID == "" || permission.TenantID != tenantID || db.DB == nil {
 		return erpMCPResult([]byte(`{"error":"forbidden_token","message":"Công cụ này chỉ dùng khi làm việc được giao."}`), true)
+	}
+	// Looking for a file to attach proposes nothing (customer_email_drive.go).
+	if name == agents.ToolEmailCustomer && string(args["action"]) == `"drive"` {
+		return handleCustomerEmailTaskDrive(ctx, tenantID, permission, args)
 	}
 	box := agentTaskToolbox
 	if box.Store.DB == nil {

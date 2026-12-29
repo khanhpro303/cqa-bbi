@@ -5,6 +5,14 @@
 - Bot tạo tiếp đơn mới trong ngày với mã kế tiếp, ví dụ `DH0001-2`, dù đơn trước đang chờ duyệt, đã duyệt, đã huỷ hay đã xoá trên Cloudify. Trước đây đơn trước chưa duyệt thì bot chưa ghi đơn mới, và đơn đã huỷ có lúc cũng làm bot báo "chưa ghi được đơn". Xem [cách cấp mã đơn](/admin/order-drafts).
 - Áp dụng cho mọi kênh, Hỏi CQA, trợ lý riêng và nhiệm vụ bán hàng. Bước xác nhận đơn, giữ đơn khi nợ quá hạn và quyền không đổi.
 
+## 28/12/2026 · Công cụ soạn và gửi mail cho khách
+
+- Agent nội bộ và trợ lý riêng gắn thêm được công cụ **[Soạn và gửi mail cho khách](/admin/customer-email)**: AI viết mail, app gửi tới email của khách trên Cloudify. Mặc định tắt, chỉ agent được tick mới có.
+- Kèm được tối đa 5 file (tổng 10 MB): file nhân viên gửi bot trong chat Zalo riêng 24 giờ qua, hoặc file của việc giao.
+- File kèm lấy được từ Google Drive: bot tự tìm trong thư mục công ty đã kết nối, hoặc tải từ link nhân viên gửi đã mở cho người có link xem.
+- Mail luôn là bản nháp: app hiện nguyên văn mail trong chat Zalo riêng (OA, Zalo cá nhân, Internbot) và chỉ gửi khi nhân viên đồng ý ở tin nhắn sau, hoặc bấm duyệt trên trang việc. Người nhờ gửi cần quyền **CRM: sửa**.
+- Cách viết và phần ký tên sửa ở **AI Engines**. Bot trả lời khách không đổi.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.

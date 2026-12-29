@@ -100,6 +100,10 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolProposeOrder, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolProposeComplaint, Group: ToolGroupComplaints, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolProposeCustomerMessage, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
+	// An email to a customer, at the address the ERP has for them. Ticked per
+	// agent, never given by default; it is always a draft until a person agrees:
+	// in the staff member's own Zalo chat, or on the page for a given task.
+	{Name: ToolEmailCustomer, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -217,6 +221,8 @@ const (
 	ToolProposeOrder           = "propose_order"
 	ToolProposeComplaint       = "propose_complaint"
 	ToolProposeCustomerMessage = "propose_customer_message"
+	// ToolEmailCustomer drafts an email to a customer and sends it once agreed.
+	ToolEmailCustomer = "email_customer"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
@@ -346,6 +352,7 @@ var ToolEditPermission = map[string]string{
 	ToolProposeOrder:           "orders",
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
+	ToolEmailCustomer:          "crm",
 }
 
 // toolPermissions lists what a person needs to have t used for them; false

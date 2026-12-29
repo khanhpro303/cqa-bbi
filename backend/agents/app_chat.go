@@ -155,6 +155,8 @@ var appChatRules = map[string]AppChatRule{
 	ToolProposeOrder:           appNo(appNoTask),
 	ToolProposeComplaint:       appNo(appNoTask),
 	ToolProposeCustomerMessage: appNo(appNoTask),
+	// An add-on of the agents it is ticked on, not an ability of this chat.
+	ToolEmailCustomer: appNo("Chỉ agent hoặc trợ lý riêng được gắn công cụ này mới soạn mail cho khách; giao việc bằng give_agent_work hoặc my_assistant_work."),
 
 	ToolRecallMemory: appRead(),
 	ToolRemember:     appConfirm(),

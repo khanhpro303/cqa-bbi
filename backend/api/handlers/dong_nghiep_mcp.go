@@ -107,6 +107,13 @@ func isDongNghiepMCPTool(name string) bool {
 // chat with the bot, and checks them again against the current channel and
 // whitelist. Discovery without a signed token and test-console turns have none.
 func staffInboxMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (models.Channel, string, bool) {
+	return staffChatMCPScope(ctx, tenantID, agentType, permission, dongNghiepChannelEnabled)
+}
+
+// staffChatMCPScope is the channel and the staff member of a signed turn in
+// their own chat, on a channel that open accepts.
+func staffChatMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext,
+	open func(models.Channel) bool) (models.Channel, string, bool) {
 	var channel models.Channel
 	if permission == nil || permission.DryRun || permission.Simulate ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
@@ -121,7 +128,7 @@ func staffInboxMCPScope(ctx context.Context, tenantID, agentType string, permiss
 	}
 	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
 		permission.ChannelID, tenantID, channelType, true).Take(&channel).Error
-	if err != nil || !dongNghiepChannelEnabled(channel) {
+	if err != nil || !open(channel) {
 		return channel, "", false
 	}
 	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, permission.ZaloUserID, false)

@@ -572,6 +572,7 @@ describe('AgentTaskAnswer', () => {
     const label = (tool: string) => mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', canEdit: true,
       task: task({ ...waiting, question: { ...waiting.question!, action: { id: 'approval-1', tool, summary: 'x' } } }) }, global, shallow: true }).find('[data-testid="task-approve"]').text()
     expect(label('send_email')).toBe('at_approve')
+    expect(label('email_customer')).toBe('at_approve')
     expect(label('propose_order')).toBe('at_approve_do')
   })
 

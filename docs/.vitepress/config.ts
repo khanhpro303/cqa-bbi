@@ -106,6 +106,7 @@ export default defineConfig({
           { text: 'Trợ lý trong nhóm khách', link: '/admin/group-assistant' },
           { text: 'Phân quyền chatbot Zalo', link: '/admin/chatbot-security' },
           { text: 'Giao việc cho agent', link: '/admin/agent-tasks' },
+          { text: 'Soạn và gửi mail cho khách', link: '/admin/customer-email' },
           { text: 'Tác vụ trình duyệt', link: '/admin/browser-tasks' },
           { text: 'Phiên agent', link: '/admin/agent-sessions' },
         ],

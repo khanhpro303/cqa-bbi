@@ -166,6 +166,16 @@ func (s *Scheduler) Start() {
 		log.Printf("[scheduler] failed to create cleanup job: %v", err)
 	}
 
+	// Drafts of emails to customers that nobody agreed to, with their files
+	_, err = s.scheduler.NewJob(
+		gocron.DurationJob(time.Hour),
+		gocron.NewTask(func() { CleanupCustomerEmails(time.Now()) }),
+		gocron.WithName("cleanup-customer-emails"),
+	)
+	if err != nil {
+		log.Printf("[scheduler] failed to create customer email cleanup job: %v", err)
+	}
+
 	// Cleanup old Astra DB chat history daily (keep N days retention)
 	_, err = s.scheduler.NewJob(
 		gocron.DurationJob(24*time.Hour),

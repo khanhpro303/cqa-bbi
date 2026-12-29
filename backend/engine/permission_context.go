@@ -92,6 +92,11 @@ type GroupPermissionContext struct {
 	// Unix milliseconds. An answer typed before a group notice was drafted
 	// does not confirm it. Old tokens omit it and cannot send a notice.
 	InternalWorkTurnAt int64 `json:"internal_work_turn_at,omitempty"`
+	// StaffMessage names the staff member and the message an Internbot answers
+	// them for in their own chat, for the tools that wait for a yes in a later
+	// message there (email_customer). It is signed only for an agent with such
+	// a tool; elsewhere the fields above and StaffUserID say the same.
+	StaffMessage *StaffMessage `json:"staff_message,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
 	// ArrivalAttemptID isolates OA image candidates even when handover tracking is disabled.
@@ -154,6 +159,14 @@ type GroupPermissionContext struct {
 	// recorded goes to the supervisor group with the draft.
 	Simulate bool              `json:"simulate,omitempty"`
 	Groups   []GroupPermission `json:"groups"`
+}
+
+// StaffMessage is a verified staff member's message (see InternalWorkTurnID and
+// InternalWorkTurnAt).
+type StaffMessage struct {
+	UserID string `json:"user_id"`
+	TurnID string `json:"turn_id"`
+	TurnAt int64  `json:"turn_at"`
 }
 
 // ToolAllowed reports whether the turn's agent may call the MCP tool name.

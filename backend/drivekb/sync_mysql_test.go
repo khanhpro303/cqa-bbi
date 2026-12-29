@@ -100,9 +100,14 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"files": out})
 	default:
 		id := strings.TrimPrefix(r.URL.Path, "/files/")
+		id, export := strings.CutSuffix(id, "/export")
 		f := d.files[id]
 		if f == nil {
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if export {
+			_, _ = w.Write([]byte("exported " + q.Get("mimeType")))
 			return
 		}
 		if q.Get("alt") != "media" {

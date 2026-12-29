@@ -27,8 +27,8 @@ import (
 // (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
 // the same tools, the same wait for a turn written in several bubbles, and
 // the same simulation: order and complaint writes are only simulated, cancel
-// stays refused. What they have their personal assistants do is real. Staff
-// in group chats stay silent.
+// stays refused. What they have their personal assistants do is real, and so
+// is an email to a customer they approve. Staff in group chats stay silent.
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
 // and answers them in the same chat. The gateway sends it like a Chatbot
@@ -139,9 +139,14 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if simulated != "" {
 		reply = strings.TrimSpace(reply + "\n\n" + simulated)
 	}
-	if reply == "" || engine.IsZaloQuietReply(reply) {
+	if engine.IsZaloQuietReply(reply) {
+		reply = ""
+	}
+	emailDrafts := personalZaloCustomerEmails(req).Drafted(ctx, dongNghiepTurnID(req))
+	if reply == "" && emailDrafts.None() {
 		return http.StatusNoContent
 	}
+	reply = emailDrafts.Under(reply)
 	reply = clipPersonalZaloInternbotText(reply, personalZaloTextLimit)
 
 	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
@@ -166,6 +171,9 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 				response["images"] = images
 			}
 		}
+	}
+	if receipt := stageCustomerEmails(ctx, req, emailDrafts); receipt != "" {
+		response["delivery_receipt"] = receipt
 	}
 	writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, response, identity, result.grant)
 	return c.Writer.Status()

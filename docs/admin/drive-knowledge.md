@@ -14,6 +14,9 @@ dung**. Màn hình hẹp và điện thoại xếp các phần thành một cộ
 > - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
 >   **Tìm trong kho Google Drive**.
 >
+> Các file khác trong thư mục (PDF, Word, Excel...) không nằm trong kho, nhưng nhân viên có thể nhờ bot
+> [kèm vào mail gửi khách](./customer-email.md#file-tren-google-drive), theo quyền chia sẻ trên Google Drive.
+>
 > Chatbot trả lời khách, Internbot trên Zalo và agent của công ty **chưa** trả lời từ kho này.
 
 Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA và trợ lý riêng.
@@ -174,6 +177,9 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
   `cqa_drive_knowledge`) hoặc index Vectorize `DRIVE_KNOWLEDGE_VECTORIZE_INDEX`
   (mặc định `cqa-drive-knowledge`, cần metadata index `tenant_id` và `acl`). Đổi
   kho vector hoặc model embedding thì các file tự nạp lại vào đêm.
+
+File không phải ghi chú không có tag, nên không đi qua `CanRead`: `FindFiles` và `TakeFile` hỏi thẳng Google mỗi lần
+gọi và chỉ dùng quyền chia sẻ trên Google Drive (`canTake`).
 
 Mọi nơi đọc kho phải hỏi quyền qua `drivekb.Rules.CanRead`, là chỗ gộp cả hai lớp.
 `Service.Search` là hàm tìm duy nhất, `ReadNote` là hàm đọc duy nhất, và cả hai đã làm việc đó
