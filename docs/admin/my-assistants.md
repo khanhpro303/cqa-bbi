@@ -181,6 +181,8 @@ gửi. Chỉ người giao duyệt được, và chỉ trên trang.
 | **Soạn ghi nhận khiếu nại** (`propose_complaint`) | Khiếu nại: sửa. CRM: xem | Lưu vào khiếu nại của nhóm khách rồi báo nhân viên phụ trách, như khi bot ghi trong nhóm. Khách không nhận tin nào |
 | **Soạn tin cho khách** (`propose_customer_message`) | CRM: sửa | Gửi đúng nguyên văn vào nhóm Zalo của khách |
 
+Trợ lý còn tick được **Soạn và gửi mail cho khách** (`email_customer`), duyệt cùng cách này: xem [Soạn và gửi mail cho khách](./customer-email.md).
+
 Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
 trợ lý riêng soạn.
 
@@ -193,7 +195,7 @@ trợ lý riêng soạn.
   chưa kiểm tra được công nợ, thì cảnh báo nằm ngay đầu bản nháp, không ghi số tiền; không có tin báo riêng cho nhân viên.
 - Lúc duyệt, app đọc lại ERP. Đơn đã bị sửa, giá đã đổi, kho không còn đủ, người giao hoặc bot đã mất quyền thì
   không ghi gì và trợ lý được báo lý do để soạn lại.
-- Khách còn đơn trong ngày chờ duyệt trên ERP thì chưa tạo thêm được, như khi đặt qua bot.
+- Khách còn đơn trong ngày chờ duyệt trên ERP vẫn tạo thêm đơn mới được, như khi đặt qua bot.
 - ERP không trả lời rõ sau khi đã gửi lệnh thì trang ghi "Không xác nhận được thao tác": đơn có thể đã được ghi.
   Kiểm tra trên ERP trước. Việc đó không tạo thêm đơn cho khách này nữa; còn cần thì giao việc mới.
 - Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. App không tự nhắn khách về
@@ -303,12 +305,15 @@ Xác nhận Zalo một lần:
 2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
 3. Quay lại Zalo và nhắn lại yêu cầu.
 
+Xác nhận này dùng chung với [Train second brain](./drive-knowledge.md#train-bang-chat): làm một lần là Zalo đó dùng được cả hai phần, theo
+quyền người đó đang có. Liên kết do second brain gửi mở ngay trên trang chủ, nên người không có quyền **Trợ lý cá nhân** cũng xác nhận được.
+
 Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
 của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
 Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
 nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
 tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
-mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **URL ứng dụng** trong Cài
 đặt để bot có liên kết mà gửi.
 
 Cách hoạt động:
@@ -457,6 +462,6 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
   nhật là 0; `month_day` từ 1 đến 28, 0 là ngày cuối tháng. Lỗi `too_many_schedules` khi đủ số lịch, `schedules_off` khi quản trị viên đang tắt.
 - `GET /chats`: các Zalo người đó đã xác nhận, để chọn nơi báo kết quả của lịch.
 - `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
-  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
+  xác nhận, mở cho cả người chỉ có quyền **Train second brain** (Sửa); `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 
 Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

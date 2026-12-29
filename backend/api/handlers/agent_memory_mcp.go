@@ -287,9 +287,9 @@ func memoryError(err error) gin.H {
 // customer reaches the AI in whatever work touches that customer.
 func withJITMemories(ctx context.Context, permissionToken string, p *engine.GroupPermissionContext, tool string,
 	args map[string]json.RawMessage, result gin.H) gin.H {
-	// app_read counts over every customer, and a chart shows numbers already
-	// read: a number in them is nobody's code.
-	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || tool == agents.ToolAppRead || tool == agents.ToolDrawChart {
+	// app_read counts over every customer, a chart shows numbers already read
+	// and a note quotes any number: one in them is nobody's code.
+	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead || tool == agents.ToolDrawChart {
 		return result
 	}
 	content, _ := result["content"].([]gin.H)

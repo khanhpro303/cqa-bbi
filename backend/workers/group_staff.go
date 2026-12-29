@@ -79,7 +79,8 @@ const (
 	// with answers without the opening keyword (package salesmissions).
 	zaloSessionSalesMission
 	// zaloSessionNotice: a staff member answers what their personal assistant
-	// wrote here (agenttask.WroteHere).
+	// wrote here (agenttask.WroteHere), or the note draft shown here
+	// (agents.AnswersNoteDraft).
 	zaloSessionNotice
 )
 

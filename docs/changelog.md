@@ -1,5 +1,50 @@
 # Lịch sử cập nhật
 
+## 28/12/2026 · Khách chốt đơn mới là bot tạo đơn mới
+
+- Bot tạo tiếp đơn mới trong ngày với mã kế tiếp, ví dụ `DH0001-2`, dù đơn trước đang chờ duyệt, đã duyệt, đã huỷ hay đã xoá trên Cloudify. Trước đây đơn trước chưa duyệt thì bot chưa ghi đơn mới, và đơn đã huỷ có lúc cũng làm bot báo "chưa ghi được đơn". Xem [cách cấp mã đơn](/admin/order-drafts).
+- Áp dụng cho mọi kênh, Hỏi CQA, trợ lý riêng và nhiệm vụ bán hàng. Bước xác nhận đơn, giữ đơn khi nợ quá hạn và quyền không đổi.
+
+## 28/12/2026 · Công cụ soạn và gửi mail cho khách
+
+- Agent nội bộ và trợ lý riêng gắn thêm được công cụ **[Soạn và gửi mail cho khách](/admin/customer-email)**: AI viết mail, app gửi tới email của khách trên Cloudify. Mặc định tắt, chỉ agent được tick mới có.
+- Kèm được tối đa 5 file (tổng 10 MB): file nhân viên gửi bot trong chat Zalo riêng 24 giờ qua, hoặc file của việc giao.
+- File kèm lấy được từ Google Drive: bot tự tìm trong thư mục công ty đã kết nối, hoặc tải từ link nhân viên gửi đã mở cho người có link xem.
+- Mail luôn là bản nháp: app hiện nguyên văn mail trong chat Zalo riêng (OA, Zalo cá nhân, Internbot) và chỉ gửi khi nhân viên đồng ý ở tin nhắn sau, hoặc bấm duyệt trên trang việc. Người nhờ gửi cần quyền **CRM: sửa**.
+- Cách viết và phần ký tên sửa ở **AI Engines**. Bot trả lời khách không đổi.
+
+## 28/12/2026 · Train second brain bằng chat
+
+- **[Train bằng chat](/admin/drive-knowledge#train-bang-chat)**: nhắn điều cần nhớ cho Hỏi CQA (trong app, Telegram) hoặc chatbot Zalo, bot soạn ghi chú theo `AGENTS.md` của kho Google Drive rồi ghi thẳng vào đó, kèm INDEX và LOG. Không cần nạp file hay mở Obsidian.
+- Bot chỉ ghi khi bạn xác nhận: bấm thẻ trong Hỏi CQA, hoặc nhắn `LƯU` kèm mã trên Zalo. Bản xem trước nói rõ chỗ sửa nằm dưới tiêu đề nào. Bot không xoá, đổi tên hay chuyển ghi chú.
+- Quyền mới **Train second brain**, mặc định tắt, trừ Owner. Owner cấp cho từng người ở trang **Người dùng**.
+- Trên Zalo, mỗi người xác nhận một lần trong app rằng Zalo đó là của mình rồi mới dùng được. Ai đã xác nhận cho trợ lý riêng thì không phải làm lại.
+- Tài khoản dịch vụ đang nối sửa được ghi chú có sẵn. Muốn tạo ghi chú mới thì [nối thêm một tài khoản Google](/admin/drive-knowledge#train-chuan-bi) một lần ở tab Google Drive.
+- Chatbot trả lời khách không đổi.
+
+## 29/12/2026 · Agent điều khiển trình duyệt qua Steel
+
+- **[Tác vụ trình duyệt](/admin/browser-tasks#chay-trinh-duyet-o-steel)** chạy được trên trình duyệt thuê của Steel, máy chủ không cần cài Chromium. Owner dán API key Steel trong **Thiết lập dùng chung** của **Trình duyệt MCP**.
+- **Website cần đăng nhập**: người quản lý tự đăng nhập một lần trong cửa sổ Steel, rồi chọn agent nào được dùng lại. CQA và agent không thấy mật khẩu. Mỗi lần bấm hoặc gõ vẫn phải có người duyệt.
+- Chưa có API key thì tính năng này chưa chạy. Chatbot trả lời khách và Hỏi CQA không đổi.
+
+## 29/12/2026 · Trả lời khách Messenger, Instagram và Shopee trong trang Tin nhắn
+
+- **[Tin nhắn](/usage/messages#messenger-qua-pancake)** gửi được chữ, ảnh và file cho khách Messenger, đi qua Pancake của công ty. Tin gửi từ CQA có trong Pancake và Messenger, và ngược lại.
+- **Cần có**: Page access token Pancake của từng Fanpage, chủ workspace lưu ở **Chất lượng CSKH → Phân loại → Pancake**. Fanpage nào đã lưu token để đọc tag thì dùng được ngay.
+- **Quyền**: ai có quyền Sửa **Hội thoại** thì trả lời được, giống Zalo.
+- Tin mới của Fanpage có token hiện sau khoảng 15 giây, không phải chờ lần đồng bộ kế tiếp.
+- **Instagram và Shopee** là hai loại kênh mới, đọc và trả lời khách qua Pancake. [Kết nối ở Kênh chat](/usage/channels#pancake) bằng Page ID và Page access token của trang.
+- Báo cáo, phân loại tag và chatbot không đổi.
+
+## 28/12/2026 · Trả lời khách ngay trong trang Tin nhắn
+
+- **[Tin nhắn](/usage/messages)** thành hộp chat chung của các kênh: tin mới tự hiện, có mục **Chưa đọc** và **Chờ trả lời**, và [trả lời khách](/usage/messages#tra-loi-khach) trên Zalo cá nhân và Zalo OA, cả nhóm, bằng chữ, ảnh hoặc file.
+- **[Luồng việc](/usage/messages#luong-tro-ly)** mở từ một hội thoại hay một tin nhắn: nhờ Hỏi CQA hoặc tag agent làm song song trong lúc vẫn chat với khách. Agent không tự nhắn khách, bạn luôn là người bấm gửi.
+- **Quyền**: ai có quyền Sửa **Hội thoại** thì trả lời được khách. Trước đây quyền này chỉ để xuất hội thoại, nên Owner và Admin hãy xem lại ai đang có. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** có sẵn quyền này.
+- Tin Zalo cá nhân vào CQA ngay khi có, không phải chờ lần đồng bộ kế tiếp. Vì vậy bot biết sớm hơn khi nhân viên đã trả lời, và không gửi thêm câu xin khách chờ.
+- Messenger vẫn chỉ đọc.
+
 ## 28/12/2026 · Chat thử nằm ở robot góc màn hình
 
 - **Robot nhỏ** phía trên linh vật của [Hỏi CQA](/admin/app-chat) là lối vào chung của **Chat thử** ở mọi trang. Trên điện thoại, robot nằm trên thanh trên cùng. Ai có quyền thử ít nhất một loại bot thì thấy robot, quyền giữ nguyên.

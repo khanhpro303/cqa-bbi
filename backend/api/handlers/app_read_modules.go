@@ -70,7 +70,7 @@ func appReadModules() []appReadModule {
 }
 
 var (
-	channelTypeNames = labels(map[string]string{"facebook": "Facebook Fanpage", "zalo_oa": "Zalo OA", "personal_zalo_import": "Zalo cá nhân"})
+	channelTypeNames = labels(map[string]string{"facebook": "Facebook Fanpage", "instagram": "Instagram", "shopee": "Shopee", "zalo_oa": "Zalo OA", "personal_zalo_import": "Zalo cá nhân"})
 	severityNames    = labels(map[string]string{"high": "Cao", "medium": "Trung bình", "low": "Thấp"})
 )
 
@@ -508,7 +508,7 @@ func readAppMissions(ctx context.Context, in appReadInput) (gin.H, error) {
 			switch row.ActionStatus {
 			case orderactions.StatusDone:
 				status = salesmissions.StatusWon
-			case orderactions.StatusFailed, orderactions.StatusUnknown, orderactions.StatusFamilyChanged, orderactions.StatusFamilyPending:
+			case orderactions.StatusFailed, orderactions.StatusUnknown, orderactions.StatusFamilyChanged:
 				status = salesmissions.StatusNeedsManager
 			case orderactions.StatusDeclined, orderactions.StatusSuperseded:
 				status = salesmissions.StatusActive

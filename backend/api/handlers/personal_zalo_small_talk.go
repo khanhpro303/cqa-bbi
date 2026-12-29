@@ -25,7 +25,10 @@ func personalZaloDirectSmallTalk(ctx context.Context, channel models.Channel, se
 	text := strings.TrimSpace(req.Text)
 	if req.ThreadType != personalZaloThreadUser || text == "" || personalZaloTurnHasPhoto(req) ||
 		len(personalZaloWorkAttachments(req)) > 0 || len(req.ResolvedQuoteSources) > 0 ||
-		!personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
+		(identity.SecondBrain != nil && identity.SecondBrain.Answered) || // LƯU and a code is for the agent
+		!personalZaloWorkReplyHasNoPendingInteraction(ctx, req) ||
+		// A bare "ok" may be the yes an email to a customer waits for.
+		(identity.AgentType == agents.TierPrivate && personalZaloCustomerEmails(req).Asked(ctx)) {
 		return workers.DirectSmallTalkResult{}
 	}
 	timeout := session.SessionTimeoutMinutes

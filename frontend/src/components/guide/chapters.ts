@@ -121,7 +121,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     page: 'messages',
     preview: 'chat',
     weight: a => a.manager ? 45 : 80,
-    steps: [{ key: 'messages', target: 'messages' }],
+    steps: [
+      { key: 'messages', target: 'messages' },
+      // These two are there once a conversation is open.
+      { key: 'messages_reply', target: 'messages-reply', fallback: 'messages', when: a => a.edit('messages') },
+      { key: 'messages_work', target: 'messages-work', fallback: 'messages' },
+    ],
   },
   {
     page: 'crm',

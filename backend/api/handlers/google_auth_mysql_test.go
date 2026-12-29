@@ -33,9 +33,11 @@ type googleFixture struct {
 	users   []models.User
 	caller  string
 	// What Google answers the next exchange with.
-	claims jwt.MapClaims
-	status int
-	form   url.Values
+	claims  jwt.MapClaims
+	status  int
+	refresh string
+	scope   string
+	form    url.Values
 }
 
 func newGoogleFixture(t *testing.T) *googleFixture {
@@ -83,7 +85,7 @@ func newGoogleFixture(t *testing.T) *googleFixture {
 		f.form = r.PostForm
 		w.WriteHeader(f.status)
 		token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, f.claims).SignedString([]byte("google"))
-		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": token, "access_token": "unused"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": token, "access_token": "unused", "refresh_token": f.refresh, "scope": f.scope})
 	}))
 	t.Cleanup(google.Close)
 	f.handler = NewGoogleAuthHandler(&config.Config{GoogleOAuthClientID: "client", GoogleOAuthClientSecret: "secret", EncryptionKey: stockFixtureSigningKey})

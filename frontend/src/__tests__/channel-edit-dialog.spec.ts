@@ -1222,3 +1222,47 @@ it.each(['tenant', 'other'])('uses a listed Zalo photo only for the current tena
   const avatar = wrapper.get('[role="dialog"]').getComponent(ChannelAvatar)
   expect(avatar.props('avatarUrl') || '').toBe(tenantId === 'tenant' ? photo : '')
 })
+
+it('replaces the Pancake token of a Shopee channel without keeping or showing it', async () => {
+  storedChannel = { ...personal, channel_type: 'shopee', external_id: 'spo_1' }
+  const { wrapper, channelStore } = await mountPage(true)
+  await wrapper.get('button[aria-label="' + en.edit_channel + '"]').trigger('click')
+  await flushPromises()
+  const dialog = wrapper.get('[role="dialog"]')
+  expect(dialog.get<HTMLInputElement>(`[aria-label="${en.pancake_page_id}"]`).element.value).toBe('spo_1')
+  await dialog.get(`[aria-label="${en.pancake_page_token_new}"]`).setValue(' new-token ')
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledWith(channelPath, { page_access_token: 'new-token' })
+  expect(JSON.stringify(channelStore.channels) + JSON.stringify(channelStore.currentChannel?.name)).not.toContain('new-token')
+})
+
+it('keeps the Pancake token field away from other channels', async () => {
+  const { wrapper } = await mountPage(true)
+  await wrapper.get('button[aria-label="' + en.edit_channel + '"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.find(`[aria-label="${en.pancake_page_token_new}"]`).exists()).toBe(false)
+})
+
+it.each([['instagram', 'igo_'], ['shopee', 'spo_']])('connects %s with its Pancake Page ID and token', async (type, prefix) => {
+  api.post.mockReset().mockRejectedValueOnce({ isAxiosError: true, response: { data: { error: 'pancake_page_invalid' } } }).mockResolvedValue({ data: { id: 'new' } })
+  const { wrapper } = await mountPage(false)
+  const page = wrapper.vm as unknown as { showDialog: boolean; newChannel: { channel_type: string } }
+  page.newChannel.channel_type = type
+  page.showDialog = true
+  await flushPromises()
+  const dialog = wrapper.get('[role="dialog"]')
+  expect(dialog.text()).not.toContain(en.personal_zalo_note)
+  expect(dialog.get(`[aria-label="${en.pancake_page_id}"]`).attributes('placeholder')).toBe(prefix + '…')
+  await dialog.get(`[aria-label="${en.channel_name}"]`).setValue('Shop')
+  await dialog.get(`[aria-label="${en.pancake_page_id}"]`).setValue(prefix + '1')
+  await dialog.get(`[aria-label="${en.pancake_page_token}"]`).setValue('token')
+  const create = dialog.findAll('button').find(button => button.text() === en.create)!
+  await create.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain(en.pancake_err_page.replace('{prefix}', prefix))
+  await create.trigger('click')
+  await flushPromises()
+  expect(api.post).toHaveBeenLastCalledWith(tenant + '/channels', expect.objectContaining({ channel_type: type, name: 'Shop', credentials: { page_id: prefix + '1', page_access_token: 'token' } }))
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+})

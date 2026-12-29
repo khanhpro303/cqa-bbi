@@ -331,7 +331,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 	}
 	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
 		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolSearchWeb, ToolReadAgentPlaybook,
-		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage}
+		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage, ToolEmailCustomer}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)
 	}
@@ -342,7 +342,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 	want := map[string]string{"find_customer": "crm", ToolLookupOrder: "orders,crm", ToolLookupDelivery: "orders,crm",
 		ToolLookupShipment: "orders", ToolLookupCustomerDebt: "jobs,crm",
-		ToolProposeOrder: "orders,crm", ToolProposeComplaint: "cases,crm", ToolProposeCustomerMessage: "crm"}
+		ToolProposeOrder: "orders,crm", ToolProposeComplaint: "cases,crm", ToolProposeCustomerMessage: "crm", ToolEmailCustomer: "crm"}
 	for _, tool := range Catalog() {
 		if !tool.Tasks {
 			continue
@@ -409,6 +409,38 @@ func TestProposingTakesTheEditRight(t *testing.T) {
 		if !info.Writes || !info.Hidden || !info.Personal || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(tool) {
 			t.Errorf("%s = %+v", tool, info)
 		}
+	}
+}
+
+// Emailing customers is an add-on: no agent starts with it, no turn brings it,
+// and it takes the right to edit customers.
+func TestEmailCustomerIsTicked(t *testing.T) {
+	info, _ := LookupTool(ToolEmailCustomer)
+	if info.Hidden || info.Personal || !info.Writes || !info.Tasks || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(ToolEmailCustomer) {
+		t.Errorf("tool = %+v", info)
+	}
+	if slices.Contains(AllToolNames(), ToolEmailCustomer) {
+		t.Error("the first agents of a workspace start with it")
+	}
+	p := &engine.GroupPermissionContext{AgentType: TierPrivate, StaffID: "s", StaffUserID: "u", ZaloUserID: "z", PersonalZalo: true, InternalWorkTurnID: "m"}
+	Selection{Agent: Agent{Key: "kho", Tools: []string{"find_customer", ToolInternalWorkCommit}}}.ApplyTo(p)
+	if p.ToolAllowed(ToolEmailCustomer) {
+		t.Errorf("a turn brought it: %v", p.AgentTools)
+	}
+	if slices.Contains((Agent{Tools: []string{"find_customer"}}).TaskTools(), ToolEmailCustomer) {
+		t.Error("a task brought it")
+	}
+	if !slices.Contains((Agent{Tools: []string{ToolEmailCustomer}}).TaskTools(), ToolEmailCustomer) {
+		t.Error("a company agent it is ticked on lacks it on a task")
+	}
+	if appChatRules[ToolEmailCustomer].Mode != AppChatNo {
+		t.Error("the in-app chat has it by default")
+	}
+	if got := ToolsFor([]string{ToolEmailCustomer}, func(p, action string) bool { return action == "r" }); len(got) != 0 {
+		t.Error("given for read rights only")
+	}
+	if got := ToolsFor([]string{ToolEmailCustomer}, func(p, action string) bool { return p == models.PermCRM }); len(got) != 1 {
+		t.Error("refused to someone who edits customers")
 	}
 }
 

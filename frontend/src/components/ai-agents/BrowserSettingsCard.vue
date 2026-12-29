@@ -29,6 +29,16 @@
     <v-progress-linear v-if="loading" indeterminate color="primary" class="my-3" />
 
     <template v-if="!loading && !loadFailed">
+      <BrowserSteelCard
+        v-if="settings.steel"
+        :tenant-id="tenantId"
+        :has-key="settings.steel.has_key"
+        :required="settings.steel.required"
+        :readonly="readonly"
+        @notify="(text, color) => emit('notify', text, color)"
+        @key-changed="settings.steel.has_key = $event"
+        @logins-changed="emit('logins-changed')"
+      />
       <div v-if="settings.health" class="d-flex flex-wrap ga-2 my-4" data-testid="browser-health">
         <v-chip size="small" variant="tonal" color="success">Đang chạy {{ settings.health.active }}/{{ settings.health.capacity }}</v-chip>
         <v-chip size="small" variant="tonal">Chờ duyệt {{ settings.health.parked }}/{{ settings.health.parked_capacity }}</v-chip>
@@ -94,7 +104,9 @@
       </div>
 
       <v-alert v-if="settings.sites.length === 0 && !settings.open_sites" type="info" variant="tonal" density="compact">
-        Thêm ít nhất một trang bắt đầu an toàn. Domain của mọi URL phải có trong allowlist khi triển khai runner.
+        {{ settings.steel?.has_key || settings.steel?.required
+          ? 'Thêm ít nhất một trang bắt đầu an toàn.'
+          : 'Thêm ít nhất một trang bắt đầu an toàn. Domain của mọi URL phải có trong allowlist khi triển khai runner.' }}
       </v-alert>
 
       <v-card
@@ -156,6 +168,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '../../api'
+import BrowserSteelCard from './BrowserSteelCard.vue'
 import {
   BROWSER_ACTIONS, browserError, isExactHTTPSURL,
   type BrowserHealth, type BrowserTenantSettings,
@@ -171,12 +184,14 @@ interface TenantDraft {
   open_sites: boolean
   sites: SiteDraft[]
   health: BrowserHealth | null
+  steel: BrowserTenantSettings['steel']
 }
 
 const props = defineProps<{ tenantId: string; readonly?: boolean; compact?: boolean; blocked?: boolean }>()
 const emit = defineEmits<{
   notify: [text: string, color: string]
   saved: [previousVersion: string, policy: BrowserTenantSettings]
+  'logins-changed': []
 }>()
 const loading = ref(false)
 const saving = ref(false)
@@ -187,7 +202,7 @@ const fieldErrors = ref<Record<string, string>>({})
 let nextKey = 1
 
 const settings = ref<TenantDraft>({
-  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, open_sites: false, sites: [], health: null,
+  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, open_sites: false, sites: [], health: null, steel: null,
 })
 
 const snapshot = ref('')
@@ -206,6 +221,7 @@ function fromAPI(data: BrowserTenantSettings): TenantDraft {
     max_seconds: data.max_seconds || 600,
     open_sites: !!data.open_sites,
     health: data.health || null,
+    steel: data.steel || null,
     sites: (data.sites || []).map(site => ({
       key: nextKey++,
       entry_url: site.entry_url,
@@ -264,6 +280,7 @@ function validate(): boolean {
     })
   })
   if (settings.value.enabled && settings.value.sites.length === 0 && !settings.value.open_sites) errors.sites = 'Cần ít nhất một website để bật Browser MCP.'
+  if (settings.value.enabled && settings.value.steel?.required && !settings.value.steel.has_key) errors.sites = 'Lưu API key Steel trước khi bật Browser MCP.'
   fieldErrors.value = errors
   error.value = errors.sites || ''
   return Object.keys(errors).length === 0

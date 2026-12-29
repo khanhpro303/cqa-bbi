@@ -5,7 +5,7 @@ import BrowserTaskCreateDialog from '../components/agent-sessions/BrowserTaskCre
 
 const api = vi.hoisted(() => ({ post: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: (key: string) => key.startsWith('as_err_browser_') }) }))
 
 const agents = [{ id: 'a1', name: 'Agent', runtime: 'native' }] as any[]
 const mountDialog = (grant: Record<string, unknown>) => shallowMount(BrowserTaskCreateDialog, {
@@ -42,5 +42,17 @@ describe('Browser task dialog', () => {
     vm.draft.goal = 'Đọc báo cáo'
     vm.draft.entry_url = 'https://vendor.example.com/orders'
     expect(vm.valid).toBe(false)
+  })
+
+  it('says why a task can not start', async () => {
+    const wrapper = mountDialog({ entries: ['https://erp.example.com/'] })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.draft.goal = 'Đếm đơn hôm nay'
+    for (const [error, text] of [['browser_login_required', 'as_err_browser_login_required'], ['unknown', 'as_create_failed']]) {
+      api.post.mockRejectedValueOnce({ response: { data: { error } } })
+      await vm.submit()
+      expect(wrapper.emitted('notify')?.at(-1)).toEqual([text, 'error'])
+    }
   })
 })

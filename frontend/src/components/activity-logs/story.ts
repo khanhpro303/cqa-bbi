@@ -272,8 +272,10 @@ const errors: [RegExp, (match: string[], speech: Speech) => string][] = [
 ]
 
 function errorWords(action: string, raw: string, speech: Speech): string {
-  // Two areas log a code that their own page already has words for.
-  const codes: Record<string, string> = { 'knowledge.drive.sync_failed': 'kd_err_', 'notification.complaint_error': 'cc_alert_error_' }
+  // These log a code that their own page already has words for.
+  const codes: Record<string, string> = { 'knowledge.drive.sync_failed': 'kd_err_', 'knowledge.drive.note_failed': 'kd_err_', 'notification.complaint_error': 'cc_alert_error_' }
+  // A note that was not written is not tried again by itself.
+  if (action === 'knowledge.drive.note_failed' && speech.te(`kd_note_err_${raw}`)) return speech.t(`kd_note_err_${raw}`)
   if (codes[action]) return named(speech, codes[action], raw)
   for (const [pattern, tell] of errors) {
     const match = raw.match(pattern)

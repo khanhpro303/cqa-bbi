@@ -91,6 +91,11 @@ var toolCatalog = []ToolInfo{
 	// The company's Google Drive notes (package drivekb), as the person the
 	// assistant works for may read them.
 	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
+	// Training that vault by chat (second_brain.go): comes with a turn signed
+	// for it (Selection.ApplyTo) and with the in-app chat, never ticked.
+	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolSecondBrainDraft, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolSecondBrainSave, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	// The web, through the company's Firecrawl account, when its owner lets
 	// personal assistants use it.
 	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
@@ -100,6 +105,10 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolProposeOrder, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolProposeComplaint, Group: ToolGroupComplaints, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolProposeCustomerMessage, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
+	// An email to a customer, at the address the ERP has for them. Ticked per
+	// agent, never given by default; it is always a draft until a person agrees:
+	// in the staff member's own Zalo chat, or on the page for a given task.
+	{Name: ToolEmailCustomer, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -213,10 +222,16 @@ const (
 	ToolSearchDrive   = "search_drive"
 	ToolSearchWeb     = "search_web"
 	ToolPastWork      = "past_work"
+	// The company's vault of notes, trained by chat.
+	ToolSecondBrainRead  = "second_brain_read"
+	ToolSecondBrainDraft = "second_brain_draft"
+	ToolSecondBrainSave  = "second_brain_save"
 	// Changes a personal assistant proposes (agenttask.Proposer).
 	ToolProposeOrder           = "propose_order"
 	ToolProposeComplaint       = "propose_complaint"
 	ToolProposeCustomerMessage = "propose_customer_message"
+	// ToolEmailCustomer drafts an email to a customer and sends it once agreed.
+	ToolEmailCustomer = "email_customer"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
@@ -326,6 +341,10 @@ var ToolPermission = map[string][]string{
 	// Every note has its own readers (drivekb.Rules), whatever pages of the
 	// app they may open.
 	ToolSearchDrive: nil,
+	// Not the documents of the app: the vault has its own right.
+	ToolSecondBrainRead:  {"second_brain"},
+	ToolSecondBrainDraft: {"second_brain"},
+	ToolSecondBrainSave:  {"second_brain"},
 	// Anybody can read the web.
 	ToolSearchWeb: nil,
 	// They answer with customers' codes and names (a code of several accounts
@@ -341,11 +360,15 @@ var ToolPermission = map[string][]string{
 
 // ToolEditPermission is the one of a tool's permissions that the person must
 // hold to change things ("w"), not only to read: they approve what the tool
-// proposes.
+// proposes. Training the vault is one right, reading its rules included.
 var ToolEditPermission = map[string]string{
 	ToolProposeOrder:           "orders",
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
+	ToolEmailCustomer:          "crm",
+	ToolSecondBrainRead:        "second_brain",
+	ToolSecondBrainDraft:       "second_brain",
+	ToolSecondBrainSave:        "second_brain",
 }
 
 // toolPermissions lists what a person needs to have t used for them; false

@@ -275,7 +275,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
 		var sessionProviders []agentsession.Provider
+		var forgetBrowsers *handlers.BrowserTaskAPI
 		if len(browser) > 0 && browser[0] != nil {
+			forgetBrowsers = browser[0]
 			browser[0].Register(tenant)
 			sessionProviders = append(sessionProviders, browser[0].SessionProvider())
 		}
@@ -290,7 +292,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("", handlers.GetTenant)
 			tenant.GET("/me", handlers.GetTenantMe)
 			tenant.PUT("", middleware.RequireRole("owner", "admin"), handlers.UpdateTenant)
-			tenant.DELETE("", middleware.RequireRole("owner"), handlers.DeleteTenant)
+			tenant.DELETE("", middleware.RequireRole("owner"), forgetBrowsers.ForgetTenant, handlers.DeleteTenant)
 
 			// Banner photos: every member sees them, settings editors change them
 			tenant.GET("/banners/:bannerId/:size", handlers.GetTenantBannerImage)
@@ -348,6 +350,10 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/conversations/export", middleware.RequirePermission("messages", "w"), handlers.ExportMessages)
 			tenant.GET("/conversations/evaluated", middleware.RequirePermission("messages", "r"), handlers.ListEvaluatedConversations)
 			tenant.GET("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "r"), handlers.GetConversationMessages)
+			tenant.POST("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "w"), middleware.RateLimit(60), handlers.SendConversationMessage)
+			tenant.DELETE("/conversations/:conversationId/outgoing/:outgoingId", middleware.RequirePermission("messages", "w"), handlers.DiscardConversationMessage)
+			tenant.POST("/conversations/:conversationId/read", middleware.RequirePermission("messages", "r"), handlers.ReadConversation)
+			tenant.GET("/conversations/:conversationId/threads", middleware.RequirePermission("messages", "r"), handlers.ListConversationThreads)
 			tenant.GET("/message-files/*filepath", middleware.RequirePermission("messages", "r"), handlers.GetMessageFile)
 			tenant.GET("/conversations/:conversationId/evaluations", middleware.RequirePermission("messages", "r"), handlers.GetConversationEvaluations)
 			tenant.GET("/conversations/:conversationId/page", middleware.RequirePermission("messages", "r"), handlers.GetConversationPage)
@@ -646,6 +652,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Save)
 			tenant.DELETE("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.Disconnect)
 			tenant.PUT("/knowledge/drive/google-guard", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.SaveGoogleGuard)
+			tenant.GET("/knowledge/drive/training", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Training)
+			tenant.POST("/knowledge/drive/author/start", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), googleAuth.StartDriveAuthor)
+			tenant.DELETE("/knowledge/drive/author", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.RemoveAuthor)
 			tenant.POST("/knowledge/drive/sync", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Sync)
 			tenant.GET("/knowledge/drive/files", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Files)
 			tenant.POST("/knowledge/drive/search", driveAdmin, middleware.RequirePermission("knowledge", "r"), middleware.RateLimit(30), driveKnowledge.Search)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -351,9 +352,13 @@ func (s *Service) readTags(ctx context.Context, src models.DriveKnowledgeSource,
 	}
 	group, ctx := errgroup.WithContext(ctx)
 	group.SetLimit(tagReaders)
+	var unexplained atomic.Int32
 	for _, f := range files {
 		group.Go(func() error {
 			tags, err := fetchTags(ctx, client, f)
+			if errors.Is(err, errUnexplained) && unexplained.Add(1) >= giveUpAfter {
+				return err // this is not about one file
+			}
 			if err != nil {
 				return s.fileFailed(ctx, src, f, err)
 			}
@@ -432,6 +437,7 @@ func (s *Service) fileFailed(ctx context.Context, src models.DriveKnowledgeSourc
 	switch {
 	case errors.Is(cause, errNotFound):
 		code = ErrChanged // the change feed will say what happened to it
+	case errors.Is(cause, errUnexplained): // of this file, after several tries
 	case code == ErrForbidden, code == ErrTooLarge, code == ErrChanged, code == ErrEmbedding, code == ErrVectorStore:
 	default:
 		return cause

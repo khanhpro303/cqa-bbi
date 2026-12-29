@@ -1,5 +1,5 @@
 // Shared helpers for rendering a conversation/channel source by its `channel_type`.
-// Valid types come from the backend Channel model: zalo_oa | facebook | personal_zalo_import.
+// Valid types come from the backend Channel model: zalo_oa | facebook | personal_zalo_import | instagram | shopee.
 
 type Translate = (key: string) => string
 
@@ -22,22 +22,50 @@ const LABEL_KEY_BY_TYPE: Record<string, string> = {
   facebook: 'channel_facebook',
   zalo_oa: 'channel_zalo',
   personal_zalo_import: 'channel_personal_zalo',
+  instagram: 'channel_instagram',
+  shopee: 'channel_shopee',
 }
 
 const COLOR_BY_TYPE: Record<string, string> = {
   facebook: 'blue',
   zalo_oa: 'green',
   personal_zalo_import: 'teal',
+  instagram: 'pink',
+  shopee: 'deep-orange',
 }
 
 const BARE_COLOR_BY_TYPE: Record<string, string> = {
   facebook: 'indigo',
   personal_zalo_import: 'teal',
+  instagram: 'pink',
+  shopee: 'deep-orange',
 }
 
 const ICON_BY_TYPE: Record<string, string> = {
   facebook: 'mdi-facebook-messenger',
   personal_zalo_import: 'mdi-cellphone-link',
+  instagram: 'mdi-instagram',
+  shopee: 'mdi-shopping-outline',
+}
+
+// Channels reached only through Pancake, with what the ID of such a Page begins with there.
+const PANCAKE_PREFIX_BY_TYPE: Record<string, string> = { instagram: 'igo_', shopee: 'spo_' }
+
+/** Those channels. */
+export const PANCAKE_TYPES = Object.keys(PANCAKE_PREFIX_BY_TYPE)
+
+/** Text keys for what the server says when such a Page cannot be connected. */
+export const PANCAKE_ERRORS: Record<string, string> = {
+  pancake_page_invalid: 'pancake_err_page',
+  pancake_page_connected: 'pancake_err_connected',
+  pancake_token_refused: 'pancake_err_refused',
+  pancake_unavailable: 'pancake_err_unavailable',
+  invalid_credentials: 'pancake_err_token',
+}
+
+/** What the Pancake Page ID of such a channel begins with, '' for a channel that has its own connection. */
+export function pancakePagePrefix(type?: string): string {
+  return PANCAKE_PREFIX_BY_TYPE[type || ''] ?? ''
 }
 
 /** Whether a channel type represents a Zalo OA channel (renders the Zalo brand logo). */

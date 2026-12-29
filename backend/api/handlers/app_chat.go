@@ -260,7 +260,7 @@ func (a *AppChatAPI) chats(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"chats": chats, "more": more})
+	c.JSON(http.StatusOK, gin.H{"chats": appChatViews(c.Request.Context(), chats...), "more": more})
 }
 
 func (a *AppChatAPI) chat(c *gin.Context) {
@@ -292,7 +292,7 @@ func (a *AppChatAPI) chat(c *gin.Context) {
 	for i, action := range actions {
 		cards[i] = appChatActionView(action, now)
 	}
-	c.JSON(http.StatusOK, gin.H{"chat": chat, "messages": views, "actions": cards})
+	c.JSON(http.StatusOK, gin.H{"chat": appChatViews(ctx, chat)[0], "messages": views, "actions": cards})
 }
 
 func (a *AppChatAPI) rename(c *gin.Context) {
@@ -313,11 +313,14 @@ func (a *AppChatAPI) rename(c *gin.Context) {
 
 func (a *AppChatAPI) remove(c *gin.Context) {
 	owner := appChatOwner(requestPerson(c))
+	var gone models.AppChat
+	db.DB.WithContext(c.Request.Context()).Select("id", "tenant_id", "conversation_id").Where("id = ? AND tenant_id = ? AND user_id = ?", c.Param("chatId"), owner.TenantID, owner.UserID).Limit(1).Find(&gone)
 	if err := a.store().Delete(c.Request.Context(), owner, c.Param("chatId")); err != nil {
 		appChatFail(c, err)
 		return
 	}
 	agenttask.ForgetChatWeb(c.Request.Context(), owner.TenantID, c.Param("chatId"))
+	appChatBesideChanged(c.Request.Context(), gone)
 	c.Status(http.StatusNoContent)
 }
 
@@ -339,7 +342,7 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 	if err != nil { // the answer is on its way all the same
 		log.Printf("[app-chat] %s: list its files: %v", turn.chat.ID, err)
 	}
-	c.JSON(http.StatusAccepted, gin.H{"chat": turn.chat, "question": appChatMessageView(turn.question, sent...), "answer": appChatMessageView(turn.answer)})
+	c.JSON(http.StatusAccepted, gin.H{"chat": appChatViews(ctx, turn.chat)[0], "question": appChatMessageView(turn.question, sent...), "answer": appChatMessageView(turn.answer)})
 }
 
 // start saves a question and begins its answer, which goes on by itself.
@@ -359,11 +362,16 @@ func (a *AppChatAPI) start(ctx context.Context, person workspacePerson, in appCh
 	if err != nil {
 		return appChatTurn{}, err
 	}
+	if in.ChatID != "" {
+		in.ConversationID, in.AnchorMessageID = "", "" // an existing chat stays where it is
+	} else if err := in.checkConversation(ctx, person); err != nil {
+		return appChatTurn{}, err
+	}
 	var turn appChatTurn
 	err = a.hub.Start(appChatOwner(person), func() (string, error) {
 		chat, question, answer, err := a.store().Ask(ctx, appChatOwner(person),
 			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page),
-				Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.onTelegram})
+				ConversationID: in.ConversationID, AnchorMessageID: in.AnchorMessageID, Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.onTelegram})
 		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer, telegram: in.onTelegram != nil}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
@@ -375,12 +383,16 @@ func (a *AppChatAPI) start(ctx context.Context, person workspacePerson, in appCh
 			}
 		}
 		a.answer(ctx, live, turn)
+		appChatBesideChanged(ctx, turn.chat)
 		if in.ChatID == "" {
 			if err := a.store().Prune(context.WithoutCancel(ctx), person.tenantID); err != nil {
 				log.Printf("[app-chat] prune: %v", err)
 			}
 		}
 	})
+	if err == nil {
+		appChatBesideChanged(ctx, turn.chat)
+	}
 	return turn, err
 }
 
@@ -513,14 +525,21 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
+	beside, err := appChatBesideNote(ctx, person, t.chat)
+	if err != nil {
+		return none, err
+	}
 	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
-		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID))}, func(note string) bool { return note == "" })
+		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID)), beside}, func(note string) bool { return note == "" })
 	a.noteOwnLinks(ctx, t, &scope)
 	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
 	known := a.context(ctx, t, &scope)
 	if t.telegram {
 		known = append(known, appChatTelegramNote)
+	}
+	if beside != "" {
+		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatConversation)))
 	}
 	if asked, err := tools.askedOfCustomers(ctx, person); err != nil {
 		return none, err
@@ -759,6 +778,7 @@ func (a *AppChatAPI) confirmAction(ctx context.Context, person workspacePerson, 
 	// Colleagues read the log, and the card may quote a private memory or task.
 	person.log("app_chat."+outcome.Status, "app_chat_action", id, action.Tool)
 	action, err = a.store().Close(save, owner, id, outcome.Status, outcome.Text)
+	appChatBesideChangedBy(ctx, action.TenantID, action.ChatID)
 	return action, appChatEnd{status: http.StatusOK}, err
 }
 
@@ -777,8 +797,13 @@ func (a *AppChatAPI) dismiss(c *gin.Context) {
 
 func (a *AppChatAPI) dismissAction(ctx context.Context, owner appchat.Owner, id string) (models.AppChatAction, error) {
 	action, err := a.store().Dismiss(ctx, owner, id)
-	if err == nil {
+	switch {
+	case err != nil:
+	case action.Tool == agents.ToolSecondBrainDraft:
+		appChatNoteDismissed(ctx, action)
+	default:
 		appChatOrderDismissed(ctx, action)
+		appChatBesideChangedBy(ctx, action.TenantID, action.ChatID)
 	}
 	return action, err
 }

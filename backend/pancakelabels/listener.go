@@ -28,9 +28,13 @@ type Listener struct {
 	Key       string
 	SocketURL string
 	Index     *PSIDIndex
-	owner     string
-	mu        sync.Mutex
-	running   map[string]*tenantSocket
+	// OnActivity, when set, hears of anything that happens on a channel's Page.
+	// It must not block.
+	OnActivity func(channelID string)
+
+	owner   string
+	mu      sync.Mutex
+	running map[string]*tenantSocket
 }
 
 type tenantSocket struct {
@@ -215,6 +219,9 @@ func (l *Listener) runTenant(ctx context.Context, tenantID string, bindings []pa
 				channel, ok := channelsByPage[pageID]
 				if !ok {
 					return
+				}
+				if l.OnActivity != nil {
+					l.OnActivity(channel.ID)
 				}
 				updates := pancake.ExtractUpdates(pageID, frame.Payload)
 				if len(updates) == 0 {

@@ -1,5 +1,16 @@
 /** What the in-app chat's API sends (backend/api/handlers/app_chat.go). */
-export interface Chat { id: string; title: string; created_at: string; updated_at: string; /** It goes on in Telegram too. */ telegram?: boolean }
+export interface Chat {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  /** It goes on in Telegram too. */
+  telegram?: boolean
+  /** The customer's conversation it stands beside, and the message it began at. */
+  conversation_id?: string
+  conversation_name?: string
+  anchor_message_id?: string
+}
 /** The person's own Telegram bot (backend/api/handlers/app_chat_telegram.go). */
 export interface TelegramStatus {
   /** The owner lets them use the chat there. */

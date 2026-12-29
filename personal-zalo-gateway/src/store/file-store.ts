@@ -268,13 +268,17 @@ export class GatewayStore {
     });
   }
 
+  // Told of every live message once it is stored, as CQA would import it.
+  onLiveRecorded?: (batch: AccountSyncBatch) => void;
+
   async recordIncomingMessage(
     accountId: string,
     message: IncomingGatewayMessage,
     queueChatbotTurn = false,
     historyOnly = false,
   ): Promise<boolean> {
-    return this.updateState((state) => {
+    let live: AccountSyncBatch | undefined;
+    const isNew = await this.updateState((state) => {
       const account = state.accounts[accountId];
       if (!account) {
         throw new Error(`account_not_found:${accountId}`);
@@ -384,8 +388,14 @@ export class GatewayStore {
       if (account.status === 'connected') {
         account.lastError = '';
       }
+      if (firstLive && !record.syncedAt) {
+        const { threads: _threads, ...binding } = account;
+        live = { account: { ...binding, threads: {} }, conversations: [syncBatchConversation(threadKey, conversation, [record], sentAt)] };
+      }
       return historyOnly ? inserted : firstLive;
     });
+    if (live) this.onLiveRecorded?.(live);
+    return isNew;
   }
 
   async recoverChatbotTurns(accountId: string): Promise<void> {
@@ -754,27 +764,7 @@ export class GatewayStore {
         continue;
       }
 
-      conversations.push({
-        threadKey,
-        conversation: {
-          external_id: conv.externalId,
-          thread_type: conv.threadType,
-          external_user_id: conv.externalUserId,
-          customer_name: conv.customerName,
-          last_message_at: lastImportableMessageAt(conv),
-          metadata: conv.metadata,
-        },
-        messages: unsynced.map((msg) => ({
-          external_id: msg.externalId,
-          sender_type: msg.senderType,
-          sender_name: msg.senderName,
-          content: msg.content,
-          content_type: msg.contentType,
-          attachments: msg.attachments,
-          sent_at: msg.sentAt,
-          raw_data: { ...msg.rawData, cqa_live_message: !msg.historyOnly },
-        })),
-      });
+      conversations.push(syncBatchConversation(threadKey, conv, unsynced, lastImportableMessageAt(conv)));
     }
 
     if (conversations.length === 0) {
@@ -891,6 +881,35 @@ export class GatewayStore {
     await nextWrite;
     return result;
   }
+}
+
+function syncBatchConversation(
+  threadKey: string,
+  conv: GatewayConversationRecord,
+  messages: GatewayMessageRecord[],
+  lastMessageAt: string,
+): SyncBatchConversation {
+  return {
+    threadKey,
+    conversation: {
+      external_id: conv.externalId,
+      thread_type: conv.threadType,
+      external_user_id: conv.externalUserId,
+      customer_name: conv.customerName,
+      last_message_at: lastMessageAt,
+      metadata: { ...conv.metadata },
+    },
+    messages: messages.map((msg) => ({
+      external_id: msg.externalId,
+      sender_type: msg.senderType,
+      sender_name: msg.senderName,
+      content: msg.content,
+      content_type: msg.contentType,
+      attachments: msg.attachments,
+      sent_at: msg.sentAt,
+      raw_data: { ...msg.rawData, cqa_live_message: !msg.historyOnly },
+    })),
+  };
 }
 
 // CQA shows this time on the conversation, so it must be of a message CQA can have.

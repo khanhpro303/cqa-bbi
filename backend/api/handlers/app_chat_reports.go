@@ -107,7 +107,7 @@ func reportAppChatNews(ctx context.Context, news appchat.News) error {
 	viewer := agentTaskNames{}.forPerson(person)
 	if !viewer.may(root, agentTaskRead) || !viewer.sees(root) {
 		report.Hidden = true
-		return chats.AddReport(ctx, news, report, "")
+		return addAppChatReport(ctx, chats, news, report, "")
 	}
 	report.Title, report.Personal = root.Title, root.OwnerUserID != ""
 	report.Private = !agenttask.DataVisible(root, noRights)
@@ -129,7 +129,15 @@ func reportAppChatNews(ctx context.Context, news appchat.News) error {
 	default:
 		text, report.Options = question.Text, question.Options
 	}
-	return chats.AddReport(ctx, news, report, strings.TrimSpace(text))
+	return addAppChatReport(ctx, chats, news, report, strings.TrimSpace(text))
+}
+
+func addAppChatReport(ctx context.Context, chats appchat.Store, news appchat.News, report appchat.Report, text string) error {
+	err := chats.AddReport(ctx, news, report, text)
+	if err == nil {
+		appChatBesideChangedBy(ctx, news.TenantID, news.ChatID)
+	}
+	return err
 }
 
 func appChatReportKind(task models.AgentTask, question agenttask.Question) string {
@@ -213,5 +221,6 @@ func (a *AppChatAPI) seen(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
+	appChatBesideChangedBy(c.Request.Context(), c.Param("tenantId"), c.Param("chatId"))
 	c.Status(http.StatusNoContent)
 }

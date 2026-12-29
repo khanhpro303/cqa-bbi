@@ -47,6 +47,10 @@ type appChatAsk struct {
 	// KeepFiles names the files of the replaced question to keep; all of
 	// them when it is left out.
 	KeepFiles *[]string `json:"keep_files"`
+	// ConversationID starts the chat beside a customer conversation, on its
+	// message AnchorMessageID when that is set.
+	ConversationID  string `json:"conversation_id"`
+	AnchorMessageID string `json:"anchor_message_id"`
 
 	files []agenttask.GivenFile
 	// onTelegram is set for a question from the member's Telegram bot, and

@@ -30,10 +30,8 @@ func SplitOrderCode(code string) (parent string, suffix uint64, ok bool) {
 	return match[1], n, err == nil && n > 0
 }
 
-var (
-	ErrOrderFamilyNotFound = errors.New("no matching active order family for customer")
-	ErrOrderFamilyPending  = errors.New("order family is still pending approval")
-)
+// ErrOrderFamilyNotFound means the parent code has no order of this customer.
+var ErrOrderFamilyNotFound = errors.New("no matching order family for customer")
 
 // OrderFamilyReader reads orders through the authenticated Cloudify model.
 type OrderFamilyReader interface {
@@ -77,8 +75,10 @@ func OrderParentExists(ctx context.Context, client OrderFamilyReader, parent str
 	return len(rows) > 0, nil
 }
 
-// NextSupplementOrderCode verifies the full family in Cloudify and calculates
-// the next code. Managed families can start with the base code on the first order.
+// NextSupplementOrderCode reads the full family in Cloudify and calculates the
+// next code. Managed families can start with the base code on the first order.
+// The state of the earlier orders does not matter: a customer who confirms a
+// new order gets a new order.
 func NextSupplementOrderCode(ctx context.Context, client OrderFamilyReader, customerID int64, parent string, managed bool) (string, error) {
 	base, suffix, ok := SplitOrderCode(parent)
 	if !ok || suffix != 0 || base != parent || len(parent) > 62 || customerID <= 0 {
@@ -91,7 +91,7 @@ func NextSupplementOrderCode(ctx context.Context, client OrderFamilyReader, cust
 	// there is no chance of reusing a suffix from an older order.
 	raw, err := client.CallKW(ctx, "account.ex.don.dat.hang", "search_read",
 		[]any{orderFamilyDomain(parent)},
-		map[string]any{"fields": []string{"SO_DON_HANG", "KHACH_HANG_ID", "TRANG_THAI", "TRANG_THAI_DUYET"}, "limit": maxRows + 1})
+		map[string]any{"fields": []string{"SO_DON_HANG", "KHACH_HANG_ID"}, "limit": maxRows + 1})
 	if err != nil {
 		return "", err
 	}
@@ -107,7 +107,6 @@ func NextSupplementOrderCode(ctx context.Context, client OrderFamilyReader, cust
 
 func nextSupplementOrderCode(rows []map[string]any, customerID int64, parent string, managed bool) (string, error) {
 	latest := uint64(1) // The unsuffixed first order uses sequence number 1.
-	var active, approved int
 	seen := make(map[uint64]bool, len(rows))
 	for _, row := range rows {
 		code := firstString(row, "SO_DON_HANG")
@@ -124,36 +123,33 @@ func nextSupplementOrderCode(rows []map[string]any, customerID int64, parent str
 		if id != customerID {
 			return "", ErrOrderFamilyNotFound
 		}
-		status := NormalizeStatus(firstString(row, "TRANG_THAI"))
-		if _, ok := statusNames[status]; !ok {
-			return "", errors.New("Cloudify did not return the order status")
-		}
-		if status == "3" {
-			continue
-		}
-		approval := approvalStatus(row)
-		if approval == "" {
-			return "", errors.New("Cloudify did not return the order approval state")
-		}
-		active++
-		if approval == approvalApproved {
-			approved++
-		}
 	}
-	switch {
-	case managed && len(seen) == 0:
-		return parent, nil
-	case !managed && active == 0:
+	if len(seen) == 0 {
+		if managed {
+			return parent, nil
+		}
 		return "", ErrOrderFamilyNotFound
-	case active != approved:
-		return "", ErrOrderFamilyPending
 	}
-	if latest == math.MaxUint64 {
+	return orderCodeAfter(parent, latest)
+}
+
+// orderCodeAfter returns the family's code that follows the sequence number.
+func orderCodeAfter(parent string, number uint64) (string, error) {
+	if number == math.MaxUint64 {
 		return "", errors.New("order family suffix is exhausted")
 	}
-	code := fmt.Sprintf("%s-%d", parent, latest+1)
+	code := fmt.Sprintf("%s-%d", parent, number+1)
 	if len(code) > 64 {
 		return "", errors.New("order family code is too long")
 	}
 	return code, nil
+}
+
+// FollowingOrderCode returns the code after one the family already used.
+func FollowingOrderCode(code string) (string, error) {
+	parent, suffix, ok := SplitOrderCode(code)
+	if !ok {
+		return "", errors.New("not an order family code")
+	}
+	return orderCodeAfter(parent, max(suffix, 1))
 }

@@ -11,6 +11,12 @@ Meta label reads depend on the app's `pages_messaging` access. Pancake tags prov
 3. **Storage.** `pancake_label_snapshots` keeps the latest tag set per Page + PSID. Events older than the stored Pancake timestamp are ignored.
 4. **Journey.** When a Page is enabled and `CQA_MESSENGER_JOURNEY_ENABLED=true`, tag changes write `labels` events (source `pancake_tags`) and `classification` events (source `cqa_pancake_policy`). Labels use the Meta shape `{id, page_label_name}`, so AdBazooka reads them without parser changes. `/api/internal/abz/v2/status` reports `labels.source`.
 
+## Same Page token, other uses
+
+- **Sending.** `inbox.Pancake` answers Messenger customers with `POST /public_api/v1/pages/{id}/conversations/{conversation_id}/messages` (`action: reply_inbox`), files through `upload_contents` first. It does not depend on label tracking being enabled. The message is marked `cqa_awaits_copy` in `raw_data` until the Facebook sync brings its copy, which then gives it Facebook's ID instead of adding a second message.
+- **New messages.** `engine.PancakeIntake` reads the first page of conversations of each Page with a token every 15 seconds, sooner when the websocket hears something. When something changed it reads the new messages from Facebook (`SyncRecent`). The regular channel sync stays the one that keeps the channel complete.
+- Tags are never written.
+
 ## Setup
 
 1. Open **Chất lượng CSKH**, click **Phân loại**, select **Pancake**, then select one Page.

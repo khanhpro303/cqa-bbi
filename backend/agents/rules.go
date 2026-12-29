@@ -70,6 +70,8 @@ var toolRules = map[string]ruleNeed{
 	// The search_knowledge tool description: the MCP server lists the tool
 	// only to agents that have it.
 	engine.PromptKnowledgeTool: needKnowledge,
+	// Comes in the answer of second_brain_read, not in a bot's prompt.
+	engine.PromptSecondBrainSkill: {tools: []string{ToolSecondBrainRead, ToolSecondBrainDraft}},
 	// Tool descriptions of the recommender: listed only to agents that
 	// have the tool.
 	engine.PromptRecommendTool:       {tools: []string{ToolRecommendProducts}},
@@ -82,6 +84,8 @@ var toolRules = map[string]ruleNeed{
 	// The staff shipment tools' descriptions.
 	engine.PromptShipmentAssignTool: {tools: []string{ToolAssignShipment}},
 	engine.PromptShipmentDraftTool:  {tools: []string{ToolDraftShipment}},
+	// How the email_customer tool writes to a customer.
+	engine.PromptCustomerEmailTool: {tools: []string{ToolEmailCustomer}},
 	// The lookup_payment_account tool description.
 	engine.PromptPaymentAccountTool: {tools: []string{ToolLookupPaymentAccount}},
 
@@ -113,6 +117,8 @@ var sharedRules = []string{
 	engine.PromptMyAssistantSchedules,
 	// Files, web and tagged agents: added in the in-app chat alone.
 	engine.PromptAppChatAbilities,
+	// The customer conversation a chat was opened beside, there alone.
+	engine.PromptAppChatConversation,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
@@ -136,6 +142,8 @@ var messageTemplates = []string{
 	engine.PromptMyAssistantAsks,
 	engine.PromptMyAssistantDone,
 	engine.PromptMyAssistantCustomerDraft,
+	engine.PromptCustomerEmailFrame,
+	engine.PromptCustomerEmailReadBack,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
@@ -171,6 +179,7 @@ var standalonePrompts = []string{
 	engine.PromptIntentClassifier,
 	engine.PromptBusinessScope,      // added to the classifiers' prompts
 	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
+	engine.PromptSecondBrainIntent,  // likewise
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,

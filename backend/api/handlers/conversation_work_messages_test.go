@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,8 @@ func TestConversationWorkMessagesFollowNativeRepliesMySQL(t *testing.T) {
 		want                            []string
 	}{
 		{"assigned staff", "conversation", "assignee", "?work_id=" + work.ID, []string{"first", "update", "latest"}},
+		{"a part of the transcript", "conversation", "assignee", "?limit=1&work_id=" + work.ID, []string{"first", "update", "latest"}},
+		{"an earlier part", "conversation", "assignee", "?limit=1&before=latest&work_id=" + work.ID, []string{"first", "update", "latest"}},
 		{"different staff", "conversation", "someone-else", "?work_id=" + work.ID, []string{}},
 		{"different conversation", "other-conversation", "assignee", "?work_id=" + work.ID, []string{}},
 		{"normal transcript", "conversation", "assignee", "", nil},
@@ -112,6 +115,9 @@ func TestConversationWorkMessagesFollowNativeRepliesMySQL(t *testing.T) {
 			}
 			if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil || res.Code != http.StatusOK || len(response.Messages) == 0 {
 				t.Fatalf("transcript = %d %s, %v", res.Code, res.Body.String(), err)
+			}
+			if strings.HasPrefix(tc.query, "?limit=1&work_id") && !strings.Contains(string(response.Messages[0]), `"id":"latest"`) {
+				t.Errorf("opened at %s", response.Messages[0])
 			}
 			if !slices.Equal(response.WorkIDs, tc.want) || (response.WorkIDs == nil) != (tc.want == nil) {
 				t.Fatalf("work_message_ids = %v, want %v", response.WorkIDs, tc.want)

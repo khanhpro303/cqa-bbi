@@ -3,8 +3,10 @@
   them: `platform` picks the skin. The colors of a skin (`--thread-*`, `--bubble-*`)
   come from the card around it, so its header can wear them too; what differs in
   shape is in the `.is-messenger` and `.is-zalo` rules below.
-  The Messages page only reads. The test chat (components/test-chat) writes too: it
-  fills the slots, says who is typing, and leaves names out of a chat of two.
+  The Messages page and the test chat (components/test-chat) both write, so what they
+  write with fills the `foot` slot. The test chat also says who is typing, and leaves
+  names out of a chat of two. On the Messages page a long conversation comes in
+  stretches: `older` and `newer` ask for the next one.
 -->
 <template>
   <div class="chat-thread" :class="`is-${platform}`">
@@ -28,9 +30,10 @@
           </slot>
         </div>
         <div v-else ref="list" class="chat-rows">
-          <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, fullTime, late } in rows" :key="msg.id">
+          <div v-if="hasBefore" class="chat-more" aria-hidden="true"><BotWaiting v-if="loadingMore" /></div>
+          <template v-for="{ key, msg, body, divider, groupStart, groupEnd, outgoing, system, clock, fullTime, late } in rows" :key="key">
             <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
-            <slot name="before" :message="msg" />
+            <slot name="before" :message="msg" :late="late" />
             <div
               class="message-row"
               :data-message-id="msg.id"
@@ -45,6 +48,8 @@
                 'message-row--late': late > 0,
                 'message-row--linked': workIds.has(msg.id),
                 'message-row--work-focused': msg.id === activeWorkId,
+                'message-row--going': msg.status === 'queued' || msg.status === 'sending',
+                'message-row--unsent': msg.status === 'failed' || msg.status === 'unknown',
               }"
               :style="late > 0 ? { '--late': late } : undefined"
             >
@@ -52,7 +57,10 @@
                 <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
               </div>
               <div class="message-stack">
-                <div v-if="groupStart && msg.sender_name && !direct" class="message-sender">{{ msg.sender_name }}</div>
+                <div v-if="groupStart && !direct && (msg.sent_by?.name || msg.sender_name)" class="message-sender">
+                  <template v-if="msg.sent_by?.name">{{ msg.sent_by.name }} <span class="message-via">{{ t('msg_via_cqa') }}</span></template>
+                  <template v-else>{{ msg.sender_name }}</template>
+                </div>
 
                 <div v-if="body.reminder" class="message-bubble message-card is-reminder">
                   <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
@@ -84,6 +92,10 @@
                 </div>
 
                 <div v-else class="message-bubble">
+                  <component :is="msg.quote.id ? 'button' : 'div'" v-if="msg.quote" :type="msg.quote.id ? 'button' : undefined" class="message-quote" :title="msg.quote.id ? t('msg_quote_open') : undefined" @click="msg.quote.id && emit('open', msg.quote.id)">
+                    <strong v-if="msg.quote.sender_name">{{ msg.quote.sender_name }}</strong>
+                    <span>{{ lastWords(msg.quote, t) }}</span>
+                  </component>
                   <MessageText v-if="body.text" v-ascii-reveal.chat="reveal(msg)" class="message-text" :text="body.text" :mentions="msg.mentions" />
                   <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
                   <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
@@ -116,9 +128,14 @@
                     :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
                   />
                   <time v-if="clock" :datetime="msg.sent_at" :title="fullTime">{{ clock }}</time>
+                  <v-icon
+                    v-if="outgoing && msg.client_id && !(msg.status === 'failed' || msg.status === 'unknown')" :key="msg.status ?? 'sent'" class="message-sent" size="14" role="img"
+                    :icon="msg.status ? 'mdi-clock-outline' : 'mdi-check'" :aria-label="t(msg.status ? 'msg_sending' : 'msg_sent')" :title="t(msg.status ? 'msg_sending' : 'msg_sent')"
+                  />
                 </div>
               </div>
             </div>
+            <slot name="after" :message="msg" :outgoing="outgoing" :late="late" />
           </template>
           <div v-if="typing" class="message-row message-row--start message-row--end message-row--typing" role="status">
             <div class="message-avatar" aria-hidden="true"><IdentityAvatar :name="typing" :size="platform === 'zalo' ? 34 : 28" /></div>
@@ -129,16 +146,12 @@
               </div>
             </div>
           </div>
+          <slot name="tools" :list="list" />
         </div>
       </div>
-      <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
+      <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" :fresh="fresh" :beyond="hasAfter" @latest="emit('latest')" />
     </div>
-    <slot name="foot">
-      <p class="chat-readonly">
-        <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
-        <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
-      </p>
-    </slot>
+    <slot name="foot" />
 
     <v-dialog
       :model-value="Boolean(lightboxSrc)"
@@ -156,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Message } from '../../stores/conversations'
 import {
@@ -175,6 +188,7 @@ import BotWaiting from '../BotWaiting.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import { exactTimeFormat } from './messageTime'
+import { lastWords } from './sendWords'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
@@ -195,10 +209,23 @@ const props = withDefaults(defineProps<{
   label?: string
   /** Whose words decode into place. Unless told otherwise the chatbot's, whose replies are saved under one name (BotSenderName in backend/chatmemory/recorder.go). */
   reveal?: (msg: Message) => boolean
+  /** There is more above, or below, than what is loaded; `loadingMore` while it is on its way. */
+  hasBefore?: boolean
+  hasAfter?: boolean
+  loadingMore?: boolean
 }>(), { activeWorkId: undefined, typing: '', label: '', reveal: (msg: Message) => msg.sender_type === 'agent' && msg.sender_name === 'Chatbot AI' })
 
+const emit = defineEmits<{
+  older: []
+  newer: []
+  /** To the newest message, which is not loaded. */
+  latest: []
+  /** The reader came to the end of the messages, or left it. */
+  end: [there: boolean]
+  /** The message another one answers. */
+  open: [id: string]
+}>()
 const { t, locale } = useI18n()
-const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: '' })[props.platform])
 
 interface MessageBody {
   reminder?: ReminderMessageView
@@ -237,6 +264,12 @@ const BURST = 10 * 60 * 1000
 const PAUSE = 60 * 60 * 1000
 /** How many of the newest messages come in one after the other. */
 const LATE = 10
+/**
+ * How each message came: those there at first one after the other (its place in that
+ * line), what arrives later at once (1), what is loaded above without a show (0).
+ */
+let came = new Map<string, number>()
+watch(() => props.loading, () => { came = new Map() }, { flush: 'sync' })
 
 const rows = computed(() => {
   const dayFormat = new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' })
@@ -244,6 +277,20 @@ const rows = computed(() => {
   const clockFormat = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const { messages } = props
   let previousDate: Date | undefined
+  // What is sent from here is one bubble from the first moment on, before and after it is a real message.
+  const parts = new Map<string, number>()
+  const keys = messages.map(({ id, client_id: sent }) => {
+    if (!sent) return id
+    const part = parts.get(sent) ?? 0
+    parts.set(sent, part + 1)
+    return `${sent}/${part}`
+  })
+  const first = !came.size
+  const known = keys.map(key => came.has(key))
+  const end = known.lastIndexOf(true)
+  keys.forEach((key, index) => {
+    if (!known[index]) came.set(key, first ? Math.max(0, LATE - messages.length + index + 1) : index > end ? 1 : 0)
+  })
   const built = messages.map((msg, index) => {
     const date = new Date(msg.sent_at)
     const validTime = Number.isFinite(date.getTime())
@@ -253,10 +300,11 @@ const rows = computed(() => {
     const system = msg.sender_type === 'system'
     const grouped = previous && !system && !newDay &&
       msg.sender_type === previous.sender_type && msg.sender_name === previous.sender_name &&
-      msg.sender_avatar_url === previous.sender_avatar_url && gap < BURST
+      msg.sender_avatar_url === previous.sender_avatar_url && msg.sent_by?.id === previous.sent_by?.id && gap < BURST
     previousDate = date
     const clock = validTime ? clockFormat.format(date) : ''
     return {
+      key: keys[index]!,
       msg,
       body: bodyOf(msg),
       outgoing: msg.sender_type === 'agent',
@@ -265,7 +313,7 @@ const rows = computed(() => {
       divider: newDay ? `${clock}, ${dayFormat.format(date)}` : gap >= PAUSE ? clock : '',
       clock,
       fullTime: validTime ? fullFormat.format(date) : '',
-      late: Math.max(0, LATE - messages.length + index + 1),
+      late: came.get(keys[index]!) ?? 0,
     }
   })
   return built.map((row, index) => ({ ...row, groupEnd: built[index + 1]?.groupStart ?? true }))
@@ -291,31 +339,45 @@ function restoreLightboxFocus() {
 // ---------- Scrolling ----------
 const scroller = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
+/** How many messages came below while the reader was further up. */
+const fresh = ref(0)
+/** How near an end asks for what follows it. */
+const NEAR = 400
 
 watch([scroller, list], ([container, content], _, onCleanup) => {
   if (!container || !content) return
 
-  let pinnedToLatest = true
+  let pinnedToLatest = !props.activeWorkId && !props.hasAfter
   let lastPinnedTop: number | undefined
   let lastViewportHeight = 0
   let lastContentHeight = 0
+  function atEnd(there: boolean) {
+    if (there === pinnedToLatest) return
+    pinnedToLatest = there
+    if (there) fresh.value = 0
+    emit('end', there)
+  }
   function trackScroll() {
     if (!container?.clientHeight) return
+    if (props.hasBefore && !props.loadingMore && container.scrollTop < NEAR) emit('older')
+    if (props.hasAfter && !props.loadingMore && container.scrollHeight - container.clientHeight - container.scrollTop < NEAR) emit('newer')
     const resized = container.clientHeight !== lastViewportHeight || container.scrollHeight !== lastContentHeight
     // The browser can adjust scrollTop for its anchor before the resize observer runs.
     if (pinnedToLatest && (resized || container.scrollTop === lastPinnedTop)) return
-    pinnedToLatest = container.scrollHeight - container.clientHeight - container.scrollTop <= 8
+    atEnd(!props.hasAfter && container.scrollHeight - container.clientHeight - container.scrollTop <= 8)
   }
   function keepLatestVisible() {
     if (!container?.clientHeight) return
     lastViewportHeight = container.clientHeight
     lastContentHeight = container.scrollHeight
-    if (!pinnedToLatest || props.activeWorkId) return
+    if (!pinnedToLatest || props.activeWorkId || props.hasAfter) return
     container.scrollTop = container.scrollHeight
     lastPinnedTop = container.scrollTop
   }
 
   keepLatestVisible()
+  fresh.value = 0
+  emit('end', pinnedToLatest)
   const observer = new ResizeObserver(keepLatestVisible)
   observer.observe(container)
   observer.observe(content)
@@ -326,10 +388,44 @@ watch([scroller, list], ([container, content], _, onCleanup) => {
   })
 }, { flush: 'post' })
 
+/** What is loaded above goes on top of what is read: that stays where it is on screen. */
+watch(() => props.messages, async (now, before) => {
+  const container = scroller.value, first = before[0]
+  if (!container || !first || !now.length) return
+  if (now[0]!.id !== first.id && now.some(m => m.id === first.id)) {
+    const row = () => list.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(first.id)}"]`)
+    const top = row()?.getBoundingClientRect().top
+    if (top === undefined) return
+    // The browser would move it too: once is enough.
+    container.style.overflowAnchor = 'none'
+    await nextTick()
+    container.scrollTop += (row()?.getBoundingClientRect().top ?? top) - top
+    requestAnimationFrame(() => { container.style.overflowAnchor = '' })
+    return
+  }
+  const last = before.at(-1)!, at = now.findIndex(m => m.id === last.id)
+  const away = container.scrollHeight - container.clientHeight - container.scrollTop > 8
+  if (away && at >= 0) fresh.value += now.slice(at + 1).filter(m => !m.client_id).length
+}, { flush: 'pre' })
+
 /** Brings the message being read to the middle; false when it is not on screen yet. */
 function showWorkMessage(smooth: boolean): boolean {
+  return bringToMiddle(list.value?.querySelector<HTMLElement>('.message-row--work-focused'), smooth)
+}
+/** Brings one message to the middle and points it out; false when it is not loaded. */
+function showMessage(id: string, smooth = true): boolean {
+  const row = list.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+  if (!bringToMiddle(row, smooth)) return false
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    row!.querySelector('.message-stack')?.animate?.(
+      [{ scale: 1 }, { scale: 1.035, offset: 0.3 }, { scale: 1 }],
+      { duration: 620, delay: smooth ? 260 : 0, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+    )
+  }
+  return true
+}
+function bringToMiddle(row: HTMLElement | null | undefined, smooth: boolean): boolean {
   const container = scroller.value
-  const row = list.value?.querySelector<HTMLElement>('.message-row--work-focused')
   if (!container || !row) return false
   const rowBounds = row.getBoundingClientRect()
   const centerOffset = Math.max(0, (container.clientHeight - rowBounds.height) / 2)
@@ -346,7 +442,7 @@ function toLatest() {
   if (container) container.scrollTop = container.scrollHeight
 }
 
-defineExpose({ showWorkMessage, toLatest })
+defineExpose({ showWorkMessage, showMessage, toLatest, scroller, list })
 </script>
 
 <style scoped>
@@ -379,7 +475,9 @@ defineExpose({ showWorkMessage, toLatest })
    so what we sent stands clear of it. */
 @container chat-thread (min-width: 480px) { .messages-thread { padding-inline-end: 52px; } }
 /* A short conversation stands at the bottom, where the newest message always is. */
-.chat-rows { min-block-size: 100%; align-content: end; }
+.chat-rows { position: relative; min-block-size: 100%; align-content: end; }
+.chat-more { display: grid; place-items: center; block-size: 44px; color: var(--thread-accent); }
+.chat-more :deep(canvas) { color: inherit; }
 .chat-empty { min-block-size: 100%; justify-content: center; color: var(--thread-muted); }
 
 .messages-thread-date {
@@ -482,6 +580,37 @@ defineExpose({ showWorkMessage, toLatest })
 
 .message-typing :deep(canvas) { color: var(--thread-accent); }
 
+.message-via { font-weight: 400; }
+/* What the message answers: a press leads to it. */
+.message-quote {
+  display: grid;
+  max-inline-size: 100%;
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-inline-start: 3px solid currentcolor;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentcolor 8%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: start;
+}
+button.message-quote { cursor: pointer; transition: background-color 0.2s ease; }
+button.message-quote:hover { background: color-mix(in srgb, currentcolor 14%, transparent); }
+button.message-quote:focus-visible { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
+.message-quote strong { font-weight: 650; }
+.message-quote span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; opacity: 0.85; }
+
+/* ---------- Written here: on its way, with the customer, or not ---------- */
+.message-stack { transition: opacity 0.3s ease; }
+.message-row--going .message-stack { opacity: 0.78; }
+.message-row--unsent:not(.message-row--bare) .message-bubble { outline: 1.5px dashed color-mix(in srgb, rgb(var(--v-theme-error)) 55%, transparent); outline-offset: 2px; }
+.is-zalo .message-row--unsent:not(.message-row--bare) .message-bubble { outline: 0; }
+.is-zalo .message-row--unsent:not(.message-row--bare) .message-stack { outline: 1.5px dashed color-mix(in srgb, rgb(var(--v-theme-error)) 55%, transparent); outline-offset: 2px; }
+.message-row--going .message-meta, .message-row--unsent .message-meta { opacity: 1; }
+
 /* ---------- Pictures and files ---------- */
 .message-files { display: grid; justify-items: start; gap: 6px; }
 .message-text + .message-files { margin-block-start: 8px; }
@@ -493,7 +622,10 @@ defineExpose({ showWorkMessage, toLatest })
   /* A length, not a share of the bubble: a bubble as wide as its content cannot take shares. */
   max-inline-size: 280px;
   overflow: hidden;
+  padding: 0;
+  border: 0;
   border-radius: calc(var(--bubble-radius) - 4px);
+  background: none;
   cursor: zoom-in;
 }
 .message-attachment-image {
@@ -571,21 +703,6 @@ defineExpose({ showWorkMessage, toLatest })
 .is-zalo .message-row--work-focused:not(.message-row--bare) .message-stack { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
 .is-zalo .message-row--work-focused:not(.message-row--bare) .message-bubble { outline: none; }
 
-/* ---------- Where the box to write would be ---------- */
-.chat-readonly {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 8px 16px;
-  border-block-start: 1px solid var(--cqa-line);
-  background: rgb(var(--v-theme-surface));
-  color: var(--cqa-muted);
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
-
 /* ---------- Waiting for the messages ---------- */
 .chat-ghosts { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; min-block-size: 100%; }
 .chat-ghost {
@@ -606,17 +723,19 @@ defineExpose({ showWorkMessage, toLatest })
 @media (prefers-reduced-motion: no-preference) {
   .message-row--late > * {
     animation: bubble-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-    animation-delay: calc(var(--late) * 26ms);
+    animation-delay: calc((var(--late) - 1) * 26ms);
   }
   .message-row--late > .message-stack { transform-origin: 0 100%; }
   .message-row--late.message-row--outgoing > .message-stack { transform-origin: 100% 100%; }
   .chat-ghost { animation: ghost 1.1s ease-in-out infinite alternate; }
   .chat-ghost:nth-child(even) { animation-delay: 0.25s; }
+  .message-sent { animation: sent-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
   .message-row--typing { animation: bubble-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: 0 100%; }
 }
 @keyframes bubble-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes sent-in { from { opacity: 0; transform: scale(0.4); } }
 @keyframes ghost { to { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
-  .message-meta, .message-attachment-image { transition: none !important; }
+  .message-meta, .message-stack, .message-attachment-image { transition: none !important; }
 }
 </style>

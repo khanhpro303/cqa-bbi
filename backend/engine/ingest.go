@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -10,7 +11,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/messengerintake"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ConversationIngester interface {
@@ -50,6 +53,9 @@ func (s *IngestService) IngestMessages(tenantID, conversationID string, messages
 		} else {
 			deduped++
 		}
+	}
+	if inserted > 0 {
+		publishInbox(tenantID)
 	}
 
 	return IngestResult{
@@ -109,8 +115,18 @@ func (s *IngestService) IngestConversationBatch(tenantID, channelID string, conv
 	if err != nil {
 		return IngestResult{}, err
 	}
+	if result.MessagesInserted > 0 {
+		publishInbox(tenantID)
+	}
 
 	return result, nil
+}
+
+// publishInbox tells the open Messages pages that something new came in.
+func publishInbox(tenantID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	realtime.Publish(ctx, tenantID, realtime.EventInboxUpdated)
 }
 
 func (s *IngestService) recountConversationMessagesTx(tx *gorm.DB, conversationID string) error {
@@ -130,8 +146,9 @@ func (s *IngestService) upsertConversation(tx *gorm.DB, tenantID, channelID stri
 
 	if result.Error == nil {
 		updates := map[string]interface{}{
-			"customer_name":   conv.CustomerName,
-			"last_message_at": conv.LastMessageAt,
+			"customer_name": conv.CustomerName,
+			// A message brought late must not put the conversation back.
+			"last_message_at": gorm.Expr("GREATEST(COALESCE(last_message_at, ?), ?)", conv.LastMessageAt, conv.LastMessageAt),
 			"metadata":        string(metadataJSON),
 			"updated_at":      time.Now(),
 		}
@@ -179,6 +196,9 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	result := tx.Where("tenant_id = ? AND conversation_id = ? AND external_message_id = ?",
 		tenantID, conversationID, msg.ExternalID).First(&existing)
 	if result.Error == nil {
+		if err := settleSentMessage(tx, existing); err != nil {
+			return false, err
+		}
 		hasLocalPath := false
 		for _, att := range msg.Attachments {
 			if att.LocalPath != "" {
@@ -197,6 +217,26 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return false, result.Error
 	}
+	if msg.SenderType == "agent" {
+		// The inbox holds the conversation while it records a message, so either
+		// this sees the message or the inbox sees this copy.
+		inserted := false
+		err := tx.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", conversationID).Limit(1).Find(&models.Conversation{}).Error; err != nil {
+				return err
+			}
+			adopted, err := adoptSentMessage(tx, tenantID, conversationID, msg)
+			if err == nil && !adopted {
+				inserted, err = s.insertMessage(tx, tenantID, conversationID, msg, rawDataJSON, replyID)
+			}
+			return err
+		})
+		return inserted && err == nil, err
+	}
+	return s.insertMessage(tx, tenantID, conversationID, msg, rawDataJSON, replyID)
+}
+
+func (s *IngestService) insertMessage(tx *gorm.DB, tenantID, conversationID string, msg channels.SyncedMessage, rawDataJSON []byte, replyID string) (bool, error) {
 	if hasLiveTwin(tx, tenantID, conversationID, msg, replyID) {
 		return false, nil
 	}
@@ -217,10 +257,9 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 		RawData:           string(rawDataJSON),
 		CreatedAt:         time.Now(),
 	}
-	if err := tx.Create(&message).Error; err != nil {
-		return false, err
-	}
-	return true, nil
+	// A message sent from the inbox can be written by both ends at once.
+	created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&message)
+	return created.RowsAffected > 0, created.Error
 }
 
 // LiveTwinWindow is how far apart in time a synced message and the same

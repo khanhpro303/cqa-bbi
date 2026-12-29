@@ -32,6 +32,8 @@ type Runner struct {
 	AskOrigins    bool
 	Policy        func(context.Context, string) (Settings, error)
 	ReleaseParked func(context.Context, string, string, uint64) error
+	// Sweep ends browsers that finished tasks left open.
+	Sweep func(context.Context) error
 }
 
 func (r Runner) Run(ctx context.Context, tenant, id string) error {
@@ -111,6 +113,10 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 				t.Status, t.LeaseUntil = Queued, nil
 				return nil
 			})
+		}
+		var setup SetupError
+		if errors.As(err, &setup) {
+			return r.finish(ctx, &task, string(setup))
 		}
 		return r.release(ctx, &task, err)
 	}

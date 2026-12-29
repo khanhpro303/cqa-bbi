@@ -5,6 +5,7 @@
 package appchat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,10 @@ const (
 	keepFor = 180 * 24 * time.Hour
 	// DailyMessages bounds what one member asks in 24 hours.
 	DailyMessages = 300
+
+	// MaxBeside is how many answers a member has running at once in the
+	// chats beside customer conversations, one in each chat.
+	MaxBeside = 3
 
 	// MaxFiles is how many files one question holds, MaxFileBytes how much
 	// the files of all the member's chats take.
@@ -177,6 +182,9 @@ type Question struct {
 	Text     string
 	Page     string
 	Mentions []Mention
+	// ConversationID starts the chat beside a customer conversation, on its
+	// message AnchorMessageID. The caller has checked both.
+	ConversationID, AnchorMessageID string
 	// Files come with the question; Keep names the files of the replaced one
 	// that stay with it, nil for all of them.
 	Files []models.AppChatFile
@@ -194,7 +202,8 @@ type Mention struct {
 }
 
 // Ask saves the question and the answer to come. One member has one running
-// answer at a time, over every chat and every server.
+// answer at a time, over every chat and every server; beside customer
+// conversations, one in each chat and MaxBeside in all.
 func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat, models.AppChatMessage, models.AppChatMessage, error) {
 	var chat models.AppChat
 	var question, answer models.AppChatMessage
@@ -217,14 +226,15 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&member).Error); err != nil {
 			return err
 		}
-		var running, today int64
-		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
-			Where("role = ? AND status = ? AND created_at > ?", RoleAssistant, Running, now.Add(-TurnTimeout-turnGrace)).Count(&running).Error; err != nil {
+		if q.ChatID != "" {
+			if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
+				return err
+			}
+		}
+		if err := busy(tx, owner, chat, cmp.Or(chat.ConversationID, q.ConversationID) != "", now); err != nil {
 			return err
 		}
-		if running > 0 {
-			return ErrBusy
-		}
+		var today int64
 		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
 			Where("role = ? AND created_at > ?", RoleAssistant, now.Add(-24*time.Hour)).Count(&today).Error; err != nil {
 			return err
@@ -237,12 +247,12 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 			if title == "" {
 				title = TitleOf(q.Files[0].Name)
 			}
-			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: title, CreatedAt: now, UpdatedAt: now}
+			// Beside a conversation the model reads what a customer wrote.
+			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: title, CreatedAt: now, UpdatedAt: now,
+				ConversationID: q.ConversationID, AnchorMessageID: q.AnchorMessageID, Private: q.ConversationID != ""}
 			if err := tx.Create(&chat).Error; err != nil {
 				return err
 			}
-		} else if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
-			return err
 		}
 		questionID, answerID, kept := uuid.NewString(), uuid.NewString(), 0
 		if q.Replaces != "" {
@@ -278,6 +288,31 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 		return q.Then(tx, chat, answer)
 	})
 	return chat, question, answer, err
+}
+
+// busy is ErrBusy when the member has to wait before asking in chat, a new one
+// without an ID.
+func busy(tx *gorm.DB, owner Owner, chat models.AppChat, beside bool, now time.Time) error {
+	var running []struct{ ID, ConversationID string }
+	if err := tx.Table("app_chat_messages AS m").Select("c.id, c.conversation_id").
+		Joins("LEFT JOIN app_chats c ON c.id = m.chat_id").
+		Where("m.tenant_id = ? AND m.user_id = ? AND m.role = ? AND m.status = ? AND m.created_at > ?",
+			owner.TenantID, owner.UserID, RoleAssistant, Running, now.Add(-TurnTimeout-turnGrace)).Scan(&running).Error; err != nil {
+		return err
+	}
+	others := 0
+	for _, turn := range running {
+		if turn.ID == chat.ID {
+			return ErrBusy
+		}
+		if (turn.ConversationID != "") == beside {
+			others++
+		}
+	}
+	if beside && others >= MaxBeside || !beside && others > 0 {
+		return ErrBusy
+	}
+	return nil
 }
 
 // cutFrom removes a question of the member and what followed it. An action

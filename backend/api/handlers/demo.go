@@ -68,6 +68,9 @@ func ResetDemoData(c *gin.Context) {
 	tx.Where("tenant_id = ?", tenantID).Delete(&models.JobRun{})
 	tx.Where("tenant_id = ?", tenantID).Delete(&models.Job{})
 	tx.Where("tenant_id = ?", tenantID).Delete(&models.Conversation{})
+	tx.Where("tenant_id = ?", tenantID).Delete(&models.InboxOutgoing{})
+	tx.Where("tenant_id = ? AND conversation_id <> ''", tenantID).Delete(&models.InboxRead{})
+	tx.Model(&models.AppChat{}).Where("tenant_id = ? AND conversation_id <> ''", tenantID).UpdateColumns(map[string]any{"conversation_id": "", "anchor_message_id": ""})
 	tx.Where("tenant_id = ?", tenantID).Delete(&models.AppSetting{})
 	tx.Where("tenant_id = ?", tenantID).Delete(&models.Channel{})
 

@@ -21,9 +21,16 @@ type Health struct {
 	Origins        []string `json:"origins"`
 	// TaskOrigins reports that the runner opens each task's approved websites.
 	TaskOrigins bool `json:"task_origins"`
+	// RemoteBrowsers reports that the runner can work in a browser that runs
+	// somewhere else. RemoteOnly means it has no Chromium of its own.
+	RemoteBrowsers bool `json:"remote_browsers"`
+	RemoteOnly     bool `json:"remote_only"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {
+	if c.idle() {
+		return c.embedded.health(), nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var status Health
@@ -41,6 +48,9 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 func (c *Client) Release(ctx context.Context, tenant, task string, lease uint64) error {
 	if !idPattern.MatchString(tenant) || !idPattern.MatchString(task) {
 		return errors.New("invalid task")
+	}
+	if c.idle() {
+		return nil
 	}
 	path := "/tasks/" + tenant + "/" + task + "/" + strconv.FormatUint(lease, 10)
 	return c.control(ctx, http.MethodDelete, path)

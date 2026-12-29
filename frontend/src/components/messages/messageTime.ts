@@ -19,7 +19,10 @@ const WEEK = 7 * 24 * 60 * 60 * 1000
 export function shortTimeAgo(value: string | null | undefined, locale: string, now = Date.now()): string {
   const at = new Date(value || NaN)
   if (!value || Number.isNaN(at.getTime())) return '—'
-  if (now - at.getTime() < WEEK) return relativeTime(value, locale, now)
+  if (now - at.getTime() < WEEK) {
+    const words = relativeTime(value, locale, now)
+    return words.charAt(0).toLocaleUpperCase(locale) + words.slice(1)
+  }
   const sameYear = at.getFullYear() === new Date(now).getFullYear()
   return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: sameYear ? undefined : '2-digit' }).format(at)
 }

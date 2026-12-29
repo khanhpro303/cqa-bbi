@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { config, flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
 import BrowserAgentSettings from '../components/ai-agents/BrowserAgentSettings.vue'
+import BrowserSteelCard from '../components/ai-agents/BrowserSteelCard.vue'
+import i18n from '../i18n'
 import { useAuthStore } from '../stores/auth'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
+
+config.global.plugins = [i18n]
 
 const tenantSettings = {
   version: 'v1',
@@ -31,6 +35,7 @@ beforeEach(() => {
   api.get.mockReset()
   api.put.mockReset()
   api.post.mockReset()
+  api.delete.mockReset()
 })
 
 describe('Browser tenant settings', () => {
@@ -111,6 +116,19 @@ describe('Browser tenant settings', () => {
     expect(wrapper.text()).toContain('Browser MCP chưa được bật')
   })
 
+  it('asks for a Steel key first when the server has no Chromium of its own', async () => {
+    api.get.mockResolvedValue({ data: { ...tenantSettings, steel: { has_key: false, required: true } } })
+    const wrapper = shallowMount(BrowserSettingsCard, { props: { tenantId: 't1' } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.validate()).toBe(false)
+    expect(vm.error).toContain('Steel')
+    wrapper.getComponent(BrowserSteelCard).vm.$emit('key-changed', true)
+    expect(vm.validate()).toBe(true)
+    // The key is saved by its own form, so this form has nothing to save.
+    expect(vm.dirty).toBe(false)
+  })
+
   it('keeps the editor disabled after a non-404 load failure', async () => {
     api.get.mockRejectedValue({ response: { status: 503, data: { message: 'Tạm thời không tải được' } } })
     const wrapper = shallowMount(BrowserSettingsCard, { props: { tenantId: 't1' } })
@@ -150,6 +168,7 @@ describe('Browser agent settings', () => {
       entries: grant.entries,
       tools: ['browser_click'],
       flow_id: 'browser-decision-flow',
+      logins: [],
     })
     expect(wrapper.emitted('grant-saved')).toHaveLength(1)
     await vm.testConnection()
@@ -353,5 +372,125 @@ describe('Browser agent settings', () => {
     expect(vm.grantDirty).toBe(false)
     await vm.testConnection()
     expect(api.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Agent website sign-ins', () => {
+  const erp = { id: 'l1', name: 'ERP', site: 'https://erp.example.com', state: 'ready' }
+  const erpBackup = { ...erp, id: 'l2', name: 'ERP phụ', state: 'needed' }
+  const grant = { version: 'g1', enabled: true, runtime: 'native', entries: [], tools: [], flow_id: '', sites: [], tenant_enabled: true, open_sites: true }
+
+  it('saves one sign-in per website and drops a deleted one without losing edits', async () => {
+    api.get.mockResolvedValue({ data: { ...grant, logins: ['l1'], login_options: [erp, erpBackup] } })
+    api.put.mockResolvedValue({ data: { version: 'g2' } })
+    const wrapper = shallowMount(BrowserAgentSettings, { props: { tenantId: 't1', agentId: 'a1', runtime: 'native' } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.grant.logins = ['l1', 'l2']
+    await vm.save()
+    expect(api.put).not.toHaveBeenCalled()
+    expect(vm.errors.logins).toContain('Mỗi website')
+
+    vm.grant.logins = ['l1']
+    vm.grant.tools = ['browser_click']
+    api.get.mockResolvedValue({ data: { ...grant, logins: [], login_options: [erpBackup] } })
+    wrapper.getComponent(BrowserSettingsCard).vm.$emit('logins-changed')
+    await flushPromises()
+    expect(vm.grant.logins).toEqual([])
+    expect(vm.grant.tools).toEqual(['browser_click'])
+    await vm.save()
+    expect(api.put).toHaveBeenCalledWith('/tenants/t1/browser-tasks/agents/a1', expect.objectContaining({ logins: [], tools: ['browser_click'] }))
+  })
+})
+
+describe('Steel browsers', () => {
+  const base = '/tenants/t1/browser-tasks/settings'
+  const login = { id: 'l1', name: 'ERP', site: 'https://erp.example.com', state: 'needed' }
+  const mountCard = async (props = {}) => {
+    const wrapper = shallowMount(BrowserSteelCard, { props: { tenantId: 't1', hasKey: true, ...props }, global: { renderStubDefaultSlot: true } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('saves the key without keeping it in the form', async () => {
+    api.get.mockResolvedValue({ data: { logins: [] } })
+    api.put.mockResolvedValue({ data: { has_key: true } })
+    const wrapper = await mountCard({ hasKey: false })
+    const vm = wrapper.vm as any
+    expect(wrapper.find('img').exists()).toBe(true)
+    vm.apiKey = ' ste-key '
+    await vm.saveKey(false)
+    expect(api.put).toHaveBeenCalledWith(`${base}/steel`, { api_key: 'ste-key' })
+    expect(vm.apiKey).toBe('')
+    expect(wrapper.emitted('key-changed')).toEqual([[true]])
+  })
+
+  it('signs in through a window opened by the click and waits for Steel to save it', async () => {
+    vi.useFakeTimers()
+    try {
+      const view = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() }
+      const open = vi.fn(() => view)
+      vi.stubGlobal('open', open)
+      window.open = open as any
+      api.get.mockResolvedValue({ data: { logins: [login] } })
+      const wrapper = await mountCard()
+      const vm = wrapper.vm as any
+
+      let answer!: (value: unknown) => void
+      api.post.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+      api.get.mockResolvedValue({ data: { logins: [{ ...login, state: 'signing_in', mine: true }] } })
+      const opening = vm.signIn(login)
+      expect(open).toHaveBeenCalledTimes(1)
+      answer({ data: { view_url: 'https://view.steel.example/1' } })
+      await opening
+      expect(api.post).toHaveBeenCalledWith(`${base}/logins/l1/session`)
+      expect(view.location.replace).toHaveBeenCalledWith('https://view.steel.example/1')
+      expect(view.opener).toBeNull()
+      expect(wrapper.get('[data-testid="login-view"]').attributes('href')).toBe('https://view.steel.example/1')
+
+      api.post.mockResolvedValue({ data: {} })
+      api.get.mockResolvedValue({ data: { logins: [{ ...login, state: 'saving' }] } })
+      await vm.finish(vm.logins[0])
+      expect(vm.viewURLs).toEqual({})
+      api.get.mockResolvedValue({ data: { logins: [{ ...login, state: 'ready' }] } })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(vm.logins[0].state).toBe('ready')
+      const calls = api.get.mock.calls.length
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(api.get).toHaveBeenCalledTimes(calls)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('closes the empty window and shows the reason when Steel refuses', async () => {
+    const view = { close: vi.fn() }
+    window.open = vi.fn(() => view) as any
+    api.get.mockResolvedValue({ data: { logins: [login] } })
+    api.post.mockRejectedValue({ response: { status: 400, data: { error: 'steel_no_credit', message: 'Tài khoản Steel đã hết tiền.' } } })
+    const wrapper = await mountCard()
+    await (wrapper.vm as any).signIn(login)
+    expect(view.close).toHaveBeenCalled()
+    expect((wrapper.vm as any).error).toBe('Tài khoản Steel đã hết tiền.')
+  })
+
+  it('leaves the key to the owner and an open window to the person who opened it', async () => {
+    useAuthStore().tenantPerms = { role: 'admin', permissions: { ai_engines: 'rw' } }
+    api.get.mockResolvedValue({ data: { logins: [{ ...login, state: 'signing_in', mine: false }] } })
+    const wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="steel-key"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="login-finish"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="login-cancel"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Người khác đang đăng nhập')
+    await wrapper.setProps({ hasKey: false })
+    expect(wrapper.get('[data-testid="steel-owner-only"]').text()).toContain('Chỉ Owner')
+  })
+
+  it('offers no changes to a reader', async () => {
+    api.get.mockResolvedValue({ data: { logins: [login] } })
+    const wrapper = await mountCard({ readonly: true })
+    expect(wrapper.text()).toContain('ERP')
+    for (const id of ['steel-key', 'steel-save', 'login-add', 'login-open']) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
   })
 })

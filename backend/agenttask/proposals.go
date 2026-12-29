@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -11,10 +12,12 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/notifications"
 )
 
-// A proposal is a change outside the task that a personal assistant only
-// prepares: an order, a complaint, a message to a customer. Like an email
+// A proposal is a change outside the task that an agent only prepares: an
+// order, a complaint, a message to a customer (personal assistants), an email
+// to a customer (any agent with the tool). Like an email
 // (draftEmail), it waits until a person approves it on the app, and is then
 // carried out once.
 
@@ -51,13 +54,20 @@ var (
 	errProposeLater = errors.New("chưa kiểm tra được dữ liệu lúc này, thử lại sau; vẫn không được thì nói rõ với người giao")
 )
 
-var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage}
+var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage, agents.ToolEmailCustomer}
 
 func proposes(tool string) bool { return slices.Contains(proposingTools, tool) }
 
+// proposalOff reports a proposing tool that t may not use: the personal ones
+// belong to personal assistants, the others also to the company's agents.
+func proposalOff(t models.AgentTask, tool string) bool {
+	info, ok := agents.LookupTool(tool)
+	return !ok || (info.Personal && t.OwnerUserID == "")
+}
+
 // propose checks a change and parks the task until a person approves it.
 func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool string, args map[string]json.RawMessage) Result {
-	if b.Proposer == nil || t.OwnerUserID == "" {
+	if b.Proposer == nil || proposalOff(t, tool) {
 		return refuse("unavailable", errProposeOff)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, proposeTimeout)
@@ -85,7 +95,7 @@ func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool st
 
 // carry does an approved change and says what it did.
 func (b Toolbox) carry(ctx context.Context, t models.AgentTask, a Action) (string, error) {
-	if b.Proposer == nil || t.OwnerUserID == "" {
+	if b.Proposer == nil || proposalOff(t, a.Tool) {
 		return "", errProposeOff
 	}
 	outcome, err := b.Proposer.Carry(ctx, t, a)
@@ -138,6 +148,17 @@ func proposalSpecs() []ToolSpec {
 				"customer_code": customer,
 				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 1800 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
 				"group":         group,
+			})},
+		{agents.ToolEmailCustomer, "Soạn một email gửi khách hàng: cần customer_code, subject, body." + waits +
+			" action=drive thì chỉ tìm file để kèm trong thư mục Google Drive công ty đã kết nối, theo query, và việc vẫn chạy tiếp. Mỗi lần gọi một khách. Hệ thống tự lấy địa chỉ email của khách trên ERP và tự thêm phần ký tên; không nhận địa chỉ do bạn đưa vào.",
+			schema(nil, map[string]any{
+				"action":        map[string]any{"type": "string", "enum": []string{"draft", "drive"}, "description": "draft (mặc định): soạn email. drive: tìm file trên Google Drive."},
+				"query":         field("string", "Khi drive: vài từ trong tên hoặc nội dung file cần tìm, ví dụ catalogue LS2 2026."),
+				"customer_code": customer,
+				"subject":       field("string", "Tiêu đề email, một dòng, tối đa 200 ký tự."),
+				"body":          field("string", "Nguyên văn nội dung email, tối đa 5000 ký tự, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên."),
+				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
+					"description": fmt.Sprintf("File kèm: file_id của file trong việc này hoặc file tìm bằng action=drive, hay nguyên link Google Drive người giao đưa (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
 			})},
 	}
 }

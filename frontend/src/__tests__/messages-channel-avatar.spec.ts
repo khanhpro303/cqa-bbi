@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
 }))
 const routeQuery = ref<Record<string, string>>({})
 
+vi.mock('../composables/useTenantEvents', async original => ({ ...await original<object>(), useTenantEvents: () => ({ connected: ref(false) }) }))
 vi.mock('../api', () => ({
   default: {
     get: mocks.get,
+    post: vi.fn().mockResolvedValue({ data: {} }),
   },
 }))
 vi.mock('vue-router', () => ({
@@ -26,13 +28,14 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ replace: mocks.replace }),
 }))
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key, locale: ref('vi') }),
+  useI18n: () => ({ t: (key: string) => key, te: () => true, locale: ref('vi') }),
 }))
 vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: ref(true) }),
+  useLayout: () => ({ mainRect: ref({ top: 0 }) }),
 }))
 vi.mock('../stores/auth', () => ({
-  useAuthStore: () => ({ canView: mocks.canView, canEdit: mocks.canEdit }),
+  useAuthStore: () => ({ user: { id: 'u1', name: 'Vy' }, canView: mocks.canView, canEdit: mocks.canEdit }),
 }))
 vi.mock('../components/MessengerJourneyPanel.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
@@ -120,6 +123,15 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
     if (url.endsWith('/evaluations')) {
       return Promise.resolve({ data: null })
     }
+    if (url.endsWith('/threads')) {
+      return Promise.resolve({ data: { threads: [] } })
+    }
+    if (url.endsWith('/app-chat')) {
+      return Promise.resolve({ data: { ready: false, problem: 'off', max_text: 4000, tools: [] } })
+    }
+    if (url.endsWith('/app-chat/agents')) {
+      return Promise.resolve({ data: { agents: [] } })
+    }
     return Promise.resolve({ data: {} })
   })
 
@@ -184,15 +196,18 @@ describe('Messages channel placeholders and avatars', () => {
     expect(wrapper.text()).toContain('msg_empty_desc')
     expect(wrapper.text()).toContain('go_to_channels')
     const kinds = wrapper.findAll('.inbox-kind')
-    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['all', 'Messenger', 'channel_zalo', 'channel_personal_zalo'])
-    expect(kinds[0]!.attributes('aria-pressed')).toBe('true')
-
-    await kinds[2]!.trigger('click')
+    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['Messenger', 'channel_zalo', 'channel_personal_zalo'])
+    await kinds[1]!.trigger('click')
     await flushPromises()
-    expect(kinds[2]!.attributes('aria-pressed')).toBe('true')
-    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { page: 1, per_page: 9, channel_type: 'zalo_oa' } })
+    expect(kinds[1]!.attributes('aria-pressed')).toBe('true')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30, channel_type: 'zalo_oa' } })
     expect(wrapper.text()).toContain('msg_empty_filtered')
     expect(wrapper.text()).not.toContain('go_to_channels')
+    // Pressed again, it lets go.
+    await kinds[1]!.trigger('click')
+    await flushPromises()
+    expect(kinds[1]!.attributes('aria-pressed')).toBe('false')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30 } })
     wrapper.unmount()
   })
 
@@ -214,7 +229,7 @@ describe('Messages channel placeholders and avatars', () => {
     const toggle = wrapper.get('[data-testid="messages-filter-toggle"]')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(toggle.attributes('aria-label')).toBe('filter (1)')
-    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/conversations', { params: { page: 1, per_page: 9, channel_id: 'ch-oa' } })
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30, channel_id: 'ch-oa' } })
     wrapper.unmount()
   })
 
@@ -229,7 +244,7 @@ describe('Messages channel placeholders and avatars', () => {
     try {
       await flushPromises()
       expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/conversations/conv-1/messages', {
-        params: { work_id: 'work-1' }, signal: expect.any(AbortSignal),
+        params: { limit: 50, work_id: 'work-1' }, signal: expect.any(AbortSignal),
       })
       const focused = () => wrapper.get('[aria-current="true"][data-message-id]').attributes('data-message-id')
       const older = wrapper.get('button[aria-label="msg_work_source_older"]')
@@ -356,19 +371,19 @@ describe('Messages channel placeholders and avatars', () => {
     const wrapper = mountMessages(channels, conversations)
     await flushPromises()
 
-    const items = wrapper.findAll('.v-list-item-stub')
+    const items = wrapper.findAll('[data-testid="inbox-row"]')
     expect(items).toHaveLength(3)
 
     // 1. Zalo OA uses official Zalo logo instead of chat icon
-    const oaImg = items[0]!.find('.list-item-prepend').getComponent(VImgStub)
+    const oaImg = items[0]!.find('.inbox-face').getComponent(VImgStub)
     expect(oaImg.props('src')).toBe('/assets/brand/zalo-logo.svg')
-    expect(items[0]!.find('.list-item-prepend').findAll('.v-icon-stub')).toHaveLength(0)
+    expect(items[0]!.find('.inbox-face').findAll('.v-icon-stub')).toHaveLength(0)
 
     // 2. Personal Zalo uses the linked channel avatar
-    const pzImg = items[1]!.find('.list-item-prepend').getComponent(VImgStub)
+    const pzImg = items[1]!.find('.inbox-face').getComponent(VImgStub)
     expect(pzImg.props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
 
-    const facebookAvatar = items[2]!.find('.list-item-prepend')
+    const facebookAvatar = items[2]!.find('.inbox-face')
     const fbImg = facebookAvatar.getComponent(VImgStub)
     expect(fbImg.props('src')).toBe(facebookAvatarUrl)
     expect(fbImg.props('alt')).toBe('Fanpage BBI')
@@ -377,7 +392,7 @@ describe('Messages channel placeholders and avatars', () => {
     await items[0]!.trigger('click')
     await flushPromises()
     expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('zalo')
-    const headerTitle = wrapper.find('.v-card-title-stub')
+    const headerTitle = wrapper.find('.conversation-face')
     expect(headerTitle.getComponent(VImgStub).props('src')).toBe('/assets/brand/zalo-logo.svg')
 
     // Selecting Personal Zalo conversation shows personal avatar in detail header
@@ -385,12 +400,12 @@ describe('Messages channel placeholders and avatars', () => {
     await flushPromises()
     await nextTick()
     expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('zalo')
-    expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
+    expect(wrapper.find('.conversation-face').getComponent(VImgStub).props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
 
     await items[2]!.trigger('click')
     await flushPromises()
     expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('messenger')
-    expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe(facebookAvatarUrl)
+    expect(wrapper.find('.conversation-face').getComponent(VImgStub).props('src')).toBe(facebookAvatarUrl)
 
     fbImg.vm.$emit('error')
     await nextTick()
@@ -420,10 +435,10 @@ describe('Messages channel placeholders and avatars', () => {
     }], messages)
 
     await flushPromises()
-    await wrapper.get('.v-list-item-stub').trigger('click')
+    await wrapper.get('[data-testid="inbox-row"]').trigger('click')
     await flushPromises()
 
-    const thread = wrapper.get('[role="region"][aria-label="nav_messages"]')
+    const thread = wrapper.get('[role="log"][aria-label="Khách hàng"]')
     expect(thread.attributes('tabindex')).toBe('0')
     expect(thread.findAll('.messages-thread-date')).toHaveLength(2)
     expect(thread.findAll('.message-sender').map(sender => sender.text())).toEqual(['Khách hàng', 'BBI', 'BBI'])
@@ -454,7 +469,7 @@ describe('Messages channel placeholders and avatars', () => {
     ])
 
     await flushPromises()
-    await wrapper.get('.v-list-item-stub').trigger('click')
+    await wrapper.get('[data-testid="inbox-row"]').trigger('click')
     await flushPromises()
 
     // As in Zalo, the photo stands at the first message of a group.
@@ -491,7 +506,7 @@ describe('Messages channel placeholders and avatars', () => {
 
     try {
       await flushPromises()
-      await wrapper.get('.v-list-item-stub').trigger('click')
+      await wrapper.get('[data-testid="inbox-row"]').trigger('click')
       await flushPromises()
 
       const thread = wrapper.get<HTMLElement>('.messages-thread')
@@ -569,7 +584,7 @@ describe('Messages channel placeholders and avatars', () => {
     }])
     try {
       await flushPromises()
-      await wrapper.get('.v-list-item-stub').trigger('click')
+      await wrapper.get('[data-testid="inbox-row"]').trigger('click')
       await flushPromises()
 
       expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/files/' + localImagePath, {
@@ -644,7 +659,7 @@ describe('Messages channel placeholders and avatars', () => {
     const wrapper = mountMessages(channels, conversations)
     await flushPromises()
 
-    const prepend = wrapper.find('.v-list-item-stub .list-item-prepend')
+    const prepend = wrapper.find('.inbox-face')
     expect(prepend.findComponent(VImgStub).exists()).toBe(false)
     const icon = prepend.getComponent(VIconStub)
     expect(icon.text().trim()).toBe(iconName)

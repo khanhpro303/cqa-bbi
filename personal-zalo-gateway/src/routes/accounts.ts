@@ -7,6 +7,7 @@ import { registerInternbotOrderDraftRoute, registerOrderNoticeRoute, registerSta
 import { registerPersonalZaloReconciliationRoute } from './reconciliation-delivery.js';
 import { registerScheduledReconciliationRoute } from './reconciliation-scheduled.js';
 import { registerInternalWorkDeliveryRoute } from './internal-work-delivery.js';
+import { registerStaffReplyRoute } from './staff-reply.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { SyncService } from '../sync/sync-service.js';
 import type { ZaloAccountPool } from '../zalo/account-pool.js';
@@ -40,6 +41,7 @@ export async function registerAccountRoutes(app: FastifyInstance, deps: AccountR
     registerPersonalZaloReconciliationRoute(accounts, deps.pool);
     registerScheduledReconciliationRoute(accounts, deps.store, deps.pool);
     registerInternalWorkDeliveryRoute(accounts, deps.store, deps.pool);
+    registerStaffReplyRoute(accounts, deps.store, deps.pool);
   });
 }
 

@@ -48,6 +48,7 @@
             compact
             @notify="(text, color) => emit('notify', text, color)"
             @saved="refreshPolicyChoices"
+            @logins-changed="refreshLogins"
           />
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -98,6 +99,22 @@
           hint="Để trống nếu agent chỉ được điều hướng và đọc snapshot."
           persistent-hint
         />
+        <v-select
+          v-if="loginOptions.length"
+          v-model="grant.logins"
+          :items="loginItems"
+          multiple
+          chips
+          closable-chips
+          :label="$t('bw_agent_logins')"
+          :hint="$t('bw_agent_logins_hint')"
+          persistent-hint
+          :readonly="!managerCanEdit"
+          :disabled="unavailable"
+          :error-messages="errors.logins"
+          class="mt-3"
+          data-testid="browser-agent-logins"
+        />
         <v-text-field
           v-if="grant.runtime === 'langflow'"
           v-model.trim="grant.flow_id"
@@ -143,7 +160,8 @@
 import { computed, ref, watch } from 'vue'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
-import { BROWSER_ACTIONS, browserError, type BrowserAgentGrant, type BrowserSite, type BrowserTenantSettings } from './browserTypes'
+import { useI18n } from 'vue-i18n'
+import { BROWSER_ACTIONS, browserError, siteHost, type BrowserAgentGrant, type BrowserLogin, type BrowserSite, type BrowserTenantSettings } from './browserTypes'
 import BrowserSettingsCard from './BrowserSettingsCard.vue'
 
 const props = defineProps<{
@@ -157,6 +175,7 @@ const emit = defineEmits<{
   'grant-saved': []
 }>()
 const authStore = useAuthStore()
+const { t } = useI18n()
 const managerCanEdit = computed(() =>
   ['owner', 'admin'].includes(authStore.tenantPerms.role) &&
   authStore.canEdit('ai_agent_management') &&
@@ -174,6 +193,7 @@ const tenantEnabled = ref(false)
 // With open websites, an agent may work without any saved start page.
 const openSites = ref(false)
 const sites = ref<BrowserSite[]>([])
+const loginOptions = ref<BrowserLogin[]>([])
 const message = ref('')
 const messageType = ref<'error' | 'success' | 'info'>('error')
 const errors = ref<Record<string, string>>({})
@@ -181,7 +201,7 @@ const testEntry = ref('')
 const savedGrant = ref('')
 const sharedSettings = ref<InstanceType<typeof BrowserSettingsCard> | null>(null)
 const grant = ref<BrowserAgentGrant>({
-  version: '', enabled: false, runtime: props.runtime, entries: [], tools: [], flow_id: '',
+  version: '', enabled: false, runtime: props.runtime, entries: [], tools: [], flow_id: '', logins: [],
 })
 const runtimeChanged = computed(() => !!grant.value.runtime && grant.value.runtime !== props.runtime)
 const grantPayload = computed(() => ({
@@ -190,12 +210,16 @@ const grantPayload = computed(() => ({
   entries: grant.value.entries,
   tools: grant.value.tools,
   flow_id: grant.value.runtime === 'langflow' ? grant.value.flow_id.trim() : '',
+  logins: grant.value.logins || [],
 }))
 const grantDirty = computed(() => JSON.stringify(grantPayload.value) !== savedGrant.value)
 const sharedBusy = computed(() => sharedSettings.value?.loading || sharedSettings.value?.saving)
 const browserDirty = computed(() => (!!savedGrant.value && grantDirty.value) || !!sharedSettings.value?.dirty)
 const browserSaving = computed(() => saving.value || !!sharedSettings.value?.saving)
 const siteItems = computed(() => sites.value.map(site => ({ title: site.entry_url, value: site.entry_url })))
+const loginItems = computed(() => loginOptions.value.map(login => ({
+  title: `${login.name} · ${siteHost(login.site)}${login.state === 'needed' ? ` (${t('bw_state_needed')})` : ''}`, value: login.id,
+})))
 const testEntryAvailable = computed(() => tenantEnabled.value && grant.value.enabled && sites.value.some(site => site.entry_url === testEntry.value))
 
 function validate(): boolean {
@@ -210,6 +234,8 @@ function validate(): boolean {
   if (grant.value.enabled && grant.value.runtime === 'langflow' && !grant.value.flow_id.trim()) {
     next.flow_id = 'Langflow cần Browser Decision Flow ID riêng.'
   }
+  const chosen = loginOptions.value.filter(login => grant.value.logins?.includes(login.id)).map(login => login.site)
+  if (new Set(chosen).size !== chosen.length) next.logins = t('bw_agent_logins_duplicate')
   errors.value = next
   return Object.keys(next).length === 0
 }
@@ -228,7 +254,9 @@ async function load() {
       entries: data.entries || [],
       tools: data.tools || [],
       flow_id: data.flow_id || '',
+      logins: data.logins || [],
     }
+    loginOptions.value = data.login_options || []
     sites.value = data.sites || []
     tenantEnabled.value = !!data.tenant_enabled
     openSites.value = !!data.open_sites
@@ -240,6 +268,23 @@ async function load() {
     messageType.value = cause?.response?.status === 404 ? 'info' : 'error'
   } finally {
     loading.value = false
+  }
+}
+
+// Keep unsaved edits: only the sign-ins on offer change, and a deleted one
+// leaves both the draft and the saved baseline.
+async function refreshLogins() {
+  if (isNew.value || unavailable.value || !savedGrant.value) return
+  try {
+    const { data } = await api.get(`/tenants/${props.tenantId}/browser-tasks/agents/${props.agentId}`)
+    loginOptions.value = data.login_options || []
+    const known = new Set(loginOptions.value.map(login => login.id))
+    const baseline = JSON.parse(savedGrant.value) as typeof grantPayload.value
+    baseline.logins = baseline.logins.filter(id => known.has(id))
+    grant.value.logins = (grant.value.logins || []).filter(id => known.has(id))
+    savedGrant.value = JSON.stringify(baseline)
+  } catch {
+    // The list refreshes again when the agent opens.
   }
 }
 
@@ -284,6 +329,7 @@ async function save() {
       entries: grant.value.entries,
       tools: grant.value.tools,
       flow_id: grant.value.runtime === 'langflow' ? grant.value.flow_id.trim() : '',
+      logins: grant.value.logins || [],
     }
     const { data } = await api.put(`/tenants/${props.tenantId}/browser-tasks/agents/${props.agentId}`, body)
     grant.value = { ...body, version: data.version || body.version }
@@ -326,7 +372,7 @@ watch(() => [props.agentId, props.tenantId] as const, load, { immediate: true })
 watch(() => grant.value.entries, (entries) => {
   if (!entries.includes(testEntry.value)) testEntry.value = entries[0] || ''
 }, { deep: true })
-defineExpose({ browserDirty, browserSaving, grant, sites, tenantEnabled, load, save, testConnection, validate, refreshPolicyChoices, runtimeChanged, grantDirty, testEntry, unavailable, errors })
+defineExpose({ browserDirty, browserSaving, grant, sites, tenantEnabled, load, save, testConnection, validate, refreshPolicyChoices, refreshLogins, loginOptions, runtimeChanged, grantDirty, testEntry, unavailable, errors })
 </script>
 
 <style scoped>

@@ -50,6 +50,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
     areas: [
       { value: 'campaign', label: 'log_campaign', icon: 'mdi-bullhorn-outline' },
       { value: 'crm_group', label: 'log_gmf', icon: 'mdi-account-group-outline' },
+      { value: 'customer_email', label: 'al_area_customer_email', icon: 'mdi-email-outline' },
       { value: 'crm.promotions', label: 'al_area_promotions', icon: 'mdi-sale-outline' },
       { value: 'sales_mission', label: 'al_area_missions', icon: 'mdi-handshake-outline' },
       { value: 'cloudify_orders', label: 'al_area_orders', icon: 'mdi-package-variant' },
@@ -65,6 +66,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
       { value: 'ai', label: 'log_ai_config', icon: 'mdi-creation-outline' },
       { value: 'agent_tasks', label: 'al_area_agent_tasks', icon: 'mdi-clipboard-play-outline' },
       { value: 'agent_sessions', label: 'al_area_agent_sessions', icon: 'mdi-history' },
+      { value: 'browser.', label: 'ag_browser_title', icon: 'mdi-web' },
       { value: 'personal_assistant', label: 'al_area_assistant', icon: 'mdi-account-star-outline' },
       { value: 'my_assistants', label: 'al_area_assistant_chat', icon: 'mdi-message-star-outline' },
       { value: 'app_chat', label: 'al_area_app_chat', icon: 'mdi-message-badge-outline' },

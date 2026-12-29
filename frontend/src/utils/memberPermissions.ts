@@ -15,7 +15,7 @@ export interface PermissionGroup {
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'channels', label: 'Kênh chat', icon: 'mdi-message-processing-outline', area: 'operations', hint: 'Danh sách kênh, kết nối, đồng bộ' },
-  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat' },
+  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat (sửa = trả lời khách từ CQA, xuất hội thoại)' },
   { key: 'service_quality', label: 'Chất lượng CSKH', icon: 'mdi-star-check-outline', area: 'customers', hint: 'Báo cáo, đánh giá và hàng chờ Messenger. Sửa để đánh dấu đã xử lý và đồng bộ nhãn.' },
   { key: 'cases', label: 'Khiếu nại', icon: 'mdi-alert-circle-outline', area: 'customers', hint: 'Ca khiếu nại trong Insights khách (sửa = xử lý ca, duyệt khiếu nại do trợ lý riêng soạn)' },
   { key: 'reports', label: 'Báo cáo vận hành', icon: 'mdi-chart-box-outline', area: 'operations', hint: 'Xem báo cáo vận hành hằng ngày' },
@@ -33,6 +33,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'sales_agent_management', label: 'Sales agent', icon: 'mdi-robot-happy-outline', area: 'ai', hint: 'Agent và bộ điều phối bán hàng', protected: true },
   { key: 'personal_assistants', label: 'Trợ lý cá nhân', icon: 'mdi-account-star-outline', area: 'ai', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc, gửi file cho trợ lý đọc). Có tốn chi phí AI.', protected: true },
   { key: 'app_chat_telegram', label: 'Hỏi CQA qua Telegram', icon: 'mdi-send-circle-outline', area: 'ai', hint: 'Tự kết nối bot Telegram riêng để chat với Hỏi CQA (cần Sửa). Trả lời theo đúng quyền của người đó, nhưng nội dung đi qua Telegram.', protected: true },
+  { key: 'second_brain', label: 'Train second brain', icon: 'mdi-brain', area: 'ai', hint: 'Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong kho Google Drive của công ty (cần Sửa). Đọc được AGENTS, MEMORY và phần mục lục người đó được xem. Bot chỉ ghi khi người đó xác nhận.', protected: true },
 ]
 
 export interface PermissionPreset {

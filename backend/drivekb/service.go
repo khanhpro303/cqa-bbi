@@ -63,9 +63,12 @@ type Service struct {
 	embedModel    string
 	indexKey      string
 	encryptionKey string
-	newClient     func(credentials []byte) (*driveClient, error)
-	now           func() time.Time
-	location      func(tenantID string) *time.Location
+	// oauth is the app's registration with Google, the one people sign in with.
+	oauth     OAuthApp
+	revokeURL string // empty in tests
+	newClient func(credentials []byte) (*driveClient, error)
+	now       func() time.Time
+	location  func(tenantID string) *time.Location
 }
 
 // New builds the service on the configured vector store and embedding model.
@@ -83,9 +86,12 @@ func New(cfg *config.Config) *Service {
 		store = strings.Join([]string{x.Name(), x.AccountID, x.Index}, "|")
 	}
 	model := fmt.Sprintf("%s|%s|%d", mc.EmbeddingBaseURL, mc.EmbeddingModel, mc.EmbeddingDimensions)
-	return newService(index, func(ctx context.Context, tenantID, text string) ([]float32, error) {
+	s := newService(index, func(ctx context.Context, tenantID, text string) ([]float32, error) {
 		return chatmemory.EmbedText(ctx, cfg, tenantID, text)
 	}, store, model, cfg.EncryptionKey)
+	s.oauth = OAuthApp{ID: strings.TrimSpace(cfg.GoogleOAuthClientID), Secret: strings.TrimSpace(cfg.GoogleOAuthClientSecret)}
+	s.revokeURL = googleRevoke
+	return s
 }
 
 func newService(index chatmemory.VectorIndex, embed knowledge.EmbedFunc, store, model, encryptionKey string) *Service {
@@ -117,6 +123,11 @@ func (s *Service) Run(ctx context.Context) {
 	slots := make(chan struct{}, tenantsAtOnce)
 	var running sync.WaitGroup
 	defer running.Wait()
+	running.Add(1)
+	go func() {
+		defer running.Done()
+		s.settleDrafts(ctx)
+	}()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -191,27 +202,11 @@ func (s *Service) loadDue(ctx context.Context, src models.DriveKnowledgeSource) 
 
 // runTenant takes the tenant's lease and does everything that is due.
 func (s *Service) runTenant(parent context.Context, tenantID string) {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	token := pkg.NewUUID()
-	now := s.now()
-	claim := db.DB.WithContext(ctx).Model(&models.DriveKnowledgeSource{}).
-		Where("tenant_id = ? AND (lease_until IS NULL OR lease_until < ?)", tenantID, now).
-		Updates(map[string]any{"lease_token": token, "lease_until": now.Add(leaseFor)})
-	if claim.Error != nil || claim.RowsAffected != 1 {
+	ctx, src, release, ok := s.hold(parent, tenantID)
+	if !ok {
 		return
 	}
-	go s.keepLease(ctx, cancel, tenantID, token)
-	defer func() {
-		// The parent may be shutting down; the release must still be written.
-		db.DB.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ? AND lease_token = ?", tenantID, token).
-			Updates(map[string]any{"lease_token": "", "lease_until": nil})
-	}()
-
-	var src models.DriveKnowledgeSource
-	if err := db.DB.WithContext(ctx).First(&src, "tenant_id = ? AND lease_token = ?", tenantID, token).Error; err != nil {
-		return
-	}
+	defer release()
 	if src.Enabled {
 		err := s.sync(ctx, &src)
 		if errors.Is(err, errLeaseLost) {
@@ -225,6 +220,33 @@ func (s *Service) runTenant(parent context.Context, tenantID string) {
 	if err := s.sweep(ctx, src); err != nil && ctx.Err() == nil && !errors.Is(err, errLeaseLost) {
 		log.Printf("[drivekb] tenant=%s cleanup: %v", tenantID, err)
 	}
+}
+
+// hold takes the tenant's lease, false when someone else has it. The context
+// ends when the lease is lost, and release gives it back.
+func (s *Service) hold(parent context.Context, tenantID string) (ctx context.Context, src models.DriveKnowledgeSource, release func(), ok bool) {
+	ctx, cancel := context.WithCancel(parent)
+	token := pkg.NewUUID()
+	now := s.now()
+	claim := db.DB.WithContext(ctx).Model(&models.DriveKnowledgeSource{}).
+		Where("tenant_id = ? AND (lease_until IS NULL OR lease_until < ?)", tenantID, now).
+		Updates(map[string]any{"lease_token": token, "lease_until": now.Add(leaseFor)})
+	if claim.Error != nil || claim.RowsAffected != 1 {
+		cancel()
+		return ctx, src, nil, false
+	}
+	go s.keepLease(ctx, cancel, tenantID, token)
+	release = func() {
+		// The parent may be shutting down; the release must still be written.
+		db.DB.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ? AND lease_token = ?", tenantID, token).
+			Updates(map[string]any{"lease_token": "", "lease_until": nil})
+		cancel()
+	}
+	if err := db.DB.WithContext(ctx).First(&src, "tenant_id = ? AND lease_token = ?", tenantID, token).Error; err != nil {
+		release()
+		return ctx, src, nil, false
+	}
+	return ctx, src, release, true
 }
 
 func (s *Service) keepLease(ctx context.Context, cancel context.CancelFunc, tenantID, token string) {

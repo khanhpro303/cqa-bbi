@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -149,6 +150,19 @@ func sensitivePage(u *url.URL) bool {
 		}
 	}
 	return false
+}
+
+// Origins lists the websites of the configured pages.
+func (p Policy) Origins() []string {
+	var origins []string
+	for _, site := range p.Sites {
+		for _, page := range append(slices.Collect(maps.Keys(site.Actions)), site.EntryURL) {
+			if u, ok := configuredPage(page); ok && !slices.Contains(origins, "https://"+u.Host) {
+				origins = append(origins, "https://"+u.Host)
+			}
+		}
+	}
+	return origins
 }
 
 // Validate checks a policy against the runner. origins are the websites every
