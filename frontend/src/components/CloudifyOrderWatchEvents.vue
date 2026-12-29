@@ -54,7 +54,7 @@
       </div>
       <div v-if="event.delivery.label !== '—' || event.personalDeliveries.length" class="event-deliveries">
         <div v-if="event.delivery.label !== '—'" class="event-channel" data-testid="event-oa">
-          <span class="event-channel-label">Zalo OA</span>
+          <span class="event-channel-label"><img :src="ZALO_LOGO_URL" alt="" width="13" height="13" />Zalo OA</span>
           <v-tooltip v-if="event.delivery.detail" location="top" max-width="320" open-on-hover open-on-focus open-on-click>
             <template #activator="{ props: activator }">
               <v-chip
@@ -76,7 +76,7 @@
           <v-chip v-else size="x-small" :color="event.delivery.color" variant="tonal" :data-delivery-status="event.DeliveryStatus">{{ event.delivery.label }}</v-chip>
         </div>
         <div v-if="event.personalDeliveries.length" class="event-channel" data-testid="event-personal">
-          <span class="event-channel-label">Zalo cá nhân</span>
+          <span class="event-channel-label"><img :src="ZALO_LOGO_URL" alt="" width="13" height="13" />Zalo cá nhân</span>
           <v-tooltip
             v-for="delivery in event.personalDeliveries"
             :key="delivery.route"
@@ -140,6 +140,7 @@ export interface CloudifyWatchEvent {
 import { computed } from 'vue'
 import CloudifyEventCodes from './CloudifyEventCodes.vue'
 import { deliveryNoticeKinds, orderNoticeKinds } from './cloudifyOrderWatchKinds'
+import { ZALO_LOGO_URL } from '../utils/channel'
 
 const props = withDefaults(defineProps<{
   events: CloudifyWatchEvent[]
@@ -391,6 +392,11 @@ function personalDeliveryBadges(event: CloudifyWatchEvent) {
 
 .event-deliveries {
   column-gap: 12px;
+}
+
+.event-channel-label img {
+  margin-inline-end: 4px;
+  vertical-align: -2px;
 }
 
 .event-channel-label {

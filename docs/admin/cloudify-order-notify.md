@@ -50,6 +50,24 @@ Mở **AI Engines → Báo đơn qua Zalo**.
 | Mẫu tin | xem `settings.go` | Biến: `{ma_don} {khach_hang} {trang_thai} {trang_thai_cu} {tong_tien} {ngay}` |
 | VietQR thanh toán | chưa cấu hình | Thêm các mã trong **Cấu hình chi tiết** và chọn mã dùng cho phiếu xác nhận. |
 
+### Các mục trong Cấu hình chi tiết
+
+Bấm **Cấu hình chi tiết** ở cuối thẻ để mở. Trên màn rộng, danh sách mục nằm bên trái. Trên điện thoại, chọn mục ở ô **Phần cấu hình**.
+
+| Mục | Có gì |
+|---|---|
+| **Đơn hàng** | Bật, tắt và sửa mẫu tin của Đơn mới, TB1, TB2, Đổi trạng thái, Đơn được sửa |
+| **Giao hàng** | Bật, tắt và sửa mẫu tin của TB3.1, TB3.2, TB4, Đổi trạng thái giao |
+| **Nhóm có chủ nhóm** | Mẫu không giá gửi trong nhóm và mẫu có giá gửi riêng chủ nhóm |
+| **VietQR thanh toán** | Các mã nhận tiền và mục đích dùng |
+| **Giữ đơn khi nợ quá hạn** | Chế độ, ngưỡng cảnh báo, mã miễn và phần thử mã khách. Chỉ Owner và Admin thấy mục này |
+| **Quét và webhook** | Chu kỳ quét, số ngày quét, URL webhook, API bảng kê |
+| **Thay đổi gần đây** | Lịch sử thay đổi và kết quả gửi |
+
+Mỗi mốc nằm trên một dòng: công tắc bên phải bật hoặc tắt mốc, bấm vào dòng để sửa mẫu tin. Sửa xong bấm **Lưu cấu hình**. Riêng mục **Giữ đơn khi nợ quá hạn** lưu bằng nút **Lưu giữ đơn**, còn **Tạo URL** của webhook có hiệu lực ngay. Cuối bảng ghi rõ mục nào chưa lưu.
+
+Các công tắc và mốc ở thẻ bên ngoài lưu ngay khi bấm, và lưu luôn phần đang sửa dở trong bảng (trừ VietQR và Giữ đơn khi nợ quá hạn). Khi một công tắc bên ngoài đang tắt làm tin chưa gửi, mục đó hiện dòng nhắc nêu tên công tắc.
+
 ## Ngày giao dự kiến trong mẫu tin Zalo
 
 Trong **Cài đặt → Lịch làm việc**, nhập giờ xuất xe (`dt`), giờ bắt đầu làm việc (`ws`), giờ tan ca (`we`) và số giờ làm việc giao hàng (`lt_bbi`). Giờ nhập theo giờ Việt Nam. Chọn ngày làm việc hằng tuần và nhập ngày nghỉ cụ thể, mỗi ngày một dòng. Lịch mặc định chọn Thứ Hai đến Thứ Bảy.
@@ -94,7 +112,7 @@ Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ER
 
 - **Chatbot** gửi thẳng vào nhóm do kênh Zalo cá nhân phụ trách, đã được duyệt trước khi phát sinh sự kiện và gắn đúng mã khách trên đơn. Bật Chatbot tổng, Tự động trả lời của kênh, trả lời nhóm và mốc thông báo muốn gửi. Nhóm do OA phụ trách nhận qua OA.
 - **Internbot** gửi bản nháp các mốc duyệt, đóng gói và bảng kê vào nhóm giám thị. Nếu có VietQR cho phiếu xác nhận, Internbot còn tạo bản nháp cho đơn mới mã `DH...` hoặc `ĐH...`, kể cả khi tắt **Nhắn Zalo cho khách**. Tài khoản phải tham gia nhóm của khách và nhóm giám thị phải là nhóm nội bộ.
-- Mục **Thay đổi gần đây** ghi riêng kết quả OA và Zalo cá nhân. **Không có nhóm OA** cho biết không tìm được nhóm OA đủ điều kiện ở lượt gửi đó.
+- Mục **Thay đổi gần đây** trong **Cấu hình chi tiết** ghi riêng kết quả OA và Zalo cá nhân. **Không có nhóm OA** cho biết không tìm được nhóm OA đủ điều kiện ở lượt gửi đó.
 
 ## Nhóm có chủ nhóm: gửi đơn 2 luồng
 
@@ -106,7 +124,7 @@ Có chủ cửa hàng không muốn nhân viên của mình (cũng ở trong nh�
 ### Cấu hình
 
 1. **CRM › Nhóm**, bấm nút chủ nhóm (biểu tượng người đeo cà vạt) ở dòng nhóm, chọn một hoặc nhiều khách **đã xác thực** (tối đa 10). Khách xác thực qua OA hay qua Zalo cá nhân đều chọn được. Hộp thoại cho biết mỗi chủ nhóm nhận tin riêng qua đường nào. Bỏ hết chủ nhóm thì nhóm thấy giá như trước.
-2. **AI Engines → Báo đơn qua Zalo**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong mục *Nhóm có chủ nhóm*:
+2. **AI Engines → Báo đơn qua Zalo**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong **Cấu hình chi tiết → Nhóm có chủ nhóm**:
    - Trong nhóm (không giá): đơn mới, đơn được sửa. Biến `{chi_tiet}` là danh sách hàng không giá. `{tong_tien}` và `{chi_tiet_co_gia}` luôn để trống ở đây, nên sửa mẫu cũng không lộ giá.
    - Tin riêng cho chủ nhóm (có giá): đơn mới, đơn được sửa. Thêm `{chi_tiet_co_gia}` (đơn giá, thành tiền) và `{nhom}` (tên nhóm). Thiếu tiền tố `[THÔNG BÁO TỰ ĐỘNG]` thì CQA tự thêm.
 3. Cần bật "Theo dõi đơn hàng Cloudify". Đơn mới luôn báo chủ nhóm (kể cả đơn tạo từ chat); đơn được sửa chỉ báo khi đã bật sự kiện "Đơn được sửa".
@@ -132,7 +150,7 @@ Kho lập **Bảng kê giao hàng** trên Cloudify khi xếp hàng đi giao. M�
 
 1. Mở thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, mục **Bảng kê giao hàng (BKGH)**.
 2. Bật **Theo dõi bảng kê giao hàng**. Lần quét đầu chỉ ghi nhận các dòng đang có. CQA quét theo cùng chu kỳ với đơn hàng. Qua JSON-RPC, cửa sổ 3 ngày tính theo thời điểm lập hoặc cập nhật bảng kê và các dòng của bảng kê. API REST tùy chọn dùng khoảng ngày lập bảng kê.
-3. Bật **Nhắn khách theo tiến độ bảng kê** và chọn **Đơn lên bảng kê (đang giao)** hoặc **Bảng kê hoàn thành (đã giao)**. Sửa mẫu trong **Cấu hình chi tiết → 3–4. Báo tiến độ giao hàng (bảng kê và ĐVVC)**.
+3. Bật **Nhắn khách theo tiến độ bảng kê**. Trong **Cấu hình chi tiết → Giao hàng**, bật mốc **TB3.1 · Đơn lên bảng kê, hàng đang giao** hoặc **TB4 · Bảng kê hoàn thành, đơn đã được giao**, sửa mẫu ngay ở mốc đó rồi bấm **Lưu cấu hình**.
 
 Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}`, `{phieu_xuat}`, `{nha_van_chuyen}`, `{nguoi_giao}`, `{dia_chi}`, `{tien_thu}` (tiền thu khi giao), `{trang_thai_giao}`, `{trang_thai_cu}` và `{ngay}` (ngày lên bảng kê). Một khách có nhiều phiếu trên cùng bảng kê nhận một tin, liệt kê các mã đơn.
 
@@ -140,7 +158,7 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 - Công tắc của bảng kê tách riêng với công tắc báo đơn hàng: có thể chỉ bật một trong hai.
 - Dòng lên bảng kê quá 6 giờ mới được phát hiện (ví dụ khi đang tắt theo dõi) thì chỉ ghi nhận, không nhắn khách.
 - Loại **Đổi trạng thái giao** theo dõi trạng thái từng dòng và mặc định tắt. TB4 theo dõi trạng thái của bảng kê. Khi bật TB4, các dòng được báo đã giao trong lượt đó chỉ dùng mẫu TB4. Dòng giao không thành công vẫn dùng cài đặt **Đổi trạng thái giao** nếu bật.
-- Ô **API bảng kê** để trống: CQA đọc bảng kê qua JSON-RPC của Cloudify bằng tài khoản ERP đã cấu hình. Chỉ điền khi Cloudify mở API REST riêng cho bảng kê (ví dụ `giao_hang_bang_ke/search`).
+- Ô **API bảng kê** (**Cấu hình chi tiết → Quét và webhook**) để trống: CQA đọc bảng kê qua JSON-RPC của Cloudify bằng tài khoản ERP đã cấu hình. Chỉ điền khi Cloudify mở API REST riêng cho bảng kê (ví dụ `giao_hang_bang_ke/search`).
 
 ### Thông báo 3.2: đơn gửi qua đơn vị vận chuyển
 
@@ -148,7 +166,7 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 
 1. Vận đơn trên trang **Vận chuyển** (tạo từ CQA hoặc nhận qua webhook, ví dụ Goship) được nối với đơn Cloudify: mã đơn nhập lúc tạo vận đơn, ô **Mã đơn hàng Cloudify** khi gán định danh, hoặc mã tham chiếu của hãng. Vận đơn phải có mã khách, và đơn phải là đơn của đúng khách đó, nên vận đơn nhận qua webhook chỉ gửi sau khi nhân viên gán.
 2. Khi hãng báo đã lấy hàng, CQA kiểm tra đơn có trên bảng kê 45 ngày gần đây không (theo mã đơn, hoặc theo phiếu xuất của đơn khi dòng bảng kê chỉ ghi phiếu xuất). Có thì bỏ qua (khách đã nhận 3.1). Không có thì xếp một tin 3.2 vào lịch sử báo đơn.
-3. Tin 3.2 gửi vào cùng nhóm, cùng kênh như 3.1, theo cùng công tắc **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**. Chọn thêm mốc **ĐVVC đã lấy hàng (đơn không có bảng kê)**.
+3. Tin 3.2 gửi vào cùng nhóm, cùng kênh như 3.1, theo cùng công tắc **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**. Bật thêm mốc **TB3.2 · Đơn không có bảng kê, ĐVVC đã lấy hàng** trong **Cấu hình chi tiết → Giao hàng**.
 
 Mẫu mặc định:
 
@@ -200,13 +218,13 @@ Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi
 3. **Đang giao** khi phiếu xuất lên bảng kê giao hàng.
 4. **Đã giao** khi bảng kê chuyển sang **Hoàn thành**. Mỗi khách nhận tối đa một tin TB4 cho một bảng kê. Đơn có phiếu xuất giao không thành công trên cùng bảng kê được bỏ khỏi tin này, kể cả khi một phần đã giao. Mẫu mặc định là `Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ.`
 
-Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Nếu các đơn cùng mã cha, đúng cùng tài khoản ERP và cùng mốc đến hạn trong một lượt gửi, chatbot gửi một tin theo mã cha và liệt kê các mã con có trong lượt đó. OA và Chatbot cũng gộp các đơn cùng mã cha và khách khi chuyển từ cùng trạng thái cũ sang cùng trạng thái mới. Phiếu xác nhận và thanh toán vẫn ghi theo mã đơn cụ thể để đối chiếu đúng số tiền. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
+Sửa mẫu trong **Cấu hình chi tiết**: TB1 và TB2 ở mục **Đơn hàng**, TB3 và TB4 ở mục **Giao hàng**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Nếu các đơn cùng mã cha, đúng cùng tài khoản ERP và cùng mốc đến hạn trong một lượt gửi, chatbot gửi một tin theo mã cha và liệt kê các mã con có trong lượt đó. OA và Chatbot cũng gộp các đơn cùng mã cha và khách khi chuyển từ cùng trạng thái cũ sang cùng trạng thái mới. Phiếu xác nhận và thanh toán vẫn ghi theo mã đơn cụ thể để đối chiếu đúng số tiền. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
 
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 
 Nếu bên Cloudify bật được **Automated Action → Send Webhook Notification** (Odoo 17 trở lên) trên model đơn bán hàng, khi tạo hoặc khi cập nhật:
 
-1. Bấm **Tạo URL** trong thẻ cài đặt để lấy URL dạng `https://<cqa>/api/v1/webhooks/cloudify/<tenant>?secret=...`. URL chỉ hiện một lần. CQA chỉ lưu bản băm của secret.
+1. Bấm **Tạo URL** trong **Cấu hình chi tiết → Quét và webhook** để lấy URL dạng `https://<cqa>/api/v1/webhooks/cloudify/<tenant>?secret=...`. URL chỉ hiện một lần. CQA chỉ lưu bản băm của secret.
 2. Dán URL vào Automated Action và chọn gửi kèm trường `name` (mã đơn).
 
 CQA không tin nội dung webhook. Nó chỉ dùng mã đơn để đọc lại đơn đó từ Cloudify. Nếu không có mã đơn, CQA quét ngay một lượt. Lượt quét định kỳ vẫn chạy làm lưới an toàn.

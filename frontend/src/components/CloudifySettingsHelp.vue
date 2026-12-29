@@ -5,7 +5,7 @@
     origin="top start"
     :offset="6"
     :scrim="false"
-    width="320"
+    width="420"
     max-width="calc(100vw - 32px)"
     :aria-labelledby="titleId"
   >
@@ -38,6 +38,8 @@ const titleId = useId()
 </script>
 
 <style scoped>
+h4 { margin: 0; }
+.settings-help-copy :deep(p) { margin-top: 0; }
 .settings-help-copy {
   font-size: 0.875rem;
   line-height: 1.45;
