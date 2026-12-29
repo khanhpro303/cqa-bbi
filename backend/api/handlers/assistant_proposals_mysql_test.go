@@ -328,12 +328,12 @@ func TestAssistantOrdersThatNoLongerHoldMySQL(t *testing.T) {
 		{"stock ran out", create, func() { f.erp.set(func() { f.erp.stock["MU-DO"] = 1 }) }, func() { f.erp.set(func() { f.erp.stock["MU-DO"] = 3 }) }, "kho tổng không đủ"},
 		{"the giver lost the right", create, func() { rights(`{"personal_assistants":"rw","orders":"r","crm":"r"}`) }, func() { rights(`{"personal_assistants":"rw","orders":"rw","crm":"r"}`) }, "không có quyền"},
 		{"the company took the bot's right", create, func() { f.scope(t, resourceOrderCreate, "assigned") }, func() { f.scope(t, resourceOrderCreate, "all") }, "chưa được bật quyền"},
-		{"the customer's order of today waits for approval", create, func() {
+		{"another customer holds the code of today", create, func() {
 			f.erp.set(func() {
-				f.erp.family = `[{"SO_DON_HANG":"DH0001","KHACH_HANG_ID":[7,"S001 - Huy"],"TRANG_THAI":"0","TRANG_THAI_DUYET":"Chưa duyệt"}]`
+				f.erp.family = `[{"SO_DON_HANG":"DH0001","KHACH_HANG_ID":[8,"S002 - Lan"]}]`
 			})
 		},
-			func() { f.erp.set(func() { f.erp.family = "" }) }, "chờ duyệt trên ERP"},
+			func() { f.erp.set(func() { f.erp.family = "" }) }, "chưa lấy được mã cho đơn mới"},
 		{"the ERP refused it with a page", create, func() { f.erp.set(func() { f.erp.answer = `<html>Bad request</html>` }) }, func() { f.erp.set(func() { f.erp.answer, f.erp.writes = "", nil }) }, "ERP từ chối, đơn chưa được ghi."},
 		{"the ERP refused it", create, func() { f.erp.set(func() { f.erp.answer = `{"message":"Mã hàng ngừng bán"}` }) }, func() { f.erp.set(func() { f.erp.answer, f.erp.writes = "", nil }) }, "Mã hàng ngừng bán"},
 	} {

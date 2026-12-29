@@ -508,7 +508,7 @@ func readAppMissions(ctx context.Context, in appReadInput) (gin.H, error) {
 			switch row.ActionStatus {
 			case orderactions.StatusDone:
 				status = salesmissions.StatusWon
-			case orderactions.StatusFailed, orderactions.StatusUnknown, orderactions.StatusFamilyChanged, orderactions.StatusFamilyPending:
+			case orderactions.StatusFailed, orderactions.StatusUnknown, orderactions.StatusFamilyChanged:
 				status = salesmissions.StatusNeedsManager
 			case orderactions.StatusDeclined, orderactions.StatusSuperseded:
 				status = salesmissions.StatusActive

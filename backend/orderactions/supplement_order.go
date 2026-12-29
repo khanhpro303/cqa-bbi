@@ -18,8 +18,7 @@ import (
 // SupplementOrderParentField is draft metadata. An empty value selects the customer's daily family.
 const SupplementOrderParentField = "_cqa_parent_order_code"
 
-const supplementOrderChangedText = "Dạ chưa ghi được đơn. Anh/chị chốt lại đơn để em kiểm tra mã đơn và trạng thái duyệt mới nhất nhé."
-const supplementOrderPendingText = "Dạ mã đơn gốc vẫn còn đơn chờ duyệt. Anh/chị có thể yêu cầu sửa đúng mã đơn đang mở, hoặc chốt đơn thêm sau khi các đơn trước được duyệt."
+const supplementOrderChangedText = "Dạ chưa ghi được đơn vì em chưa lấy được mã đơn mới trên hệ thống. Anh/chị thử chốt lại đơn sau ít phút, nếu vẫn chưa được thì nhờ nhân viên kiểm tra giúp em nhé."
 
 func allocateSupplementOrder(ctx context.Context, action *models.OrderAction, body map[string]any, parent string, writer Writer, now time.Time) (func(), error) {
 	reader, ok := writer.(cloudifyorders.OrderFamilyReader)
@@ -51,18 +50,8 @@ func allocateSupplementOrder(ctx context.Context, action *models.OrderAction, bo
 	if err != nil {
 		return nil, err
 	}
-	// The remote search can lag behind a successful write or an unknown outcome.
-	// Keep that code reserved until Cloudify confirms it is part of the family.
-	var reserved int64
-	err = db.DB.WithContext(ctx).Model(&models.OrderAction{}).
-		Where("tenant_id = ? AND kind = ? AND order_code = ? AND status IN ? AND id <> ?",
-			action.TenantID, KindCreate, code, []string{StatusExecuting, StatusDone, StatusUnknown}, action.ID).
-		Count(&reserved).Error
-	if err != nil {
+	if code, err = unusedOrderCode(ctx, action, code); err != nil {
 		return nil, err
-	}
-	if reserved != 0 {
-		return nil, errors.New("next order family code is already reserved")
 	}
 	body["MA_HOA_DON"] = code
 	body["MA_KHACH_HANG"] = action.CustomerERPMA
@@ -82,6 +71,34 @@ func allocateSupplementOrder(ctx context.Context, action *models.OrderAction, bo
 	action.OrderCode, action.Payload = code, string(payload)
 	keepLock = true
 	return release, nil
+}
+
+// unusedOrderCode passes over the codes the chatbot already wrote that Cloudify
+// does not return: the search can lag behind a write, and an order may have
+// been deleted there. A code whose write has no known outcome stops the
+// allocation, because that order may already exist.
+func unusedOrderCode(ctx context.Context, action *models.OrderAction, code string) (string, error) {
+	for {
+		var used []string
+		err := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+			Where("tenant_id = ? AND kind = ? AND order_code = ? AND status IN ? AND id <> ?",
+				action.TenantID, KindCreate, code, []string{StatusExecuting, StatusDone, StatusUnknown}, action.ID).
+			Pluck("status", &used).Error
+		if err != nil {
+			return "", err
+		}
+		if len(used) == 0 {
+			return code, nil
+		}
+		for _, status := range used {
+			if status != StatusDone {
+				return "", fmt.Errorf("order code %s is reserved by a write with no known outcome", code)
+			}
+		}
+		if code, err = cloudifyorders.FollowingOrderCode(code); err != nil {
+			return "", err
+		}
+	}
 }
 
 func dailyOrderParent(ctx context.Context, database *gorm.DB, client cloudifyorders.OrderFamilyReader, tenantID string, customerID int64, now time.Time) (string, error) {
