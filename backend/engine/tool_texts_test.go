@@ -1,0 +1,88 @@
+package engine
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func toolTextPrompts() []TaskPrompt {
+	return slices.DeleteFunc(TaskPrompts(), func(p TaskPrompt) bool { return p.Kind != TaskKindTool })
+}
+
+// Every part the code owns has its place in the default wording and is
+// explained on the AI Engine page, and saving an edit without it is refused.
+func TestToolTextsKeepTheCodesParts(t *testing.T) {
+	placeholder := regexp.MustCompile(`\{[a-z_]+\}`)
+	seen := map[string]bool{}
+	for _, p := range toolTextPrompts() {
+		if seen[p.Key] {
+			t.Errorf("%s: two texts with this key", p.Key)
+		}
+		seen[p.Key] = true
+		if !strings.HasPrefix(p.Key, toolPromptPrefix) || p.Group != GroupBotTools || p.Title == "" || p.Description == "" || p.Format != "" {
+			t.Errorf("%s: group %q, title %q, description %q, format %q", p.Key, p.Group, p.Title, p.Description, p.Format)
+		}
+		if p.Instructions != strings.TrimSpace(p.Instructions) {
+			t.Errorf("%s: the default changes when it is saved, which trims it", p.Key)
+		}
+		var own []string
+		for _, h := range p.Placeholders {
+			own = append(own, h.token())
+			if h.Description == "" || h.Example == "" || h.Example != strings.TrimSpace(h.Example) || strings.Count(p.Instructions, h.token()) != 1 {
+				t.Errorf("%s: part %+v stands %d times in the text", p.Key, h, strings.Count(p.Instructions, h.token()))
+			}
+		}
+		if used := placeholder.FindAllString(p.Instructions, -1); len(used) != len(own) || !slices.Equal(p.Required, own) {
+			t.Errorf("%s: uses %v, declares %v, requires %v", p.Key, used, own, p.Required)
+		}
+		if p.AllowsCustomRules() {
+			t.Errorf("%s: a tool text is edited as a whole", p.Key)
+		}
+	}
+	if len(seen) < 100 {
+		t.Errorf("only %d tool texts", len(seen))
+	}
+}
+
+// What a company edits is wording. An argument, a value, a result field or a
+// marker the code reads belongs to a part the code owns, so that no edit makes
+// a description say something the tool does not do.
+func TestToolTextsLeaveNoTechnicalWordToEdit(t *testing.T) {
+	var tools []string
+	for _, p := range TaskPrompts() {
+		tools = append(tools, p.DescribesTools...)
+	}
+	placeholder := regexp.MustCompile(`\{[a-z_]+\}`)
+	technical := regexp.MustCompile(`[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+|[a-z]+=|\[[A-Z_]+\]|\b(?:true|false)\b`)
+	for _, p := range toolTextPrompts() {
+		for _, word := range technical.FindAllString(placeholder.ReplaceAllString(p.Instructions, ""), -1) {
+			if !slices.Contains(tools, word) {
+				t.Errorf("%s: %q is for the code to say", p.Key, word)
+			}
+		}
+	}
+}
+
+func TestToolTextsText(t *testing.T) {
+	const key = PromptToolInventoryLine
+	p, _ := LookupTaskPrompt(key)
+	standard := DefaultToolText(key, nil)
+	if strings.ContainsAny(standard, "{}") || !strings.Contains(standard, toolStockWarehouse) {
+		t.Fatalf("default = %q", standard)
+	}
+	if got := (ToolTexts{PromptToolLookupOrder: "khác"}).Text(key, nil); got != standard {
+		t.Errorf("another tool's edit changed it: %q", got)
+	}
+	if got := (ToolTexts{key: "Kho {kho}: tra dòng {ten_dong}."}).Text(key, map[string]string{"kho": "K1 {ten_dong}"}); got != "Kho K1 {ten_dong}: tra dòng "+p.Placeholders[1].Example+"." {
+		t.Errorf("edit = %q", got)
+	}
+	// The code gained a part after the edit was saved: the bot still reads it.
+	if got := (ToolTexts{key: "Chỉ tra {ten_dong}."}).Text(key, nil); got != "Chỉ tra "+p.Placeholders[1].Example+".\n"+toolStockWarehouse {
+		t.Errorf("edit without a part = %q", got)
+	}
+	if got := DefaultToolText("tool_unknown", nil); got != "" {
+		t.Errorf("unknown key = %q", got)
+	}
+}

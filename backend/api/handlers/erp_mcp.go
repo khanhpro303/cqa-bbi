@@ -27,9 +27,12 @@ type erpMCPTool struct {
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 	resource    string
+	// words is where Description comes from: the Prompt tác vụ texts of the
+	// tool (tool_wording.go).
+	words engine.ToolWords
 }
 
-func newERPMCPTool(name, description, resource string, required []string, fields ...string) erpMCPTool {
+func newERPMCPTool(name string, words engine.ToolWords, resource string, required []string, fields ...string) erpMCPTool {
 	properties := make(map[string]any, len(fields))
 	for _, field := range fields {
 		typ := "string"
@@ -45,11 +48,8 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 	if len(required) > 0 {
 		schema["required"] = required
 	}
-	return erpMCPTool{Name: name, Description: description, resource: resource, InputSchema: schema}
+	return worded(words, erpMCPTool{Name: name, resource: resource, InputSchema: schema})
 }
-
-const erpLookupToolInstruction = " Khi lookup_outcome=no_visible_match, dừng tra mục đó. Nếu lượt Zalo có hướng dẫn tiếp nhận nhu cầu hàng hóa, dùng định dạng bàn giao của lượt; nếu không, dùng customer_message theo nội dung khách hỏi. Không yêu cầu gửi lại mã hoặc ảnh, không tra lại qua search_knowledge. Kết quả này không xác nhận tồn kho hay sự tồn tại của sản phẩm."
-const erpVariantToolDescription = "Tra các biến thể trong một dòng đã xác định bằng parent_code. Với phụ kiện trong mã cha dùng chung nhiều mẫu, dùng search là tên phụ kiện và mã mẫu, ví dụ mái che MX436. Tool lọc trên Tên SKU và trả tên đầy đủ trong sku_name. Khi tra theo đúng tên dòng web, gửi search là tên dòng đó cùng exact_web_name=true. Dùng include_stock=true khi hỏi tồn. Điền color, size và brand theo thuộc tính khách yêu cầu."
 
 var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
@@ -57,14 +57,14 @@ var erpMCPTools = []erpMCPTool{
 	customerDebtLookupTool(),
 	customerDebtReminderTool(),
 	kiotVietReconcileMCPTool(),
-	newERPMCPTool("search_products", "Tìm dòng, mã cha và giá. search là tên hoặc mã khách hỏi. Chọn intent=price (giá), stock (tồn), sku (mã SKU) hoặc price_stock (cả giá và tồn). Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
-	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
-	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi khách đã cho biết số lượng cần mua, truyền requested_quantity để chỉ nhận trạng thái sufficient, insufficient hoặc unconfirmed; không suy ra hay nêu số tồn thực tế. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng exact_web_name=true và color/size/brand để phân giải đúng một SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand", "requested_quantity"),
-	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
-	newERPMCPTool(engine.ToolLookupIncomingStock, "Chọn đúng một trong sku, line_name (tên dòng chính xác) hoặc category (loại hàng, chỉ cho recently_received/all). Riêng recently_received có thể bỏ bộ lọc khi hỏi chung hàng mới về. Có thể lọc brand, color, size theo dòng hoặc loại. days là số ngày tra phiếu nhập, 1–31, mặc định 14. "+engine.IncomingStockGuard, "inventory", nil, "sku", "line_name", "color", "size", "brand", "mode", "category", "days"),
-	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
-	newERPMCPTool("lookup_order", "Tra đơn trong phạm vi được phép. Khi khách hỏi còn đơn nào chưa đi/chưa gửi/chưa xuất phát hoặc chờ giao, truyền status_filter=not_dispatched, để trống search và partner_id. Chế độ này tra cả đơn cũ đang chờ xử lý hoặc chờ giao, bao gồm đơn chưa duyệt, và loại đơn đang giao, hoàn thành, đã hủy. customer_code là mã tài khoản cụ thể đã được cấp quyền, dùng khi khách chỉ rõ chi nhánh hoặc nhân viên tra đơn chưa đi theo khách. Chỉ truyền from_date và to_date theo YYYY-MM-DD khi người nhắn yêu cầu lọc ngày tạo đơn theo giờ Việt Nam, gồm hai đầu mốc và tối đa 31 ngày mỗi lần. Dùng search cho mã đơn, tên/mã khách khi là nhân viên, hoặc cách tra cũ. Câu hỏi chung về đơn phát sinh không có ngày hoặc mã đơn dùng search ‘đơn hàng’ để xem đơn tạo hôm nay. Kết quả có ngày hẹn giao khi ERP có dữ liệu.", "orders", nil, "search", "limit", "partner_id", "from_date", "to_date", "customer_code", "status_filter"),
-	newERPMCPTool("lookup_debt", "Tra công nợ theo kỳ và khách hàng trong phạm vi được phép.", "debt", nil, "search", "limit", "partner_id"),
+	newERPMCPTool("search_products", withNotFound(engine.PromptToolSearchProducts, nil), "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
+	newERPMCPTool("search_product_variants", withNotFound(engine.PromptToolProductVariants, nil), "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
+	newERPMCPTool("inventory_by_sku", withNotFound(engine.PromptToolInventorySKU, nil), "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand", "requested_quantity"),
+	newERPMCPTool("inventory_by_line", withNotFound(engine.PromptToolInventoryLine, nil), "inventory", []string{"line_name"}, "line_name"),
+	newERPMCPTool(engine.ToolLookupIncomingStock, incomingStockWords, "inventory", nil, "sku", "line_name", "color", "size", "brand", "mode", "category", "days"),
+	newERPMCPTool("find_customer", toolWords(engine.PromptToolFindCustomer, nil), "customers", nil, "search", "limit", "partner_id"),
+	newERPMCPTool("lookup_order", toolWords(engine.PromptToolLookupOrder, nil), "orders", nil, "search", "limit", "partner_id", "from_date", "to_date", "customer_code", "status_filter"),
+	newERPMCPTool("lookup_debt", toolWords(engine.PromptToolLookupDebt, nil), "debt", nil, "search", "limit", "partner_id"),
 }
 
 func erpMCPToolsForAgent(agentType string) []erpMCPTool {
@@ -78,11 +78,11 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 		case agents.ToolLookupCustomerDebt:
 			tools[i] = customerDebtPublicLookupTool()
 		case "search_product_variants":
-			tools[i].Description = erpVariantToolDescription + " include_stock đính kèm trạng thái còn hàng/hết hàng (in_stock, stock_status) tại 1.KHO-TONG khi tra được. Biến thể thiếu trạng thái tồn chưa có kết quả tồn." + erpLookupToolInstruction
+			tools[i] = worded(withNotFound(engine.PromptToolProductVariants, map[string]string{"ton_kho": engine.ToolVariantStockPublic}), tools[i])
 		case "inventory_by_sku":
-			tools[i].Description = "Kiểm tra tồn tại 1.KHO-TONG của MỘT biến thể mà không nêu số tồn. Nếu khách hỏi còn bao nhiêu, hỏi họ cần mấy cái. Khi khách trả lời số lượng, gọi lại đúng mẫu/màu/size với requested_quantity để nhận quantity_status=sufficient, insufficient hoặc unconfirmed. Dùng sku khi đã biết chính xác SKU; nếu dùng tên dòng, bắt buộc exact_web_name=true và truyền color/size/brand đã xác nhận để phân giải đúng một SKU." + erpLookupToolInstruction
+			tools[i] = worded(withNotFound(engine.PromptToolInventorySKUPublic, nil), tools[i])
 		case "inventory_by_line":
-			tools[i].Description = "Kiểm tra tình trạng còn hàng hay hết hàng tại 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818; trả in_stock, stock_status; không nêu số lượng tồn). Nếu tên còn mơ hồ, dùng search_products trước." + erpLookupToolInstruction
+			tools[i] = worded(withNotFound(engine.PromptToolInventoryLinePublic, nil), tools[i])
 		}
 	}
 	return tools
@@ -112,7 +112,8 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	} else {
 		for i := range tools {
 			if tools[i].Name == agents.ToolB2BPromotions {
-				tools[i].Description = engine.PromotionAdvice(tenantID, agentType)
+				advice := engine.PromotionAdvice(tenantID, agentType)
+				tools[i] = worded(func(engine.ToolTexts) string { return advice }, tools[i])
 				break
 			}
 		}
@@ -314,7 +315,7 @@ func ERPMCP(c *gin.Context) {
 			// A customer with a sales mission: the agent's mission tools.
 			listed = append(listed, salesMissionToolsForTurn(c.Request.Context(), tenantID, turn.permissions)...)
 		}
-		reply(gin.H{"tools": listed})
+		reply(gin.H{"tools": wordTools(engine.LoadToolTexts(c.Request.Context(), tenantID), listed)})
 	case "tools/call":
 		var params struct {
 			Name      string                     `json:"name"`

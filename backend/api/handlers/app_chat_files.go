@@ -123,13 +123,9 @@ func appChatFileNote(files []models.AppChatFile, messageID string) string {
 }
 
 // appChatFileMCPTool is read_file as this chat has it.
-func appChatFileMCPTool() ai.ToolSpec {
+func appChatFileMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	tool := appChatTaskTool(agents.ToolReadFile)
-	tool.Description = "Đọc file người dùng gửi trong cuộc chat này (pdf, docx, xlsx, csv, txt, md, ảnh jpg, png, webp). " +
-		"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-		"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. " +
-		"Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-		"Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page). Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng."
+	tool.Description = texts.Text(engine.PromptToolReadFileApp, nil)
 	describeProperty(tool.Parameters, "file_id", "Mã file trong <file_trong_chat>. Để trống để xem danh sách file của cuộc chat.")
 	describeProperty(tool.Parameters, "page", fmt.Sprintf("Trang của ảnh hoặc pdf để AI nhìn rồi chép lại, mỗi lần tối đa %d trang kể từ trang này; còn next_page thì gọi lại với page=next_page. ", fileread.MaxPictures)+
 		"Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người dùng. cut là true: trang quá dài, chỉ chép được phần đầu. "+
@@ -143,7 +139,7 @@ func appChatFileMCPTool() ai.ToolSpec {
 func appChatTaskTool(name string) ai.ToolSpec {
 	specs := agenttask.Specs()
 	spec := specs[slices.IndexFunc(specs, func(s agenttask.ToolSpec) bool { return s.Name == name })]
-	return ai.ToolSpec{Name: spec.Name, Description: spec.Description, Parameters: spec.Schema}
+	return ai.ToolSpec{Name: spec.Name, Parameters: spec.Schema}
 }
 
 // describeProperty changes the words about a parameter of a schema made for

@@ -28,6 +28,7 @@ var customerEmailTaskPrompts = []TaskPrompt{
 - Tìm trên Google Drive ra nhiều file gần giống nhau (khác năm, khác bản) thì hỏi người dùng lấy file nào, đưa tên, thư mục và link để họ mở xem; không tự đoán. File trông là nội bộ (giá vốn, lương, hợp đồng của khách khác) thì không kèm, hỏi lại.
 - Không đưa thông tin của khách khác, giá vốn hay ghi chú nội bộ vào mail.
 - Không tự viết phần ký tên: hệ thống tự thêm.`,
+		DescribesTools: []string{"email_customer"},
 	},
 	{
 		Key:         PromptCustomerEmailFrame,

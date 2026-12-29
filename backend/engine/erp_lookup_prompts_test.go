@@ -46,7 +46,7 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			if input != "question" || !strings.HasPrefix(prompt, "base\n\n") {
 				t.Fatalf("%s agent=%t did not preserve its base", channel, agent)
 			}
-			for _, marker := range []string{debtPolicyHead, orderLookupHeading, productLookupHeading, "## Tra cứu khuyến mãi B2B", erpLookupToolRouting} {
+			for _, marker := range []string{debtPolicyHead, orderLookupHeading, productLookupHeading, "## Tra cứu khuyến mãi B2B", DefaultToolText(PromptToolRouting, nil)} {
 				if strings.Count(prompt, marker) != 1 {
 					t.Fatalf("%s agent=%t expected one %q", channel, agent, marker)
 				}
@@ -75,7 +75,7 @@ func TestB2BFallbackPreservesBaseAndComposesOnlyWithoutLookup(t *testing.T) {
 		input, prompt := promotion.AddFallback("question", base)
 		input, prompt = promotion.AddFallback(input, prompt)
 		got := input + prompt
-		if strings.Count(got, fallback) != 1 || strings.Contains(got, erpLookupToolRouting) {
+		if strings.Count(got, fallback) != 1 || strings.Contains(got, DefaultToolText(PromptToolRouting, nil)) {
 			t.Fatalf("fallback alone must not add any lookup capability: %q", got)
 		}
 		for _, rule := range []string{"chưa xác nhận được chương trình", "liên hệ nhân viên"} {

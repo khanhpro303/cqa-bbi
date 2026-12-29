@@ -15,10 +15,13 @@ import (
 	"github.com/vietbui/chat-quality-agent/promotions"
 )
 
+// promotionAdviceGuide is the general form of the promotion rules, for the AI
+// that maps guides to tools and the one that reviews runs. No bot reads it: a
+// tool list carries engine.PromotionAdvice, which the company words.
 const promotionAdviceGuide = `Khi khách hỏi chương trình khuyến mãi, mua mấy món được tặng gì hoặc đặt hàng theo thể lệ tặng quà, hãy gọi lookup_b2b_promotions cho mã đại lý đang hỏi. Dùng source=web_dealer khi khách hỏi đặt hàng trên Web Dealer, source=mini_app khi hỏi Mini App, và bỏ trống source khi chưa rõ kênh. Nêu đúng kênh theo source của từng chương trình. Có thể tìm theo tên dòng, SKU hoặc mã chương trình. Chỉ truyền items khi biết đầy đủ SKU và số lượng. Chỉ truyền subtotal_vnd khi biết giá trị đơn theo thể lệ, với hóa đơn Web Dealer là tổng theo giá bán lẻ, bỏ hàng quà 0đ. Chỉ dùng chương trình từ nguồn state=current. Với chương trình theo hóa đơn Web Dealer, dùng một bậc cao nhất đạt ngưỡng. Nếu nguồn khách hỏi chưa xác minh được, hoặc thể lệ yêu cầu xác nhận, báo sẽ nhờ nhân viên kiểm tra. Nêu điều kiện, ưu đãi và hạn theo giờ Việt Nam. Việc phân bổ hàng mua, chọn ưu đãi, tồn quà và chốt đơn cần kiểm tra tại kênh đặt hàng. Không cộng dồn các chương trình từ kết quả tra cứu.`
 
 func promotionMCPTool() erpMCPTool {
-	tool := newERPMCPTool(agents.ToolB2BPromotions, promotionAdviceGuide, "products", nil, "search", "customer_code")
+	tool := newERPMCPTool(agents.ToolB2BPromotions, func(engine.ToolTexts) string { return promotionAdviceGuide }, "products", nil, "search", "customer_code")
 	properties := tool.InputSchema["properties"].(map[string]any)
 	properties["source"] = gin.H{"type": "string", "enum": []string{promotions.SourceMiniApp, promotions.SourceWebDealer}, "description": "Kênh đặt hàng khách muốn tra. Bỏ trống để tra các nguồn đã kết nối."}
 	properties["list_current"] = gin.H{"type": "boolean", "description": "Chỉ cho chat riêng của nhân viên whitelist: true để liệt kê CTKM đang chạy trên Web Dealer, không gửi mã khách hay thông tin đơn."}

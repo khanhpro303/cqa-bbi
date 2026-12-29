@@ -19,10 +19,7 @@ var downloadOACatalogImage = zaloimage.NewDownloader(customercases.AllowedImageU
 
 func catalogImageMCPTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolSearchProductByImage,
-		"Tìm sản phẩm hoặc dòng hàng trong catalog từ ảnh khách hoặc nhân viên đã gửi. "+
-			"Chỉ dùng khi cần nhận diện sản phẩm để trả lời. image_ref là mã ảnh trong danh sách của lượt hiện tại. "+
-			"Bỏ qua khi chỉ cần đọc nội dung, xem tình trạng, ghi nhận hoặc lưu ảnh. "+
-			"Kết quả là ứng viên tương tự, có mã cha để tra biến thể cả dòng qua search_product_variants khi cần; kết quả không xác minh size hay tồn.",
+		toolWords(engine.PromptToolProductByImage, nil),
 		"products", []string{"image_ref"}, "image_ref")
 }
 

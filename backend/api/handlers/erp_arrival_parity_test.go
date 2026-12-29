@@ -36,7 +36,7 @@ func (arrivalModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai
 	if last.Role == ai.RoleTool {
 		return ai.ToolChatResponse{AIResponse: ai.AIResponse{Content: last.Text}}, nil
 	}
-	if len(req.Tools) != 1 || req.Tools[0].Name != engine.ToolLookupIncomingStock || !strings.Contains(req.System+last.Text, engine.IncomingStockGuard) {
+	if len(req.Tools) != 1 || req.Tools[0].Name != engine.ToolLookupIncomingStock || !strings.Contains(req.System+last.Text, engine.IncomingStockGuide(nil)) {
 		return ai.ToolChatResponse{}, fmt.Errorf("missing scoped arrival tool or guidance")
 	}
 	call := ai.ToolCall{ID: "receipt", Name: engine.ToolLookupIncomingStock, Arguments: json.RawMessage(arrivalArgs)}
@@ -93,7 +93,7 @@ func TestRecentArrivalRuntimeParity(t *testing.T) {
 			var payload struct {
 				Input string `json:"input_value"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !strings.Contains(payload.Input, engine.IncomingStockGuard) {
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !strings.Contains(payload.Input, engine.IncomingStockGuide(nil)) {
 				return nil, fmt.Errorf("missing Langflow guidance: %v", err)
 			}
 			if strings.Contains(payload.Input, "7 ngày qua") {

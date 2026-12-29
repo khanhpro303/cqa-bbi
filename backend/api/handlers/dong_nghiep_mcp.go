@@ -18,12 +18,12 @@ import (
 	"gorm.io/gorm"
 )
 
-func dongNghiepMCPTool(name, description string, required []string, properties map[string]any) erpMCPTool {
+func dongNghiepMCPTool(name string, words engine.ToolWords, required []string, properties map[string]any) erpMCPTool {
 	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 	if len(required) > 0 {
 		schema["required"] = required
 	}
-	return erpMCPTool{Name: name, Description: description, resource: "internal_work", InputSchema: schema}
+	return worded(words, erpMCPTool{Name: name, resource: "internal_work", InputSchema: schema})
 }
 
 func dongNghiepField(typ, description string) map[string]any {
@@ -34,16 +34,14 @@ const dongNghiepTimeFormat = "Giờ địa phương dạng YYYY-MM-DD HH:MM."
 const dongNghiepReminderChannelHelp = "Tên hoặc ID của kênh Zalo OA hay Zalo cá nhân đã cấu hình. Dùng \"default\" để nhắc theo nơi gửi việc. Có thể đổi riêng kênh mà không đổi lịch."
 
 // dongNghiepMCPTools are the Đồng nghiệp tools. How and when to use them is
-// the editable guide in AI Engine (engine.PromptInternalWorkGuide); the
-// descriptions here only document the arguments and results.
+// the editable guide in AI Engine (engine.PromptInternalWorkGuide).
 func dongNghiepMCPTools() []erpMCPTool {
 	stringList := func(description string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
 	}
 	return []erpMCPTool{
 		dongNghiepMCPTool(agents.ToolInternalWorkFind,
-			"Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ và việc của cấp dưới. "+
-				"Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng.",
+			toolWords(engine.PromptToolWorkFind, nil),
 			nil, map[string]any{
 				"query":    dongNghiepField("string", "Mã việc (T + 12 số), mã chương trình hoặc từ khóa trong nội dung việc. Để trống để xem các việc gần nhất."),
 				"assignee": dongNghiepField("string", "Tên người phụ trách, một phần tên cũng được."),
@@ -52,10 +50,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"limit":    dongNghiepField("integer", "Số việc tối đa, mặc định 20, tối đa 50."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkPlan,
-			"Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. "+
-				"ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. "+
-				"available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. "+
-				"Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
+			toolWords(engine.PromptToolWorkPlan, nil),
 			[]string{"title", "assignees"}, map[string]any{
 				"assignees":            stringList("Người nhận: tên như người giao viết (có thể kèm @), tên trong tag Zalo, hoặc id trong assignable_staff."),
 				"title":                dongNghiepField("string", "Tên việc ngắn, tối đa 200 ký tự."),
@@ -68,13 +63,12 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"reminder_channel":     dongNghiepField("string", dongNghiepReminderChannelHelp),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkCommit,
-			"Tạo thẻ và gửi việc theo plan_id của internal_work_plan sau khi người giao đồng ý. "+
-				"Chỉ chạy ở tin nhắn sau tin đã soạn plan. Kết quả là mã việc từng người; hệ thống tự nhắn người nhận, nhắc theo lịch và báo lại người giao.",
+			toolWords(engine.PromptToolWorkCommit, nil),
 			nil, map[string]any{
 				"plan_id": dongNghiepField("string", "plan_id của lần internal_work_plan gần nhất. Không còn thấy trong hội thoại thì để trống: kết quả trả lại bản nháp đang chờ để đối chiếu."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
-			"Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại.",
+			toolWords(engine.PromptToolWorkProgress, nil),
 			[]string{"ref"}, map[string]any{
 				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find."),
 				"status": map[string]any{"type": "string", "enum": []string{"open", "in_progress", "resolved", "cancelled"}, "description": "resolved: đã xong; in_progress: đang làm; cancelled: hủy (chỉ người giao)."},
@@ -82,7 +76,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkReminder,
-			"Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
+			toolWords(engine.PromptToolWorkReminder, nil),
 			[]string{"ref"}, map[string]any{
 				"ref":              dongNghiepField("string", "Mã việc (T + 12 số)."),
 				"remind_at":        dongNghiepField("string", "Giờ nhắc mới. "+dongNghiepTimeFormat),

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/notifications"
 )
 
@@ -108,15 +109,10 @@ func (b Toolbox) carry(ctx context.Context, t models.AgentTask, a Action) (strin
 
 // proposalSpecs are the proposing tools.
 func proposalSpecs() []ToolSpec {
-	const waits = " Chỉ là BẢN NHÁP: người giao việc xem và duyệt trên trang thì hệ thống mới làm. Sau khi gọi, dừng lượt; đừng nói là đã làm khi chưa có kết quả."
 	customer := field("string", "Mã khách hàng trên ERP, đúng mã (tra bằng find_customer nếu chưa chắc).")
 	group := field("string", "Mã nhóm Zalo của khách, chỉ khi công cụ trả về nhiều nhóm để chọn.")
 	return []ToolSpec{
-		{agents.ToolProposeOrder, "Soạn tạo, sửa hoặc huỷ một đơn đặt hàng trên ERP theo yêu cầu của người giao việc." + waits +
-			" Mỗi lần gọi một đơn. Hệ thống tự lấy giá bán và kiểm tra tồn kho, công nợ; không tự nêu giá. " +
-			"action=create: customer_code và items, SKU đã tra đúng màu, size bằng search_product_variants; đặt thêm cho một đơn đã có thì thêm parent_order_code. " +
-			"action=update: order_code và phần cần đổi: items chỉ gồm dòng đổi, quantity là số lượng mới (0 để bỏ dòng). action=cancel: order_code. " +
-			"Số lượng, mã hàng hay mã khách chưa rõ thì hỏi bằng ask_assigner, không đoán.",
+		{agents.ToolProposeOrder, worded(engine.PromptToolProposeOrder),
 			schema([]string{"action"}, map[string]any{
 				"action":            map[string]any{"type": "string", "enum": []string{"create", "update", "cancel"}},
 				"customer_code":     customer,
@@ -131,8 +127,7 @@ func proposalSpecs() []ToolSpec {
 				"status":    map[string]any{"type": "string", "enum": []string{"0", "1", "2", "4", "5"}, "description": "Khi sửa đơn: 0 Chưa thực hiện, 1 Đang thực hiện, 2 Hoàn thành, 4 Chờ giao, 5 Đang giao."},
 				"reason":    field("string", "Lý do huỷ, nếu có."),
 			})},
-		{agents.ToolProposeComplaint, "Soạn ghi nhận một khiếu nại hoặc vấn đề của khách vào nhóm Zalo của khách trong CRM." + waits +
-			" Duyệt xong, hệ thống tự ghép vào khiếu nại cũ hoặc mở khiếu nại mới, rồi báo nhân viên phụ trách; khách không nhận tin nào.",
+		{agents.ToolProposeComplaint, worded(engine.PromptToolProposeCase),
 			schema([]string{"customer_code", "title", "detail"}, map[string]any{
 				"customer_code": customer,
 				"title":         field("string", "Một câu ngắn nêu vấn đề."),
@@ -142,15 +137,13 @@ func proposalSpecs() []ToolSpec {
 				"evidence":      field("string", "Nguyên văn lời khách, nếu có."),
 				"group":         group,
 			})},
-		{agents.ToolProposeCustomerMessage, "Soạn một tin nhắn văn bản gửi vào nhóm Zalo của một khách." + waits +
-			" Mỗi lần gọi một khách, một nhóm. Kênh chạy Internbot thì tin vào nhóm giám thị dưới dạng bản nháp để nhân viên chuyển tiếp, không tới thẳng khách.",
+		{agents.ToolProposeCustomerMessage, worded(engine.PromptToolProposeMessage),
 			schema([]string{"customer_code", "text"}, map[string]any{
 				"customer_code": customer,
 				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 1800 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
 				"group":         group,
 			})},
-		{agents.ToolEmailCustomer, "Soạn một email gửi khách hàng: cần customer_code, subject, body." + waits +
-			" action=drive thì chỉ tìm file để kèm trong thư mục Google Drive công ty đã kết nối, theo query, và việc vẫn chạy tiếp. Mỗi lần gọi một khách. Hệ thống tự lấy địa chỉ email của khách trên ERP và tự thêm phần ký tên; không nhận địa chỉ do bạn đưa vào.",
+		{agents.ToolEmailCustomer, worded(engine.PromptToolEmailCustomerTask),
 			schema(nil, map[string]any{
 				"action":        map[string]any{"type": "string", "enum": []string{"draft", "drive"}, "description": "draft (mặc định): soạn email. drive: tìm file trên Google Drive."},
 				"query":         field("string", "Khi drive: vài từ trong tên hoặc nội dung file cần tìm, ví dụ catalogue LS2 2026."),

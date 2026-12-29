@@ -1,6 +1,9 @@
 package engine
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // ruleBlock returns only what add appends to a non-empty prompt: one rule
 // block rendered alone, for an agent that reads it on demand.
@@ -25,7 +28,7 @@ func OrderLookupGuide(permissions *GroupPermissionContext, draft bool) string {
 func ProductLookupGuide(permissions *GroupPermissionContext, draft bool) string {
 	parts := []string{ruleBlock(func(in, p string) (string, string) { return AddProductLookupInstruction(in, p, permissions, draft) })}
 	if IncomingStockToolAllowed(permissions) {
-		parts = append(parts, IncomingStockGuard)
+		parts = append(parts, IncomingStockGuide(LoadToolTexts(context.Background(), permissions.TenantID)))
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }

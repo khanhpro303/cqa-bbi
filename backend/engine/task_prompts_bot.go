@@ -197,6 +197,7 @@ Chỉ dùng chương trình khi kết quả có state=current và nguồn đó c
 Nêu điều kiện mua, quà hoặc mức giảm và thời hạn theo giờ Việt Nam nếu có. Chỉ truyền SKU, số lượng và giá trị đơn khi đã biết đúng theo thể lệ. Với bậc hóa đơn Web Dealer, dùng tổng theo giá bán lẻ, bỏ dòng quà 0đ và chỉ dùng bậc cao nhất đủ điều kiện. Không cộng dồn ưu đãi giữa các chương trình hay kênh. Xác nhận phân bổ hàng, tồn quà và ưu đãi cuối tại kênh đặt hàng.
 
 Khi hỏi chung chương trình nào đang có, bỏ trống search. Chỉ điền search bằng tên hoặc mã chương trình, tên dòng sản phẩm hay SKU cụ thể mà người hỏi nêu. Tên đại lý và cụm như “khuyến mãi hiện có” không phải từ khóa sản phẩm hay chương trình. Nếu lỡ đưa từ khóa chung và kết quả rỗng, tra lại một lần với đúng nguồn và bỏ trống search.`,
+		DescribesTools: []string{"lookup_b2b_promotions"},
 	},
 	{
 		Key:          PromptKnowledgeImages,

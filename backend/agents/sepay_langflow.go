@@ -61,7 +61,7 @@ func RunZaloSePayLangflow(ctx context.Context, runner engine.FlowRunner, flow en
 
 	in.PermissionToken = permission
 	in.AgentToken = agentToken
-	in.Input, in.SystemPrompt = engine.AddZaloReplyGuide(in.Input, in.SystemPrompt, SePayPrompt(time.Now()))
+	in.Input, in.SystemPrompt = engine.AddZaloReplyGuide(in.Input, in.SystemPrompt, SePayPrompt(engine.LoadToolTexts(ctx, p.TenantID), time.Now()))
 	out, err := run(in)
 	if err != nil {
 		return out, err

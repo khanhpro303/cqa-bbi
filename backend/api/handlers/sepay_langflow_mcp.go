@@ -32,10 +32,10 @@ func visibleSePayLangflowTools(ctx context.Context, p *engine.GroupPermissionCon
 	if _, _, allowed := authorizedSePayLangflow(ctx, p); !allowed {
 		return nil
 	}
-	specs := append(sepay.Tools(), agents.SePayReportToolSpec())
+	specs := append(sepay.Tools(nil), agents.SePayReportToolSpec(nil))
 	tools := make([]erpMCPTool, 0, len(specs))
 	for _, tool := range specs {
-		tools = append(tools, erpMCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters})
+		tools = append(tools, worded(toolWords(engine.ToolTextKey(tool.Name), nil), erpMCPTool{Name: tool.Name, InputSchema: tool.Parameters}))
 	}
 	return tools
 }

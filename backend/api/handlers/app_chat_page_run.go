@@ -499,15 +499,14 @@ func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, ac
 	}
 }
 
-func appPageFindTool(modules []appPageModule) ai.ToolSpec {
+func appPageFindTool(texts engine.ToolTexts, modules []appPageModule) ai.ToolSpec {
 	names, about := make([]string, len(modules)), make([]string, len(modules))
 	for i, module := range modules {
 		names[i], about[i] = module.Name, module.Name+": "+module.What
 	}
 	return ai.ToolSpec{
-		Name: agents.ToolAppFind,
-		Description: "Tìm một mục trong các trang của ứng dụng (kèm id) và xem ở phân hệ đó người dùng làm được thao tác nào, cần trường nào. " +
-			"Luôn gọi công cụ này trước app_do. Để xem số liệu tổng hợp thì dùng app_read. Các phân hệ: " + strings.Join(about, "; ") + ".",
+		Name:        agents.ToolAppFind,
+		Description: texts.Text(engine.PromptToolAppFind, map[string]string{"phan_he": "Các phân hệ: " + strings.Join(about, "; ") + "."}),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -522,15 +521,14 @@ func appPageFindTool(modules []appPageModule) ai.ToolSpec {
 	}
 }
 
-func appPageDoTool(offers []appPageAction) ai.ToolSpec {
+func appPageDoTool(texts engine.ToolTexts, offers []appPageAction) ai.ToolSpec {
 	names := make([]string, len(offers))
 	for i, action := range offers {
 		names[i] = action.Name
 	}
 	return ai.ToolSpec{
-		Name: agents.ToolAppDo,
-		Description: "Làm một thao tác của ứng dụng thay người dùng, như khi họ bấm trên trang đó. Gọi app_find trước để có id và biết các trường của thao tác. " +
-			"Đơn hàng, vận đơn, việc nội bộ, ghi nhớ và giao việc cho trợ lý có công cụ riêng." + appChatCardSuffix,
+		Name:        agents.ToolAppDo,
+		Description: texts.Text(engine.PromptToolAppDo, nil),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

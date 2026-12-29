@@ -105,7 +105,7 @@ func TestLookAtAFileWithABrokenPage(t *testing.T) {
 // OpenAI refuses a request whose tool has a longer description.
 func TestToolDescriptionsFit(t *testing.T) {
 	for _, s := range Specs() {
-		if size := utf8.RuneCountInString(s.Description); size > 1024 {
+		if size := utf8.RuneCountInString(s.Words(nil)); size > 1024 {
 			t.Errorf("%s: %d characters", s.Name, size)
 		}
 	}

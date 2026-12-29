@@ -74,14 +74,18 @@ func toolTextSpecs(tools []erpMCPTool) []ai.ToolSpec {
 	return out
 }
 
+// toolTextFixture is a company that edited nothing.
+const toolTextFixture = "fixture"
+
 // toolTextSurfaces is everything the bots are told about their tools, by who
 // reads it: each security tier of the ERP MCP server (Zalo OA, personal Zalo
 // and Internbot, native and Langflow agents), the turns that get more tools
 // (staff chats, tasks, sales missions, SePay), the in-app chat (web and
 // Telegram), the guide tool mapping, and the lookup rules in the prompts.
-func toolTextSurfaces(t *testing.T) map[string][]toolText {
+func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	t.Helper()
-	const tenant = "fixture"
+	texts := engine.LoadToolTexts(t.Context(), tenant)
+	toolTextsOf := func(tools []erpMCPTool) []toolText { return toolTextsOf(wordTools(texts, tools)) }
 	visible := shipmentToolVisible
 	shipmentToolVisible = func(string) bool { return true }
 	t.Cleanup(func() { shipmentToolVisible = visible })
@@ -108,7 +112,7 @@ func toolTextSurfaces(t *testing.T) map[string][]toolText {
 	surfaces["second-brain/zalo"] = toolTextsOf(secondBrainTools(true))
 	surfaces["app-read"] = toolTextsOf([]erpMCPTool{appReadMCPTool(appReadModules())})
 	surfaces["chart"] = toolTextsOf([]erpMCPTool{chartMCPTool()})
-	surfaces["sepay"] = toolTextsOfSpecs(append(sepay.Tools(), agents.SePayReportToolSpec()))
+	surfaces["sepay"] = toolTextsOfSpecs(append(sepay.Tools(texts), agents.SePayReportToolSpec(texts)))
 
 	var taskTools, everyTool []string
 	for _, spec := range agenttask.Specs() {
@@ -123,7 +127,7 @@ func toolTextSurfaces(t *testing.T) map[string][]toolText {
 	erp := erpMCPListedTools(tenant, agents.TierPrivate, false, false)
 	erp = append(erp, agentMemoryMCPTools()...)
 	erp = append(erp, appReadMCPTool(appReadModules()), chartMCPTool())
-	chat := &appChatTools{erp: toolTextServer{toolTextSpecs(erp)}, person: workspacePerson{tenantID: tenant},
+	chat := &appChatTools{erp: toolTextServer{toolTextSpecs(wordTools(texts, erp))}, person: workspacePerson{tenantID: tenant},
 		scope: engine.GroupPermissionContext{TenantID: tenant, AgentTools: everyTool}}
 	chat.person.role = "owner"
 	listed, err := chat.ListTools(t.Context(), tenant, native.Auth{})
@@ -131,7 +135,7 @@ func toolTextSurfaces(t *testing.T) map[string][]toolText {
 		t.Fatal(err)
 	}
 	listed = slices.DeleteFunc(listed, func(spec ai.ToolSpec) bool { return spec.Name == agents.ToolAppFind || spec.Name == agents.ToolAppDo })
-	surfaces["in-app-chat"] = toolTextsOfSpecs(append(listed, appPageFindTool(appPageModules), appPageDoTool(appPageActions)))
+	surfaces["in-app-chat"] = toolTextsOfSpecs(append(listed, appPageFindTool(texts, appPageModules), appPageDoTool(texts, appPageActions)))
 
 	// The rules in the prompts are long and mostly edited in AI Engine: a
 	// digest of them, without the day they name.
@@ -154,7 +158,7 @@ func toolTextSurfaces(t *testing.T) map[string][]toolText {
 	rules("personal-zalo-staff", engine.GroupPermissionContext{AgentType: agents.TierPrivate, PersonalZalo: true}, false)
 	rules("internbot", engine.GroupPermissionContext{AgentType: agents.TierPublic, CustomerCode: "S001", PersonalZalo: true}, true)
 	rules("task", engine.GroupPermissionContext{AgentType: agents.TierPrivate, AgentTaskID: "task", AgentKey: "fixture", AgentTools: everyTool}, false)
-	surfaces["prompt/sepay"] = []toolText{{Name: "rules", Description: agents.SePayPrompt(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}}
+	surfaces["prompt/sepay"] = []toolText{{Name: "rules", Description: agents.SePayPrompt(texts, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}}
 	return surfaces
 }
 
@@ -200,7 +204,7 @@ func TestToolTextsAreWhatTheBotsRead(t *testing.T) {
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", " ")
-	if err := encoder.Encode(recordToolTexts(toolTextSurfaces(t))); err != nil {
+	if err := encoder.Encode(recordToolTexts(toolTextSurfaces(t, toolTextFixture))); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join("testdata", "tool_texts.json")

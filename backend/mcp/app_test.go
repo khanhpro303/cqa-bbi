@@ -22,13 +22,13 @@ func TestAppToolsSayWhatTheyNeed(t *testing.T) {
 			t.Errorf("%s is no longer a tool, or is offered", name)
 		}
 	}
-	if none := AppTools(models.UserTenant{Role: "member"}); len(none) != 0 {
+	if none := AppTools(models.UserTenant{Role: "member"}, nil); len(none) != 0 {
 		t.Errorf("a member with no grants is offered %d tools", len(none))
 	}
-	if all := AppTools(models.UserTenant{Role: "owner"}); len(all) != len(tools)-len(notInApp) {
+	if all := AppTools(models.UserTenant{Role: "owner"}, nil); len(all) != len(tools)-len(notInApp) {
 		t.Errorf("the owner is offered %d of %d tools", len(all), len(tools)-len(notInApp))
 	}
-	for _, spec := range AppTools(models.UserTenant{Role: "owner"}) {
+	for _, spec := range AppTools(models.UserTenant{Role: "owner"}, nil) {
 		encoded, _ := json.Marshal(spec.Parameters)
 		if strings.Contains(string(encoded), "tenant_id") {
 			t.Errorf("%s lets the model name a company", spec.Name)
@@ -43,7 +43,7 @@ func TestCallAppToolMySQL(t *testing.T) {
 		&models.Channel{ID: "app-" + other[:30], TenantID: other, Name: "Kênh công ty khác", ChannelType: "zalo_oa", ExternalID: other, CredentialsEncrypted: []byte("x"), Metadata: "{}"})
 	reader := h.newUser("member", `{"channels":"r"}`, h.tenant, other)
 	names := func(role, permissions string) (out []string) {
-		for _, spec := range AppTools(models.UserTenant{Role: role, Permissions: permissions}) {
+		for _, spec := range AppTools(models.UserTenant{Role: role, Permissions: permissions}, nil) {
 			out = append(out, spec.Name)
 		}
 		return out

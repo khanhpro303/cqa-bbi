@@ -53,6 +53,12 @@ func TestEveryTaskPromptIsClassified(t *testing.T) {
 		}
 	}
 	for _, p := range engine.TaskPrompts() {
+		if p.Kind == engine.TaskKindTool {
+			mark(p.Key, "tool text")
+			if len(p.DescribesTools) == 0 {
+				t.Errorf("tool text %s names no tool", p.Key)
+			}
+		}
 		if _, ok := seen[p.Key]; !ok {
 			t.Errorf("task prompt %s (%s) is not classified in agents/rules.go", p.Key, p.Title)
 		}

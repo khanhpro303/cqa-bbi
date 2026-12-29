@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // Training the second brain from the in-app chat, on the web and on Telegram:
@@ -23,9 +24,9 @@ import (
 // without it.
 const appSaveWait = 75 * time.Second
 
-func appChatSecondBrainTools() []ai.ToolSpec {
+func appChatSecondBrainTools(texts engine.ToolTexts) []ai.ToolSpec {
 	var out []ai.ToolSpec
-	for _, tool := range secondBrainTools(false) {
+	for _, tool := range wordTools(texts, secondBrainTools(false)) {
 		out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 	}
 	return out

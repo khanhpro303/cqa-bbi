@@ -30,11 +30,16 @@ type TaskPrompt struct {
 	Instructions string   `json:"default"`
 	Format       string   `json:"format"`
 	Required     []string `json:"required,omitempty"`
-	// Kind is empty for a prompt the AI reads, or TaskKindMessage for text
-	// the code sends to people as is (the Internbot draft frame...), with
-	// {name} Placeholders filled by FillMessageTemplate.
+	// Kind is empty for a prompt the AI reads, TaskKindMessage for text the
+	// code sends to people as is (the Internbot draft frame...), with {name}
+	// Placeholders filled by FillMessageTemplate, or TaskKindTool for the
+	// wording of an MCP tool, whose Placeholders are the parts the code owns
+	// (tool_texts.go).
 	Kind         string            `json:"kind,omitempty"`
 	Placeholders []TaskPlaceholder `json:"placeholders,omitempty"`
+	// DescribesTools names the MCP tools whose description the text is part
+	// of, whatever its kind: the AI Engine page lists these together.
+	DescribesTools []string `json:"describes_tools,omitempty"`
 }
 
 // TaskKindMessage marks a TaskPrompt that is a message template, not a prompt.
@@ -114,7 +119,7 @@ const CasualReplyQuiet = "[IM_LANG]"
 // taskPrompts is every prompt in display order. The chatbot turn rules and
 // the personal Zalo prompts live in task_prompts_bot.go, the knowledge base
 // prompts in task_prompts_knowledge.go.
-var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, shipmentTaskPrompts, alertTaskPrompts, paymentTaskPrompts, customerEmailTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts, appChatTitleTaskPrompts, appChatAbilityTaskPrompts, appChatConversationTaskPrompts, agentMemoryTaskPrompts, secondBrainTaskPrompts)
+var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, shipmentTaskPrompts, alertTaskPrompts, paymentTaskPrompts, customerEmailTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts, appChatTitleTaskPrompts, appChatAbilityTaskPrompts, appChatConversationTaskPrompts, agentMemoryTaskPrompts, secondBrainTaskPrompts, erpToolPrompts, workToolPrompts, dataToolPrompts)
 
 var coreTaskPrompts = []TaskPrompt{
 	{
@@ -395,11 +400,12 @@ Nhiệm vụ của bạn là phân tích tin nhắn của khách hàng và thự
 CHỈ trả về JSON, không thêm bất kỳ văn bản nào khác.`,
 	},
 	{
-		Key:          PromptKnowledgeTool,
-		Group:        "chatbot",
-		Title:        "Tra tài liệu nghiệp vụ (search_knowledge)",
-		Description:  "Mô tả công cụ search_knowledge mà bot thấy. Bot đọc đoạn này để quyết định khi nào tra trang Tài liệu chatbot (chính sách, bảo hành, giao hàng, hướng dẫn...). Sau khi sửa, bấm làm mới danh sách tool trên node MCP Tools của Langflow để bot nhận mô tả mới.",
-		Instructions: `Tra tài liệu nghiệp vụ của công ty (chính sách bán hàng, bảo hành, đổi trả, giao hàng, thanh toán, hướng dẫn sử dụng, giới thiệu sản phẩm, quy trình nội bộ...). Gọi khi câu hỏi cần kiến thức không có trong dữ liệu ERP (giá, tồn, đơn, công nợ dùng tool ERP). query là câu hỏi viết lại ngắn gọn, đủ ý, bằng tiếng Việt. Kết quả có passages và images; mỗi ảnh có image_id và mô tả (caption) nếu đã nhập. Chỉ trả lời theo dữ liệu tài liệu trả về; nếu không đoạn nào khớp thì nói chưa có thông tin, không tự bịa.`,
+		Key:            PromptKnowledgeTool,
+		Group:          "chatbot",
+		Title:          "Tra tài liệu nghiệp vụ (search_knowledge)",
+		Description:    "Mô tả công cụ search_knowledge mà bot thấy. Bot đọc đoạn này để quyết định khi nào tra trang Tài liệu chatbot (chính sách, bảo hành, giao hàng, hướng dẫn...). Sau khi sửa, bấm làm mới danh sách tool trên node MCP Tools của Langflow để bot nhận mô tả mới.",
+		Instructions:   `Tra tài liệu nghiệp vụ của công ty (chính sách bán hàng, bảo hành, đổi trả, giao hàng, thanh toán, hướng dẫn sử dụng, giới thiệu sản phẩm, quy trình nội bộ...). Gọi khi câu hỏi cần kiến thức không có trong dữ liệu ERP (giá, tồn, đơn, công nợ dùng tool ERP). query là câu hỏi viết lại ngắn gọn, đủ ý, bằng tiếng Việt. Kết quả có passages và images; mỗi ảnh có image_id và mô tả (caption) nếu đã nhập. Chỉ trả lời theo dữ liệu tài liệu trả về; nếu không đoạn nào khớp thì nói chưa có thông tin, không tự bịa.`,
+		DescribesTools: []string{"search_knowledge"},
 	},
 	{
 		Key:         PromptOrderRequest,
@@ -633,6 +639,10 @@ func TaskPromptInstructions(tenantID, key string) string {
 
 // PreviewTaskPrompt returns the saved task block before runtime inputs are filled.
 func PreviewTaskPrompt(ctx context.Context, tenantID string, p TaskPrompt) (string, error) {
+	if p.Kind == TaskKindTool {
+		texts, err := readToolTexts(ctx, tenantID)
+		return texts.Text(p.Key, nil), err
+	}
 	instructions, err := loadTaskPromptInstructions(ctx, tenantID, p)
 	if err != nil {
 		return "", err

@@ -10,7 +10,7 @@ import (
 )
 
 // Every task prompt in the AI Engine registry (engine.TaskPrompts) falls in
-// one of four kinds, and a test keeps the lists below complete:
+// one of five kinds, and a test keeps the lists below complete:
 //
 //   - standalonePrompts run their own AI call (classifiers, summaries,
 //     matchers). Agents do not change them.
@@ -19,6 +19,8 @@ import (
 //     (handover, group, customer card, session), not about a tool.
 //   - toolRules are added only when the answering agent has a tool they
 //     are about, so a debt agent is not taught stock rules it cannot use.
+//   - tool texts (engine.TaskKindTool) word an MCP tool in a tool list, for
+//     the agents that have it. Each names its tools itself (toolNeed).
 //   - messageTemplates are not prompts: the code sends them to people as is
 //     (engine.TaskKindMessage), so agents never add them to a prompt.
 
@@ -221,10 +223,20 @@ var standalonePrompts = []string{
 	engine.PromptAgentMemoryGuard,
 }
 
+// toolNeed is the tools that make a task prompt relevant: a tool rule's, or
+// the tools a tool text describes.
+func toolNeed(prompt engine.TaskPrompt) (ruleNeed, bool) {
+	if prompt.Kind == engine.TaskKindTool {
+		return ruleNeed{tools: prompt.DescribesTools}, true
+	}
+	need, ok := toolRules[prompt.Key]
+	return need, ok
+}
+
 // TaskPromptRunWhen describes the task's existing runtime conditions for the
 // AI Engine prompt editor, using the same tool requirements as Plan.UsesRule.
 func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
-	need, ok := toolRules[prompt.Key]
+	need, ok := toolNeed(prompt)
 	if !ok {
 		return prompt.Description
 	}
@@ -426,7 +438,8 @@ func ruleTools(need ruleNeed) []string {
 // agent has one of tools), "standalone" (its own AI call) or "message"
 // (text sent to people as is).
 func TaskPromptScope(key string) (scope string, tools []string) {
-	if need, ok := toolRules[key]; ok {
+	prompt, _ := engine.LookupTaskPrompt(key)
+	if need, ok := toolNeed(prompt); ok {
 		return "tool", ruleTools(need)
 	}
 	switch {
@@ -442,9 +455,11 @@ func TaskPromptScope(key string) (scope string, tools []string) {
 // prompt, for the agent editor.
 func ToolRules() map[string][]string {
 	out := map[string][]string{}
-	for key, need := range toolRules {
-		for _, t := range ruleTools(need) {
-			out[t] = append(out[t], key)
+	for _, prompt := range engine.TaskPrompts() {
+		if need, ok := toolNeed(prompt); ok {
+			for _, t := range ruleTools(need) {
+				out[t] = append(out[t], prompt.Key)
+			}
 		}
 	}
 	for t := range out {

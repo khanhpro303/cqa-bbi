@@ -33,6 +33,7 @@ Cách nói:
 - Số lượng gợi ý chỉ là đề xuất: hỏi khách có muốn lấy số đó không, không tự thêm vào giỏ khi khách chưa đồng ý.
 - Chỉ dùng giá và tình trạng hàng trong kết quả. Khi khách muốn xem màu/size hoặc đặt, dùng search_product_variants với parent_code hoặc order_cart_update như bình thường.
 - Không nói với khách về điểm số, tỉ lệ, thuật toán hay dữ liệu nội bộ (kể cả phân nhóm khách).`,
+		DescribesTools: []string{"recommend_products"},
 	},
 	{
 		Key:         PromptPurchaseHistoryTool,
@@ -41,5 +42,6 @@ Cách nói:
 		Description: "Mô tả công cụ customer_purchase_history mà trợ lý đọc: tóm tắt khách đã nhập dòng nào, nhóm hàng nào, lần gần nhất khi nào. Công cụ chỉ hiện với trợ lý được gán customer_purchase_history.",
 		Instructions: `Tra lịch sử nhập hàng của khách: tổng số đơn, nhóm hàng nhập nhiều, các dòng sản phẩm hay nhập (số lượng, lần nhập gần nhất), vài đơn gần đây và repurchase_cycles (dòng khách nhập theo chu kỳ: bao nhiêu ngày một lần, mỗi lần bao nhiêu, đến hạn chưa). Nhân viên tra thì có thêm customer_segment (phân nhóm RFM nội bộ, không nói với khách). Khách tự tra thì bỏ trống customer_code; nhân viên tra hộ thì truyền mã khách hàng.
 Dùng khi khách hỏi "lần trước tôi lấy mẫu gì", muốn đặt lại như đơn cũ, hoặc khi cần hiểu khách hay nhập gì trước khi tư vấn. Trả lời ngắn, chỉ nêu phần khách hỏi. Dòng có still_sold=false là mẫu không còn trong danh mục bán: không mời đặt lại mẫu đó, có thể gọi recommend_products với goal=similar để tìm mẫu thay thế. ai_summary (nếu có) là ghi chú AI viết sẵn về khách cho sale: dùng để nắm nhanh, còn số lượng và ngày tháng thì theo số liệu gốc bên cạnh.`,
+		DescribesTools: []string{"customer_purchase_history"},
 	},
 }

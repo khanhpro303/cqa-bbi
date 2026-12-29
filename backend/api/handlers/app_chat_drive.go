@@ -8,6 +8,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // The in-app chat finds in the company's Google Drive notes what the member
@@ -17,23 +18,19 @@ import (
 // search_drive: to a member both are "tài liệu", and one store does not tell
 // what the other holds. It comes with the answers too, whose guide knows of
 // one store and would end the search there.
-const appChatDriveToo = " Đoạn trả về không có hoặc chỉ nhắc sơ điều được hỏi thì phải tìm tiếp bằng search_drive (kho ghi chú nội bộ trên Google Drive) rồi mới được nói là tài liệu chưa có."
+func appChatDriveToo(texts engine.ToolTexts) string {
+	return texts.Text(engine.PromptToolKnowledgeAppNext, nil)
+}
 
 // appChatDriveRestricted comes with notes that only some may read. What the
 // chat prepares elsewhere is read by others, the chatbot documents by
 // customers.
-const appChatDriveRestricted = "Trong các ghi chú này có phần chỉ một số người trong công ty được đọc: trả lời người dùng thì được. " + appChatDriveKeep
-
-const appChatDriveKeep = "Không tự đưa nội dung ghi chú vào nơi người khác đọc được (việc giao cho agent của công ty, việc nội bộ, điều ghi nhớ chung, Tài liệu chatbot, tin nhắn). Người dùng yêu cầu thì báo rõ ai sẽ đọc được rồi mới soạn."
+const appChatDriveRestricted = "Trong các ghi chú này có phần chỉ một số người trong công ty được đọc: trả lời người dùng thì được. " + engine.DriveNotesKeep
 
 // appChatDriveMCPTool is search_drive as this chat has it.
-func appChatDriveMCPTool() ai.ToolSpec {
+func appChatDriveMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	tool := appChatTaskTool(agents.ToolSearchDrive)
-	tool.Description = "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive (quy trình, quy định, quy chuẩn, giá nội bộ, hướng dẫn...), chỉ trong phần người dùng được xem. " +
-		"Khác search_knowledge (Tài liệu chatbot) và read_file (file gửi trong chat). Hỏi về kiến thức, quy định, tài liệu của công ty thì tìm ở đây, kể cả khi search_knowledge đã trả về đoạn gần nghĩa. " +
-		"Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. " +
-		"Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. " +
-		"outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link. " + appChatDriveKeep
+	tool.Description = texts.Text(engine.PromptToolSearchDriveApp, nil)
 	return tool
 }
 

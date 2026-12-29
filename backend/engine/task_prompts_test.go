@@ -242,7 +242,7 @@ func TestFillMessageTemplate(t *testing.T) {
 // one the default uses is documented for the AI Engine page.
 func TestMessageTemplatesDocumentTheirPlaceholders(t *testing.T) {
 	for _, p := range TaskPrompts() {
-		if p.Kind != TaskKindMessage {
+		if p.Kind != TaskKindMessage && p.Kind != TaskKindTool {
 			if len(p.Placeholders) > 0 {
 				t.Errorf("%s: placeholders on a prompt", p.Key)
 			}
