@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Zalo OA báo sớm khi AI lỗi
+
+- Khách nhắn nhiều tin liền nhau (hệ thống gộp thành một lượt) mà AI lỗi kéo dài: bot thử lại 3 lần, khoảng 1 đến 4 phút cộng thời gian AI chạy, rồi xin lỗi khách và chuyển nhân viên nếu kênh có bật. Trước đây lượt gộp thử lại tới 25 lần nên khách có thể không nhận được phản hồi nào.
+- Tin lẻ vốn đã thử lại 3 lần, không đổi. Cách bot trả lời, quyền và cấu hình không đổi.
+
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 
 - **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.
