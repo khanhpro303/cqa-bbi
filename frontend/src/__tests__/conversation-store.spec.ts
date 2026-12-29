@@ -173,6 +173,65 @@ describe('the open conversation', () => {
   })
 })
 
+describe('the other accounts of the person in the same group', () => {
+  const group = (id: string, over: object = {}) => page([message('m1')], { conversation: { id, customer_name: 'Nhóm', message_count: 1, thread_type: 'group' }, send: { ...send, account: 'mine' }, ...over })
+  const other = { conversation_id: 'c2', channel_id: 'bot', sender_name: 'BBI', account: 'company' }
+
+  it('are asked for in a group on a linked Zalo only, and never shown beside another conversation', async () => {
+    api.get.mockResolvedValueOnce(group('c1', { conversation: { id: 'c1', customer_name: 'Hạnh', message_count: 1, thread_type: 'user' } }))
+    await store.openConversation('t1', 'c1')
+    await store.fetchOtherAccounts('t1', 'c1')
+    api.get.mockResolvedValueOnce(group('c1', { send }))
+    await store.openConversation('t1', 'c1')
+    await store.fetchOtherAccounts('t1', 'c1')
+    expect(api.get).toHaveBeenCalledTimes(2)
+
+    api.get.mockResolvedValueOnce(group('c1'))
+    await store.openConversation('t1', 'c1')
+    api.get.mockResolvedValueOnce({ data: { accounts: [other] } })
+    await store.fetchOtherAccounts('t1', 'c1')
+    expect(api.get).toHaveBeenLastCalledWith('/tenants/t1/conversations/c1/accounts')
+    expect(store.otherAccounts).toEqual([other])
+
+    const slow = later<unknown>()
+    api.get.mockReturnValueOnce(slow.promise)
+    const late = store.fetchOtherAccounts('t1', 'c1')
+    api.get.mockResolvedValueOnce(group('c3'))
+    await store.openConversation('t1', 'c3')
+    api.get.mockResolvedValueOnce({ data: { accounts: null } })
+    await store.fetchOtherAccounts('t1', 'c3')
+    slow.give({ data: { accounts: [other] } })
+    await late
+    expect(store.otherAccounts).toEqual([])
+  })
+
+  it('take what was written for the customer along, and nothing that was meant for an agent', () => {
+    const picture = new File(['x'], 'a.jpg')
+    store.writeDraft('c1', { text: 'Dạ còn hàng', files: [picture], thread: 'k1' })
+    store.writeDraft('c2', { text: 'Chào anh ' })
+    store.moveDraft('c1', 'c2')
+    expect(store.drafts.c2).toMatchObject({ text: 'Chào anh\nDạ còn hàng', files: [picture], thread: '', internal: false })
+    expect(store.drafts.c1).toBeUndefined()
+
+    store.writeDraft('c1', { text: 'Xem nợ khách này', internal: true })
+    store.moveDraft('c1', 'c2')
+    store.moveDraft('c2', 'c1')
+    expect([store.drafts.c1!.text, store.drafts.c2!.text]).toEqual(['Xem nợ khách này', 'Chào anh\nDạ còn hàng'])
+  })
+})
+
+describe('the own Zalo of the person', () => {
+  it('is known from the first page, and kept while more rows come', async () => {
+    api.get.mockResolvedValueOnce({ data: { data: [row('a', '5')], total: 2, next_cursor: 'n1', own_zalo: true } })
+    await store.fetchConversations('t1')
+    api.get.mockResolvedValueOnce({ data: { data: [row('b', '4')], total: 2, next_cursor: '' } })
+    await store.fetchMoreConversations('t1')
+    expect(store.ownZalo).toBe(true)
+    store.reset('t1')
+    expect(store.ownZalo).toBe(false)
+  })
+})
+
 describe('a message to the customer', () => {
   it('stands there at once, and the server puts the real one in its place', async () => {
     api.get.mockResolvedValueOnce({ data: { data: [row('b', '2026-12-28T02:00:00Z'), row('c1', '2026-12-28T01:00:00Z')], total: 2, next_cursor: '' } })

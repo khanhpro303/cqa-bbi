@@ -19,6 +19,10 @@ const (
 	PermAIAgents  = "ai_agents" // Legacy key for product recommendation operations
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
+	// PermCompanyZalo: write to customers as the company's Zalo, that is a Zalo OA
+	// or a personal account that is not a staff member's own (w). It adds to
+	// messages:w, which is enough for one's own Zalo and the other channels.
+	PermCompanyZalo = "company_zalo"
 	// PermServiceQuality: báo cáo, đánh giá và hàng chờ Messenger.
 	PermServiceQuality = "service_quality"
 	// PermSalesAgents: create and edit Sales agents and the sales
@@ -49,7 +53,7 @@ const (
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
-	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
+	PermChannels, PermMessages, PermCompanyZalo, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
 	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
 	PermAppChatTelegram, PermSecondBrain,
@@ -128,6 +132,28 @@ func ExpandServiceQualityPermission(permissions string) (string, bool) {
 		return permissions, false
 	}
 	perms[PermServiceQuality] = readWrite(perms[PermMessages])
+	out, err := json.Marshal(perms)
+	if err != nil {
+		return permissions, false
+	}
+	return string(out), true
+}
+
+// ExpandCompanyZaloPermission lets the members who answer customers go on
+// writing as the company's Zalo. An explicit value, including "", takes
+// precedence.
+func ExpandCompanyZaloPermission(permissions string) (string, bool) {
+	var perms map[string]string
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
+		return permissions, false
+	}
+	if _, ok := perms[PermCompanyZalo]; ok {
+		return permissions, false
+	}
+	perms[PermCompanyZalo] = ""
+	if hasLetter(perms[PermMessages], 'w') {
+		perms[PermCompanyZalo] = "rw"
+	}
 	out, err := json.Marshal(perms)
 	if err != nil {
 		return permissions, false

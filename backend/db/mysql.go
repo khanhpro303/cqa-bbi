@@ -263,6 +263,9 @@ func AutoMigrate() error {
 	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
 		return fmt.Errorf("migrate service quality permissions: %w", err)
 	}
+	if err := migrateMemberPermissionGroups(companyZaloPermissionMigrationKey, models.ExpandCompanyZaloPermission); err != nil {
+		return fmt.Errorf("migrate company Zalo permissions: %w", err)
+	}
 	if err := markGuideSeenByCurrentUsers(); err != nil {
 		return fmt.Errorf("mark the app guide as seen by current users: %w", err)
 	}
@@ -287,6 +290,7 @@ func AutoMigrate() error {
 const (
 	memberPermissionGroupsMigrationKey   = "migration_member_permission_groups_v1"
 	serviceQualityPermissionMigrationKey = "migration_service_quality_permission_v1"
+	companyZaloPermissionMigrationKey    = "migration_company_zalo_permission_v1"
 )
 
 // migrateMemberPermissionGroups applies a permission backfill once across app instances.

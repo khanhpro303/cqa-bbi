@@ -3,14 +3,14 @@
 Kênh **Zalo cá nhân** đưa bản sao hội thoại 1:1 và nhóm vào CQA để đọc, phân tích và dùng cho các luồng được cấp quyền. Kênh nhận dữ liệu qua dịch vụ gateway riêng, vì vậy cách kết nối khác Zalo OA.
 
 ::: tip Trả lời khách ngay trong CQA
-Mở **Tin nhắn** để đọc và [trả lời khách](./messages.md#tra-loi-khach), chat riêng hay nhóm, bằng chính tài khoản Zalo đã kết nối. Kênh đặt ở chế độ Chatbot, Internbot hay chỉ đồng bộ đều trả lời được. Bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
+Mở **Tin nhắn** để đọc và [trả lời khách](./messages.md#tra-loi-khach), chat riêng hay nhóm, bằng chính tài khoản Zalo đã kết nối. [Zalo riêng của nhân viên](#zalo-nay-cua-ai) thì chỉ người đó nhắn được. Kênh đặt ở chế độ Chatbot, Internbot hay chỉ đồng bộ đều trả lời được. Bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
 :::
 
 ## Ai có thể thao tác
 
 - Người có quyền xem **Kênh chat** mở được chi tiết và lịch sử kênh.
 - Người có quyền sửa **Kênh chat** tạo kênh, đổi cài đặt, kết nối gateway và yêu cầu lấy tin mới.
-- Owner hoặc admin duyệt truy cập, liên kết danh tính và đổi chế độ Chatbot/Internbot.
+- Owner hoặc admin duyệt truy cập, liên kết danh tính, đổi chế độ Chatbot/Internbot và chọn [Zalo này của ai](#zalo-nay-cua-ai).
 - Xóa toàn bộ hội thoại của kênh hoặc xóa cả kênh cần quyền xóa **Kênh chat**.
 
 Một số khối như giao nhiệm vụ Sales còn phụ thuộc quyền của module tương ứng. Nếu không thấy một tab hoặc nút, hãy kiểm tra vai trò và quyền trong workspace trước.
@@ -34,12 +34,33 @@ Nếu QR hết hạn, bấm **Lấy mã QR mới**. Nếu đã có phiên nhưng
 | Tab | Nội dung chính |
 | --- | --- |
 | **Chung** | Trạng thái gateway, QR, tài khoản đã kết nối, phạm vi và chu kỳ đồng bộ. |
-| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và người phụ trách. |
+| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và chọn [Zalo này của ai](#zalo-nay-cua-ai). |
 | **Duyệt truy cập** | Owner/admin duyệt hoặc từ chối chat 1:1 và nhóm được phép dùng các luồng bot. Tab chỉ hiện khi chế độ hiện tại cần duyệt. |
 | **Kỹ thuật** | Endpoint và trạng thái tích hợp dành cho người vận hành hệ thống. Không chia sẻ mã bảo mật kết nối. |
 | **Lịch sử** | Các lần nhập dữ liệu thành công hoặc lỗi, có bộ lọc chỉ xem lỗi. |
 
 Số **Tổng cuộc chat** mở thẳng trang **Tin nhắn** và lọc theo kênh hiện tại.
+
+## Zalo này của ai {#zalo-nay-cua-ai}
+
+Thẻ **Zalo này của ai?** trong tab **Nhân viên và khách** quyết định ai được nhắn khách bằng tài khoản này từ CQA. Owner hoặc admin chọn; người khác chỉ xem.
+
+| Lựa chọn | Ai nhắn được từ trang **Tin nhắn** | Bot |
+| --- | --- | --- |
+| **Zalo công ty** (mặc định) | Người có quyền Sửa **Hội thoại** và quyền **Nhắn bằng Zalo công ty** | Bật được Chatbot hoặc Internbot |
+| **Zalo riêng của nhân viên** | Chỉ người được chọn, không cần quyền **Nhắn bằng Zalo công ty** | Không bật được |
+
+Để một nhân viên nhắn bằng Zalo của họ trong CQA:
+
+1. [Tạo kênh Zalo cá nhân](#tao-va-ket-noi-kenh) cho họ và nhờ họ quét mã QR bằng điện thoại của mình. Mỗi Zalo là một kênh.
+2. Mở tab **Nhân viên và khách**, chọn **Zalo riêng của nhân viên**, chọn tên họ rồi bấm **Lưu**.
+3. Kiểm tra họ có quyền Sửa **Hội thoại**.
+
+- Kênh đang bật bot thì tắt bot trước rồi mới chọn được **Zalo riêng của nhân viên**.
+- Người đó rời workspace hoặc kênh nối sang tài khoản Zalo khác thì không ai nhắn được bằng Zalo này cho tới khi chọn lại chủ. Kênh không tự trở thành Zalo công ty.
+- Nhóm trên Zalo riêng của nhân viên không hiện trong danh sách chọn nhóm cho chiến dịch, nhiệm vụ bán hàng, và không vào báo cáo vận hành khi báo cáo để mặc định lấy mọi kênh. Chọn đích danh kênh đó thì báo cáo vẫn lấy.
+- Người có quyền Xem **Hội thoại** đọc được các chat đã đồng bộ. Nếu chỉ cần chat công việc, chọn phạm vi đồng bộ **Nhóm** khi tạo kênh.
+- Mọi tài khoản Zalo dùng chung một dịch vụ gateway với bot. Nên thử với vài người trước rồi mới thêm nhiều.
 
 ## Liên kết nhân viên và khách
 

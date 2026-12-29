@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 )
@@ -24,10 +25,17 @@ type conversationListFilters struct {
 	ThreadType  string
 	Search      string
 	Evaluation  string
+	// OwnZaloOf leaves only the chats on this member's own Zalo.
+	OwnZaloOf string
 }
 
 func conversationListFiltersFromRequest(c *gin.Context) conversationListFilters {
+	own := ""
+	if c.Query("account") == inbox.AccountMine {
+		own = middleware.GetUserID(c)
+	}
 	return conversationListFilters{
+		OwnZaloOf:   own,
 		ID:          c.Query("conversation_id"),
 		ChannelID:   c.Query("channel_id"),
 		ChannelType: c.Query("channel_type"),
@@ -53,6 +61,9 @@ func conversationListQuery(database *gorm.DB, tenantID string, filters conversat
 	if filters.ChannelType != "" {
 		query = query.Joins("JOIN channels ON channels.id = conversations.channel_id").
 			Where("channels.channel_type = ?", filters.ChannelType)
+	}
+	if filters.OwnZaloOf != "" {
+		query = query.Where("conversations.channel_id IN (?)", db.OwnZaloChannels(database, tenantID, filters.OwnZaloOf).Select("id"))
 	}
 	if filters.Search != "" {
 		query = query.Where("conversations.customer_name LIKE ?", "%"+filters.Search+"%")
@@ -146,6 +157,15 @@ func ListConversations(c *gin.Context) {
 		return
 	}
 
+	// Whether the page offers to show only the chats of their own Zalo.
+	var ownZalo int64
+	if cursor == "" {
+		if err := db.OwnZaloChannels(db.DB.WithContext(c.Request.Context()), tenantID, view.userID).Count(&ownZalo).Error; err != nil {
+			inboxFail(c, err)
+			return
+		}
+	}
+
 	// Get channel info for each conversation
 	channelMap := make(map[string]models.Channel)
 	var channelIDs []string
@@ -160,6 +180,11 @@ func ListConversations(c *gin.Context) {
 		for _, ch := range channels {
 			channelMap[ch.ID] = ch
 		}
+	}
+	accounts, err := inboxAccounts(c.Request.Context(), view.userID, channelMap)
+	if err != nil {
+		inboxFail(c, err)
+		return
 	}
 
 	type ConvResponse struct {
@@ -176,6 +201,7 @@ func ListConversations(c *gin.Context) {
 		OwnerName         string  `json:"owner_name,omitempty"`
 		OwnerEmail        string  `json:"owner_email,omitempty"`
 		CreatedAt         string  `json:"created_at"`
+		inboxAccount
 		inboxRow
 	}
 
@@ -202,13 +228,14 @@ func ListConversations(c *gin.Context) {
 			OwnerName:         meta.OwnerName,
 			OwnerEmail:        meta.OwnerEmail,
 			CreatedAt:         pkg.ToVN(conv.CreatedAt).Format("2006-01-02T15:04:05+07:00"),
+			inboxAccount:      accounts[conv.ChannelID],
 			inboxRow:          extras[conv.ID],
 		}
 	}
 
 	answer := gin.H{"data": results, "page": page, "per_page": perPage, "next_cursor": next}
 	if cursor == "" {
-		answer["total"], answer["counts"] = total, counts
+		answer["total"], answer["counts"], answer["own_zalo"] = total, counts, ownZalo > 0
 	}
 	c.JSON(http.StatusOK, answer)
 }

@@ -76,6 +76,7 @@
         @work="give"
         @find="find"
         @read="read"
+        @account="changeAccount"
       />
       <!-- Nothing open yet -->
       <div v-else-if="!phone" class="messages-blank">
@@ -219,11 +220,11 @@ const channelOptions = computed(() => channels.channels
   .map(item => ({ title: item.name, value: item.id, channel_type: item.channel_type, avatar_url: avatarOf(item.id, item.channel_type) })))
 
 // ---------- The list ----------
-const filters = ref<InboxFilters>({ view: 'all', kind: '', channel: typeof route.query.channel_id === 'string' ? route.query.channel_id : '', verdict: '', search: '' })
+const filters = ref<InboxFilters>({ view: 'all', kind: '', own: false, channel: typeof route.query.channel_id === 'string' ? route.query.channel_id : '', verdict: '', search: '' })
 const query = () => {
-  const { view, kind, channel: channelId, verdict, search } = filters.value
+  const { view, kind, own, channel: channelId, verdict, search } = filters.value
   return {
-    ...(view !== 'all' ? { view } : {}), ...(kind ? { channel_type: kind } : {}), ...(channelId ? { channel_id: channelId } : {}),
+    ...(view !== 'all' ? { view } : {}), ...(kind ? { channel_type: kind } : {}), ...(own ? { account: 'mine' } : {}), ...(channelId ? { channel_id: channelId } : {}),
     ...(verdict ? { evaluation: verdict } : {}), ...(search ? { search } : {}),
   }
 }
@@ -265,7 +266,9 @@ const customer = computed(() => shownConversation.value?.customer_name || row.va
 const channel = computed(() => {
   const id = row.value?.channel_id || store.currentConversation?.channel_id || '', known = channelById.value.get(id)
   const type = row.value?.channel_type || known?.channel_type || ''
-  return { id, type, name: row.value?.channel_name || known?.name || '', avatarUrl: avatarOf(id, type) }
+  // The rules of the open conversation are the newest word on whose account it is.
+  const { account, account_owner: accountOwner } = (store.currentConversation?.id === openId.value && store.send) || row.value || {}
+  return { id, type, name: row.value?.channel_name || known?.name || '', avatarUrl: avatarOf(id, type), account, accountOwner }
 })
 const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger' : isZaloOaChannel(channel.value.type) || channel.value.type === 'personal_zalo_import' ? 'zalo' : 'default'))
 /** A conversation that a link led to stands on top of the list when that does not hold it. */
@@ -308,6 +311,7 @@ async function openConversation(id: string, { workId: from, around = '' }: { wor
     if (mine.signal.aborted) return
     loadingMessages.value = false
     if (from) workIds.value = [...ids].reverse()
+    if (other) void store.fetchOtherAccounts(tenantId.value, id).catch(() => { /* It goes on with this one. */ })
   } catch {
     if (mine.signal.aborted) return
     loadingMessages.value = false
@@ -326,6 +330,12 @@ async function openFromList(id: string, keys: boolean) {
   await opening
   await nextTick()
   if (keys && openId.value === id && document.activeElement === chosen) pane.value?.focus()
+}
+/** Goes on with another Zalo of theirs, in the conversation that one has with the same group. */
+async function changeAccount(id: string) {
+  store.moveDraft(openId.value, id)
+  await openFromList(id, false)
+  if (openId.value === id) pane.value?.focus()
 }
 function close() {
   const id = openId.value, inside = desk.value?.contains(document.activeElement)

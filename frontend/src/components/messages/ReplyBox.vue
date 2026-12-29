@@ -16,11 +16,13 @@
       <div v-else-if="shut" key="shut" class="reply-line is-why" data-testid="reply-shut">
         <v-icon size="16" aria-hidden="true">mdi-lock-outline</v-icon>
         <span>{{ why }}</span>
-        <button type="button" @click="emit('ask')"><v-icon size="15" aria-hidden="true">mdi-source-branch</v-icon>{{ t('msg_ask_agent') }}</button>
+        <AccountSwitch v-if="store.otherAccounts.length" shut :accounts="store.otherAccounts" @pick="emit('account', $event)" />
+        <button v-else type="button" @click="emit('ask')"><v-icon size="15" aria-hidden="true">mdi-source-branch</v-icon>{{ t('msg_ask_agent') }}</button>
       </div>
       <div v-else key="out" class="reply-line">
         <v-icon size="15" aria-hidden="true">mdi-eye-outline</v-icon>
         <span>{{ rules?.sender_name ? t('msg_reply_as', { name: rules.sender_name }) : t('msg_reply_seen') }}</span>
+        <AccountSwitch v-if="rules?.account" :label="zaloAccountLabel(rules.account, rules.account_owner, t)" :accounts="store.otherAccounts" @pick="emit('account', $event)" />
         <button v-if="fromThread" type="button" class="reply-from" :title="t('msg_reply_from_remove')" @click="write({ thread: '' })">
           <v-icon size="13" aria-hidden="true">mdi-source-branch</v-icon><span>{{ fromThread }}</span><v-icon size="13" aria-hidden="true">mdi-close</v-icon>
         </button>
@@ -72,10 +74,12 @@ import { useI18n } from 'vue-i18n'
 import { NO_REPLY, useConversationStore, type ReplyDraft } from '../../stores/conversations'
 import { useChatHere } from '../../stores/appChat'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, sameFile } from '../agent-tasks/giveTask'
+import { zaloAccountLabel } from '../../utils/channel'
 import ChatFiles from '../app-chat/ChatFiles.vue'
 import ChatTagger from '../app-chat/ChatTagger.vue'
 import { agentsLike, type Tag } from '../app-chat/tagging'
 import type { ChatAgent } from '../app-chat/types'
+import AccountSwitch from './AccountSwitch.vue'
 
 const props = defineProps<{ conversationId: string; customer: string; /** The app the customer writes in. */ app: string }>()
 const emit = defineEmits<{
@@ -85,6 +89,8 @@ const emit = defineEmits<{
   work: [draft: ReplyDraft]
   /** Begin a thread without words. */
   ask: []
+  /** Write with another account, in the conversation that one has with the group. */
+  account: [conversationId: string]
 }>()
 const { t, te, locale } = useI18n()
 const store = useConversationStore()
@@ -98,8 +104,9 @@ const rules = computed(() => store.send)
 /** Nothing can go to the customer, by the word of the server. Until it has spoken the box is there. */
 const shut = computed(() => rules.value?.allowed === false)
 const why = computed(() => {
-  const key = `msg_shut_${rules.value?.reason}`
-  return t(te(key) ? key : 'msg_shut_unsupported', { app: props.app })
+  const { reason, account_owner: name = '' } = rules.value ?? {}
+  const key = `msg_shut_${reason === 'staff_account' && !name ? 'nobodys_account' : reason}`
+  return t(te(key) ? key : 'msg_shut_unsupported', { app: props.app, name })
 })
 const draft = computed(() => store.drafts[props.conversationId] ?? NO_REPLY)
 const write = (change: Partial<ReplyDraft>) => { store.writeDraft(props.conversationId, change) }

@@ -626,6 +626,7 @@ async function saveEdit() {
     const response = isAxiosError<{ error?: string; details?: string }>(error) ? error.response?.data : undefined
     const errorLabels = {
       ai_agents_off: 'ag_off_error',
+      staff_account_no_bot: 'channel_staff_no_bot',
       internbot_enable_separately: 'personal_zalo_internbot_save_mode_first',
       internbot_supervisor_unavailable: 'personal_zalo_internbot_group_unavailable',
       personal_zalo_roster_unavailable: 'personal_zalo_internbot_groups_unavailable',

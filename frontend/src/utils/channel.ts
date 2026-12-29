@@ -1,7 +1,7 @@
 // Shared helpers for rendering a conversation/channel source by its `channel_type`.
 // Valid types come from the backend Channel model: zalo_oa | facebook | personal_zalo_import | instagram | shopee.
 
-type Translate = (key: string) => string
+type Translate = (key: string, named?: Record<string, unknown>) => string
 
 export const ZALO_LOGO_URL = '/assets/brand/zalo-logo.svg'
 
@@ -107,4 +107,27 @@ export function channelTypeBareColor(type: string): string {
 /** MDI fallback icon for a channel type's avatar. */
 export function channelTypeIcon(type: string): string {
   return ICON_BY_TYPE[type] ?? 'mdi-chat'
+}
+
+/** The owner's name when the channel is a staff member's own Zalo ('' when it has none), or null for the company's. */
+export function readStaffZalo(channel: { external_id: string; metadata?: string }): { owner: string } | null {
+  try {
+    const { staff_account: staff, account_owners: owners } = JSON.parse(channel.metadata || '{}') as { staff_account?: boolean; account_owners?: { account_external_id?: string; user_name?: string }[] }
+    return staff === true ? { owner: owners?.find(owner => (owner.account_external_id ?? '') === channel.external_id)?.user_name ?? '' } : null
+  } catch { return null }
+}
+
+/** Whose Zalo a chat is on, for the person who looks at it: their own, a colleague's or the company's; '' on other channels. */
+export type ZaloAccount = 'mine' | 'staff' | 'company' | ''
+
+/** "Zalo của tôi", "Zalo công ty"; `owner` is the colleague's name. */
+export function zaloAccountLabel(account: ZaloAccount | undefined, owner: string | undefined, t: Translate): string {
+  if (account === 'staff') return owner ? t('msg_zalo_staff', { name: owner }) : t('msg_zalo_nobody')
+  return account ? t(`msg_zalo_${account}`) : ''
+}
+
+/** Where a chat comes from, in a word or two. A fanpage goes by the name of its chat app, a linked Zalo by whose it is. */
+export function chatSourceLabel(chat: { channel_type: string; account?: ZaloAccount; account_owner?: string }, t: Translate): string {
+  if (chat.channel_type === 'facebook') return 'Messenger'
+  return (chat.channel_type === 'personal_zalo_import' && zaloAccountLabel(chat.account, chat.account_owner, t)) || channelTypeLabel(chat.channel_type, t)
 }

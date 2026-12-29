@@ -153,7 +153,7 @@ func (s *Service) deliver(ctx context.Context, row models.InboxOutgoing) error {
 	case errors.As(err, &refused):
 		return s.end(save, row, Failed, refused.Code)
 	case errors.As(err, &closed):
-		return s.end(save, row, notSent(row), CodeChannelOff)
+		return s.end(save, row, notSent(row), closed.code())
 	case errors.Is(err, ErrUnavailable):
 		if err := s.DB.WithContext(save).Model(&models.InboxOutgoing{}).Where("id = ? AND status = ?", row.ID, Sending).
 			Updates(map[string]any{"status": Queued, "error": CodeGatewayOffline, "next_at": time.Now().UTC().Add(retryAfter), "updated_at": time.Now().UTC()}).Error; err != nil {
@@ -169,6 +169,15 @@ func (s *Service) deliver(ctx context.Context, row models.InboxOutgoing) error {
 		}
 		return s.end(save, row, Unknown, CodeInterrupted)
 	}
+}
+
+// code is what the page says of a message whose turn came too late.
+func (c CannotSend) code() string {
+	switch c.Reason {
+	case ReasonNoPermission, ReasonCompanyAccount, ReasonStaffAccount:
+		return CodeNoPermission
+	}
+	return CodeChannelOff
 }
 
 type delivery struct {
@@ -188,7 +197,7 @@ func (s *Service) send(ctx context.Context, row models.InboxOutgoing) (delivery,
 	if err != nil {
 		return delivery{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	able, err := s.ability(ctx, s.DB, channel, conversation)
+	able, err := s.ability(ctx, s.DB, row.UserID, channel, conversation)
 	if err != nil {
 		return delivery{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}

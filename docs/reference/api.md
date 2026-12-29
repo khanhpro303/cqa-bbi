@@ -92,11 +92,14 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/channels/:channelId` | `channels:r` |
 | `PUT` | `/tenants/:tenantId/channels/:channelId` | `channels:w` |
 | `DELETE` | `/tenants/:tenantId/channels/:channelId` | `channels:d` |
+| `GET` | `/tenants/:tenantId/channels/:channelId/account-owners` | `channels:r` |
+| `PUT` | `/tenants/:tenantId/channels/:channelId/account-owners` | Owner hoặc Admin |
 | `POST` | `/tenants/:tenantId/channels/:channelId/sync` | `channels:w` |
 | `POST` | `/tenants/:tenantId/channels/:channelId/test` | `channels:r` |
 | `GET` | `/tenants/:tenantId/conversations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:r` |
-| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w` |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được |
+| `GET` | `/tenants/:tenantId/conversations/:conversationId/accounts` | `messages:r` |
 | `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w` |
 | `POST` | `/tenants/:tenantId/conversations/:conversationId/read` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/threads` | `messages:r` |

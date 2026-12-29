@@ -28,7 +28,11 @@
           </button>
         </div>
         <div class="inbox-kinds" role="group" :aria-label="t('channel_type')">
-          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, channel: '' })">
+          <button v-if="store.ownZalo || filters.own" type="button" class="inbox-kind" :title="t('msg_zalo_mine_hint')" :aria-pressed="filters.own" data-testid="inbox-own" @click="set({ own: !filters.own, kind: '', channel: '' })">
+            <ChannelAvatar channel-type="zalo_oa" size="18" aria-hidden="true" />
+            <span class="inbox-kind__name">{{ t('msg_zalo_mine') }}</span>
+          </button>
+          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, own: false, channel: '' })">
             <ChannelAvatar :channel-type="kind.value" size="18" aria-hidden="true" />
             <span class="inbox-kind__name">{{ kind.title }}</span>
           </button>
@@ -82,7 +86,7 @@ import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import InboxRow from './InboxRow.vue'
 
-export interface InboxFilters { view: InboxView; kind: string; channel: string; verdict: string; search: string }
+export interface InboxFilters { view: InboxView; kind: string; /** Only the chats of the person's own Zalo. */ own: boolean; channel: string; verdict: string; search: string }
 
 const props = defineProps<{
   openId: string
@@ -128,8 +132,8 @@ const verdicts = computed(() => [
 ])
 const rows = computed(() => (props.extra ? [props.extra, ...store.conversations] : store.conversations))
 const empty = computed(() => {
-  const { view, kind, search: words } = filters.value
-  if (kind || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
+  const { view, kind, own, search: words } = filters.value
+  if (kind || own || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !own && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
   if (view !== 'all') return { icon: 'mdi-check-circle-outline', text: `msg_empty_${view}`, connect: false }
   return { icon: 'mdi-message-text-outline', text: 'msg_empty_desc', connect: !!props.channelsPage }
 })

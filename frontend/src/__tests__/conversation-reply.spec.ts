@@ -7,7 +7,7 @@ import SendState from '../components/messages/SendState.vue'
 import { lastWords, plainAnswer } from '../components/messages/sendWords'
 import i18n from '../i18n'
 import { CHAT_HERE, useThreadChatStore } from '../stores/appChat'
-import { useConversationStore, type OutgoingMessage, type SendRules } from '../stores/conversations'
+import { useConversationStore, type OtherAccount, type OutgoingMessage, type SendRules } from '../stores/conversations'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
@@ -24,7 +24,7 @@ beforeEach(() => {
   for (const call of Object.values(api)) call.mockReset()
 })
 /** The box of a conversation, by the rules the server gave for it. */
-async function box(rules: Partial<SendRules> = {}, tools = ['my_assistant_work']) {
+async function box(rules: Partial<SendRules> = {}, tools = ['my_assistant_work'], stubs: Record<string, object> = {}) {
   const store = useConversationStore()
   const chat = useThreadChatStore()
   chat.enter('t1', 'u1', false)
@@ -34,7 +34,7 @@ async function box(rules: Partial<SendRules> = {}, tools = ['my_assistant_work']
   await store.openConversation('t1', 'c1')
   const wrapper = mount(ReplyBox, {
     props: { conversationId: 'c1', customer: 'Chị Hạnh', app: 'Zalo' }, attachTo: document.body,
-    global: { plugins: [i18n], provide: { [CHAT_HERE as symbol]: chat }, stubs: { VIcon: true, VSpacer: true } },
+    global: { plugins: [i18n], provide: { [CHAT_HERE as symbol]: chat }, stubs: { VIcon: true, VSpacer: true, ...stubs } },
   })
   const field = () => wrapper.get<HTMLTextAreaElement>(find('reply-input'))
   return { wrapper, store, chat, field, type: (text: string) => field().setValue(text), enter: (more = {}) => field().trigger('keydown', { key: 'Enter', ...more }) }
@@ -92,6 +92,52 @@ describe('where the customer is answered', () => {
       expect(wrapper.get(find('reply-shut')).text()).not.toMatch(/msg_/)
       await wrapper.get(`${find('reply-shut')} button`).trigger('click')
       expect(wrapper.emitted('ask')).toHaveLength(1)
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('whose Zalo it goes out with', () => {
+  const other = (id: string, over: Partial<OtherAccount> = {}): OtherAccount => ({ conversation_id: id, channel_id: `ch-${id}`, sender_name: `Zalo ${id}`, account: 'company', ...over })
+  // Shows the menu as if it stood open.
+  const open = { VMenu: { template: '<div><slot name="activator" :props="{}" /><slot /></div>' }, VList: { template: '<div><slot /></div>' }, VListItem: { props: ['title', 'subtitle'], template: '<button><slot name="prepend" />{{ title }} {{ subtitle }}</button>' } }
+
+  it('names it beside the logo, and asks nothing where there is no choice', async () => {
+    for (const [rules, words] of [[{ account: 'mine' }, 'Zalo của tôi'], [{ account: 'company' }, 'Zalo công ty']] as const) {
+      const { wrapper } = await box(rules)
+      expect(wrapper.get(find('account-label')).text()).toBe(words)
+      expect(wrapper.get(`${find('account-label')} img`).attributes('src')).toMatch(/zalo/i)
+      expect(wrapper.find(find('account-switch')).exists()).toBe(false)
+      wrapper.unmount()
+    }
+    const { wrapper } = await box()
+    expect(wrapper.find(find('account-label')).exists()).toBe(false)
+  })
+
+  it('leads to the conversation another account has with the same group', async () => {
+    const { wrapper, store } = await box({ account: 'mine' }, undefined, open)
+    store.otherAccounts = [other('c2'), other('c3')]
+    await flushPromises()
+    expect(wrapper.get(find('account-switch')).text()).toBe('Zalo của tôi')
+    expect(wrapper.findAll(find('account-option')).map(o => o.text())).toEqual(['Zalo công ty Zalo c2', 'Zalo công ty Zalo c3'])
+    await wrapper.findAll(find('account-option'))[1]!.trigger('click')
+    expect(wrapper.emitted('account')).toEqual([['c3']])
+  })
+
+  it('says whose it is where the person cannot write, and shows the way out in one press', async () => {
+    for (const [rules, words] of [
+      [{ reason: 'company_account', account: 'company' }, 'Zalo công ty'],
+      [{ reason: 'staff_account', account: 'staff', account_owner: 'An' }, 'An'],
+      [{ reason: 'staff_account', account: 'staff' }, 'chưa'],
+    ] as const) {
+      const { wrapper, store } = await box({ allowed: false, ...rules })
+      const line = wrapper.get(find('reply-shut'))
+      expect(line.text()).toContain(words)
+      expect(line.text()).not.toMatch(/msg_|\{/)
+      store.otherAccounts = [other('c2', { account: 'mine' })]
+      await flushPromises()
+      await wrapper.get(find('account-switch')).trigger('click')
+      expect(wrapper.emitted('account')).toEqual([['c2']])
       wrapper.unmount()
     }
   })

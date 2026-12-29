@@ -4,6 +4,7 @@ import axios from 'axios'
 import api from '../api'
 import { formWithFiles, UnreadableFile } from '../components/agent-tasks/giveTask'
 import type { ChatMention } from '../components/app-chat/types'
+import type { ZaloAccount } from '../utils/channel'
 import type { MessageMention } from '../utils/mentions'
 
 /** The last words of a conversation, as its row in the list says them. */
@@ -22,6 +23,9 @@ export interface Conversation {
   owner_user_id?: string
   owner_name?: string
   owner_email?: string
+  /** Whose Zalo it is on, and the name of the colleague whose it is. */
+  account?: ZaloAccount
+  account_owner?: string
   created_at: string
   last_message?: LastMessage | null
   unread_count?: number
@@ -80,7 +84,12 @@ export interface SendRules {
   accept: string[]
   /** The account the customer sees. */
   sender_name: string
+  account?: ZaloAccount
+  account_owner?: string
 }
+
+/** Another Zalo the person can write with to the same group: a conversation of its own. */
+export interface OtherAccount { conversation_id: string; channel_id: string; sender_name: string; account: ZaloAccount }
 
 export type WorkState = 'answering' | 'working' | 'waiting' | 'done' | 'failed' | 'idle'
 /** A chat with an agent that stands beside a conversation. */
@@ -150,6 +159,8 @@ export const useConversationStore = defineStore('conversations', () => {
   const conversations = ref<Conversation[]>([])
   const total = ref(0)
   const counts = ref({ unread: 0, waiting: 0 })
+  /** The person has a Zalo of their own here, whose chats can be shown alone. */
+  const ownZalo = ref(false)
   /** Where the next rows begin; '' when all are there. */
   const cursor = ref('')
   let listAsk = 0
@@ -158,7 +169,8 @@ export const useConversationStore = defineStore('conversations', () => {
   /** When the person read a conversation. */
   const seenAt = new Map<string, number>()
   /** The rows of an answer. One that was asked for before the person read a conversation does not know that yet. */
-  function rowsOf(data: { data?: Conversation[] | null; counts?: { unread: number; waiting: number } }, asked: number): Conversation[] {
+  function rowsOf(data: { data?: Conversation[] | null; counts?: { unread: number; waiting: number }; own_zalo?: boolean }, asked: number): Conversation[] {
+    if (data.own_zalo !== undefined) ownZalo.value = data.own_zalo
     const late = (c: Conversation) => !!c.unread_count && (seenAt.get(c.id) ?? 0) > asked
     const rows = data.data ?? []
     if (data.counts) counts.value = { ...data.counts, unread: Math.max(0, data.counts.unread - rows.filter(late).length) }
@@ -345,6 +357,18 @@ export const useConversationStore = defineStore('conversations', () => {
   }
   function closeConversation() { open.value = null }
 
+  /** The same group on the person's other accounts, for the conversation `accountsOf`. */
+  const otherAccounts = ref<OtherAccount[]>([])
+  let accountsOf = ''
+  async function fetchOtherAccounts(tenantId: string, id: string) {
+    if (accountsOf !== id) { accountsOf = id; otherAccounts.value = [] }
+    // Only a linked Zalo in a group has them.
+    const { conversation, send } = known(id) ?? {}
+    if (!send?.account || conversation?.thread_type !== 'group') return
+    const { data } = await api.get<{ accounts?: OtherAccount[] | null }>(`${path(tenantId, id)}/accounts`)
+    if (accountsOf === id) otherAccounts.value = data.accounts ?? []
+  }
+
   /** Seen up to its last message. */
   async function markRead(tenantId: string, id: string, until: string) {
     seenAt.set(id, ++tick)
@@ -368,6 +392,14 @@ export const useConversationStore = defineStore('conversations', () => {
   function takeWords(id: string, words: string, thread: string) {
     const { text, files, internal } = drafts.value[id] ?? NO_REPLY
     writeDraft(id, { text: internal || !text.trim() ? words : `${text.trimEnd()}\n${words}`, files: internal ? [] : files, internal: false, mentions: [], anchor: '', thread })
+  }
+
+  /** The person goes on with another account: what they wrote for the customer goes along, behind what stands there. Words for an agent stay on both sides, as does the thread some came from: they are about the conversation they stand in. */
+  function moveDraft(from: string, to: string) {
+    const mine = drafts.value[from], there = drafts.value[to] ?? NO_REPLY
+    if (!mine || mine.internal || there.internal) return
+    writeDraft(to, { text: [there.text.trimEnd(), mine.text].filter(Boolean).join('\n'), files: [...there.files, ...mine.files] })
+    writeDraft(from, NO_REPLY)
   }
 
   function changeUnsent(id: string, clientId: string, change: (mine: OutgoingMessage[]) => OutgoingMessage[]) {
@@ -470,6 +502,9 @@ export const useConversationStore = defineStore('conversations', () => {
     conversations.value = []
     total.value = 0
     counts.value = { unread: 0, waiting: 0 }
+    ownZalo.value = false
+    otherAccounts.value = []
+    accountsOf = ''
     cursor.value = ''
     linked.value = null
     open.value = null
@@ -484,8 +519,9 @@ export const useConversationStore = defineStore('conversations', () => {
   }
 
   return {
-    conversations, total, counts, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
+    conversations, total, counts, ownZalo, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
     messages, outgoing, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
+    otherAccounts, fetchOtherAccounts, moveDraft,
     drafts, writeDraft, takeWords, reply, sendAgain, discard,
     threads, threadsLoaded, fetchThreads, reset,
   }

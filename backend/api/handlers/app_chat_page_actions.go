@@ -701,11 +701,14 @@ var appPageActions = []appPageAction{
 
 	{
 		Name: "message_send", Module: "conversations", Method: http.MethodPost, Path: "/conversations/:conversationId/messages",
-		Does:   "Gửi tin nhắn cho khách vào hội thoại, đứng tên người đang chat. Khách đọc được ngay và không thu hồi được.",
+		Does: "Gửi tin nhắn cho khách vào hội thoại, ghi tên người đang chat. Khách thấy tin từ tài khoản của chính hội thoại đó: Zalo riêng của người đang chat, " +
+			"Zalo công ty (cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. Khách đọc được ngay và không thu hồi được.",
 		Fields: []appPageField{{Name: "text", Kind: "long", Need: true, Help: "đúng nguyên văn khách sẽ đọc"}},
-		Watch:  []string{"customer_name"},
+		Load:   loadAppPageAccount, Watch: []string{"customer_name", "account"},
+		Fits: func(call appPageCall) string { return inboxAccountRefusals[call.Row.text("cannot_send")] },
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.add("channel", call.Row.text("channel_name"))
+			card.code("account", call.Row.text("account"))
 		},
 	},
 	{

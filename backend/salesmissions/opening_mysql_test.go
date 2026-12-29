@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,6 +100,12 @@ func TestOpeningMySQL(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("contacts = %q, want %q", got, want)
 	}
+	// The bot does not open a conversation as a staff member.
+	must(db.DB.Model(&models.Channel{}).Where("id = ?", personal).Update("metadata", `{"staff_account":true}`).Error)
+	if left, err := Contacts(ctx, tenant, "s084", alert.ID, ""); err != nil || len(left) != len(list)-1 || slices.ContainsFunc(left, func(c Contact) bool { return c.ChannelID == personal }) {
+		t.Errorf("with a staff member's own Zalo: %v %v", left, err)
+	}
+	must(db.DB.Model(&models.Channel{}).Where("id = ?", personal).Update("metadata", "{}").Error)
 	if !list[2].Usable || list[3].Usable || !strings.Contains(list[3].Reason, "7 ngày") {
 		t.Fatalf("OA within 7 days must be usable and the old one not: %+v", list)
 	}

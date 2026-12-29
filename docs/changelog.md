@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
+
+- Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có cả hai tài khoản thì bấm nhãn để chuyển.
+- Owner hoặc Admin gắn Zalo với nhân viên ở **Kênh chat → Nhân viên và khách → [Zalo này của ai?](/usage/personal-zalo#zalo-nay-cua-ai)**. Zalo riêng của ai thì chỉ người đó nhắn được, và không bật bot được trên đó.
+- Quyền mới **[Nhắn bằng Zalo công ty](/admin/users)**: tự nhắn khách bằng bot Zalo và Zalo OA của công ty. Ai đang trả lời được khách thì giữ quyền này, Owner hoặc Admin bỏ của từng người ở trang **Người dùng**.
+- Hỏi CQA và Telegram theo cùng quyền, thẻ gửi tin có thêm dòng **Gửi bằng**.
+- Chưa gắn Zalo nào thì mọi kênh vẫn như cũ. Cách bot trả lời không đổi.
+
 ## 28/12/2026 · Khách chốt đơn mới là bot tạo đơn mới
 
 - Bot tạo tiếp đơn mới trong ngày với mã kế tiếp, ví dụ `DH0001-2`, dù đơn trước đang chờ duyệt, đã duyệt, đã huỷ hay đã xoá trên Cloudify. Trước đây đơn trước chưa duyệt thì bot chưa ghi đơn mới, và đơn đã huỷ có lúc cũng làm bot báo "chưa ghi được đơn". Xem [cách cấp mã đơn](/admin/order-drafts).

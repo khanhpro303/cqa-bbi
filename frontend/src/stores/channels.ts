@@ -201,11 +201,12 @@ export const useChannelStore = defineStore('channels', () => {
   async function fetchAccountOwners(tenantId: string, channelId: string) {
     const { data } = await api.get(`/tenants/${tenantId}/channels/${channelId}/account-owners`)
     accountOwners.value = data.account_owners || []
-    return accountOwners.value
+    return { owners: accountOwners.value, staff: data.staff_account === true, account: (data.account_external_id || '') as string }
   }
 
-  async function updateAccountOwners(tenantId: string, channelId: string, owners: PersonalZaloAccountOwner[]) {
-    const { data } = await api.put(`/tenants/${tenantId}/channels/${channelId}/account-owners`, { account_owners: owners })
+  /** `staff`: the account is its owner's own Zalo, not the company's. */
+  async function updateAccountOwners(tenantId: string, channelId: string, owners: PersonalZaloAccountOwner[], staff: boolean) {
+    const { data } = await api.put(`/tenants/${tenantId}/channels/${channelId}/account-owners`, { account_owners: owners, staff_account: staff })
     accountOwners.value = data.account_owners || []
     const channel = currentChannel.value
     if (channel?.id === channelId && channel.tenant_id === tenantId) {

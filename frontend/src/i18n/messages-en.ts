@@ -45,6 +45,16 @@ export default {
   msg_copy: 'Copy',
   msg_copied: 'Copied',
 
+  // Whose Zalo it is on
+  msg_zalo_mine: 'My Zalo',
+  msg_zalo_mine_hint: 'Show only the conversations on your Zalo',
+  msg_zalo_company: 'Company Zalo',
+  msg_zalo_staff: '{name}’s Zalo',
+  msg_zalo_nobody: 'Staff Zalo without an owner',
+  msg_account_change: 'Change the Zalo to write with',
+  msg_account_other: 'Write with another Zalo',
+  msg_account_with: 'Write with {account}',
+
   // Answering
   msg_reply_as: 'The customer sees this as {name}',
   msg_reply_seen: 'The customer will see this',
@@ -67,6 +77,9 @@ export default {
   msg_file_total: 'All files of one message together can be {max} MB. Send them in several messages.',
 
   // Why nothing can be sent
+  msg_shut_company_account: 'This is the company Zalo, so you can only read. To write with it, ask an admin for the Write as the company Zalo permission.',
+  msg_shut_staff_account: 'This Zalo is {name}’s, and only {name} can write from here.',
+  msg_shut_nobodys_account: 'This staff Zalo has no owner, so nobody can write with it. Ask an admin to choose one on the Channels page.',
   msg_shut_no_permission: 'You can read here. To answer customers, ask an admin for edit access to Conversations.',
   msg_shut_channel_off: 'This channel is off, so nothing can be sent.',
   msg_shut_account_changed: 'The channel moved to another {app} account, so this conversation cannot go on from here.',
@@ -94,8 +107,10 @@ export default {
   msg_send_err_interrupted: 'The system restarted while sending.',
   msg_send_err_invalid_message: 'The message is not valid.',
   msg_send_err_not_found: 'This conversation is gone.',
+  msg_send_err_company_account: 'You do not have the Write as the company Zalo permission.',
+  msg_send_err_staff_account: 'Only the owner of this Zalo can write with it.',
   msg_send_err_forbidden: 'You may not answer customers.',
-  msg_send_err_no_permission: 'You may not answer customers.',
+  msg_send_err_no_permission: 'You may no longer write with this account.',
   msg_send_err_account_changed: 'The channel moved to another account.',
   msg_send_err_unsupported: 'This channel cannot send from CQA yet.',
   msg_send_err_not_configured: 'Sending is not set up for this channel yet.',

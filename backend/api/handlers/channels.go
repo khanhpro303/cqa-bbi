@@ -168,7 +168,7 @@ func CreateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata"})
 			return
 		}
-		if !mayWriteLegacyChannelLangflow(c, metadata) {
+		if !mayWriteLegacyChannelLangflow(c, metadata) || refuseAccountOwnersMetadata(c, metadata) {
 			return
 		}
 		if _, exists := metadata[personalzaloalerts.ConfirmedGroupsKey]; exists {
@@ -431,7 +431,7 @@ func UpdateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
 			return
 		}
-		if !mayWriteLegacyChannelLangflow(c, incoming) {
+		if !mayWriteLegacyChannelLangflow(c, incoming) || refuseAccountOwnersMetadata(c, incoming) {
 			return
 		}
 		if _, reserved := incoming[personalZaloSalesAssignmentKey]; reserved {
@@ -558,6 +558,9 @@ func UpdateChannel(c *gin.Context) {
 		switch {
 		case errors.Is(err, errInvalidPersonalZaloInternbotSettings):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_internbot_settings"})
+			return
+		case errors.Is(err, errStaffZaloNoBot):
+			c.JSON(http.StatusConflict, gin.H{"error": "staff_account_no_bot", "details": "Đây là Zalo riêng của nhân viên nên không bật bot được. Chuyển về Zalo công ty trước ở trang chi tiết kênh."})
 			return
 		case errors.Is(err, errPersonalZaloInternbotEnableSeparately):
 			c.JSON(http.StatusConflict, gin.H{"error": "internbot_enable_separately"})

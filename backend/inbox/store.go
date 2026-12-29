@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -53,17 +54,72 @@ type Request struct {
 	Files                        []NewFile
 }
 
-// Ability is what can be sent into the conversation, whoever sends it.
-func (s *Service) Ability(ctx context.Context, conversation models.Conversation) (Ability, error) {
+// Ability is what the member can send into the conversation.
+func (s *Service) Ability(ctx context.Context, userID string, conversation models.Conversation) (Ability, error) {
 	var channel models.Channel
 	err := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", conversation.ChannelID, conversation.TenantID).Take(&channel).Error
 	if err != nil {
 		return Ability{}, err
 	}
-	return s.ability(ctx, s.DB, channel, conversation)
+	return s.ability(ctx, s.DB, userID, channel, conversation)
 }
 
-func (s *Service) ability(ctx context.Context, conn *gorm.DB, channel models.Channel, conversation models.Conversation) (Ability, error) {
+// AccountFor says whose Zalo a channel's account is for the member: the one
+// answer for what they may send and the label they see. ownerID is the member
+// a staff account belongs to.
+func AccountFor(conn *gorm.DB, channel models.Channel, userID string) (account, ownerID string, err error) {
+	switch {
+	case channel.StaffZalo():
+		ownerID, err = db.StaffZaloOwner(conn, channel)
+		if err == nil && ownerID != "" && ownerID == userID {
+			return AccountMine, ownerID, nil
+		}
+		return AccountStaff, ownerID, err
+	case channel.ChannelType == "personal_zalo_import", channel.ChannelType == "zalo_oa":
+		return AccountCompany, "", nil
+	}
+	return "", "", nil
+}
+
+// refuses is why the member may not write with an account, "" when they may.
+// Their own Zalo is theirs alone: no role writes with a colleague's.
+func refuses(ctx context.Context, tenantID, userID, account string) (string, error) {
+	if account == AccountStaff {
+		return ReasonStaffAccount, nil
+	}
+	may, err := agents.MemberRights(ctx, tenantID, userID)
+	switch {
+	case err != nil:
+		return "", err
+	case !may(models.PermMessages, "w"):
+		return ReasonNoPermission, nil
+	case account == AccountCompany && !may(models.PermCompanyZalo, "w"):
+		return ReasonCompanyAccount, nil
+	}
+	return "", nil
+}
+
+// ability is asked when a message is written and again when its turn comes: in
+// between, the member, the account or the channel can have changed.
+func (s *Service) ability(ctx context.Context, conn *gorm.DB, userID string, channel models.Channel, conversation models.Conversation) (Ability, error) {
+	account, ownerID, err := AccountFor(conn.WithContext(ctx), channel, userID)
+	if err != nil {
+		return Ability{}, err
+	}
+	refused, err := refuses(ctx, channel.TenantID, userID, account)
+	if err != nil {
+		return Ability{}, err
+	}
+	able, err := s.takes(ctx, conn, channel, conversation)
+	able.Account, able.OwnerID = account, ownerID
+	if refused != "" {
+		able.Allowed, able.Reason = false, refused
+	}
+	return able, err
+}
+
+// takes is what the conversation takes, whoever sends it.
+func (s *Service) takes(ctx context.Context, conn *gorm.DB, channel models.Channel, conversation models.Conversation) (Ability, error) {
 	route, ok := s.Routes[channel.ChannelType]
 	if !ok {
 		return Ability{Reason: ReasonUnsupported, Accept: []string{}}, nil
@@ -91,7 +147,7 @@ func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing,
 	if err := found(s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", in.ConversationID, in.TenantID).Take(&conversation).Error); err != nil {
 		return nil, err
 	}
-	able, err := s.Ability(ctx, conversation)
+	able, err := s.Ability(ctx, in.UserID, conversation)
 	if err != nil {
 		return nil, err
 	}

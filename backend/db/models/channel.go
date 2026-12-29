@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 type Channel struct {
 	ID                   string     `gorm:"type:char(36);primaryKey" json:"id"`
@@ -37,6 +41,25 @@ type Channel struct {
 
 func (Channel) TableName() string {
 	return "channels"
+}
+
+// StaffZaloKey marks, in its metadata, a personal Zalo channel whose account is
+// a staff member's own and not the company's: only the account's owner
+// (account_owners) writes with it from CQA, and no bot runs on it. Nothing else
+// tells the two apart, so without the mark the account is the company's.
+const StaffZaloKey = "staff_account"
+
+// StaffZalo reports whether the channel, read with its metadata, has the mark
+// StaffZaloKey.
+func (c Channel) StaffZalo() bool {
+	if !strings.Contains(c.Metadata, StaffZaloKey) {
+		return false
+	}
+	var metadata struct {
+		Staff bool `json:"staff_account"`
+	}
+	_ = json.Unmarshal([]byte(c.Metadata), &metadata)
+	return metadata.Staff
 }
 
 // Unique constraint: tenant + type + external_id

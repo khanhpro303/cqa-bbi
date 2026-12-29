@@ -61,6 +61,27 @@ func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 					AND own.zalo_user_id = l.sender_id AND own.status = 'active')`+lock+`)`, args...)
 }
 
+// StaffZaloOwner is the member whose own Zalo the channel's account is
+// (models.StaffZaloKey), "" while it has no owner in the workspace: then it is
+// nobody's to write with, and still not the company's.
+func StaffZaloOwner(tx *gorm.DB, ch models.Channel) (string, error) {
+	if ch.ExternalID == "" || !ch.StaffZalo() {
+		return "", nil
+	}
+	owners, err := ZaloAccountOwners(tx, ch, ch.ExternalID)
+	return owners[ch.ExternalID], err
+}
+
+// OwnZaloChannels are the channels whose account is userID's own Zalo, as
+// StaffZaloOwner says of one channel, as a query on channels. userID is a
+// member of the workspace.
+func OwnZaloChannels(tx *gorm.DB, tenantID, userID string) *gorm.DB {
+	return tx.Model(&models.Channel{}).
+		Where("tenant_id = ? AND channel_type = ? AND external_id <> ''", tenantID, "personal_zalo_import").
+		Where("JSON_EXTRACT(metadata, '$."+models.StaffZaloKey+"') = TRUE").
+		Where("JSON_CONTAINS(metadata, JSON_OBJECT('account_external_id', external_id, 'user_id', ?), '$.account_owners')", userID)
+}
+
 // ZaloAccountOwners maps the channel's own personal Zalo accounts to their
 // owners' CQA user IDs (Kênh chat › Chủ tài khoản). An owner who left the
 // tenant is omitted. accounts limits the answer to these accounts.

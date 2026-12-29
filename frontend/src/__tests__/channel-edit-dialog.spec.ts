@@ -109,7 +109,7 @@ beforeEach(() => {
   api.get.mockReset().mockImplementation(async (url: string) => {
     if (url === tenant + '/channels') return { data: [{ ...storedChannel }, oa] }
     if (url === channelPath) return { data: { ...storedChannel } }
-    if (url.endsWith('/account-owners')) return { data: { account_owners: [] } }
+    if (url.endsWith('/account-owners')) return { data: { account_owners: [], staff_account: false, account_external_id: '999' } }
     if (url.endsWith('/personal-zalo-gateway')) return { data: { gateway_configured: true, gateway_reachable: true, account_exists: false } }
     if (url.endsWith('/zalo-whitelist')) return { data: [
       { id: 'staff', name: 'An', zalo_user_id: '123', status: 'active' },
@@ -191,17 +191,15 @@ it.each([
 })
 
 it('retains owner drafts across channel sections without refetching or saving', async () => {
-  const { wrapper } = await mountPage(true)
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
   const requests = api.get.mock.calls.length
-  expect(wrapper.find('#channel-tab-approvals').exists()).toBe(false)
   await wrapper.get('#channel-tab-people').trigger('click')
-  const owner = '[aria-label="' + en.channel_zalo_account_id + '"]'
-  await wrapper.get(owner).setValue('123456')
+  await wrapper.get(staffUse).trigger('change')
   await wrapper.get('#channel-tab-history').trigger('click')
   expect(wrapper.get<HTMLElement>('#channel-panel-people').element.style.display).toBe('none')
   expect(wrapper.get<HTMLElement>('#channel-panel-history').element.style.display).not.toBe('none')
   await wrapper.get('#channel-tab-people').trigger('click')
-  expect(wrapper.get<HTMLInputElement>(owner).element.value).toBe('123456')
+  expect(wrapper.get<HTMLInputElement>(staffUse).element.checked).toBe(true)
   expect(api.get.mock.calls).toHaveLength(requests)
   expect(api.put).not.toHaveBeenCalled()
 })
@@ -254,28 +252,72 @@ it('refreshes stale Internbot metadata before opening approvals from the global 
 const editButton = 'button[aria-label="' + en.edit_channel + '"]'
 const field = (label: string) => '[aria-label="' + label + '"]'
 
+const staffUse = '[data-testid=account-use-staff] input'
+const saveButton = (panel: { findAll: (selector: string) => { text: () => string; attributes: (name: string) => string | undefined; trigger: (event: string) => Promise<void> }[] }) => panel.findAll('button').find(b => b.text() === en.save)
+/** The channel's people as the server has them. */
+function answerPeople(owners: { account_external_id: string; user_id: string }[], staff = false) {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/users')) return { data: [{ user_id: 'u1', name: 'Vy', email: 'vy@example.com' }, { user_id: 'u2', name: 'An', email: 'an@example.com' }] }
+    return url.endsWith('/account-owners') ? { data: { account_owners: owners, staff_account: staff, account_external_id: '999' } } : get(url)
+  })
+}
+
 it('waits for the assignment list before allowing an intentional clear', async () => {
+  answerPeople([{ account_external_id: '999', user_id: 'u1' }, { account_external_id: 'old', user_id: 'u2' }])
   const get = api.get.getMockImplementation()!
   let finish!: () => void
   const pending = new Promise<void>(resolve => { finish = resolve })
   api.get.mockImplementation(async (url: string) => {
-    if (!url.endsWith('/account-owners')) return get(url)
-    await pending
-    return { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
+    if (url.endsWith('/account-owners')) await pending
+    return get(url)
   })
   const { wrapper } = await mountPage(true, true, undefined, 'admin', '#personal-zalo-staff')
   const people = wrapper.get('#channel-panel-people')
-  expect(people.text()).not.toContain(en.channel_save_assignments)
-  expect(people.text()).not.toContain(en.channel_no_assignments)
+  expect(saveButton(people)).toBeUndefined()
   expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
   expect(api.put).not.toHaveBeenCalled()
   finish()
   await flushPromises()
-  expect(people.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.value).toBe('assigned')
+  // The account of the channel needs no ID typed; one that is no longer on it can be let go.
+  expect(people.findAll(field(en.channel_zalo_account_id)).map(input => (input.element as HTMLInputElement).value)).toEqual(['old'])
   await people.get('.owner-row button').trigger('click')
-  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
+  await saveButton(people)!.trigger('click')
   await flushPromises()
-  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [] })
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [{ account_external_id: '999', user_id: 'u1' }], staff_account: false })
+})
+
+it('makes a Zalo the own one of a person, and never of nobody', async () => {
+  answerPeople([])
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
+  const people = wrapper.get('#channel-panel-people')
+  expect(people.find('[data-testid=account-nobody]').exists()).toBe(false)
+  await people.get(staffUse).trigger('change')
+  expect(people.find('[data-testid=account-nobody]').exists()).toBe(true)
+  expect(saveButton(people)!.attributes('disabled')).toBeDefined()
+  await people.get(field(en.channel_account_owner)).setValue('u2')
+  expect(people.find('[data-testid=account-nobody]').exists()).toBe(false)
+  await saveButton(people)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [{ account_external_id: '999', user_id: 'u2' }], staff_account: true })
+})
+
+it('says why a Zalo with a bot cannot be the own one of a person', async () => {
+  answerPeople([{ account_external_id: '999', user_id: 'u1' }])
+  api.put.mockRejectedValue({ response: { data: { error: 'staff_account_runs_bot' } } })
+  const { wrapper } = await mountPage(true, true, undefined, 'owner')
+  const people = wrapper.get('#channel-panel-people')
+  await people.get(staffUse).trigger('change')
+  await saveButton(people)!.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain(en.channel_account_runs_bot)
+})
+
+it('shows whose Zalo it is in the list of channels, and no switch for a bot', async () => {
+  storedChannel = { ...personal, auto_reply_enabled: false, metadata: JSON.stringify({ staff_account: true, account_owners: [{ account_external_id: '999', user_id: 'u1', user_name: 'Vy' }] }) }
+  const { wrapper } = await mountPage(false, true, undefined, 'admin')
+  expect(wrapper.get('[data-testid=channel-staff-zalo]').text()).toBe('Vy’s Zalo')
+  expect(wrapper.find('.bot-mode-row--personal').exists()).toBe(false)
 })
 
 it.each(['/users', '/account-owners'])('prevents empty saves after %s fails and keeps gateway status available', async endpoint => {
@@ -285,48 +327,45 @@ it.each(['/users', '/account-owners'])('prevents empty saves after %s fails and 
     if (failing && url.endsWith(endpoint)) throw new Error('failed to load')
     return get(url)
   })
-  const { wrapper } = await mountPage(true)
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
   const people = wrapper.get('#channel-panel-people')
-  expect(people.text()).not.toContain(en.channel_save_assignments)
-  expect(people.text()).not.toContain(en.channel_no_assignments)
+  expect(saveButton(people)).toBeUndefined()
   expect(wrapper.text()).toContain(en.personal_zalo_start_connect)
   failing = false
   await people.findAll('button').find(b => b.text() === en.retry)!.trigger('click')
   await flushPromises()
-  expect(people.text()).toContain(en.channel_save_assignments)
+  expect(saveButton(people)).toBeDefined()
   expect(api.put).not.toHaveBeenCalled()
 })
 
 it('does not report a failed write or allow a duplicate save when only the refresh fails', async () => {
-  const { wrapper } = await mountPage(true)
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
   const people = wrapper.get('#channel-panel-people')
   const get = api.get.getMockImplementation()!
   api.get.mockImplementation(async (url: string) => {
     if (url.endsWith('/account-owners')) throw new Error('failed to refresh')
     return get(url)
   })
-  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
+  await saveButton(people)!.trigger('click')
   await flushPromises()
   expect(api.put).toHaveBeenCalledTimes(1)
   expect(wrapper.text()).toContain(en.save_assignments_success)
   expect(wrapper.text()).not.toContain(en.save_assignments_failed)
   expect(people.text()).toContain(en.channel_assignments_load_error)
-  expect(people.text()).not.toContain(en.channel_save_assignments)
+  expect(saveButton(people)).toBeUndefined()
 })
 
-it('shows the gateway and assignments read-only without offering write actions to viewers', async () => {
-  const get = api.get.getMockImplementation()!
-  api.get.mockImplementation(async (url: string) => url.endsWith('/account-owners')
-    ? { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
-    : get(url))
-  const { wrapper } = await mountPage(true, false)
-  expect(wrapper.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.readOnly).toBe(true)
-  expect(wrapper.get(field(en.channel_assigned_user)).attributes()).toHaveProperty('readonly')
-  expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
-  expect(wrapper.text()).not.toContain(en.channel_add_owner_row)
-  expect(wrapper.text()).not.toContain(en.channel_save_assignments)
-  expect(wrapper.find('.owner-row button').exists()).toBe(false)
-  expect(wrapper.find('.channel-actions').exists()).toBe(false)
+it.each([['a viewer', false], ['somebody who may only edit channels', true]] as const)('shows whose Zalo it is without write actions to %s', async (_who, canEdit) => {
+  answerPeople([{ account_external_id: '999', user_id: 'u1' }, { account_external_id: 'old', user_id: 'u2' }], true)
+  const { wrapper } = await mountPage(true, canEdit)
+  const people = wrapper.get('#channel-panel-people')
+  expect(people.get<HTMLInputElement>(staffUse).element).toMatchObject({ checked: true, disabled: true })
+  expect(people.get(field(en.channel_account_owner)).attributes()).toHaveProperty('readonly')
+  expect(saveButton(people)).toBeUndefined()
+  expect(people.find('.owner-row button').exists()).toBe(false)
+  expect(people.text().includes(en.channel_account_admins)).toBe(canEdit)
+  expect(wrapper.find('.channel-actions').exists()).toBe(canEdit)
+  expect(wrapper.text().includes(en.personal_zalo_start_connect)).toBe(canEdit)
 })
 
 it.each([['member', false], ['owner', true], ['admin', true]] as const)(

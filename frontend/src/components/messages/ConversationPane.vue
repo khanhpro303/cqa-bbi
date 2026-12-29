@@ -15,7 +15,7 @@
       <div class="messages-detail-identity">
         <div class="messages-detail-name text-truncate" :title="customer">{{ customer }}</div>
         <div class="messages-detail-meta">
-          <span v-if="channel.type" class="messages-detail-platform">{{ platform === 'messenger' ? 'Messenger' : channelTypeLabel(channel.type, t) }}</span>
+          <span v-if="channel.type" class="messages-detail-platform">{{ chatSourceLabel({ channel_type: channel.type, account: channel.account, account_owner: channel.accountOwner }, t) }}</span>
           <span v-if="channel.name" class="text-truncate" :title="channel.name">{{ channel.name }}</span>
         </div>
       </div>
@@ -91,7 +91,7 @@
         <MessageTools :list="list" :text-of="wordsOf" @ask="emit('ask', $event)" />
       </template>
       <template #foot>
-        <ReplyBox ref="reply" :conversation-id="conversationId" :customer="customer" :app="app" @send="emit('send', $event)" @work="emit('work', $event)" @ask="emit('ask', '')" />
+        <ReplyBox ref="reply" :conversation-id="conversationId" :customer="customer" :app="app" @send="emit('send', $event)" @work="emit('work', $event)" @ask="emit('ask', '')" @account="emit('account', $event)" />
       </template>
     </ChatThread>
 
@@ -106,7 +106,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useConversationStore, type Message, type OutgoingMessage, type ReplyDraft, type WorkThread } from '../../stores/conversations'
-import { channelTypeLabel } from '../../utils/channel'
+import { channelTypeLabel, chatSourceLabel, type ZaloAccount } from '../../utils/channel'
 import MessengerJourneyPanel from '../MessengerJourneyPanel.vue'
 import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
@@ -124,7 +124,7 @@ const props = defineProps<{
   conversationId: string
   customer: string
   group: boolean
-  channel: { id: string; type: string; name: string; avatarUrl: string }
+  channel: { id: string; type: string; name: string; avatarUrl: string; account?: ZaloAccount; accountOwner?: string }
   platform: 'messenger' | 'zalo' | 'default'
   phone: boolean
   loading: boolean
@@ -155,6 +155,8 @@ const emit = defineEmits<{
   find: [messageId: string]
   /** The person has the newest message before them. */
   read: [messageId: string]
+  /** Go on with another account, in the conversation that one has. */
+  account: [conversationId: string]
 }>()
 
 const { t } = useI18n()

@@ -227,12 +227,9 @@
         <v-card class="cqa-floating detail-card">
           <div class="card-heading mb-3">
             <h2>
-              <v-icon start size="small">mdi-account-switch</v-icon>
-              {{ $t('channel_assign_owners_title') }}
+              <img class="account-logo" :src="ZALO_LOGO_URL" alt="" width="20" height="20" />
+              {{ $t('channel_account_title') }}
             </h2>
-            <v-btn v-if="canEditOwners" size="small" variant="text" prepend-icon="mdi-plus" :disabled="savingAccountOwners" @click="addAccountOwner">
-              {{ $t('channel_add_owner_row') }}
-            </v-btn>
           </div>
           <p v-if="ownersStatus === 'loading'" role="status">{{ $t('loading') }}</p>
           <v-alert v-else-if="ownersStatus === 'error'" role="alert" type="warning" variant="tonal" density="compact">
@@ -240,22 +237,30 @@
             <v-btn size="small" variant="text" @click="loadAssignmentForm">{{ $t('retry') }}</v-btn>
           </v-alert>
           <template v-else>
-            <p v-if="canEditOwners" class="text-body-2 text-medium-emphasis mb-4">
-              {{ $t('channel_assign_owners_guide') }}
-            </p>
-            <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
-              <v-text-field v-model="owner.account_external_id" :readonly="!canEditOwners || savingAccountOwners" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
-              <UserSelect v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
-              <v-btn v-if="canEditOwners" :disabled="savingAccountOwners" icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
+            <div class="account-uses" role="radiogroup" :aria-label="$t('channel_account_title')">
+              <label v-for="use in ACCOUNT_USES" :key="use.name" class="account-use" :class="{ 'is-on': staffAccount === use.staff }" :data-testid="`account-use-${use.name}`">
+                <input type="radio" name="zalo-account-use" :checked="staffAccount === use.staff" :disabled="!canEditOwners || savingAccountOwners" @change="staffAccount = use.staff" />
+                <v-icon size="20" aria-hidden="true">{{ use.icon }}</v-icon>
+                <span><strong>{{ $t(`channel_account_${use.name}`) }}</strong><small>{{ $t(`channel_account_${use.name}_hint`) }}</small></span>
+              </label>
             </div>
-            <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
-              {{ $t('channel_no_assignments') }}
-            </div>
+            <UserSelect v-model="accountOwner" :readonly="!canEditOwners || savingAccountOwners" :clearable="canEditOwners" :items="tenantUserOptions" :label="$t(staffAccount ? 'channel_account_owner' : 'channel_assigned_user')" density="compact" />
+            <v-alert v-if="staffAccount && !accountOwner" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="account-nobody">{{ $t('channel_account_nobody') }}</v-alert>
+            <p v-if="staffAccount" class="text-body-2 text-medium-emphasis mb-4">{{ $t('channel_account_staff_groups') }}</p>
+            <template v-if="otherOwners.length">
+              <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('channel_account_others') }}</p>
+              <div v-for="(owner, index) in otherOwners" :key="owner.account_external_id" class="owner-row">
+                <v-text-field :model-value="owner.account_external_id" readonly :label="$t('channel_zalo_account_id')" density="compact" hide-details />
+                <UserSelect v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" hide-details />
+                <v-btn v-if="canEditOwners" :disabled="savingAccountOwners" icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="otherOwners.splice(index, 1)" />
+              </div>
+            </template>
             <div v-if="canEditOwners" class="d-flex justify-end">
-              <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
-                {{ $t('channel_save_assignments') }}
+              <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" :disabled="staffAccount && !accountOwner" @click="saveAccountOwners">
+                {{ $t('save') }}
               </v-btn>
             </div>
+            <p v-else-if="canEditChannel" class="text-body-2 text-medium-emphasis mb-0">{{ $t('channel_account_admins') }}</p>
           </template>
         </v-card>
       </section>
@@ -402,7 +407,7 @@ import { hasTenantPermission, useAuthStore } from '../../stores/auth'
 import { useUserStore } from '../../stores/users'
 import ChannelAvatar from '../../components/channels/ChannelAvatar.vue'
 import IdentityAvatar from '../../components/channels/IdentityAvatar.vue'
-import { channelTypeLabel } from '../../utils/channel'
+import { ZALO_LOGO_URL, channelTypeLabel } from '../../utils/channel'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
 import UserSelect from '../../components/users/UserSelect.vue'
@@ -511,11 +516,21 @@ const syncFilterOptions = computed(() => [
 function onSyncFilterChange() {
   syncPage.value = 1
 }
-const accountOwnerDrafts = ref<Array<{ account_external_id: string; user_id: string }>>([])
+/** Who has the account of this channel, and whether it is that person's own Zalo or the company's. */
+const accountOwner = ref<string | null>('')
+const staffAccount = ref(false)
+const accountId = ref('')
+/** Other accounts that were given to somebody on this channel. */
+const otherOwners = ref<Array<{ account_external_id: string; user_id: string }>>([])
+const ACCOUNT_USES = [
+  { name: 'company', staff: false, icon: 'mdi-domain' },
+  { name: 'staff', staff: true, icon: 'mdi-account-lock-outline' },
+]
 const savingAccountOwners = ref(false)
 // An empty list clears existing assignments. Only offer editing after both reads succeed.
 const ownersStatus = ref<'loading' | 'ready' | 'error'>('loading')
-const canEditOwners = computed(() => canEditChannel.value && ownersStatus.value === 'ready')
+/** Whoever says whose Zalo it is decides who writes to customers with it. */
+const canEditOwners = computed(() => canReviewPersonalZaloApprovals.value && ownersStatus.value === 'ready')
 const gatewayState = ref<PersonalZaloGatewayState>({
   gateway_configured: true,
   gateway_reachable: true,
@@ -773,19 +788,15 @@ async function refreshEditedChannel(id: string) {
   }
 }
 
-function addAccountOwner() {
-  accountOwnerDrafts.value.push({ account_external_id: '', user_id: '' })
-}
-
-function removeAccountOwner(index: number) {
-  accountOwnerDrafts.value.splice(index, 1)
-}
-
 async function loadAccountOwners() {
-  const owners = await channelStore.fetchAccountOwners(tenantId.value, channelId.value)
-  accountOwnerDrafts.value = owners.length
-    ? owners.map(owner => ({ account_external_id: owner.account_external_id || '', user_id: owner.user_id }))
-    : canEditChannel.value ? [{ account_external_id: '', user_id: '' }] : []
+  const { owners, staff, account } = await channelStore.fetchAccountOwners(tenantId.value, channelId.value)
+  // Named before the account was linked, it has no ID yet.
+  const mine = owners.find(owner => owner.account_external_id === account) ?? owners.find(owner => !owner.account_external_id)
+  accountId.value = account
+  accountOwner.value = mine?.user_id ?? ''
+  staffAccount.value = staff
+  otherOwners.value = owners.filter(owner => owner !== mine && owner.account_external_id)
+    .map(owner => ({ account_external_id: owner.account_external_id, user_id: owner.user_id }))
 }
 
 async function loadAssignmentForm() {
@@ -804,13 +815,8 @@ async function saveAccountOwners() {
   if (!canEditOwners.value || savingAccountOwners.value) return
   savingAccountOwners.value = true
   try {
-    const payload = accountOwnerDrafts.value
-      .map(owner => ({
-        account_external_id: owner.account_external_id.trim(),
-        user_id: owner.user_id,
-      }))
-      .filter(owner => owner.user_id)
-    await channelStore.updateAccountOwners(tenantId.value, channelId.value, payload)
+    const mine = accountOwner.value ? [{ account_external_id: accountId.value, user_id: accountOwner.value }] : []
+    await channelStore.updateAccountOwners(tenantId.value, channelId.value, [...mine, ...otherOwners.value], staffAccount.value)
     syncResult.value = { type: 'success', message: t('save_assignments_success') }
     // A failed read after a successful PUT must not prompt another write.
     try {
@@ -819,7 +825,8 @@ async function saveAccountOwners() {
       ownersStatus.value = 'error'
     }
   } catch (err: any) {
-    syncResult.value = { type: 'error', message: err.response?.data?.details || err.response?.data?.error || t('save_assignments_failed') }
+    const code = err.response?.data?.error
+    syncResult.value = { type: 'error', message: code === 'staff_account_runs_bot' ? t('channel_account_runs_bot') : err.response?.data?.details || code || t('save_assignments_failed') }
   } finally {
     savingAccountOwners.value = false
   }
@@ -992,6 +999,17 @@ onBeforeUnmount(() => {
 .gateway-help ol { padding-inline-start: 20px; }
 .gateway-help li { margin-top: 10px; }
 .owner-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; margin-bottom: 14px; }
+.account-logo { flex: none; margin-inline-end: 6px; border-radius: 5px; vertical-align: -4px; }
+.account-uses { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+.account-use { position: relative; display: flex; gap: 10px; padding: 12px; border: 1px solid var(--cqa-line); border-radius: 12px; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.account-use input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.account-use:has(:disabled) { cursor: default; }
+.account-use .v-icon { flex: none; color: var(--cqa-muted); }
+.account-use strong { display: block; font-size: .875rem; line-height: 1.4; }
+.account-use small { display: block; margin-top: 2px; color: var(--cqa-muted); font-size: .75rem; line-height: 1.45; }
+.account-use.is-on { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .05); }
+.account-use.is-on .v-icon { color: rgb(var(--v-theme-primary)); }
+.account-use:has(:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 .history-filter { max-width: 154px; }
 .history :deep(.v-field) { font-size: .875rem; border-radius: 10px; }
 .history th { background: var(--cqa-tint); color: var(--cqa-muted); }
@@ -1031,6 +1049,7 @@ onBeforeUnmount(() => {
   .gateway-state { padding: 12px; }
   .gateway-actions .v-btn { flex: 1 1 auto; }
   .qr-panel { grid-template-columns: 1fr; justify-items: center; }
+  .account-uses { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .owner-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .owner-row .v-input { grid-column: 1; }
   .owner-row .v-btn { grid-column: 2; grid-row: 1; }
