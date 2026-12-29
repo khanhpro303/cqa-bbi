@@ -74,8 +74,8 @@ Mỗi lần AI gọi, app kiểm tra lại quyền hiện tại của người t
 | `cqa_list_tenants` | Các công ty đọc được | |
 | `cqa_get_tenant` | Tên công ty, số kênh, số công việc | |
 | `cqa_list_channels` | Kênh chat, lần đồng bộ gần nhất | Kênh chat |
-| `cqa_list_conversations` | Danh sách cuộc hội thoại | Tin nhắn |
-| `cqa_get_messages` | Tin nhắn của một cuộc hội thoại | Tin nhắn |
+| `cqa_list_conversations` | Danh sách cuộc hội thoại của mọi kênh; lọc được khách đang chờ trả lời, kèm vài tin mới nhất. Mã khách và lọc theo mã khách cần thêm quyền CRM | Tin nhắn |
+| `cqa_get_messages` | Tin nhắn của một cuộc hội thoại, kèm tên file. AI bên ngoài không mở được file | Tin nhắn |
 | `cqa_search_messages` | Tìm trong tin nhắn, tối đa 90 ngày gần nhất | Tin nhắn |
 | `cqa_get_stats` | Số hội thoại, tin nhắn, vi phạm, nhãn | Tin nhắn |
 | `cqa_list_jobs` | Công việc phân tích và lần chạy gần nhất | Công việc |

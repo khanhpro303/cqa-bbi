@@ -20,12 +20,43 @@ export interface TaskQuestion {
   kind: 'question' | 'approval' | 'budget'
   text: string
   options?: string[]
-  action?: { id: string, tool: string, summary: string }
+  action?: { id: string, tool: string, summary: string, items?: TaskReply[] }
   at: string
   until?: string
   // The whole tree's, on a budget question.
   budget_usd?: number
   spent_usd?: number
+}
+
+/** A message an agent drafted for a conversation (backend agenttask.ActionItem). */
+export interface TaskReply {
+  key: string
+  conversation_id: string
+  name: string
+  channel: string
+  channel_type: string
+  /** Whose Zalo it goes out from: that of who gave the task, or the company's. */
+  account?: 'mine' | 'company' | 'staff'
+  text: string
+  max_text: number
+  files?: string[]
+  warnings?: string[]
+  /** The latest message of the conversation that this page shows the approver. */
+  last_id?: string
+  /** What the customer wrote last before the draft, what came after it, and whether the first of that is left out. */
+  asked?: { sender: string, text: string }
+  newer?: { sender: string, text: string }[]
+  more_newer?: boolean
+}
+
+/** The channel takes the words: some, when no file goes along, and no more than it can. */
+export const replyFits = (item: TaskReply, text: string) => [...text.trim()].length <= item.max_text && (!!text.trim() || !!item.files?.length)
+
+export interface TaskConversation {
+  id: string
+  name: string
+  channel_name: string
+  channel_type: string
 }
 
 export interface AgentTask {
@@ -55,7 +86,16 @@ export interface AgentTask {
   can_answer?: boolean
   /** The viewer may not read what the tree holds: only the task as it was given is here, and of someone's personal assistant not even that (no goal; no title when it only repeats the goal). */
   restricted?: boolean
+  /** Company work about a customer conversation: which, only for who may read messages. */
+  about_conversation?: boolean
+  conversation?: TaskConversation
 }
+
+/** The name of a task whose own the viewer may not read, as an i18n key. */
+export const unnamedTask = (task: AgentTask) => (task.about_conversation ? 'at_conversation_title' : 'at_private_title')
+
+/** The page of a conversation. */
+export const conversationPath = (tenantId: string, id: string) => `/${tenantId}/messages?conv=${encodeURIComponent(id)}`
 
 export interface TaskEvent {
   id: number
@@ -105,6 +145,8 @@ export interface TaskDraft {
   budget_usd: number | ''
   // The task whose words fill() put in the form.
   again_of: string
+  // The conversation the task is about, from the one given again.
+  conversation: TaskConversation | null
   // They go along where the agents are the person's own assistants.
   files: File[]
   // On its way to the server.
@@ -112,7 +154,7 @@ export interface TaskDraft {
 }
 
 export function emptyDraft(): TaskDraft {
-  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', again_of: '', files: [], sending: false }
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', again_of: '', conversation: null, files: [], sending: false }
 }
 
 export interface TaskLimits {

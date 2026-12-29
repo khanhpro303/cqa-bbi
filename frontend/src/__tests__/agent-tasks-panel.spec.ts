@@ -8,6 +8,7 @@ import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
 import AgentTaskComposer from '../components/agent-tasks/AgentTaskComposer.vue'
 import SaveToInstructions from '../components/my-assistants/SaveToInstructions.vue'
+import TaskReplies from '../components/agent-tasks/TaskReplies.vue'
 import TaskAttachments from '../components/agent-tasks/TaskAttachments.vue'
 import AgentTaskLimitsDialog from '../components/agent-tasks/AgentTaskLimitsDialog.vue'
 import AgentTaskSession from '../components/agent-tasks/AgentTaskSession.vue'
@@ -576,6 +577,77 @@ describe('AgentTaskAnswer', () => {
     expect(label('propose_order')).toBe('at_approve_do')
   })
 
+  describe('messages an agent drafted', () => {
+    const item = (key: string, over = {}) => ({ key, conversation_id: `c${key}`, name: `Khách ${key}`, channel: 'Zalo OA', channel_type: 'zalo_oa', text: `Chào ${key}`, max_text: 20, last_id: `m${key}`, ...over })
+    const drafted = (over: Partial<AgentTask> = {}, items = [item('1'), item('2', { files: ['gia.pdf'] })]) => task({ ...waiting, can_decide: true,
+      question: { ...waiting.question!, action: { id: 'approval-1', tool: 'propose_reply', summary: 'Trả lời 2 khách', items } }, ...over })
+    const answer = (of = drafted()) => mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: of, canEdit: true }, global: { ...global, stubs: { TaskReplies: false } }, shallow: true })
+    const approve = async (wrapper: ReturnType<typeof answer>) => { await wrapper.find('[data-testid="task-approve"]').trigger('click'); await flushPromises() }
+
+    it('go out as the approver left them, with the message each was last read at', async () => {
+      mocks.post.mockResolvedValue({ data: {} })
+      const wrapper = answer()
+      expect(wrapper.find('[data-testid="task-approve"]').text()).toBe('at_approve')
+      const list = wrapper.getComponent(TaskReplies)
+      list.vm.$emit('update:texts', { 1: ' Chào chị Lan ' })
+      await approve(wrapper)
+      expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { decision: 'approve', text: '', approval_id: 'approval-1',
+        items: [{ key: '1', text: 'Chào chị Lan', last_id: 'm1' }, { key: '2', text: 'Chào 2', last_id: 'm2' }] })
+      list.vm.$emit('update:off', ['1'])
+      await approve(wrapper)
+      expect(mocks.post.mock.lastCall![1].items.map((x: { key: string }) => x.key)).toEqual(['2'])
+      expect(wrapper.emitted('answered')).toHaveLength(2)
+    })
+
+    it('do not go out empty, too long, or with none chosen', async () => {
+      const wrapper = answer()
+      const list = wrapper.getComponent(TaskReplies)
+      const held = async (event: 'update:texts' | 'update:off', value: unknown) => {
+        list.vm.$emit(event as 'update:off', value as string[])
+        await wrapper.vm.$nextTick()
+        return wrapper.find('[data-testid="task-approve"]').attributes('disabled') !== undefined && wrapper.find('[data-testid="task-approve"]').attributes('disabled') !== 'false'
+      }
+      expect(await held('update:texts', { 1: ' ' })).toBe(true)
+      expect(await held('update:texts', { 1: 'x'.repeat(21) })).toBe(true)
+      // A file goes without words.
+      expect(await held('update:texts', { 2: '' })).toBe(false)
+      expect(await held('update:off', ['1', '2'])).toBe(true)
+    })
+
+    it('wait, as they were changed, when the customer wrote in the meantime', async () => {
+      mocks.post.mockRejectedValueOnce({ response: { status: 409, data: { error: 'agent_task_conversation_moved' } } })
+      const wrapper = answer()
+      wrapper.getComponent(TaskReplies).vm.$emit('update:texts', { 1: 'Chào chị' })
+      await approve(wrapper)
+      expect([wrapper.emitted('notify')?.[0], wrapper.emitted('stale')?.length, wrapper.emitted('answered')]).toEqual([['at_reply_moved', 'warning'], 1, undefined])
+      await wrapper.setProps({ task: drafted({}, [item('1', { last_id: 'm9', newer: [{ sender: 'Lan', text: 'Thôi khỏi' }] })]) })
+      expect(wrapper.find('[data-testid="task-reply-newer-1"]').text()).toContain('Thôi khỏi')
+      mocks.post.mockResolvedValue({ data: {} })
+      await approve(wrapper)
+      expect(mocks.post.mock.lastCall![1].items).toEqual([{ key: '1', text: 'Chào chị', last_id: 'm9' }])
+    })
+
+    it('are only read by someone else than who gave the task', () => {
+      const wrapper = answer(drafted({ can_decide: false }, [item('1', { account: 'mine' })]))
+      expect(wrapper.text()).toContain('at_reply_account_giver')
+      expect(wrapper.find('[data-testid="task-approve-owner-only"]').text()).toBe('at_approve_giver_only')
+      expect(wrapper.getComponent(TaskReplies).props('editable')).toBe(false)
+      expect(wrapper.text()).toContain('Chào 1')
+      expect(wrapper.find('[data-testid="task-reply-text-1"]').exists()).toBe(false)
+    })
+
+    it('say what to look at twice and lead to the conversation', async () => {
+      const wrapper = answer(drafted({}, [item('1', { warnings: ['hide_prices'], account: 'mine', asked: { sender: 'Lan', text: 'Giá sao em?' }, newer: [{ sender: 'Lan', text: 'Alo' }], more_newer: true })]))
+      expect(wrapper.text()).toContain('at_reply_warn_hide_prices')
+      expect(wrapper.text()).toContain('Zalo OA · at_reply_account_mine')
+      expect(wrapper.get('[data-testid="task-reply-asked-1"]').text()).toBe('Lan: Giá sao em?')
+      expect(wrapper.get('[data-testid="task-reply-newer-1"]').text()).toContain('at_reply_newer_more')
+      expect(wrapper.find('[data-testid="task-reply-pick-1"]').exists()).toBe(false)
+      // In another tab: what is written here stays.
+      expect(wrapper.get('a.reply-open').attributes()).toMatchObject({ href: '/tenant-1/messages?conv=c1', target: '_blank' })
+    })
+  })
+
   it('refuses approval when the server did not provide an approval id', async () => {
     const withoutID = task({ ...waiting, question: { ...waiting.question!, action: { tool: 'send_email', summary: 'Gửi email' } as any } })
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: withoutID, canEdit: true }, global, shallow: true })
@@ -803,6 +875,16 @@ describe('AgentTaskComposer', () => {
       agent_id: 'lead', title: '', goal: 'Đọc trang này', expected: '', budget_usd: 0, again_of: 'root',
     })
     expect(vm.form.again_of).toBe('')
+
+    // Work about a conversation stays about it, until the person takes it off.
+    const conversation = { id: 'c1', name: 'Lan', channel_name: 'OA', channel_type: 'zalo_oa' }
+    vm.fill(task({ goal: 'Trả lời khách', expected: '', conversation }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-create-conversation"]').exists()).toBe(true)
+    await vm.submit()
+    expect(mocks.post.mock.lastCall![1]).toMatchObject({ again_of: 'root', conversation_id: 'c1' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-create-conversation"]').exists()).toBe(false)
 
     // Above what the person may set: not sent.
     vm.form.goal = 'Lập file'

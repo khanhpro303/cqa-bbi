@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/appchat"
@@ -84,6 +85,47 @@ func appChatBesideNote(ctx context.Context, person workspacePerson, chat models.
 	}
 	b.WriteString("\n</hoi_thoai_dang_mo>")
 	return b.String(), nil
+}
+
+// noConversation is what the model passes for work that is not about the
+// conversation the chat is beside.
+const noConversation = "none"
+
+// describeWorkConversation adds to a tool that gives work which conversation
+// the work is about.
+func describeWorkConversation(schema map[string]any) {
+	schemaObject(schema["properties"])["conversation_id"] = gin.H{"type": "string",
+		"description": "Hội thoại khách mà việc này xử lý (conversation_id trong <hoi_thoai_dang_mo> hoặc trong kết quả cqa_list_conversations, cqa_search_messages). Agent nhận việc đọc được hội thoại đó và soạn được tin trả lời để người dùng duyệt, nhưng việc như vậy không tìm được trên web. " +
+			"Để trống thì theo hội thoại đang mở, nếu có; riêng việc tới được trợ lý có công cụ tra web thì phải ghi rõ. Việc không cần tới hội thoại đang mở thì truyền \"" + noConversation + "\"."}
+}
+
+// appChatWorkConversation is the conversation work given in a chat is about:
+// the one named, or else the one the chat is beside. The zero one is none.
+func appChatWorkConversation(ctx context.Context, person workspacePerson, chatID, named string) (models.Conversation, error) {
+	named = strings.TrimSpace(named)
+	if named == noConversation {
+		return models.Conversation{}, nil
+	}
+	if named != "" {
+		return conversationToGive(ctx, person, named)
+	}
+	var chat models.AppChat
+	err := db.DB.WithContext(ctx).Select("conversation_id").Where("id = ? AND tenant_id = ? AND user_id = ?", chatID, person.tenantID, person.userID).Limit(1).Find(&chat).Error
+	if err != nil || chat.ConversationID == "" {
+		return models.Conversation{}, err
+	}
+	conversation, err := conversationToGive(ctx, person, chat.ConversationID)
+	if errors.Is(err, errNoConversation) { // gone, or no longer theirs to read
+		err = nil
+	}
+	return conversation, err
+}
+
+// addConversation names on a card the conversation of the work it gives.
+func (c *appChatCard) addConversation(conversation models.Conversation) {
+	if conversation.ID != "" {
+		c.add("conversation", fmt.Sprintf("%s (%s)", conversationTitle(conversation), engine.UntrustedText(conversation.Channel.Name)))
+	}
 }
 
 // appChatBesideChanged tells the open Messages pages that a chat beside a

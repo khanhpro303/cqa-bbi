@@ -6,6 +6,7 @@
 package agenttask
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -122,6 +123,13 @@ type Action struct {
 	Tool    string          `json:"tool"`
 	Args    json.RawMessage `json:"args"`
 	Summary string          `json:"summary"`
+	// Items are what one approval covers when that is several things, each as
+	// the approver reads it.
+	Items []ActionItem `json:"items,omitempty"`
+	// Chosen is what the approver made of Items: the ones to do, in their
+	// words. nil is all of them as drafted. It comes with the approval and is
+	// not kept.
+	Chosen []ItemChoice `json:"-"`
 }
 
 // NewTask is a task to give.
@@ -141,6 +149,10 @@ type NewTask struct {
 	BudgetUSD   float64
 	// Files come with a task given to a personal assistant (CheckGivenFiles).
 	Files []models.AgentTaskFile
+	// ConversationID is the conversation the task is about, "" for none. Who
+	// gives it checked that the person may read it. A sub-task without one
+	// takes its parent's.
+	ConversationID string
 }
 
 // Store keeps tasks in MySQL.
@@ -172,9 +184,13 @@ func titleOf(title, goal string) string {
 	return clip(first, maxTitleRunes)
 }
 
-// goalHash is the same for the same goal given to the same agent.
-func goalHash(agentID, goal string) string {
+// goalHash is the same for the same goal given to the same agent about the
+// same conversation.
+func goalHash(agentID, goal, conversationID string) string {
 	norm := strings.Join(strings.Fields(strings.ToLower(goal)), " ")
+	if conversationID != "" {
+		norm += "\x00" + conversationID
+	}
 	sum := sha256.Sum256([]byte(agentID + "\x00" + norm))
 	return hex.EncodeToString(sum[:])
 }
@@ -202,7 +218,8 @@ func (n NewTask) row(now time.Time) models.AgentTask {
 	return models.AgentTask{
 		ID: n.ID, TenantID: n.TenantID, AgentID: n.AgentID, OwnerUserID: n.OwnerUserID,
 		Title: titleOf(n.Title, n.Goal), Goal: strings.TrimSpace(n.Goal), Expected: strings.TrimSpace(n.Expected),
-		Inputs: inputs, GoalHash: goalHash(n.AgentID, n.Goal), Status: Queued, CreatedAt: now, UpdatedAt: now,
+		ConversationID: n.ConversationID,
+		Inputs:         inputs, GoalHash: goalHash(n.AgentID, n.Goal, n.ConversationID), Status: Queued, CreatedAt: now, UpdatedAt: now,
 	}
 }
 
@@ -242,6 +259,9 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 	}
 	if len(n.Files) > 0 {
 		t.DataPermissions = GivenFiles
+	}
+	if n.ConversationID != "" { // what is asked is about a customer already
+		t.DataPermissions = strings.Join(append(strings.Fields(t.DataPermissions), models.PermMessages), ",")
 	}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if t.OwnerUserID != "" {
@@ -329,7 +349,8 @@ func (s Store) Delegate(ctx context.Context, parentID string, n NewTask, limits 
 		if len(tree) >= limits.MaxTree {
 			return ErrTree
 		}
-		hash := goalHash(n.AgentID, n.Goal)
+		n.ConversationID = cmp.Or(n.ConversationID, parent.ConversationID)
+		hash := goalHash(n.AgentID, n.Goal, n.ConversationID)
 		byID := make(map[string]models.AgentTask, len(tree))
 		children := 0
 		for _, t := range tree {

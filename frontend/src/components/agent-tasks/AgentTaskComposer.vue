@@ -4,6 +4,11 @@
     <!-- Read-only while it is sent, so that the focus stays -->
     <v-textarea ref="goalField" v-model="form.goal" class="atc-goal" variant="plain" rows="3" auto-grow max-rows="14" hide-details
       :placeholder="$t('at_field_goal_hint')" :aria-label="$t('at_field_goal')" :readonly="form.sending" :disabled="disabled" data-testid="task-create-goal" @keydown.enter="sendKey" />
+    <div v-if="form.conversation" class="atc-about" data-testid="task-create-conversation">
+      <ChannelAvatar :channel-type="form.conversation.channel_type" size="18" :name="form.conversation.channel_name" />
+      <span>{{ $t('at_about', { name: form.conversation.name || $t('at_about_nameless') }) }}</span>
+      <v-btn icon="mdi-close" size="x-small" variant="text" :disabled="form.sending" :aria-label="$t('at_about_remove')" :title="$t('at_about_remove')" @click="form.conversation = null" />
+    </div>
     <TaskAttachments v-if="allowFiles" :key="written" v-model="form.files" class="atc-files" :disabled="disabled || form.sending" />
     <v-expand-transition>
       <div v-if="options" class="atc-options">
@@ -50,6 +55,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import AgentTile from './AgentTile.vue'
 import TaskAttachments from './TaskAttachments.vue'
 import { giveTask, giveTaskError } from './giveTask'
@@ -123,7 +129,7 @@ function pick(id: string) {
 // The same work once more, to change before it is given. The page offers it
 // only while the agent takes work.
 function fill(task: AgentTask) {
-  Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '', again_of: task.id })
+  Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '', again_of: task.id, conversation: task.conversation || null })
   written.value++
   error.value = ''
   focus()
@@ -137,6 +143,7 @@ async function submit() {
     const task = await giveTask(props.tenantId, {
       agent_id: form.agent_id, title: form.title.trim(), goal: form.goal.trim(), expected: form.expected.trim(), budget_usd: Number(form.budget_usd) || 0,
       ...(form.again_of && { again_of: form.again_of }),
+      ...(form.conversation && { conversation_id: form.conversation.id }),
     }, props.allowFiles ? form.files : [])
     Object.assign(form, emptyDraft(), { agent_id: form.agent_id })
     written.value++
@@ -173,6 +180,8 @@ defineExpose({ unsent, sending: computed(() => form.sending), focus, fill })
 .atc-goal :deep(textarea) { padding-top: 2px; line-height: 1.55; mask: none; }
 .atc-goal :deep(textarea::placeholder) { color: rgb(var(--v-theme-on-surface)); opacity: .62; }
 .atc-files { padding: 0 6px 10px; }
+.atc-about { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 6px 8px; font-size: .8125rem; color: var(--cqa-muted); }
+.atc-about span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .atc-options { display: grid; gap: 10px; padding: 8px 4px 12px; }
 .atc-options :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
 .atc-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 10px; }

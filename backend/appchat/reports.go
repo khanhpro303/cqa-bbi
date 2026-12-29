@@ -373,7 +373,7 @@ func (s Store) PruneFollowed(ctx context.Context, now time.Time) error {
 // reportOutcome is how the model reads the kind of a report.
 var reportOutcome = map[string]string{
 	ReportDone: "đã xong", ReportFailed: "không làm được", ReportCancelled: "đã dừng",
-	ReportQuestion: "đang hỏi người dùng", ReportApproval: "chờ người dùng duyệt trên trang của việc", ReportBudget: "xin thêm ngân sách",
+	ReportQuestion: "đang hỏi người dùng", ReportApproval: "chờ người dùng duyệt ngay trên báo cáo", ReportBudget: "xin thêm ngân sách",
 }
 
 // Reports tell the model of the last reports among messages. They stay out of
