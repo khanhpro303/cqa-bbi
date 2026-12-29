@@ -39,7 +39,7 @@ const emit = defineEmits<{ keep: [], take: [], back: [] }>()
 
 // Most of these texts are one long paragraph: compared by sentence, a change
 // of a few words shows as one sentence instead of the whole text.
-const bySentence = (text: string) => text.trim().replace(/([.;!?…]["”’)]?) +(?=\S)/g, '$1\n')
+const bySentence = (text: string) => text.trim().replace(/([.;!?…]["”’)]?) +(?=[\p{Lu}\d{"“(-])/gu, '$1\n')
 const lines = computed(() => diffLines(bySentence(props.before), bySentence(props.after), 1))
 </script>
 

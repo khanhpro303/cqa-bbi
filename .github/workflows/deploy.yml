@@ -150,6 +150,13 @@ jobs:
         run: |
           go test -p 1 ./agentmemory -count=1
           go test -p 1 ./api/handlers ./engine -run 'Test(RememberLooksUpTheCustomerMySQL|CampaignDebtHeldByActionGuardMySQL)$' -count=1
+      - name: Verify that edited tool texts reach the bots against MySQL
+        working-directory: backend
+        env:
+          CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
+        run: >-
+          go test -p 1 ./api/handlers
+          -run 'Test(ToolTextEditsReachTheBotsMySQL|ToolTextEditIsServedByMCPMySQL|ChangedDefaultIsShownMySQL)$' -count=1
       - name: Verify workspace AI permissions against MySQL
         working-directory: backend
         env:

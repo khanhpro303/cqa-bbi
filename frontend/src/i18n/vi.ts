@@ -2566,7 +2566,7 @@ export default {
   task_prompt_new_default_title: "Bản gốc của prompt này đã đổi sau lần bạn chỉnh",
   task_prompt_new_default_hint: "Hệ thống vẫn dùng bản công ty đã chỉnh. Câu có dấu − nằm trong bản gốc cũ, câu có dấu + nằm trong bản gốc mới.",
   task_prompt_new_default_gap: "{n} câu không đổi",
-  task_prompt_new_default_added: "Bản gốc mới thêm phần hệ thống tự điền: {parts}. Bản của bạn chưa có ô này, nên bot đọc phần đó ở cuối.",
+  task_prompt_new_default_added: "Bản của bạn chưa có phần hệ thống tự điền: {parts}. Bot vẫn đọc phần này, ở cuối.",
   task_prompt_new_default_reader: "Người có quyền AI Engines — Sửa chọn giữ bản này hay dùng bản gốc mới.",
   task_prompt_new_default_typed: "Bạn đang sửa nội dung. Bấm Lưu để dùng bản đang soạn.",
   task_prompt_new_default_back: "Quay lại bản của tôi",

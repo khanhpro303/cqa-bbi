@@ -274,6 +274,11 @@ func ListTaskPrompts(c *gin.Context) {
 	})
 }
 
+// inUse reports whether value is the tenant's text for p as it stands.
+func inUse(tenantID string, p engine.TaskPrompt, value string) bool {
+	return db.DB != nil && value == strings.TrimSpace(getPlainSetting(tenantID, p.SettingKey()))
+}
+
 // SaveTaskPrompt stores the tenant's instructions for one task prompt. An
 // empty value, or the default text, removes the override. Saving the same
 // text again keeps it over a default that has changed since.
@@ -296,14 +301,14 @@ func SaveTaskPrompt(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_too_long"})
 		return
 	}
-	old := getPlainSetting(tenantID, p.SettingKey())
 	// The code reads these markers in the bot's answer: an edit without one
 	// would quietly switch off what the marker drives (handover, images...).
 	// The text in use may lack one the app gained since: it can be kept.
-	if missing := p.MissingRequired(value); value != "" && value != strings.TrimSpace(old) && len(missing) > 0 {
+	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 && !inUse(tenantID, p, value) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_missing_required", "missing": missing})
 		return
 	}
+	old := getPlainSetting(tenantID, p.SettingKey())
 	if value == strings.TrimSpace(p.Instructions) {
 		value = ""
 	}

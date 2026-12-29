@@ -1212,9 +1212,6 @@ function openEditor(p: TaskPrompt) {
 function takeDefault() {
   if (!editing.value) return
   draft.value = editing.value.default
-  snackText.value = t('task_prompt_new_default_taken')
-  snackColor.value = 'info'
-  snack.value = true
 }
 
 async function openFullPreview(taskKey: string) {
@@ -1329,8 +1326,13 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   width: 100%;
   min-height: 44px;
   padding: 8px;
+  border: 0;
   border-top: 1px solid rgba(var(--v-border-color), .1);
+  background: none;
+  color: inherit;
+  font: inherit;
   text-align: start;
+  cursor: pointer;
 }
 .tool-head.is-fixed { cursor: default; }
 .tool-head:not(.is-fixed):hover { background: rgba(var(--v-theme-on-surface), .035); }

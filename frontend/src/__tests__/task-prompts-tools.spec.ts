@@ -222,7 +222,7 @@ describe('a default that changed after an edit', () => {
 
   it('compares one long paragraph by sentence', () => {
     const wrapper = shallowMount(ChangedDefault, {
-      props: { before: 'Câu một. Câu hai? Câu ba.', after: 'Câu một. Câu hai rưỡi? Câu ba.', canWrite: true, saving: false, draft: 'mine', added: [] },
+      props: { before: 'Câu một. Câu hai? Hỏi "cái nào?" rồi chờ.', after: 'Câu một. Câu hai rưỡi? Hỏi "cái nào?" rồi chờ.', canWrite: true, saving: false, draft: 'mine', added: [] },
       global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
     })
     expect(wrapper.findAll('.is-del').map(line => line.text())).toEqual(['− Câu hai?'])

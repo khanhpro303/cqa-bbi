@@ -2566,7 +2566,7 @@ export default {
   task_prompt_new_default_title: "The default of this prompt changed after your edit",
   task_prompt_new_default_hint: "Your company's text is still in use. Sentences with − are in the old default, sentences with + in the new one.",
   task_prompt_new_default_gap: "{n} unchanged",
-  task_prompt_new_default_added: "The new default adds parts the system fills in: {parts}. Your text does not hold them yet, so the bot reads them at the end.",
+  task_prompt_new_default_added: "Your text lacks parts the system fills in: {parts}. The bot still reads them, at the end.",
   task_prompt_new_default_reader: "Someone with AI Engines — Edit chooses whether to keep this text or use the new default.",
   task_prompt_new_default_typed: "You are editing the text. Press Save to use what is in the editor.",
   task_prompt_new_default_back: "Back to my text",

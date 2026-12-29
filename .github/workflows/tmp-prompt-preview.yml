@@ -25,3 +25,4 @@ jobs:
         if: always()
         working-directory: frontend
         run: for f in shots/*.jpg; do echo "@@ $f"; base64 -w 3000 "$f"; done; echo "@@ end"
+# lần chụp 3
