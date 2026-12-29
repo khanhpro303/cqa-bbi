@@ -199,6 +199,7 @@ export default {
   msg_qc_improve: 'Needs improvement',
   msg_qc_more: 'See details',
   msg_run_order: '{count} runs, latest on top',
+  msg_run_undated: 'Time unknown',
   msg_run_rising: 'From the beginning until now',
   msg_qc_history: 'Quality evaluation history',
 

@@ -19,6 +19,8 @@ export interface Conversation {
   last_message_at: string | null
   message_count: number
   thread_type?: string
+  /** Of a Zalo group. */
+  group_kind?: GroupKind
   account_external_id?: string
   owner_user_id?: string
   owner_name?: string
@@ -386,6 +388,8 @@ export const useConversationStore = defineStore('conversations', () => {
     const row = conversations.value.find(c => c.id === id)
     if (row?.unread_count) {
       counts.value = { ...counts.value, unread: Math.max(0, counts.value.unread - 1) }
+      const kind = row.group_kind
+      if (kind && groupUnread.value) groupUnread.value = { ...groupUnread.value, [kind]: Math.max(0, groupUnread.value[kind] - 1) }
       changeRow(id, { unread_count: 0 })
     }
     await api.post(`${path(tenantId, id)}/read`, { until })

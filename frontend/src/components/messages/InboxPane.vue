@@ -210,7 +210,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-body { position: absolute; inset: 0 auto 0 0; display: flex; flex-direction: column; inline-size: var(--inbox-wide); max-inline-size: 100%; overflow: hidden; border-inline-end: 1px solid var(--cqa-line); background: rgb(var(--v-theme-surface)); transition: max-inline-size 0.42s var(--inbox-ease), box-shadow 0.3s ease; }
 .is-peeking .inbox-body { max-inline-size: var(--inbox-wide); box-shadow: 18px 0 40px -24px rgba(15, 23, 42, 0.45); }
 
-.inbox-head { position: relative; flex: none; inline-size: var(--inbox-wide); border-block-end: 1px solid var(--cqa-line); }
+.inbox-head { container: inbox-head / inline-size; position: relative; flex: none; inline-size: var(--inbox-wide); border-block-end: 1px solid var(--cqa-line); }
 .inbox-head > :not(.inbox-unfold, .inbox-sums) { transition: opacity 0.22s ease; }
 .is-folded .inbox-head > :not(.inbox-unfold, .inbox-sums) { opacity: 0; visibility: hidden; transition: opacity 0.18s ease, visibility 0s 0.18s; }
 .inbox-unfold { position: absolute; inset: 14px auto auto 18px; opacity: 0; visibility: hidden; transition: opacity 0.2s ease; }
@@ -224,14 +224,20 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-tool__count { position: absolute; inset-block-start: -7px; inset-inline-end: -7px; min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: 0.6875rem; font-weight: 700; line-height: 18px; }
 
 /* Which chats: with colleagues, with customers, or not sorted yet. */
-.inbox-groups { display: flex; padding: 6px 8px 0; border-block-end: 1px solid var(--cqa-line); overflow-x: auto; scrollbar-width: none; }
-.inbox-groups::-webkit-scrollbar { display: none; }
+.inbox-groups { display: flex; padding: 6px 8px 0; border-block-end: 1px solid var(--cqa-line); }
 .inbox-groups button { position: relative; display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 4px; block-size: 40px; padding: 0 5px; border: 0; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
 .inbox-groups button::after { content: ''; position: absolute; inset: auto 5px 0; block-size: 3px; border-radius: 3px 3px 0 0; background: rgb(var(--v-theme-primary)); scale: 0 1; transition: scale 0.28s var(--inbox-ease); }
 .inbox-groups button:hover, .inbox-groups button[aria-pressed='true'] { color: rgb(var(--v-theme-on-surface)); }
 .inbox-groups button[aria-pressed='true']::after { scale: 1; }
 .inbox-groups button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -3px; border-radius: 10px; }
 .inbox-groups span { min-inline-size: 17px; padding-inline: 4px; border-radius: 9px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: 0.6563rem; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+/* All four stay in sight: closer together, then two by two. */
+@container inbox-head (max-width: 350px) {
+  .inbox-groups { padding-inline: 4px; }
+  .inbox-groups button { gap: 3px; padding-inline: 3px; font-size: 0.75rem; }
+  .inbox-groups button::after { inset-inline: 3px; }
+}
+@container inbox-head (max-width: 300px) { .inbox-groups { display: grid; grid-template-columns: 1fr 1fr; } }
 
 /* Three views; the plate under the chosen one slides. */
 .inbox-views { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-inline: 14px; padding: 3px; border-radius: 12px; background: var(--cqa-tint); }

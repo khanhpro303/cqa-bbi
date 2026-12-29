@@ -109,7 +109,7 @@ describe('MessengerJourneyPanel', () => {
       summary: { first_referral: ad, latest_referral: ad },
       events: [
         { event_id: 'late', kind: 'labels', observed_at: '2026-11-06T02:00:00Z', payload: { labels: [] } },
-        { event_id: 'early', kind: 'referral', observed_at: '2026-11-05T02:00:00Z', payload: { ad_id: 'ad-1' } },
+        { event_id: 'early', kind: 'referral', occurred_at: '2026-11-05T02:00:00Z', observed_at: '2026-11-07T02:00:00Z', payload: { ad_id: 'ad-1' } },
       ],
     } })
     wrapper = mountPanel()

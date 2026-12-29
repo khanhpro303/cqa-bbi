@@ -333,10 +333,23 @@ func TestInboxGroupsMySQL(t *testing.T) {
 	crm("Lẫn", bot.ID, "904", "Lan", "", true)
 	crm("Lẫn, của khách", f.channel, "904x", "Lan", "KH003", false)
 
+	// Groups of the Zalo OA go by their bare number; the sync may have wiped what tells them.
+	oaGroup := func(number, metadata string) string {
+		row := models.Conversation{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel, ExternalConversationID: number, CustomerName: "OA " + number, Metadata: metadata, LastMessageAt: &f.at}
+		if err := db.DB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	crm("OA của khách", f.channel, "oa1", "", "KH004", false)
+	crm("OA nội bộ", f.channel, "oa2", "", "", true)
+	crm("Số trùng ở kênh khác", bot.ID, "oa3", "", "KH005", false)
+	oaCustomer, oaStaff, oaOther := oaGroup("oa1", "{}"), oaGroup("oa2", `{"zalo_group_id":"oa2"}`), oaGroup("oa3", `{"zalo_group_id":"oa3"}`)
+
 	for group, want := range map[string][]string{
-		"internal": {atBot["900"], atLan["800"], atLan["900"]}, // the last one by its number: nobody has read its shared ID
-		"crm":      {atBot["901"], atLan["801"], atBot["904"]},
-		"other":    {atBot["902"], atBot["903"], atBot["905"], atLan["901"]}, // Lan's 901 is another group than the bot's
+		"internal": {atBot["900"], atLan["800"], atLan["900"], oaStaff}, // the last one by its number: nobody has read its shared ID
+		"crm":      {atBot["901"], atLan["801"], atBot["904"], oaCustomer},
+		"other":    {atBot["902"], atBot["903"], atBot["905"], atLan["901"], oaOther}, // Lan's 901 is another group than the bot's
 		"nothing":  {},
 	} {
 		list := lan.page(http.MethodGet, "/conversations?group="+group, nil, 200)

@@ -106,9 +106,11 @@ const looks: Record<string, Pick<TimelineRun, 'tone' | 'icon'>> = {
   order: { icon: 'mdi-package-variant-closed', tone: 'success' },
   deletion: { icon: 'mdi-delete-outline', tone: 'error' },
 }
-/** From the beginning on. They come in the order they were written down, which old ones brought in later do not keep. */
-const story = computed(() => [...events.value].sort((left, right) => newestFirst(right.observed_at, left.observed_at)))
-const runs = computed(() => story.value.map(({ event_id: id, observed_at: at, kind }): TimelineRun => ({ id, at, ...(looks[kind] ?? { icon: 'mdi-circle-small', tone: 'quiet' }) })))
+/** When it happened, which may be long before it was written down here. */
+const happened = (event: MessengerJourneyEvent) => event.occurred_at || event.observed_at
+/** From the beginning on. */
+const story = computed(() => [...events.value].sort((left, right) => newestFirst(happened(right), happened(left))))
+const runs = computed(() => story.value.map((event): TimelineRun => ({ id: event.event_id, at: happened(event), ...(looks[event.kind] ?? { icon: 'mdi-circle-small', tone: 'quiet' }) })))
 const hasTags = computed(() => !!(summary.value.classification || summary.value.labels?.length || summary.value.latest_referral?.ad_id))
 /** One source is not told twice. */
 const sources = computed(() => {

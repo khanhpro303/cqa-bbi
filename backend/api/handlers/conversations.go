@@ -127,12 +127,10 @@ func ListConversations(c *gin.Context) {
 		return
 	}
 	// Which group is of which kind, and how many of each hold something new.
-	var kinds map[string]string
-	if filters.Group != "" || c.Query("cursor") == "" {
-		if kinds, err = inboxGroupKinds(db.DB.WithContext(c.Request.Context()), tenantID); err != nil {
-			inboxFail(c, err)
-			return
-		}
+	kinds, err := inboxGroupKinds(db.DB.WithContext(c.Request.Context()), tenantID)
+	if err != nil {
+		inboxFail(c, err)
+		return
 	}
 	everywhere := filters
 	everywhere.Group = ""
@@ -194,7 +192,7 @@ func ListConversations(c *gin.Context) {
 		if len(kinds) > 0 {
 			var unread []string
 			if err := view.narrow(conversationListQuery(db.DB.WithContext(c.Request.Context()), tenantID, everywhere), "unread").Model(&models.Conversation{}).
-				Where("conversations.external_conversation_id LIKE ?", personalZaloGroupConversationPrefix+"%").Pluck("conversations.id", &unread).Error; err != nil {
+				Pluck("conversations.id", &unread).Error; err != nil {
 				inboxFail(c, err)
 				return
 			}
@@ -241,6 +239,7 @@ func ListConversations(c *gin.Context) {
 		LastMessageAt     *string `json:"last_message_at"`
 		MessageCount      int     `json:"message_count"`
 		ThreadType        string  `json:"thread_type,omitempty"`
+		GroupKind         string  `json:"group_kind,omitempty"`
 		AccountExternalID string  `json:"account_external_id,omitempty"`
 		OwnerUserID       string  `json:"owner_user_id,omitempty"`
 		OwnerName         string  `json:"owner_name,omitempty"`
@@ -268,6 +267,7 @@ func ListConversations(c *gin.Context) {
 			LastMessageAt:     lastMsg,
 			MessageCount:      conv.MessageCount,
 			ThreadType:        meta.ThreadType,
+			GroupKind:         kinds[conv.ID],
 			AccountExternalID: meta.AccountExternalID,
 			OwnerUserID:       meta.OwnerUserID,
 			OwnerName:         meta.OwnerName,

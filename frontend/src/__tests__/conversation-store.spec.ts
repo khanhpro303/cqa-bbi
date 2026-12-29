@@ -69,6 +69,16 @@ describe('the list of conversations', () => {
     expect(store.conversations.map(c => c.id)).toEqual(['z'])
   })
 
+  it('takes a group that was read off the count of its kind', async () => {
+    api.get.mockResolvedValueOnce({ data: { data: [row('g', '5', { unread_count: 2, group_kind: 'crm' }), row('b', '4', { unread_count: 1 })], total: 2, counts: { unread: 2, waiting: 0 }, group_unread: { internal: 1, crm: 1, other: 0 } } })
+    await store.fetchConversations('t1')
+    api.post.mockResolvedValue({ data: {} })
+    await store.markRead('t1', 'g', 'm9')
+    await store.markRead('t1', 'b', 'm8')
+    expect(store.groupUnread).toEqual({ internal: 1, crm: 0, other: 0 })
+    expect(store.counts.unread).toBe(0)
+  })
+
   it('does not put it back with a list that was asked for before', async () => {
     const slow = later<unknown>()
     api.get.mockReturnValueOnce(slow.promise)

@@ -339,8 +339,8 @@ defineExpose({
   }
 @media (pointer: coarse) and (min-width: 481px) { .lane-doors button { min-inline-size: 44px; block-size: 40px; } }
 
-/* The journey scrolls inside itself, under its own title. Open, it leaves room for the words and the reply box, also with the keyboard up. */
-.messages-detail-journey { display: flex; flex: none; flex-direction: column; max-block-size: 56%; }
+/* The journey scrolls inside itself, under its own title. Open, it leaves room for the words, and gives way to the reply box when the keyboard is up. */
+.messages-detail-journey { display: flex; flex: 0 1 auto; flex-direction: column; min-block-size: 0; max-block-size: 56%; }
 @container conversation (max-width: 600px) { .messages-detail-journey { max-block-size: 62%; } }
 .messages-work-navigation { display: flex; flex: none; align-items: center; gap: 8px; padding: 4px 16px; border-block-end: 1px solid var(--cqa-line); background: var(--thread-tint); color: var(--thread-text); font-size: 0.8125rem; }
 .messages-work-navigation-label { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-block: 4px; }

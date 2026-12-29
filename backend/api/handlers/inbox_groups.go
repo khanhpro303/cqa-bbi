@@ -3,6 +3,7 @@ package handlers
 import (
 	"cmp"
 	"encoding/json"
+	"log"
 	"strings"
 
 	"gorm.io/gorm"
@@ -23,13 +24,16 @@ const (
 // CRM knows a group by the number of the account in charge. Every other account
 // has a number of its own for the same group, so those are found by the ID that
 // all accounts share. The number alone counts for a group whose shared ID is not
-// known yet, as in loadPersonalZaloGroups. A group that CRM also has as not
+// known yet, as in loadPersonalZaloGroups. A group of a Zalo OA is known by the
+// OA alone, and is told from a chat with one person as in inbox.ZaloOA. A group that CRM also has as not
 // internal is never internal, as in db.CheckInternalZaloGroup.
 func inboxGroupKinds(conn *gorm.DB, tenantID string) (map[string]string, error) {
 	type place struct{ channelID, groupID string }
-	var chats []struct{ ID, ChannelID, ExternalConversationID string }
-	if err := conn.Model(&models.Conversation{}).Select("id", "channel_id", "external_conversation_id").
-		Where("tenant_id = ? AND external_conversation_id LIKE ?", tenantID, personalZaloGroupConversationPrefix+"%").Scan(&chats).Error; err != nil || len(chats) == 0 {
+	var chats []struct{ ID, ChannelID, ExternalConversationID, Metadata string }
+	oa := conn.Model(&models.Channel{}).Select("id").Where("tenant_id = ? AND channel_type = 'zalo_oa'", tenantID)
+	if err := conn.Model(&models.Conversation{}).Select("id, channel_id, external_conversation_id, COALESCE(metadata, '') AS metadata").
+		Where("tenant_id = ? AND (external_conversation_id LIKE ? OR (channel_id IN (?) AND external_conversation_id <> '' AND external_conversation_id <> COALESCE(external_user_id, '')))",
+			tenantID, personalZaloGroupConversationPrefix+"%", oa).Scan(&chats).Error; err != nil || len(chats) == 0 {
 		return nil, err
 	}
 	type crmGroup struct {
@@ -52,7 +56,9 @@ func inboxGroupKinds(conn *gorm.DB, tenantID string) (map[string]string, error) 
 	for _, roster := range rosters {
 		var groups []personalZaloInternbotGroup
 		if err := json.Unmarshal([]byte(roster.Groups), &groups); err != nil {
-			return nil, err
+			// Its groups are then known by their number, as before a roster is read.
+			log.Printf("[inbox] group roster of channel %s: %v", roster.ChannelID, err)
+			continue
 		}
 		for _, group := range groups {
 			shared[place{roster.ChannelID, group.ID}] = group.GlobalID
@@ -70,7 +76,7 @@ func inboxGroupKinds(conn *gorm.DB, tenantID string) (map[string]string, error) 
 
 	kinds := make(map[string]string, len(chats))
 	for _, chat := range chats {
-		groupID := strings.TrimPrefix(chat.ExternalConversationID, personalZaloGroupConversationPrefix)
+		groupID, personal := strings.CutPrefix(chat.ExternalConversationID, personalZaloGroupConversationPrefix)
 		global := shared[place{chat.ChannelID, groupID}]
 		var customer, internal, outside bool
 		is := func(crm crmGroup) {
@@ -79,13 +85,22 @@ func inboxGroupKinds(conn *gorm.DB, tenantID string) (map[string]string, error) 
 			outside = outside || !crm.BotInternal
 		}
 		for _, crm := range byNumber[groupID] {
-			if crm.ChannelID == chat.ChannelID || global == "" || crm.ZaloGlobalID == "" {
+			if crm.ChannelID == chat.ChannelID || personal && (global == "" || crm.ZaloGlobalID == "") {
 				is(crm)
 			}
 		}
 		if global != "" {
 			for _, crm := range byShared[global] {
 				is(crm)
+			}
+		}
+		if !personal && !customer && !internal && !outside {
+			var metadata struct {
+				Group string `json:"zalo_group_id"`
+			}
+			_ = json.Unmarshal([]byte(chat.Metadata), &metadata)
+			if metadata.Group != groupID {
+				continue
 			}
 		}
 		switch {

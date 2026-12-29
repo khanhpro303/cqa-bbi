@@ -6,12 +6,12 @@
   <div class="runs" role="group" :aria-label="label">
     <p v-if="runs.length > 1" class="runs__order">{{ rising ? t('msg_run_rising') : t('msg_run_order', { count: runs.length }) }}</p>
     <section v-for="day in days" :key="day.key" class="runs-day">
-      <h3><strong v-if="day.near">{{ day.near }}</strong><span>{{ day.date }}</span></h3>
+      <h3><strong v-if="day.near">{{ day.near }}</strong><span>{{ day.runs[0]?.at ? day.date : t('msg_run_undated') }}</span></h3>
       <ol>
         <li v-for="run in day.runs" :key="run.id" :class="[`is-${run.tone}`, { 'has-icon': run.icon }]">
           <span v-if="run.icon" class="runs-icon"><v-icon size="14" aria-hidden="true">{{ run.icon }}</v-icon></span>
           <div class="runs-when">
-            <time :datetime="run.at || undefined">{{ clockTime(run.at, locale) }}</time>
+            <time v-if="run.at" :datetime="run.at">{{ clockTime(run.at, locale) }}</time>
             <span v-if="!rising && run.index === 0 && runs.length > 1" class="cqa-pill is-quiet">{{ t('msg_qc_latest') }}</span>
           </div>
           <slot :index="run.index" />

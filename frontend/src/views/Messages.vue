@@ -271,8 +271,8 @@ const channel = computed(() => {
   return { id, type, name: row.value?.channel_name || known?.name || '', avatarUrl: avatarOf(id, type), account, accountOwner }
 })
 const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger' : isZaloOaChannel(channel.value.type) || channel.value.type === 'personal_zalo_import' ? 'zalo' : 'default'))
-/** A conversation that a link led to stands on top of the list when that does not hold it. */
-const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search ? undefined : row.value))
+/** A conversation that a link led to stands on top of the list when that does not hold it, but not among what was searched or the groups of one kind. */
+const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search || filters.value.group ? undefined : row.value))
 const findRow = () => (openId.value && !listed.value ? store.fetchLinked(tenantId.value, openId.value).catch(() => { /* Its header does without the channel. */ }) : undefined)
 const images = useAuthImages(() => store.messages)
 

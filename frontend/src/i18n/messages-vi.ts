@@ -199,6 +199,7 @@ export default {
   msg_qc_improve: 'Cần cải thiện',
   msg_qc_more: 'Xem chi tiết',
   msg_run_order: '{count} lần, mới nhất ở trên',
+  msg_run_undated: 'Không rõ thời gian',
   msg_run_rising: 'Từ đầu đến nay',
   msg_qc_history: 'Lịch sử đánh giá chất lượng',
 
