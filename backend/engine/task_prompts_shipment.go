@@ -29,6 +29,7 @@ Khi nào gọi:
 - Nhân viên tra hộ khách thì truyền customer_code; khách tự hỏi thì bỏ trống.
 - Hỏi đơn đã lên bảng kê giao của kho thì dùng lookup_delivery, không dùng công cụ này.
 - Tra đúng mã vận đơn thì kết quả có thể gồm vận đơn shop chưa gắn với khách nào: với khách là dòng chua_gan_tai_khoan (chỉ có trạng thái), với nhân viên là dòng chua_gan_khach.`,
+		DescribesTools: []string{"lookup_shipment"},
 	},
 	{
 		Key:         PromptShipmentGuide,
@@ -55,6 +56,7 @@ Truyền code (mã vận đơn, mã Goship hoặc mã đơn mà vận đơn mang
 Kết quả: action = assigned (vừa gán), completed (bổ sung nhóm hoặc đơn), replaced (đã sửa gán nhầm), unchanged (đã đúng). Báo lại khách, nhóm và đơn đã gán.
 Lỗi thường gặp: nhiều vận đơn khớp mã (hỏi mã cụ thể hơn trong danh sách trả về), khách có nhiều nhóm (hỏi nhóm), vận đơn đã tính phí hay đã có chứng từ (không sửa được qua trợ lý, nhờ người phụ trách sửa trên trang Vận chuyển).
 Chỉ gán theo dõi hành trình; việc tính phí vận chuyển vẫn làm trên trang Vận chuyển.`,
+		DescribesTools: []string{"assign_shipment"},
 	},
 	{
 		Key:         PromptShipmentDraftTool,
@@ -64,5 +66,6 @@ Chỉ gán theo dõi hành trình; việc tính phí vận chuyển vẫn làm t
 		Instructions: `Soạn sẵn vận đơn mới khi nhân viên nhờ tạo đơn ship. Công cụ KHÔNG tạo vận đơn: nó trả link mở form Tạo vận đơn đã điền sẵn; nhân viên mở link, chọn giá cước rồi tự bấm Tạo.
 Truyền customer_code, order_reference (mã đơn hàng), recipient (tên, số điện thoại, địa chỉ, tỉnh/thành, phường/xã) và parcel (tên hàng, cân nặng gram, kích thước cm, giá trị khai báo) theo đúng lời nhân viên; group khi nhân viên nói rõ. Thiếu thông tin bắt buộc thì hỏi lại, không tự bịa.
 Gửi nguyên link trong kết quả cho nhân viên và nhắc kiểm tra lại trước khi bấm Tạo.`,
+		DescribesTools: []string{"draft_shipment"},
 	},
 }

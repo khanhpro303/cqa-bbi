@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func init() { agents.ToolDescriptions = mcpToolDescriptions }
@@ -34,7 +36,7 @@ func mcpToolDescriptions(tenantID, tier string) map[string]string {
 		tools = append(tools, agentTaskMCPTool(spec))
 	}
 	out := make(map[string]string, len(tools))
-	for _, tool := range tools {
+	for _, tool := range wordTools(engine.LoadToolTexts(context.Background(), tenantID), tools) {
 		if _, seen := out[tool.Name]; !seen && tool.Name != agents.ToolReadAgentPlaybook {
 			out[tool.Name] = tool.Description
 		}

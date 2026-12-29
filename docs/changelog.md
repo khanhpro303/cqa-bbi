@@ -1,5 +1,25 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Trạng thái dịch vụ kiểm tra thật
+
+- Thẻ **[Trạng thái dịch vụ](/usage/dashboard#trang-thai-dich-vu)** ở Trang chủ trước đây luôn báo "Bình thường" mà không kiểm tra gì. Giờ thẻ kiểm tra database, hàng đợi tin nhắn, bộ xử lý, lịch chạy và lần đồng bộ gần nhất của các kênh chat.
+- Thêm nút làm mới, giờ kiểm tra và liên kết tới trang xử lý khi có lỗi.
+- Chatbot và quyền không đổi.
+
+## 29/12/2026 · Xem video và ảnh được trích dẫn trong Tin nhắn
+
+- Video khách gửi phát ngay trong khung chat, kể cả video gửi dạng file trên Zalo cá nhân. Trước đây tin hiện một đoạn mã và một nút file.
+- Tin trả lời hiện ảnh nhỏ của ảnh được trích dẫn, biểu tượng cho video và file, giống ứng dụng Zalo. Trích dẫn chỉ có trên Zalo cá nhân và Zalo OA.
+- Chỉ đổi phần hiển thị. Quyền và chatbot không đổi.
+
+## 29/12/2026 · Sửa lời dặn về công cụ của bot ngay trong app
+
+- **[Công cụ của bot](/usage/ai-engines#loi-dan-ve-cong-cu)** là nhóm mới ở **AI Engines → Prompt tác vụ**: lời dặn khi nào dùng công cụ và trả lời ra sao, trước đây nằm trong code. Bạn lưu là bot đọc bản mới từ lượt chat kế tiếp.
+- Quy tắc tra sản phẩm, đơn hàng, công nợ, tư vấn qua ảnh, đặt hàng khi chưa chốt được mã và chốt giỏ trước đây bị khóa giờ cũng sửa được ở nhóm này.
+- Phần kỹ thuật như tham số, giới hạn và quy tắc an toàn do hệ thống tự điền vào các ô trong ngoặc nhọn, nên lời dặn không lệch với cách công cụ chạy.
+- **[Báo khi có bản mặc định mới](/usage/ai-engines#ban-mac-dinh-moi)**: prompt bạn đã chỉnh vẫn giữ nguyên. Khi app đổi bản mặc định, trang cho xem câu nào đã đổi để bạn giữ bản của mình hoặc dùng bản mới.
+- Chữ mặc định giữ nguyên từng chữ, nên bot trả lời như trước. Quyền không đổi: cần **AI Engines — Sửa** để lưu.
+
 ## 29/12/2026 · Nhân viên nhắn khách bằng Zalo của chính mình
 
 - Trang **Tin nhắn**: mỗi nhân viên nhắn được bằng [Zalo của mình](/usage/messages#nhan-bang-zalo-nao) đã nối vào CQA. Nhãn trên ô soạn cho biết đang gửi bằng Zalo nào, và trong nhóm có nhiều Zalo bạn được phép nhắn thì bấm nhãn để chuyển.
@@ -23,6 +43,7 @@
 
 - Khách nhắn nhiều tin liền nhau (hệ thống gộp thành một lượt) mà AI lỗi kéo dài: bot thử lại 3 lần, khoảng 1 đến 4 phút cộng thời gian AI chạy, rồi xin lỗi khách và chuyển nhân viên nếu kênh có bật. Trước đây lượt gộp thử lại tới 25 lần nên khách có thể không nhận được phản hồi nào.
 - Tin lẻ vốn đã thử lại 3 lần, không đổi. Cách bot trả lời, quyền và cấu hình không đổi.
+
 
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 

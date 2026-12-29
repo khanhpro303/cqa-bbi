@@ -1,5 +1,5 @@
 import type { Translator } from '../agent-sessions/sessionFormat'
-import { messageFiles, isImageFile } from './messageFiles'
+import { messageFiles, isImageFile, isVideoFile } from './messageFiles'
 import { archivedMediaCaption, isRecalledMessage, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload } from '../../utils/message-render'
 import type { LastMessage, Message } from '../../stores/conversations'
 
@@ -24,6 +24,7 @@ export function messageWords(message: Pick<Message, 'content' | 'content_type' |
   }
   if (type === 'sticker') return t('msg_sticker_note')
   if (files.some(isImageFile)) return t('msg_image_note')
+  if (files[0] && isVideoFile(files[0]) && !files[0].name) return t('msg_video_note')
   return files[0]?.name || t('msg_file_note')
 }
 
@@ -41,7 +42,17 @@ export function lastWords({ text, content_type: type = '' }: Pick<LastMessage, '
     const title = titles.find(words => words.trim() && !/^https?:/.test(words))
     if (title) return title
   } else if (text.trim() && !/^\[\w+\]$/.test(text.trim())) return text
-  return t(kind === 'sticker' ? 'msg_sticker_note' : kind.startsWith('image') || kind === 'photo' ? 'msg_image_note' : 'msg_file_note')
+  return t(kind === 'sticker' ? 'msg_sticker_note' : kind.startsWith('image') || kind === 'photo' ? 'msg_image_note' : kind.startsWith('video') ? 'msg_video_note' : 'msg_file_note')
+}
+
+/** The words beside a quoted message's picture: what it was when it said nothing of its own. */
+export function quoteWords({ text, file }: NonNullable<Message['quote']>, t: Translator['t']): string {
+  if (file && text !== '[sticker]' && (/^(\[\w+\])?$/.test(text.trim()) || text === file.name)) {
+    if (file.kind === 'video') return t('msg_video_note')
+    if (file.kind === 'image') return t('msg_image_note')
+    return file.name || t('msg_file_note')
+  }
+  return lastWords({ text }, t)
 }
 
 /** An agent's answer the way it is written in a chat app, which knows no headings, tables or bold: plain lines. */

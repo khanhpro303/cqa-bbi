@@ -9,6 +9,9 @@ package agents
 import (
 	"slices"
 	"sort"
+	"strings"
+
+	"github.com/vietbui/chat-quality-agent/sepay"
 )
 
 // Tool groups shown in the configuration UI.
@@ -23,6 +26,9 @@ const (
 	ToolGroupReconciliation = "reconciliation"
 	ToolGroupSales          = "sales"
 	ToolGroupInternalWork   = "internal_work"
+	// ToolGroupInternalFinance holds the SePay lookups, which come from the
+	// company's SePay connection and not from toolCatalog.
+	ToolGroupInternalFinance = "internal_finance"
 	// Teamwork: tools of tasks given on the app (package agenttask).
 	ToolGroupTeamwork = "teamwork"
 	// Memory: the long-term memory every agent has with a staff member
@@ -459,6 +465,28 @@ func LookupTool(name string) (ToolInfo, bool) {
 		}
 	}
 	return ToolInfo{}, false
+}
+
+// ToolTextGroup is the tool group a prompt that words tools is listed under:
+// the one all of them are in, or none for a text about several groups. SePay
+// lookups and the app data of the in-app chat are outside the catalog.
+func ToolTextGroup(tools []string) string {
+	group := ""
+	for i, name := range tools {
+		t, ok := LookupTool(name)
+		switch {
+		case ok:
+		case strings.HasPrefix(name, "sepay_"), slices.Contains(sepay.ReplyToolNames, name):
+			t.Group = ToolGroupInternalFinance
+		case strings.HasPrefix(name, "cqa_"):
+			t.Group = ToolGroupApp
+		}
+		if i > 0 && t.Group != group {
+			return ""
+		}
+		group = t.Group
+	}
+	return group
 }
 
 // ToolResultShareable reports whether a run log may keep name's result: a

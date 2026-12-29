@@ -6,7 +6,7 @@
 
 Không suy ra công nợ từ gợi ý khách trong giao dịch SePay. Chỉ dùng mã khách đã xác nhận và số liệu từ báo cáo công nợ đúng kỳ.
 
-Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra cứu công nợ**. Lượt đủ quyền ERP và có `lookup_debt` dùng quy tắc theo vai trò. Với câu hỏi công nợ rõ nhưng thiếu kỳ, OA và Chatbot Zalo cá nhân để ERP hỏi kỳ. Internbot dùng tháng này khi soạn bản nháp. Khi chưa rõ khách hỏi công nợ hay tiền còn lại của đơn, bot hỏi một câu làm rõ trước khi tra.
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra cứu công nợ**. Khi nào bot tra và cách tra sửa ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu), mục **Công nợ**. Lượt đủ quyền ERP và có `lookup_debt` dùng quy tắc theo vai trò. Với câu hỏi công nợ rõ nhưng thiếu kỳ, OA và Chatbot Zalo cá nhân để ERP hỏi kỳ. Internbot dùng tháng này khi soạn bản nháp. Khi chưa rõ khách hỏi công nợ hay tiền còn lại của đơn, bot hỏi một câu làm rõ trước khi tra.
 
 ## Đọc sơ đồ kỹ thuật
 

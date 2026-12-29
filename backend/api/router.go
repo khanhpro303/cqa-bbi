@@ -350,6 +350,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/conversations", middleware.RequirePermission("messages", "r"), handlers.ListConversations)
 			tenant.GET("/conversations/export", middleware.RequirePermission("messages", "w"), handlers.ExportMessages)
 			tenant.GET("/conversations/evaluated", middleware.RequirePermission("messages", "r"), handlers.ListEvaluatedConversations)
+			tenant.GET("/conversations/avatars", middleware.RequirePermission("messages", "r"), handlers.GetConversationAvatars(cfg))
 			tenant.GET("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "r"), handlers.GetConversationMessages)
 			tenant.POST("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "w"), middleware.RateLimit(60), handlers.SendConversationMessage)
 			tenant.DELETE("/conversations/:conversationId/outgoing/:outgoingId", middleware.RequirePermission("messages", "w"), handlers.DiscardConversationMessage)
@@ -384,6 +385,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 
 			tenant.GET("/messenger-intake/:channelId", middleware.RequirePermission("messages", "r"), handlers.GetMessengerIntakeAttributions)
 			tenant.GET("/dashboard", handlers.GetDashboard)
+			tenant.GET("/dashboard/services", handlers.GetServiceStatus)
 			tenant.GET("/dashboard/sepay", middleware.RequirePermission("jobs", "r"), handlers.GetSePayDashboard(cfg))
 			tenant.GET("/analytics/ai-cost", middleware.RequirePermission("logs", "r"), handlers.GetAICostAnalytics)
 
@@ -911,7 +913,7 @@ func securityHeaders() gin.HandlerFunc {
 		c.Header("X-XSS-Protection", "1; mode=block")
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
 		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'")
+		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'")
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		c.Next()
 	}

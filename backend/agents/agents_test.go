@@ -155,7 +155,7 @@ func TestTeamPick(t *testing.T) {
 func TestSelectionSystemPrompt(t *testing.T) {
 	sel, _ := teamFixture().Pick(AudienceCustomer)
 	// An agent reading its guides on demand starts with the core prompt.
-	if got := sel.SystemPrompt(); got != agentCorePrompt+"\n\nXưng em, gọi anh/chị.\n\nTra công nợ." {
+	if got := sel.SystemPrompt(); got != corePrompt("")+"\n\nXưng em, gọi anh/chị.\n\nTra công nợ." {
 		t.Errorf("on-demand prompt = %q", got)
 	}
 	// An agent with no prompt of its own keeps the flow's prompt.

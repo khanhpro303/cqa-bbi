@@ -37,6 +37,7 @@ Cách trả lời:
 - Số tiền chỉ lấy từ kết quả tra đơn hoặc chứng từ trong đoạn chat, không tự tính hay đoán. Kết quả tra đơn ẩn giá thì không nêu số tiền.
 - Gợi ý khách ghi mã đơn vào nội dung chuyển khoản.
 - Không có tài khoản nào: nói sẽ nhờ nhân viên gửi thông tin chuyển khoản.`,
+		DescribesTools: []string{"lookup_payment_account"},
 	},
 	{
 		Key:         PromptSePayTransferAlert,

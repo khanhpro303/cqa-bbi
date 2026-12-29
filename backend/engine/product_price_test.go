@@ -26,9 +26,9 @@ func TestFormatVNDPrice(t *testing.T) {
 
 func TestFormatPriceRange(t *testing.T) {
 	cases := []struct {
-		name             string
+		name               string
 		minPrice, maxPrice float64
-		want             string
+		want               string
 	}{
 		{"distinct bounds", 990000, 1450000, "990.000đ - 1.450.000đ"},
 		{"equal bounds collapse", 1290000, 1290000, "1.290.000đ"},

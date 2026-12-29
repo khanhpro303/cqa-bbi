@@ -112,16 +112,8 @@ func customerEmailMCPTool(tenantID string) erpMCPTool {
 	text := func(description string) map[string]any {
 		return map[string]any{"type": "string", "description": description}
 	}
-	return erpMCPTool{
-		Name: agents.ToolEmailCustomer,
-		Description: "Soạn và gửi mail cho một khách hàng theo yêu cầu của nhân viên đang nhắn. " +
-			"action=files: liệt kê file nhân viên đã gửi vào chat riêng này 24 giờ qua, gọi trước khi soạn mail có kèm file để lấy file_id. " +
-			"action=drive: tìm file theo query trong thư mục Google Drive công ty đã kết nối (catalogue, bảng giá, chính sách...) để kèm; chỉ thấy file người này được Google Drive cho xem. Link Google Drive nhân viên gửi thì đưa thẳng vào file_ids, không cần tìm. " +
-			"action=draft: lưu bản nháp, CHƯA gửi. Hệ thống tự hiện nguyên văn mail, file kèm và câu hỏi duyệt ngay dưới câu trả lời của bạn: bạn chỉ viết một câu ngắn, không chép lại mail. Muốn sửa thì gọi draft lại, bản mới thay bản cũ. " +
-			"action=send: gửi bản nháp email_id, chỉ khi nhân viên đồng ý ở tin nhắn SAU tin đã soạn. status=sent là đã gửi; failed là chắc chắn chưa gửi, kèm reason; unconfirmed là chưa rõ, không gửi lại. " +
-			"action=cancel: bỏ bản nháp khi nhân viên không muốn gửi nữa. " +
-			"Địa chỉ nhận do hệ thống lấy từ email của khách trên ERP, không nhận địa chỉ người khác đưa vào.\n" +
-			engine.TaskPromptInstructions(tenantID, engine.PromptCustomerEmailTool),
+	return worded(toolWords(engine.PromptToolEmailCustomer, nil), erpMCPTool{
+		Name:     agents.ToolEmailCustomer,
 		resource: "customers",
 		InputSchema: map[string]any{
 			"type": "object",
@@ -138,7 +130,7 @@ func customerEmailMCPTool(tenantID string) erpMCPTool {
 			"required":             []string{"action"},
 			"additionalProperties": false,
 		},
-	}
+	}).and("\n" + engine.TaskPromptInstructions(tenantID, engine.PromptCustomerEmailTool))
 }
 
 // customerEmailMCPCaller is the staff member the turn was signed for, while
@@ -185,9 +177,7 @@ func visibleCustomerEmailMCPTools(ctx context.Context, tenantID, agentType strin
 	if err != nil || !ok {
 		return nil
 	}
-	tool := customerEmailMCPTool(tenantID)
-	tool.Description += caller.waitingNote(ctx)
-	return []erpMCPTool{tool}
+	return []erpMCPTool{customerEmailMCPTool(tenantID).and(caller.waitingNote(ctx))}
 }
 
 // waitingNote tells the agent which emails wait in this chat: its yes may come

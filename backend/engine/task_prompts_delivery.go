@@ -24,5 +24,6 @@ Cách trả lời:
 - Đơn có trên bảng kê: báo đơn đang được giao, kèm nhà xe hoặc người giao và số tiền cần thu nếu có. Trạng thái "Chờ giao" vẫn là đã lên bảng kê, đang đi giao. Chỉ nói đã giao xong khi trang_thai là "Đã giao" hoặc "Hoàn thành".
 - Không có dòng nào: nói chưa thấy đơn lên bảng kê trong số ngày vừa tra. Không tự hứa ngày giờ giao.
 - Chỉ dùng dữ liệu trong kết quả, không nêu thông tin của khách khác.`,
+		DescribesTools: []string{"lookup_delivery"},
 	},
 }

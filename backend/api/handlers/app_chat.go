@@ -552,7 +552,7 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatAbilities)))
 	}
 	prompt := agents.AppChatPrompt(agent, known...)
-	for _, spec := range mcp.AppTools(models.UserTenant{Role: person.role, Permissions: person.permissions}) {
+	for _, spec := range mcp.AppTools(models.UserTenant{Role: person.role, Permissions: person.permissions}, nil) {
 		agent.Tools = append(agent.Tools, spec.Name)
 	}
 	input := t.question.Text

@@ -671,7 +671,7 @@ import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, ToolI
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
-  INTERNAL_FINANCE_GROUP, SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO,
+  SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO, TOOL_GROUP_ICONS,
   diffLines, diffStats, foldText, groupTools, normalizeTags, toolLabelKey, unusableTools,
 } from './agentRules'
 import { slugify } from '../../utils/slug'
@@ -952,22 +952,8 @@ function groupHint(group: string): string {
   return te(key) ? t(key) : ''
 }
 
-const GROUP_ICONS: Record<string, string> = {
-  products: 'mdi-package-variant-closed',
-  orders: 'mdi-cart-outline',
-  customers: 'mdi-account-box-outline',
-  debt: 'mdi-cash-clock',
-  [INTERNAL_FINANCE_GROUP]: 'mdi-bank-outline',
-  reconciliation: 'mdi-file-compare',
-  kiotviet: 'mdi-storefront-outline',
-  knowledge: 'mdi-book-open-page-variant-outline',
-  complaints: 'mdi-alert-circle-outline',
-  internal_work: 'mdi-clipboard-check-outline',
-  teamwork: 'mdi-account-group-outline',
-  [SALES_TOOL_GROUP]: 'mdi-handshake-outline',
-}
 function groupIcon(group: string): string {
-  return GROUP_ICONS[group] || 'mdi-toolbox-outline'
+  return TOOL_GROUP_ICONS[group] || 'mdi-toolbox-outline'
 }
 function toolsOf(group: string) {
   return toolGroups.value.find(g => g.group === group)?.tools || []

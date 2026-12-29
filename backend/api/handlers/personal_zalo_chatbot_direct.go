@@ -278,7 +278,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 		prompt += "\n\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZDirectTurn)
 		if g.turnID == "" {
 			if g.kiotViet {
-				prompt += " Với yêu cầu đối soát KiotViet, dùng reconcile_kiotviet_invoices nếu công cụ có trong lượt này. Với các nghiệp vụ khác, chỉ tư vấn từ tài liệu được phép dùng."
+				prompt += " " + engine.TenantToolText(ctx, req.TenantID, engine.PromptToolKiotVietRule, nil)
 			} else {
 				prompt += " " + engine.TaskPromptText(req.TenantID, engine.PromptPZNoERP)
 			}
@@ -335,7 +335,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if !g.guidesOnDemand {
 		input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
 	}
-	input, prompt = promotion.AddFallback(input, prompt)
+	input, prompt = promotion.AddFallback(req.TenantID, input, prompt)
 	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
 		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,
 		Input: input, SystemPrompt: prompt, PermissionToken: g.permission, AgentToken: g.agentToken,

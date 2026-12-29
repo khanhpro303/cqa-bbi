@@ -46,7 +46,7 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			if input != "question" || !strings.HasPrefix(prompt, "base\n\n") {
 				t.Fatalf("%s agent=%t did not preserve its base", channel, agent)
 			}
-			for _, marker := range []string{debtPolicyHead, orderLookupHeading, productLookupHeading, "## Tra cứu khuyến mãi B2B", erpLookupToolRouting} {
+			for _, marker := range []string{debtPolicyHead, orderLookupHeading, productLookupHeading, "## Tra cứu khuyến mãi B2B", DefaultToolText(PromptToolRouting, nil)} {
 				if strings.Count(prompt, marker) != 1 {
 					t.Fatalf("%s agent=%t expected one %q", channel, agent, marker)
 				}
@@ -56,7 +56,7 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			if strings.Count(prompt, "search=\"công nợ tháng này\"") != 1 || !strings.Contains(prompt, "lookup_customer_debt") {
 				t.Fatalf("%s agent=%t wrong debt period default", channel, agent)
 			}
-			if agent && strings.Contains(prompt, productLineStockPolicy) {
+			if agent && strings.Contains(prompt, DefaultToolText(PromptToolLineStockRule, nil)) {
 				t.Fatal("agent received instructions for an ungranted inventory tool")
 			}
 			for _, rule := range []string{"tra giá mái che, không báo giá mũ", "Trả lời ngay phần đã có căn cứ", "khách trả lời bằng chữ", "Chỉ kết luận có kèm hoặc không kèm khi nguồn nói rõ"} {
@@ -72,10 +72,10 @@ func TestB2BFallbackPreservesBaseAndComposesOnlyWithoutLookup(t *testing.T) {
 	const fallback = "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B"
 	for _, base := range []string{"", "Hướng dẫn hiện hành"} {
 		promotion := PromotionTurnGuidance{}
-		input, prompt := promotion.AddFallback("question", base)
-		input, prompt = promotion.AddFallback(input, prompt)
+		input, prompt := promotion.AddFallback("", "question", base)
+		input, prompt = promotion.AddFallback("", input, prompt)
 		got := input + prompt
-		if strings.Count(got, fallback) != 1 || strings.Contains(got, erpLookupToolRouting) {
+		if strings.Count(got, fallback) != 1 || strings.Contains(got, DefaultToolText(PromptToolRouting, nil)) {
 			t.Fatalf("fallback alone must not add any lookup capability: %q", got)
 		}
 		for _, rule := range []string{"chưa xác nhận được chương trình", "liên hệ nhân viên"} {
@@ -92,7 +92,7 @@ func TestB2BFallbackPreservesBaseAndComposesOnlyWithoutLookup(t *testing.T) {
 	}
 	promotion := PromotionTurnGuidance{Lookup: PromotionAdvice("", "public")}
 	input, prompt := AddERPLookupInstructions("question", "base", nil, false, promotion.Lookup)
-	_, prompt = promotion.AddFallback(input, prompt)
+	_, prompt = promotion.AddFallback("", input, prompt)
 	if strings.Contains(prompt, fallback) || !strings.Contains(prompt, "chưa xác nhận được chương trình của nguồn này") {
 		t.Fatal("an available lookup must retain its own rules for unavailable sources")
 	}
@@ -107,8 +107,8 @@ func TestProductOnlyAgentDoesNotReceiveB2BLookupRouting(t *testing.T) {
 		}}},
 	}
 	input, prompt := AddERPLookupInstructions("question", "base", &p, false, "")
-	_, prompt = (PromotionTurnGuidance{}).AddFallback(input, prompt)
-	if !strings.Contains(prompt, productLookupHeading) || !strings.Contains(prompt, promotionFallbackSource) ||
+	_, prompt = (PromotionTurnGuidance{}).AddFallback("", input, prompt)
+	if !strings.Contains(prompt, productLookupHeading) || !strings.Contains(prompt, DefaultToolText(PromptToolPromotionsUnavailable, nil)) ||
 		strings.Contains(prompt, "lookup_b2b_promotions") || strings.Contains(prompt, "Dùng tra khuyến mãi") {
 		t.Fatalf("product-only turn received conflicting B2B guidance: %q", prompt)
 	}

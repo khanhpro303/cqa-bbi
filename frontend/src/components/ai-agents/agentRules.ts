@@ -23,6 +23,24 @@ export const SEPAY_LOOKUP_TOOL_INFO: ToolInfo = {
 // Tools the editor lists that are not in backend/agents/catalog.go.
 export const OPTION_TOOLS = [SEPAY_LOOKUP_TOOL]
 
+export const TOOL_GROUP_ICONS: Record<string, string> = {
+  products: 'mdi-package-variant-closed',
+  orders: 'mdi-cart-outline',
+  customers: 'mdi-account-box-outline',
+  debt: 'mdi-cash-clock',
+  [INTERNAL_FINANCE_GROUP]: 'mdi-bank-outline',
+  reconciliation: 'mdi-file-compare',
+  kiotviet: 'mdi-storefront-outline',
+  knowledge: 'mdi-book-open-page-variant-outline',
+  complaints: 'mdi-alert-circle-outline',
+  internal_work: 'mdi-clipboard-check-outline',
+  teamwork: 'mdi-account-group-outline',
+  sales: 'mdi-handshake-outline',
+  assistants: 'mdi-account-heart-outline',
+  memory: 'mdi-head-lightbulb-outline',
+  app: 'mdi-application-outline',
+}
+
 // foldText lower-cases and drops Vietnamese diacritics, so a search for
 // "cong no" finds "Công nợ".
 export function foldText(s: string): string {
