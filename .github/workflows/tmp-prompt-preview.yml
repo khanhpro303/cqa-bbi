@@ -21,6 +21,7 @@ jobs:
           npx playwright install --with-deps chromium
           (npx vite --port 4173 --strictPort &) ; sleep 6
           node tmp-preview/shot.mjs
-      - uses: actions/upload-artifact@v4
+      - name: Print
         if: always()
-        with: { name: shots, path: frontend/shots, retention-days: 1 }
+        working-directory: frontend
+        run: for f in shots/*.jpg; do echo "@@ $f"; base64 -w 3000 "$f"; done; echo "@@ end"

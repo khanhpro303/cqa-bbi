@@ -52,7 +52,7 @@ Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm
 
 ### Sửa cách bot lên đơn
 
-AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
+AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Lời dặn của từng công cụ giỏ hàng, tạo, sửa và huỷ đơn nằm ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu). Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
 
 Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
 

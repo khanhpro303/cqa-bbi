@@ -25,22 +25,26 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 
 #### Lời dặn về công cụ của bot {#loi-dan-ve-cong-cu}
 
-Nhóm **Công cụ của bot** có lời dặn của mọi công cụ mà bot dùng: khi nào gọi, trả lời ra sao. Các mục xếp theo loại công cụ (sản phẩm, đơn hàng, công nợ, việc nội bộ, SePay...). Tìm được bằng tên hoặc mã công cụ, ví dụ `lookup_order`.
+Nhóm **Công cụ của bot** có lời dặn của các công cụ mà CQA đưa cho bot: khi nào gọi, trả lời ra sao. Các mục xếp theo loại công cụ (sản phẩm, đơn hàng, công nợ, việc nội bộ, SePay...). Tìm được bằng tên, nội dung hoặc mã công cụ, ví dụ `lookup_order`.
 
-- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo.
-- **Ô trong ngoặc nhọn** như `{gioi_han_ngay}` là phần hệ thống tự điền: tham số, giới hạn, quy tắc an toàn mà công cụ đang chạy theo. Đặt ô ở đâu trong câu cũng được, nhưng phải giữ đủ các ô thì mới lưu được. Phần **Bot sẽ đọc** hiện câu hoàn chỉnh.
-- Vài công cụ có hai lời dặn, một cho khách và một cho nhân viên, hoặc một cho Zalo và một cho chat trên app. Tên mục ghi rõ dùng ở đâu.
-- Lời dặn của công cụ giao hàng, vận chuyển, mail cho khách, tài liệu, gợi ý sản phẩm, số tài khoản nhận tiền và khuyến mãi vẫn ở nhóm cũ. Nhóm **Công cụ của bot** có dòng dẫn tới từng mục đó.
+- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo. Riêng flow Langflow cũ chạy không theo agent vẫn dùng bảng công cụ lưu trong flow, nên cần làm mới danh sách trên node MCP Tools.
+- **Quy tắc và lời dặn**: tra sản phẩm, đơn hàng, công nợ có thêm các mục **Quy tắc chung khi tra...** và quy tắc theo người hỏi (khách, nhân viên, Internbot, việc được giao). Khi quy tắc và lời dặn của một công cụ trái nhau thì bot theo quy tắc, nên hãy sửa cả hai nếu bạn đổi cách làm.
+- **Ô trong ngoặc nhọn** như `{gioi_han_ngay}` là phần hệ thống tự điền: tham số, giới hạn, quy tắc an toàn mà công cụ đang chạy theo. Đặt ô ở đâu trong câu cũng được, nhưng phải giữ đủ các ô thì mới lưu được. Phần **Bot sẽ đọc** hiện câu hoàn chỉnh; phần hệ thống điền có thể khác theo người hỏi, kênh và quyền của lượt chat.
+- Vài công cụ có nhiều lời dặn: cho khách, cho nhân viên, cho chat Zalo, cho Hỏi CQA hoặc cho việc được giao. Tên mục hoặc dòng mô tả ghi rõ dùng ở đâu.
+- Lời dặn của công cụ giao hàng, vận chuyển, tìm tài liệu, gợi ý sản phẩm, lịch sử nhập hàng, số tài khoản nhận tiền, cách viết mail cho khách và cách tra khuyến mãi vẫn ở nhóm cũ. Nhóm **Công cụ của bot** có dòng dẫn tới từng mục đó.
+- Công cụ của [trình duyệt MCP](../admin/browser-tasks.md) do bên cung cấp trình duyệt mô tả, nên không sửa ở đây. Cổng MCP cho [AI bên ngoài](../admin/mcp.md) dùng mô tả riêng.
 - Lời dặn chỉ thay đổi cách bot dùng công cụ, không mở thêm quyền: bot vẫn chỉ đọc được dữ liệu mà lượt chat được phép.
 
 #### Khi bản gốc có bản mới {#ban-goc-moi}
 
-Prompt bạn đã chỉnh luôn được giữ nguyên khi app cập nhật. Nếu bản cập nhật đổi bản gốc của prompt đó, trang hiện thông báo và nhãn **Có bản gốc mới**. Mở prompt để xem dòng nào đã đổi, rồi chọn:
+Prompt bạn đã chỉnh luôn được giữ nguyên khi app cập nhật. Nếu bản cập nhật đổi bản gốc của prompt đó, trang hiện thông báo và nhãn **Có bản gốc mới**. Mở prompt để xem câu nào đã đổi, rồi chọn:
 
-- **Giữ bản của tôi**: bot tiếp tục đọc bản của bạn, thông báo tắt cho tới lần đổi sau.
-- **Dùng bản gốc mới**: đưa bản gốc mới vào ô soạn, bấm **Lưu** để áp dụng.
+- **Giữ bản của tôi**: hệ thống tiếp tục dùng bản của bạn, thông báo tắt cho tới lần đổi sau.
+- **Dùng bản gốc mới**: đưa bản gốc mới vào ô soạn, bấm **Lưu** để áp dụng. Đổi ý thì bấm **Quay lại bản của tôi**.
 
-Bạn chưa chọn thì bot vẫn đọc bản của bạn.
+Bạn chưa chọn thì hệ thống vẫn dùng bản của bạn. Bản gốc mới có thêm phần hệ thống tự điền thì bot đọc phần đó ở cuối bản của bạn, cho tới khi bạn chèn ô vào chỗ mong muốn.
+
+Prompt chỉnh từ trước ngày 29/12/2026 được so với bản gốc của ngày đó trở đi, nên không báo các thay đổi cũ hơn. Hai prompt hệ thống của CRM chưa có thông báo này.
 
 ### Dữ liệu
 
