@@ -14,13 +14,16 @@
         <button type="button" data-testid="reply-to-customer" @click="toCustomer">{{ t(shut ? 'cancel' : 'msg_reply_back') }}</button>
       </div>
       <div v-else-if="shut" key="shut" class="reply-line is-why" data-testid="reply-shut">
-        <v-icon size="16" aria-hidden="true">mdi-lock-outline</v-icon>
+        <img v-if="rules?.account" :src="ZALO_LOGO_URL" alt="" width="16" height="16">
+        <v-icon v-else size="16" aria-hidden="true">mdi-lock-outline</v-icon>
         <span>{{ why }}</span>
-        <button type="button" @click="emit('ask')"><v-icon size="15" aria-hidden="true">mdi-source-branch</v-icon>{{ t('msg_ask_agent') }}</button>
+        <AccountSwitch v-if="store.otherAccounts.length" shut :accounts="store.otherAccounts" @pick="emit('account', $event)" />
+        <button v-else type="button" @click="emit('ask')"><v-icon size="15" aria-hidden="true">mdi-source-branch</v-icon>{{ t('msg_ask_agent') }}</button>
       </div>
       <div v-else key="out" class="reply-line">
         <v-icon size="15" aria-hidden="true">mdi-eye-outline</v-icon>
         <span>{{ rules?.sender_name ? t('msg_reply_as', { name: rules.sender_name }) : t('msg_reply_seen') }}</span>
+        <AccountSwitch v-if="rules?.account" :label="zaloAccountLabel(rules.account, rules.account_owner, t)" :accounts="store.otherAccounts" @pick="emit('account', $event)" />
         <button v-if="fromThread" type="button" class="reply-from" :title="t('msg_reply_from_remove')" @click="write({ thread: '' })">
           <v-icon size="13" aria-hidden="true">mdi-source-branch</v-icon><span>{{ fromThread }}</span><v-icon size="13" aria-hidden="true">mdi-close</v-icon>
         </button>
@@ -72,10 +75,12 @@ import { useI18n } from 'vue-i18n'
 import { NO_REPLY, useConversationStore, type ReplyDraft } from '../../stores/conversations'
 import { useChatHere } from '../../stores/appChat'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, sameFile } from '../agent-tasks/giveTask'
+import { ZALO_LOGO_URL, zaloAccountLabel } from '../../utils/channel'
 import ChatFiles from '../app-chat/ChatFiles.vue'
 import ChatTagger from '../app-chat/ChatTagger.vue'
 import { agentsLike, type Tag } from '../app-chat/tagging'
 import type { ChatAgent } from '../app-chat/types'
+import AccountSwitch from './AccountSwitch.vue'
 
 const props = defineProps<{ conversationId: string; customer: string; /** The app the customer writes in. */ app: string }>()
 const emit = defineEmits<{
@@ -85,6 +90,8 @@ const emit = defineEmits<{
   work: [draft: ReplyDraft]
   /** Begin a thread without words. */
   ask: []
+  /** Write with another account, in the conversation that one has with the group. */
+  account: [conversationId: string]
 }>()
 const { t, te, locale } = useI18n()
 const store = useConversationStore()
@@ -98,8 +105,9 @@ const rules = computed(() => store.send)
 /** Nothing can go to the customer, by the word of the server. Until it has spoken the box is there. */
 const shut = computed(() => rules.value?.allowed === false)
 const why = computed(() => {
-  const key = `msg_shut_${rules.value?.reason}`
-  return t(te(key) ? key : 'msg_shut_unsupported', { app: props.app })
+  const { reason, account_owner: name = '' } = rules.value ?? {}
+  const key = `msg_shut_${reason === 'staff_account' && !name ? 'nobodys_account' : reason}`
+  return t(te(key) ? key : 'msg_shut_unsupported', { app: props.app, name })
 })
 const draft = computed(() => store.drafts[props.conversationId] ?? NO_REPLY)
 const write = (change: Partial<ReplyDraft>) => { store.writeDraft(props.conversationId, change) }
@@ -280,6 +288,8 @@ function taken() {
   void nextTick(() => { if (!touch) focus() })
 }
 watch(() => props.conversationId, () => { problem.value = ''; forCustomer = new Set(); void fit() })
+/** What was written came along from another conversation, and its files may be too many for this one. */
+function moved() { if (rules.value && !shut.value) sift() }
 onMounted(() => { void fit() })
 
 /** The round buttons in the corner stand above the box, not on its send button (ChatLauncher.vue, TestLauncher.vue). */
@@ -290,7 +300,7 @@ const height = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObs
 })
 onMounted(() => { if (foot.value) height?.observe(foot.value) })
 onBeforeUnmount(() => { height?.disconnect(); lift('0px') })
-defineExpose({ focus, attach, taken, box, shut })
+defineExpose({ focus, attach, taken, moved, box, shut })
 </script>
 
 <style scoped>
@@ -327,6 +337,7 @@ defineExpose({ focus, attach, taken, box, shut })
 .is-internal .reply-line { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); }
 .reply-line.is-why { min-block-size: 52px; gap: 8px; }
 .reply-line.is-why > span { padding-block: 8px; white-space: normal; }
+.reply-line.is-why > img { flex: none; border-radius: 4px; }
 .reply-line.is-why button { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); }
 .reply-line .reply-from { max-inline-size: 45%; background: rgba(var(--v-theme-primary), 0.08); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 78%, rgb(var(--v-theme-on-surface))); }
 .reply-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -354,6 +365,11 @@ textarea::placeholder { overflow: hidden; color: var(--cqa-muted); opacity: 1; t
 .flip-enter-active, .flip-leave-active { transition: opacity 0.16s ease, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .flip-enter-from { opacity: 0; transform: translateY(8px); }
 .flip-leave-to { opacity: 0; transform: translateY(-8px); }
+/* The way out stands under the reason, which needs the width. */
+@container conversation (max-width: 480px) {
+  .reply-line.is-why { flex-wrap: wrap; row-gap: 0; padding-block-end: 8px; }
+  .reply-line.is-why > span { flex: 1 1 calc(100% - 24px); padding-block-end: 2px; }
+}
 /* On a phone all of it is one row, as in the chat apps: the room goes to the messages. */
 @container conversation (max-width: 600px) {
   .reply { padding: 0 8px 8px; }

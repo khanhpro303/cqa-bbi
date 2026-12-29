@@ -75,6 +75,14 @@ func TestBuildReportMySQL(t *testing.T) {
 	tenantID, oaID, fbID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	mustCreate(t, &models.Tenant{ID: tenantID, Name: "t", Slug: "t-" + tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	mustCreate(t, &models.Channel{ID: oaID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "OA BBI", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now})
+	// A staff member's own Zalo is in no report that did not ask for it.
+	staffID := pkg.NewUUID()
+	mustCreate(t, &models.Channel{ID: staffID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Zalo Lan", CredentialsEncrypted: []byte("x"), Metadata: `{"staff_account":true}`, CreatedAt: now, UpdatedAt: now})
+	for want, chosen := range map[string][]string{oaID: nil, staffID: {staffID}} {
+		if section, err := collectZalo(t.Context(), db.DB, tenantID, chosen, now.Add(-time.Hour), now); err != nil || len(section.Channels) != 1 || section.Channels[0].ID != want {
+			t.Errorf("chosen %v: %+v %v", chosen, section.Channels, err)
+		}
+	}
 	mustCreate(t, &models.Channel{ID: fbID, TenantID: tenantID, ChannelType: "facebook", Name: "Page A", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now})
 
 	loc, _ := time.LoadLocation(engine.TenantTimezone(tenantID))

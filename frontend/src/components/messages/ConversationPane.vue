@@ -15,7 +15,7 @@
       <div class="messages-detail-identity">
         <div class="messages-detail-name text-truncate" :title="customer">{{ customer }}</div>
         <div class="messages-detail-meta">
-          <span v-if="channel.type" class="messages-detail-platform">{{ platform === 'messenger' ? 'Messenger' : channelTypeLabel(channel.type, t) }}</span>
+          <span v-if="channel.type" class="messages-detail-platform" :title="source">{{ source }}</span>
           <span v-if="channel.name" class="text-truncate" :title="channel.name">{{ channel.name }}</span>
         </div>
       </div>
@@ -91,7 +91,7 @@
         <MessageTools :list="list" :text-of="wordsOf" @ask="emit('ask', $event)" />
       </template>
       <template #foot>
-        <ReplyBox ref="reply" :conversation-id="conversationId" :customer="customer" :app="app" @send="emit('send', $event)" @work="emit('work', $event)" @ask="emit('ask', '')" />
+        <ReplyBox ref="reply" :conversation-id="conversationId" :customer="customer" :app="app" @send="emit('send', $event)" @work="emit('work', $event)" @ask="emit('ask', '')" @account="emit('account', $event)" />
       </template>
     </ChatThread>
 
@@ -106,7 +106,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useConversationStore, type Message, type OutgoingMessage, type ReplyDraft, type WorkThread } from '../../stores/conversations'
-import { channelTypeLabel } from '../../utils/channel'
+import { channelTypeLabel, chatSourceLabel, type ZaloAccount } from '../../utils/channel'
 import MessengerJourneyPanel from '../MessengerJourneyPanel.vue'
 import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
@@ -124,7 +124,7 @@ const props = defineProps<{
   conversationId: string
   customer: string
   group: boolean
-  channel: { id: string; type: string; name: string; avatarUrl: string }
+  channel: { id: string; type: string; name: string; avatarUrl: string; account?: ZaloAccount; accountOwner?: string }
   platform: 'messenger' | 'zalo' | 'default'
   phone: boolean
   loading: boolean
@@ -155,6 +155,8 @@ const emit = defineEmits<{
   find: [messageId: string]
   /** The person has the newest message before them. */
   read: [messageId: string]
+  /** Go on with another account, in the conversation that one has. */
+  account: [conversationId: string]
 }>()
 
 const { t } = useI18n()
@@ -164,6 +166,8 @@ const thread = useTemplateRef('thread')
 const reply = useTemplateRef('reply')
 const doorBar = useTemplateRef('doorBar')
 
+/** Where it comes from, or whose Zalo it is on. */
+const source = computed(() => chatSourceLabel({ channel_type: props.channel.type, account: props.channel.account, account_owner: props.channel.accountOwner }, t))
 const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: channelTypeLabel(props.channel.type, t) })[props.platform])
 
 // ---------- What is shown ----------
@@ -278,6 +282,7 @@ defineExpose({
   /** Whether there is a field to write in: else the focus goes to a button. */
   writable: () => !!reply.value && !reply.value.shut,
   taken: () => reply.value?.taken(),
+  moved: () => reply.value?.moved(),
   /** Back to the door of the lane that was closed. */
   focusDoor: (tab: string) => doorBar.value?.querySelector<HTMLElement>(`[data-testid="lane-${tab}"]`)?.focus({ preventScroll: true }),
   /** Where words that come from the lane land. */
@@ -304,7 +309,8 @@ defineExpose({
 .messages-detail-identity { flex: 1; min-inline-size: 0; }
 .messages-detail-name { font-size: 1.0313rem; font-weight: 700; line-height: 1.35; }
 .messages-detail-meta { display: flex; align-items: center; gap: 6px; margin-block-start: 2px; color: var(--head-muted); font-size: 0.75rem; line-height: 1.4; }
-.messages-detail-platform { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
+.messages-detail-meta > .text-truncate { flex: 0 1000 auto; min-inline-size: 0; }
+.messages-detail-platform { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
 .messages-detail-header :deep(.v-btn:focus-visible) { outline: 2px solid currentcolor; outline-offset: -1px; }
 .messages-detail-actions { display: flex; flex: none; align-items: center; color: var(--head-tools, var(--cqa-muted)); }
 

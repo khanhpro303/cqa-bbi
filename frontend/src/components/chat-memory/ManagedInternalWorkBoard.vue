@@ -951,7 +951,6 @@ defineExpose({ load, items, lists, ranks, options, move, placeCard, reorderLists
   background:
     radial-gradient(circle at 0 0, rgba(var(--v-theme-primary), 0.035), transparent 40%),
     rgba(var(--v-theme-on-surface), 0.035);
-  scrollbar-color: rgba(var(--v-theme-on-surface), 0.25) transparent;
   overscroll-behavior-x: contain;
 }
 
@@ -1065,7 +1064,6 @@ defineExpose({ load, items, lists, ranks, options, move, placeCard, reorderLists
   padding: 8px 8px 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .work-card-slot { flex: none; }
 .work-board-canvas--dragging .work-card-slot :deep(.work-card) { pointer-events: none; }

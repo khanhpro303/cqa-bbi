@@ -26,6 +26,7 @@ Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất
 | Thao tác | Kết quả |
 | --- | --- |
 | Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
+| **Zalo của tôi** | Chỉ xem hội thoại trên Zalo của chính bạn. Nút này hiện khi bạn [có Zalo riêng trong CQA](#nhan-bang-zalo-nao). |
 | Các nút **Messenger / Zalo OA / Zalo cá nhân** | Chỉ xem một loại kênh. Bấm lần nữa để bỏ lọc. **Instagram** và **Shopee** có thêm nút khi workspace đã kết nối kênh đó. |
 | **Tất cả / Chưa đọc / Chờ trả lời** | Chọn nhóm hội thoại cần xem, kèm số đang có. |
 | **Bộ lọc → Kênh** | Chọn đúng một Page, OA hoặc tài khoản Zalo. Danh sách này đi theo loại kênh đang chọn. |
@@ -44,9 +45,10 @@ Thanh **Hành trình khách hàng** chỉ có ở Messenger, khi hệ thống c�
 
 ## Trả lời khách {#tra-loi-khach}
 
-Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter để xuống dòng). Kéo thả, dán hoặc bấm nút ghim để thêm ảnh và file. Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
+Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter để xuống dòng). Kéo thả, dán hoặc bấm nút ghim để thêm ảnh và file. Cần quyền Sửa **Hội thoại**; nhắn bằng Zalo công ty cần thêm quyền **Nhắn bằng Zalo công ty**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có cả hai.
 
 - **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo, OA hoặc Fanpage của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
+- **Đang gửi bằng Zalo nào?** Nhãn trên đầu hội thoại và nhãn có logo Zalo ngay trên ô soạn ghi rõ, xem [Nhắn bằng Zalo nào](#nhan-bang-zalo-nao).
 - **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Messenger, Instagram và Shopee không có bot trong CQA.
 - Chữ và từng file được gửi thành các tin riêng, theo thứ tự bạn bấm gửi.
 
@@ -64,7 +66,26 @@ Tin đang gửi nằm cuối hội thoại cho tới khi đi xong. Có ba trư�
 - **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở ứng dụng của kênh xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
 - **Mất kết nối, chưa rõ tin đã đi chưa**: máy của bạn mất mạng. Có mạng lại CQA tự kiểm tra rồi báo tin đã đi hay chưa gửi được.
 
-Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được. Instagram và Shopee cũng có giới hạn tương tự.
+Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi hội thoại nằm trên Zalo của đồng nghiệp, khi bạn chưa có quyền nhắn bằng Zalo công ty, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được. Instagram và Shopee cũng có giới hạn tương tự.
+
+### Nhắn bằng Zalo nào {#nhan-bang-zalo-nao}
+
+Mỗi hội thoại Zalo thuộc về một tài khoản, và tin luôn đi bằng đúng tài khoản đó.
+
+| Nhãn của hội thoại | Là Zalo nào | Ai nhắn được |
+| --- | --- | --- |
+| **Zalo của tôi** | Zalo của bạn, được Owner hoặc Admin gắn với bạn | Chỉ bạn |
+| **Zalo của (tên đồng nghiệp)** | Zalo riêng của một đồng nghiệp | Chỉ người đó. Owner và Admin cũng không nhắn thay được |
+| **Zalo công ty** | Bot Zalo, Zalo OA và mọi Zalo cá nhân chưa gắn là của riêng ai | Người có quyền **Nhắn bằng Zalo công ty** |
+
+- **Đổi tài khoản trong nhóm:** nhóm có cả Zalo của bạn và Zalo công ty thì bấm vào nhãn để chuyển. CQA mở hội thoại của tài khoản kia với cùng nhóm đó, và chữ, file bạn đang soạn cho khách đi theo. Tin nhờ agent thì ở lại. Danh sách chỉ có Zalo bạn được phép nhắn và đã có hội thoại với nhóm đó.
+- **Chat riêng không đổi được:** khách nhắn cho Zalo nào thì trả lời bằng Zalo đó. Muốn dùng Zalo khác, mở hội thoại của khách trên Zalo đó.
+- **Bot trong nhóm không dừng** khi bạn nhắn bằng Zalo của mình: với bot, bạn là một thành viên của nhóm, giống khi bạn gõ trên điện thoại. Muốn bot nhường, nhắn bằng chính Zalo của bot. Nhờ admin [liên kết bạn là nhân viên](./personal-zalo.md#lien-ket-nhan-vien-va-khach) ở kênh của bot, nếu không bot xem bạn như khách, hoặc bỏ qua tin của bạn nếu Zalo này từng chạy bot.
+- Hỏi CQA và Telegram theo đúng các quyền này. Thẻ xác nhận gửi tin có dòng **Gửi bằng** cho biết là Zalo nào.
+- Chiến dịch, nhiệm vụ bán hàng và tin tự động gửi bằng Zalo công ty đi theo quyền riêng của các trang đó.
+- Quyền này chỉ nói ai **nhắn** được. Ai có quyền Xem **Hội thoại** vẫn đọc được hội thoại của mọi kênh, kể cả Zalo riêng của nhân viên.
+
+Cách gắn Zalo với nhân viên: [Zalo này của ai](./personal-zalo.md#zalo-nay-cua-ai).
 
 ### Messenger đi qua Pancake {#messenger-qua-pancake}
 

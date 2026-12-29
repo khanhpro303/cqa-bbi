@@ -124,7 +124,7 @@ function pick(code: string) {
 .panel { min-width: 0; min-height: 0; border-inline-start: 1px solid var(--cqa-line); overflow: hidden; }
 .side { display: flex; flex-direction: column; height: 100%; padding: 14px 0 0; }
 .side > * { flex: none; margin-inline: 16px; }
-.side > .scroll { flex: 1; min-height: 0; margin: 10px 0 0; padding: 0 8px 8px; list-style: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.side > .scroll { flex: 1; min-height: 0; margin: 10px 0 0; padding: 0 8px 8px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 .total { margin-block: 0; font-size: .875rem; }
 .total b { font-size: 1.5rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .sub { margin-block: 0; font-size: .8125rem; color: var(--cqa-muted); }

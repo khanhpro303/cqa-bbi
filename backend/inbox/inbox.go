@@ -36,6 +36,18 @@ const (
 	ReasonUnsupported    = "unsupported"
 	ReasonNotConfigured  = "not_configured"
 	ReasonNoPageToken    = "no_page_token"
+	// ReasonCompanyAccount: the chat is on the company's Zalo, which takes
+	// models.PermCompanyZalo on top of answering customers.
+	ReasonCompanyAccount = "company_account"
+	// ReasonStaffAccount: the chat is on a Zalo that is a colleague's own.
+	ReasonStaffAccount = "staff_account"
+)
+
+// Whose Zalo a conversation is on, for the member who looks at it.
+const (
+	AccountMine    = "mine"
+	AccountStaff   = "staff" // a colleague's, or one whose owner has left
+	AccountCompany = "company"
 )
 
 // Why a message was not sent, in codes the page translates.
@@ -52,6 +64,9 @@ const (
 	// CodeNoAccess: the channel no longer lets CQA send; its owner has to
 	// connect it again.
 	CodeNoAccess = "no_access"
+	// CodeNoPermission: the member lost the right to write with this account
+	// between pressing send and the message's turn.
+	CodeNoPermission = "no_permission"
 )
 
 var (
@@ -87,6 +102,11 @@ type Ability struct {
 	Accept     []string `json:"accept"`
 	// SenderName is who the customer sees the message from.
 	SenderName string `json:"sender_name"`
+	// Account is whose Zalo that is, "" on other channels.
+	Account string `json:"account,omitempty"`
+	OwnerID string `json:"-"` // of an account that is a staff member's own
+	// OwnerName is the colleague's whose account it is.
+	OwnerName string `json:"account_owner,omitempty"`
 
 	folder string // Route.Folder
 }

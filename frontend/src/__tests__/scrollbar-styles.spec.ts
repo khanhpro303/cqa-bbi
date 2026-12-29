@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import mainSource from '../main.ts?raw'
@@ -42,5 +42,19 @@ describe('global scrollbar design', () => {
     }
     expect(onboardingWizardSource).toContain('scrollbar-width: none')
     expect(onboardingWizardSource).toContain('.onboarding-steps::-webkit-scrollbar')
+  })
+
+  // Chrome drops the app's ::-webkit-scrollbar on any element that sets one of
+  // these, and draws the browser's own.
+  it('sets no standard scrollbar look on a component outside the Firefox fallback', () => {
+    const src = resolve(process.cwd(), 'src')
+    const offenders = (readdirSync(src, { recursive: true }) as string[])
+      .filter(file => /\.(vue|css)$/.test(file) && !file.endsWith('scrollbar.css'))
+      .filter((file) => {
+        const source = readFileSync(resolve(src, file), 'utf8')
+          .replace(/@supports not selector\(::-webkit-scrollbar\)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, '')
+        return /scrollbar-width:\s*(thin|auto)|scrollbar-color:/.test(source)
+      })
+    expect(offenders).toEqual([])
   })
 })

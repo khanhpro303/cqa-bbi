@@ -9,4 +9,7 @@ type PersonalZaloAccountOwner struct {
 
 type UpdatePersonalZaloAccountOwnersRequest struct {
 	AccountOwners []PersonalZaloAccountOwner `json:"account_owners"`
+	// StaffAccount says that the channel's account is its owner's own Zalo
+	// (models.StaffZaloKey). Left out, it stays as it is.
+	StaffAccount *bool `json:"staff_account"`
 }
