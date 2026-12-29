@@ -84,7 +84,7 @@ export default {
   guide_quality_view_title: 'Customers waiting for a reply',
   guide_quality_view_text: 'Filter by overdue to see who has waited longest on Messenger and still needs a reply.',
   guide_messages_title: 'Every conversation in one list',
-  guide_messages_text: 'New messages of every channel appear here on their own. Click Unread or To answer to see who needs you, then click a line to open it.',
+  guide_messages_text: 'New messages of every channel appear here on their own. Click Unread or To answer to see who needs you, then click a line to open it. With Zalo groups, the row on top goes between internal, customer and other groups.',
   guide_messages_reply_title: 'Answer the customer right here',
   guide_messages_reply_text: 'Open a conversation, type in the box at the bottom and press Send. The customer gets it from the account named above the box: your own Zalo, the company Zalo or a fanpage. Writing with the company Zalo takes its own permission.',
   guide_messages_work_title: 'Have an agent work alongside',

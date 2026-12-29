@@ -20,6 +20,10 @@
   --app-scrollbar-root-thumb-active: rgba(var(--v-theme-on-surface), 0.5);
 }
 
+/* Vuetify leaves the light theme at `normal`: on a device set to dark the browser then
+   draws dark tracks and fields inside the light app. */
+.v-theme--light { color-scheme: light; }
+
 .v-theme--dark {
   --app-scrollbar-thumb: rgba(var(--v-theme-on-surface), 0.2);
   --app-scrollbar-thumb-emphasis: rgba(var(--v-theme-on-surface), 0.28);

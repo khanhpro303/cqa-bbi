@@ -29,6 +29,15 @@ Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất
 
 ## Tìm và lọc
 
+Hàng đầu danh sách chuyển nhanh giữa các loại nhóm Zalo, kèm số hội thoại bạn chưa đọc. Hàng này hiện khi workspace có chat nhóm.
+
+| Mục | Gồm |
+| --- | --- |
+| **Mọi chat** | Mọi hội thoại của mọi kênh, kể cả chat riêng |
+| **Nội bộ** | Nhóm được đánh dấu nội bộ trong CRM |
+| **Khách CRM** | Nhóm đã gắn mã khách hàng trong CRM |
+| **Khác** | Nhóm chưa phân loại trong CRM, có thể là nhóm nội bộ hoặc nhóm của khách. Phân loại ở **CRM → Nhóm khách hàng** thì nhóm tự sang đúng mục |
+
 | Thao tác | Kết quả |
 | --- | --- |
 | Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
@@ -44,10 +53,10 @@ Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loạ
 
 - **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, video, sticker, file và link mà hệ thống đã lưu được. Video phát ngay trong khung chat khi bạn bấm vào; tin trả lời có kèm ảnh nhỏ hoặc biểu tượng của ảnh, video, file được trích dẫn (trên Zalo). Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
 - **Luồng việc**: xem [Nhờ agent ngay cạnh hội thoại](#luong-tro-ly).
-- **Đánh giá** hiển thị lần QC mới nhất, điểm, thay đổi so với lần trước và lịch sử đánh giá. Khi chưa có tác vụ QC, mục này trống.
-- **Phân loại** hiển thị nhãn và tóm tắt từ các tác vụ phân loại đã chạy.
+- **Đánh giá** là dòng thời gian các lần QC, mới nhất ở trên, chia theo ngày: điểm, thay đổi so với lần trước và nhận xét. Bấm **Xem chi tiết** để đọc từng vấn đề kèm gợi ý và tin nhắn dẫn chứng, **Thu gọn** để quay lại. Khi chưa có tác vụ QC, mục này trống.
+- **Phân loại** là dòng thời gian tương tự, gồm nhãn và tóm tắt của từng lần phân loại.
 
-Thanh **Hành trình khách hàng** chỉ có ở Messenger, khi hệ thống có dữ liệu hành trình của khách đó. Link từ công việc nội bộ có thể mở đúng hội thoại và lần lượt nhảy tới các tin nguồn được dẫn chứng.
+Thanh **Hành trình khách hàng** chỉ có ở Messenger, khi hệ thống có dữ liệu hành trình của khách đó. Bấm vào thanh để xem khách đến từ quảng cáo nào, nhãn hiện tại, và diễn biến theo thứ tự từ đầu đến nay. Link từ công việc nội bộ có thể mở đúng hội thoại và lần lượt nhảy tới các tin nguồn được dẫn chứng.
 
 ## Trả lời khách {#tra-loi-khach}
 

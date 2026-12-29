@@ -173,7 +173,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
-| Tin nhắn | Tìm hội thoại chưa đọc hoặc đang chờ trả lời; [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
+| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |

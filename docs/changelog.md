@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Trang Tin nhắn: chuyển nhanh giữa các loại nhóm, dòng thời gian dễ đọc
+
+- Đầu danh sách có thêm **[Mọi chat, Nội bộ, Khách CRM, Khác](/usage/messages#tim-va-loc)** kèm số chưa đọc, dựa theo cách nhóm được phân loại trong CRM. Hỏi CQA cũng tìm hội thoại theo các loại nhóm này.
+- **Đánh giá** và **Phân loại** trình bày thành dòng thời gian theo ngày. Sửa lỗi nội dung bị ép dẹt, không cuộn được khi xem chi tiết vấn đề.
+- **Hành trình khách hàng** làm lại: nguồn và nhãn ở một chỗ, diễn biến theo thứ tự thời gian, không còn bị cắt.
+- Lần chấm bị bỏ qua không còn hiện nhầm là Không đạt.
+- Áp dụng cả máy tính lẫn điện thoại. Quyền và chatbot trả lời khách không đổi.
+
 ## 29/12/2026 · Trạng thái dịch vụ kiểm tra thật
 
 - Thẻ **[Trạng thái dịch vụ](/usage/dashboard#trang-thai-dich-vu)** ở Trang chủ trước đây luôn báo "Bình thường" mà không kiểm tra gì. Giờ thẻ kiểm tra database, hàng đợi tin nhắn, bộ xử lý, lịch chạy và lần đồng bộ gần nhất của các kênh chat.

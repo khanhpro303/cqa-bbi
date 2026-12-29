@@ -87,7 +87,7 @@ export default {
   guide_quality_view_title: 'Khách đang chờ trả lời',
   guide_quality_view_text: 'Lọc theo Quá hạn để thấy khách Messenger nào chờ lâu và đang cần người trả lời.',
   guide_messages_title: 'Mọi hội thoại trong một danh sách',
-  guide_messages_text: 'Tin mới của mọi kênh tự hiện lên đây. Bấm Chưa đọc hoặc Chờ trả lời để biết ai đang cần bạn, rồi bấm một dòng để mở.',
+  guide_messages_text: 'Tin mới của mọi kênh tự hiện lên đây. Bấm Chưa đọc hoặc Chờ trả lời để biết ai đang cần bạn, rồi bấm một dòng để mở. Có nhóm Zalo thì hàng trên cùng chuyển nhanh giữa nhóm nội bộ, nhóm khách và nhóm khác.',
   guide_messages_reply_title: 'Trả lời khách ngay tại đây',
   guide_messages_reply_text: 'Mở một hội thoại, gõ ở ô dưới cùng rồi bấm Gửi. Khách nhận tin từ tài khoản ghi ngay trên ô soạn: Zalo của tôi, Zalo công ty hoặc fanpage. Nhắn bằng Zalo công ty cần quyền riêng.',
   guide_messages_work_title: 'Nhờ agent làm song song',

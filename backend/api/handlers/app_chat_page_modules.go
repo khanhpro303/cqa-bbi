@@ -122,10 +122,17 @@ var appPageModules = []appPageModule{
 			"complaint_due_at", "customer_update", "resolution", "created_at"},
 	},
 	{
-		Name: "conversations", What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách đang chờ trả lời). Đọc nội dung bằng công cụ tra cứu tin nhắn",
+		Name: "conversations", What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách đang chờ trả lời, internal là nhóm Zalo nội bộ, crm là nhóm Zalo đã gắn mã khách trong CRM, other là nhóm Zalo chưa phân loại trong CRM). Đọc nội dung bằng công cụ tra cứu tin nhắn",
 		Path: "/conversations", Rows: "data", Title: "customer_name", Finds: true, State: appPageAsked,
 		Ask: func(look appPageLook) url.Values {
-			return url.Values{"conversation_id": {look.ID}, "search": {look.Query}, "view": {look.Status}}
+			ask := url.Values{"conversation_id": {look.ID}, "search": {look.Query}}
+			switch look.Status {
+			case inboxGroupInternal, inboxGroupCRM, inboxGroupOther:
+				ask.Set("group", look.Status)
+			default:
+				ask.Set("view", look.Status)
+			}
+			return ask
 		},
 		Shows: []string{"customer_name", "channel_name", "channel_type", "thread_type", "last_message_at", "last_message.sender_type", "last_message.sender_name", "last_message.content_type", "last_message.text", "unread_count"},
 	},

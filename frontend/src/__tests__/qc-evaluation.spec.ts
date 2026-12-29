@@ -37,6 +37,15 @@ describe('QC evaluation timeline', () => {
     expect(timeline[1].violations).toHaveLength(1)
   })
 
+  it('takes no score from a skipped conversation, and compares over it', () => {
+    const group = (id: string, day: number, severity: string, score: number) => ({
+      job_run_id: id, job_type: 'qc_analysis', evaluated_at: `2026-09-1${day}T08:00:00Z`,
+      results: [{ result_type: 'conversation_evaluation', severity, detail: { score } }],
+    })
+    const timeline = buildQcTimeline([group('a', 1, 'SKIP', 0), group('b', 2, 'FAIL', 65), group('c', 3, 'SKIP', 0), group('d', 4, 'FAIL', 55)])
+    expect(timeline.map(item => [item.score, item.scoreDelta])).toEqual([[55, -10], [null, null], [65, null], [null, null]])
+  })
+
   it('keeps legacy snapshots usable when detail metadata is missing or invalid', () => {
     const timeline = buildQcTimeline([{
       job_run_id: 'legacy', job_name: 'QC cũ', job_type: 'qc_analysis', evaluated_at: '2026-09-16T08:00:00Z',
