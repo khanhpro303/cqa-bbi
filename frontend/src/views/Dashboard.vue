@@ -188,19 +188,11 @@
             <div v-else class="home-cost__empty">{{ $t('no_data') }}</div>
           </v-card>
 
-          <!-- Service Status -->
-          <v-card class="dashboard-chart home-services" data-testid="dashboard-services">
-            <div class="dashboard-chart__heading">
-              <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-check-circle</v-icon></span>
-              <h2>{{ $t('service_status') }}</h2>
-            </div>
-            <ul role="list">
-              <li v-for="svc in services" :key="svc.name">
-                <span>{{ svc.name }}</span>
-                <span class="cqa-pill" :class="svc.ok ? 'is-success' : 'is-error'">{{ svc.ok ? $t('normal') : $t('error') }}</span>
-              </li>
-            </ul>
-          </v-card>
+          <ServiceStatusCard
+            :tenant-id="tenantId"
+            :can-view-ai-engines="authStore.canView('ai_engines')"
+            :can-view-channels="authStore.canView('channels')"
+          />
         </div>
       </div>
     </div>
@@ -260,6 +252,7 @@ import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
 import HomeFigures from '../components/dashboard/HomeFigures.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
+import ServiceStatusCard from '../components/dashboard/ServiceStatusCard.vue'
 import {
   BASE_ACTIVITY_ROW_GAP,
   DEFAULT_ACTIVITY_LIMIT,
@@ -374,11 +367,6 @@ const dashboardLoading = ref(true)
 const showInitialSkeleton = computed(() => !dashboardLoaded.value && dashboardLoading.value)
 const isRefreshing = computed(() => dashboardLoaded.value && dashboardLoading.value)
 const activitySkeletonWidths = [62, 74, 54, 68, 58]
-const services = ref([
-  { name: 'API Server', ok: true },
-  { name: 'Database', ok: true },
-  { name: 'Scheduler', ok: true },
-])
 const messagesByDay = ref<any[]>([])
 const channelCounts = ref<any[]>([])
 const totalMessages = computed(() => messagesByDay.value.reduce((sum, d) => sum + (d.count || 0), 0))
@@ -763,12 +751,6 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
 .home-cost__days td:nth-child(2) { color: var(--cqa-muted); }
 .home-cost__skel { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 14px; }
 .home-cost__empty { padding: 16px; color: var(--cqa-muted); font-size: 0.8125rem; text-align: center; }
-
-/* ---------- Services ---------- */
-.home-services.v-card { --chart-accent: rgb(var(--v-theme-success)); --chart-tint: rgba(var(--v-theme-success), 0.12); height: auto; }
-.home-services ul { display: grid; margin: 0; padding: 0; list-style: none; }
-.home-services li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 0.875rem; }
-.home-services li + li { border-top: 1px solid var(--cqa-line); }
 
 @container home (min-width: 860px) {
   .home-top--split { grid-template-columns: minmax(0, 1fr) 320px; }
