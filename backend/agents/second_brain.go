@@ -121,13 +121,15 @@ func SaveOrders(ctx context.Context, tenantID string, grant *engine.SecondBrainG
 	d, err := database(ctx)
 	if err == nil {
 		err = d.Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code NOT IN ?", tenantID, grant.UserID, models.NoteDraft, []string{"", models.NoteOnPage}).
-			Order("created_at DESC").Limit(20).Pluck("code", &codes).Error
+			Order("created_at DESC").Limit(10).Pluck("code", &codes).Error
 	}
 	if err != nil {
 		log.Printf("[second-brain] tenant %s: find the drafts that wait: %v", tenantID, err)
 	}
 	for _, code := range codes {
-		orders = append(orders, "lưu "+code, "luu "+code, "ok lưu "+code)
+		for _, order := range []string{"lưu " + code, "luu " + code} {
+			orders = append(orders, order, "ok "+order, order+" nhé", order+" nha", order+" đi")
+		}
 	}
 	return orders
 }

@@ -177,7 +177,7 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
 
 - Mỗi tin trả lời kèm một bản soạn; không còn thấy mã thì nhờ bot gửi lại bản đó. Nhắn mã khi phiên chat đã đóng vẫn được, miễn
   là còn trong giờ ghi ở cuối bản soạn.
-- Tin chỉ có `LƯU` kèm mã được làm ngay. Tin khác thì bot chờ khoảng 20 giây xem bạn còn nhắn tiếp không; tin dừng ở
+- Tin chỉ có `LƯU` kèm mã được làm ngay. Bot đang chờ bạn nhắn tiếp thì nhắn đúng như dòng cuối bản soạn, thêm “ok”, “nhé” cũng được. Tin khác thì bot chờ khoảng 20 giây xem bạn còn nhắn tiếp không; tin dừng ở
   dấu hai chấm, dấu ba chấm, hoặc đang nhắn dở nhiều tin liền nhau thì chờ tới 3 phút rưỡi.
 - Đổi ý thì nói “bỏ bản đó đi” hoặc “không lưu nữa”: bot bỏ bản đang chờ, kho không thay đổi.
 - Gửi nội dung dài trước rồi mới trả lời câu bot hỏi (ai được đọc, đặt ở đâu) vẫn được: app giữ nguyên văn các tin dài bạn nhắn trong 2 giờ gần

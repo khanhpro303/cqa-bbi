@@ -457,7 +457,7 @@ func TestPersonalZaloShowsNoteDraftMySQL(t *testing.T) {
 		req := message("99112")
 		req.SupportsInternbot, req.SupportsTurnCollection, req.TurnCollectionMode = true, true, "chatbot"
 		req.MessageID, req.Text = fmt.Sprint(last), text
-		if !alone {
+		if !alone && !tooLong {
 			req.TurnMessages = []personalZaloRecentMessage{{MessageID: req.MessageID, SenderID: "99112", SentAt: req.SentAt, Text: req.Text}}
 		}
 		req.TextTooLong = tooLong
@@ -613,7 +613,7 @@ func TestSecondBrainPageMySQL(t *testing.T) {
 	}
 	id := waiting(models.NoteOnPage)
 	card := call(lan, http.MethodGet, id, "", http.StatusOK)
-	if text := vaultJSON(card); card["status"] != "pending" || !strings.Contains(text, "Đổi trong 7 ngày") || !strings.Contains(text, "mọi nhân viên") || !strings.Contains(text, "- hôm nay") {
+	if text := vaultJSON(card); card["status"] != "pending" || !strings.Contains(text, "Đổi trong 7 ngày") || !strings.Contains(text, `"value":"internal"`) || !strings.Contains(text, "- hôm nay") {
 		t.Errorf("the card is %s", text)
 	}
 	for _, act := range []string{"", "/confirm", "/dismiss"} {

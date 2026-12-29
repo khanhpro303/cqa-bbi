@@ -820,10 +820,24 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if permissionFollowUp {
 				ctx = permissionHandoverCtx
 			}
+			noteFailed := err != nil && identity.SecondBrain != nil && generation.orderSummary == ""
+			if noteFailed && generation.complaint {
+				// Only a complaint that was recorded is followed up: the text
+				// of a lesson may name a customer too.
+				caseTurnID := generation.caseTurnID
+				if caseTurnID == "" {
+					caseTurnID = personalZaloComplaintTurnID(req)
+				}
+				lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				recorded, lookupErr := customercases.LookupComplaintTurn(lookupCtx, req.TenantID, caseTurnID)
+				cancelLookup()
+				noteFailed = lookupErr == nil && !recorded.Recorded
+				generation.complaint = !noteFailed
+			}
 			if err != nil && !generation.complaint && !staffRequest {
 				reportPersonalZaloAIFailure(ctx, req, err)
 			}
-			if err != nil && !generation.complaint && identity.SecondBrain != nil && generation.orderSummary == "" {
+			if noteFailed {
 				// Who trains the vault is told so, or shown the draft that was
 				// made in time. What they teach is not for whoever takes over
 				// the customers of this channel.

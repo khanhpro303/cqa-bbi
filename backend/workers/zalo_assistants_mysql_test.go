@@ -414,7 +414,7 @@ func TestZaloOAShowsNoteDraftMySQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil {
+		if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil && (runtime.fail == nil || !errors.Is(err, asynq.SkipRetry)) {
 			t.Fatal(err)
 		}
 	}

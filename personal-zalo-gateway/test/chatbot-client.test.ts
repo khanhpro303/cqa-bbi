@@ -127,7 +127,7 @@ test('chatbot eligibility rejects replay-prone and non-customer events', () => {
 
 test('a 1:1 text that is too long goes to CQA cut and marked, a group one does not', () => {
   const now = Date.now();
-  const long = { ...message(now), content: `${'x'.repeat(1_999)}😀 phần cuối` };
+  const long = { ...message(now), content: `  ${'x'.repeat(1_999)}😀 phần cuối` };
   assert.equal(isChatbotEligibleMessage(long, now), true);
   const request = buildChatbotRequest(account, long, deployment, now);
   assert.ok(request);

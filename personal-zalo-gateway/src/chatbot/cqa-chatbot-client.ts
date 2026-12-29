@@ -271,7 +271,7 @@ export function buildChatbotRequest(
   const mentionTurn = groupMentionTurn(oversized
     // Over the limit still, so that a CQA which does not know the mark below
     // turns it down as it always did.
-    ? { ...message, content: `${message.content.slice(0, maxChatbotTextChars).replace(/[\uD800-\uDBFF]$/, '')}……` }
+    ? { ...message, content: message.content.trim().slice(0, maxChatbotTextChars).replace(/[\uD800-\uDBFF]$/, '').padEnd(maxChatbotTextChars + 1, '…') }
     : message, accountExternalId);
   const botMentioned = mentionTurn.botMentioned;
   const text = mentionTurn.text.trim();

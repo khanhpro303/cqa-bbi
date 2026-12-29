@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +16,8 @@ import (
 
 // Only long messages of the same person in the same chat, sent before the turn
 // that asks, are handed on, whole and the newest first.
-func TestToldRedis(t *testing.T) {
+func TestToldMySQL(t *testing.T) {
+	connectTestMySQL(t) // the time of each message is told in the company's zone
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
 		t.Skip("TEST_REDIS_ADDR not set")
@@ -28,7 +30,10 @@ func TestToldRedis(t *testing.T) {
 	turn := func(user string, before time.Duration) *engine.SecondBrainGrant {
 		return &engine.SecondBrainGrant{UserID: user, At: now.Add(-before)}
 	}
-	t.Cleanup(func() { ForgetTold(t.Context(), chat.TenantID, "u1"); ForgetTold(t.Context(), chat.TenantID, "u2") })
+	t.Cleanup(func() {
+		ForgetTold(context.Background(), chat.TenantID, "u1")
+		ForgetTold(context.Background(), chat.TenantID, "u2")
+	})
 	first, second := "MỘT "+strings.Repeat("đổi trả ", 300), "HAI "+strings.Repeat("bảo hành ", 100)
 	NoteTold(ctx, chat, turn("u1", 10*time.Minute), first)
 	NoteTold(ctx, chat, turn("u1", 5*time.Minute), second)
