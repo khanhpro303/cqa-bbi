@@ -8,7 +8,8 @@
     <header class="messages-detail-header">
       <v-btn v-if="phone" icon="mdi-arrow-left" variant="text" size="small" class="flex-shrink-0" :aria-label="t('back')" :title="t('back')" @click="emit('close')" />
       <span class="conversation-face">
-        <span v-if="group" class="conversation-face__group"><v-icon size="22">mdi-account-group</v-icon></span>
+        <IdentityAvatar v-if="photo" :name="customer" :src="photo" size="42" />
+        <span v-else-if="group" class="conversation-face__group"><v-icon size="22">mdi-account-group</v-icon></span>
         <IdentityAvatar v-else :name="customer" size="42" />
         <ChannelAvatar class="conversation-face__channel" :channel-type="channel.type" :channel-id="channel.id" :avatar-url="channel.avatarUrl" :name="channel.name || customer" size="20" variant="badge" />
       </span>
@@ -123,6 +124,8 @@ const props = defineProps<{
   tenantId: string
   conversationId: string
   customer: string
+  /** Their photo, or the group's; '' when there is none. */
+  photo?: string
   group: boolean
   channel: { id: string; type: string; name: string; avatarUrl: string }
   platform: 'messenger' | 'zalo' | 'default'

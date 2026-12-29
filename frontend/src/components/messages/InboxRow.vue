@@ -2,7 +2,8 @@
 <template>
   <button type="button" class="inbox-row cqa-glow" :class="{ 'is-open': open, 'is-unread': unread }" :aria-current="open ? 'true' : undefined" :title="folded ? name : undefined" :data-conversation="row.id" data-testid="inbox-row" @pointermove="glow" @click="emit('open', $event.detail === 0)">
     <span class="inbox-face">
-      <span v-if="row.thread_type === 'group'" class="inbox-face__group" :title="t('msg_group')"><v-icon size="23">mdi-account-group</v-icon></span>
+      <IdentityAvatar v-if="photo" :name="row.customer_name" :src="photo" size="46" :title="row.thread_type === 'group' ? t('msg_group') : undefined" />
+      <span v-else-if="row.thread_type === 'group'" class="inbox-face__group" :title="t('msg_group')"><v-icon size="23">mdi-account-group</v-icon></span>
       <IdentityAvatar v-else :name="row.customer_name" size="46" />
       <ChannelAvatar class="inbox-face__channel" :channel-type="row.channel_type" :channel-id="row.channel_id" :avatar-url="avatarUrl" :name="row.channel_name || row.customer_name" size="20" variant="badge" />
       <span v-if="unread" class="inbox-face__unread" aria-hidden="true" />
@@ -46,6 +47,8 @@ const props = defineProps<{
   row: Conversation
   open: boolean
   avatarUrl: string
+  /** The customer's or group's own photo, when the channel gives one. */
+  photo?: string
   /** The last quality check: PASS or FAIL. */
   verdict?: string
   draft?: ReplyDraft
