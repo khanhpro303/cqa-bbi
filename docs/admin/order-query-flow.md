@@ -6,7 +6,7 @@
 
 Trong **Agents AI**, chọn công cụ tra đơn. Cấp quyền ERP tại đúng nhóm hoặc trợ lý. Prompt không mở rộng phạm vi dữ liệu.
 
-Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Trên cả ba kênh, AI chọn tham số MCP và dùng kết quả ERP để trả lời hoặc soạn bản nháp.
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. Khi nào bot tra và cách tra sửa ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu), mục **Đơn hàng và giỏ hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Trên cả ba kênh, AI chọn tham số MCP và dùng kết quả ERP để trả lời hoặc soạn bản nháp.
 
 Khi đang chờ chọn kỳ cho một khách mà nhân viên nêu mã/tên khách mới, CQA tra trong phạm vi của khách mới. Lượt chỉ có kỳ sau khi lựa chọn hết hạn sẽ hỏi lại khách. Lượt đã xác nhận “tất cả” tiếp tục theo phạm vi được cấp.
 

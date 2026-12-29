@@ -49,7 +49,7 @@ Lịch sử chỉ được đọc khi nhóm quyền của người hỏi bật "
 
 MCP tool `customer_purchase_history` tóm tắt 12 tháng (tối đa 24): số ngày nhập, nhóm hàng và dòng nhập nhiều, vài đơn gần đây, và `repurchase_cycles` (10 chu kỳ gấp nhất). Cả tóm tắt và chu kỳ chỉ tính đơn trong đúng số tháng được hỏi và sản phẩm trong phạm vi "Sản phẩm" của người hỏi (sản phẩm đã rời danh mục không kiểm tra được phạm vi nên bị bỏ với người có phạm vi hẹp; với họ cũng không hiện tổng doanh số 12 tháng trong RFM). Doanh số chỉ hiện cho nhân viên. `customer_segment` (RFM) yêu cầu quyền xem toàn bộ sản phẩm.
 
-Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool, sửa ở AI Engine: "Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell)" và "Lịch sử nhập hàng của khách". Tenant đã sửa mô tả này trước giai đoạn 2 vẫn giữ bản đã sửa ([từ nay app báo khi bản gốc đổi](../usage/ai-engines.md#ban-goc-moi)): bấm khôi phục mặc định hoặc tự thêm các nhóm `top`, `reminder`, `cobuy` để bot biết dùng. Sau khi deploy cần làm mới danh sách MCP Tools trong các flow Langflow nếu còn dùng bot một prompt.
+Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool, sửa ở AI Engine: "Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell)" và "Lịch sử nhập hàng của khách". Tenant đã sửa mô tả này trước giai đoạn 2 vẫn giữ bản đã sửa ([từ nay app báo khi có bản mặc định mới](../usage/ai-engines.md#ban-mac-dinh-moi)): bấm khôi phục mặc định hoặc tự thêm các nhóm `top`, `reminder`, `cobuy` để bot biết dùng. Sau khi deploy cần làm mới danh sách MCP Tools trong các flow Langflow nếu còn dùng bot một prompt.
 
 ## Trang tác vụ "Gợi ý sản phẩm" (dashboard)
 

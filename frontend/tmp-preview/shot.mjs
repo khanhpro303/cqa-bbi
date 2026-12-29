@@ -52,19 +52,21 @@ async function tour(tag, width, height, query) {
   await page.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-5-ban-goc-moi.jpg` })
   await page.close()
 }
-await tour('may-tinh', 1280, 900, '')
-await tour('nen-toi', 1280, 900, '?dark=1')
-await tour('dien-thoai', 390, 844, '')
-const s = await open('tim', 390, 844, base)
-await s.locator('[data-testid="task-prompt-search"] input').fill('sepay'); await s.waitForTimeout(600)
-await s.screenshot({ type: 'jpeg', quality: 62, path: 'shots/dien-thoai-6-tim-sepay.jpg', fullPage: true })
-for (const [tag, w, h, data] of [['may-tinh', 1280, 900, edited], ['dien-thoai', 390, 844, edited], ['chi-xem', 390, 844, reader]]) {
-  const r = await open(tag, w, h, data)
-  await r.click('[data-testid="task-prompt-changed-only"]'); await r.waitForTimeout(500)
-  await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-7-loc.jpg`, fullPage: true })
+for (const [tag, w, h, q] of [['may-tinh', 1280, 900, ''], ['nen-toi', 1280, 900, '?dark=1'], ['dien-thoai', 390, 844, '']]) {
+  const r = await open(tag, w, h, edited, q)
+  await r.click('[data-testid="task-prompt-group-bot_tools"] .v-expansion-panel-title'); await r.waitForTimeout(500)
+  await r.click('[data-testid="task-prompt-tools-debt"]'); await r.waitForTimeout(300)
+  await r.locator('[data-testid="task-prompt-tools-debt"]').evaluate(el => el.scrollIntoView({ block: 'center' })); await r.waitForTimeout(200)
+  await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-1-nhom.jpg` })
   await r.click('[data-testid="task-prompt-tool_rules_debt"]'); await r.waitForSelector('[data-testid="changed-default"]'); await r.waitForTimeout(500)
-  await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-8-them-phan-moi.jpg` })
-  if (tag !== 'chi-xem') { await r.click('[data-testid="changed-default-take"]'); await r.waitForTimeout(400); await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-9-dung-ban-moi.jpg` }) }
+  await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-2-ban-moi.jpg` })
+  await r.locator('.v-dialog button:has-text("Hủy"), .v-dialog button:has-text("Huỷ")').last().click(); await r.waitForTimeout(500)
+  await r.locator('[data-testid="task-prompt-search"] input').fill('Lên đơn qua chatbot'); await r.waitForTimeout(600)
+  await r.locator('[data-testid="task-prompt-chatbot_order_cart"]').first().click(); await r.waitForSelector('[data-testid="task-prompt-fixed-rules"]'); await r.waitForTimeout(400)
+  await r.locator('[data-testid="task-prompt-fixed-rules"]').scrollIntoViewIfNeeded(); await r.waitForTimeout(300)
+  const over = await r.locator('.v-dialog .v-card-text').evaluate(el => el.scrollWidth - el.clientWidth)
+  if (over > 0) problems.push(`${tag}: hộp sửa tràn ngang ${over}px`)
+  await r.screenshot({ type: 'jpeg', quality: 62, path: `shots/${tag}-3-phan-co-dinh.jpg` })
   await r.close()
 }
 await browser.close()
