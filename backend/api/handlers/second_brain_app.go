@@ -145,7 +145,7 @@ func runAppChatNote(ctx context.Context, person workspacePerson, action models.A
 func appChatNoteDismissed(ctx context.Context, action models.AppChatAction) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	if err := drivekb.DropDraft(ctx, action.TenantID, action.UserID, action.RefID); err != nil {
+	if _, err := drivekb.DropDraft(ctx, action.TenantID, action.UserID, action.RefID); err != nil {
 		log.Printf("[second-brain] action %s: drop its draft: %v", action.ID, err)
 	}
 }

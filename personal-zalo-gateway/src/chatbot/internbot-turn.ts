@@ -5,6 +5,15 @@ const maxTextBytes = 6_000;
 const maxAttachmentBytes = 12_000;
 const maxCollectionMs = 7 * 60_000;
 
+export const maxChatbotTextChars = 2_000;
+
+// A 1:1 text that CQA cannot take whole. CQA gets its start with a mark and
+// answers only staff who train the second brain, to say that it is too long.
+// It is a turn of its own: it neither joins nor ends the one being collected.
+export function isOversizedChatbotText(message: IncomingGatewayMessage): boolean {
+  return message.threadType === 'user' && message.contentType === 'text' && message.content.length > maxChatbotTextChars;
+}
+
 export function fitsInternbotTurn(members: readonly IncomingGatewayMessage[], message: IncomingGatewayMessage): boolean {
   return members.length < maxMembers &&
     members.every((member) => Math.abs(member.timestamp - message.timestamp) <= maxCollectionMs) &&

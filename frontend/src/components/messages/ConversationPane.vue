@@ -275,6 +275,8 @@ defineExpose({
   show: (id: string, smooth = true) => thread.value?.showMessage(id, smooth) ?? false,
   toLatest: () => thread.value?.toLatest(),
   focus: () => reply.value?.focus(),
+  /** Whether there is a field to write in: else the focus goes to a button. */
+  writable: () => !!reply.value && !reply.value.shut,
   taken: () => reply.value?.taken(),
   /** Back to the door of the lane that was closed. */
   focusDoor: (tab: string) => doorBar.value?.querySelector<HTMLElement>(`[data-testid="lane-${tab}"]`)?.focus({ preventScroll: true }),
@@ -306,7 +308,7 @@ defineExpose({
 .messages-detail-header :deep(.v-btn:focus-visible) { outline: 2px solid currentcolor; outline-offset: -1px; }
 .messages-detail-actions { display: flex; flex: none; align-items: center; color: var(--head-tools, var(--cqa-muted)); }
 
-.lane-doors { display: flex; gap: 2px; margin-inline-end: 4px; padding: 3px; border-radius: 14px; background: var(--cqa-tint); }
+.lane-doors { display: flex; gap: 2px; margin-inline-end: 4px; padding: 3px; border-radius: 14px; background: var(--head-door, var(--cqa-tint)); }
 .lane-doors button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-inline-size: 36px; block-size: 34px; padding: 0 9px; border: 0; border-radius: 11px; background: none; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease; }
 .lane-doors button:hover { color: var(--head-text); }
 /* The tabs of the open lane say the names. */
@@ -326,7 +328,14 @@ defineExpose({
   .messages-detail-header { padding-inline: 6px 4px; }
 }
 
+@media (pointer: coarse) {
+  .messages-detail-actions .v-btn, .messages-detail-header > .v-btn { inline-size: 44px; block-size: 44px; }
+  }
+@media (pointer: coarse) and (min-width: 481px) { .lane-doors button { min-inline-size: 44px; block-size: 40px; } }
+
 .messages-detail-journey { flex: none; max-block-size: 36%; overflow: auto; overscroll-behavior: contain; }
+/* With the keyboard open the words and the reply box need the room more. */
+@container conversation (max-width: 600px) { .messages-detail-journey { max-block-size: 24%; } }
 .messages-work-navigation { display: flex; flex: none; align-items: center; gap: 8px; padding: 4px 16px; border-block-end: 1px solid var(--cqa-line); background: var(--thread-tint); color: var(--thread-text); font-size: 0.8125rem; }
 .messages-work-navigation-label { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-block: 4px; }
 .messages-work-position { color: var(--thread-muted); font-variant-numeric: tabular-nums; }

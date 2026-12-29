@@ -1761,7 +1761,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
-			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText); reply.Handled {
+			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText,
+				salesmissions.Chat{ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID}); reply.Handled {
 				if activeSessionID == "" {
 					archiveClosedTurn()
 				}
@@ -1907,12 +1908,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			})
 			return zaloOACollectionWait(collectionCtx, matchedChannel.TenantID, activeSessionID, matchedGroup.ZaloGroupID, payload)
 		}
+		savesNote := func() bool {
+			return !publicChat && savesZaloOANoteNow(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+		}
 		canCollect := !payload.CollectedTurn && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if len(workAttachments) > 0 && canCollect {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, savesNote)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA media turn: %w", err)
 			}
@@ -2074,7 +2078,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// each real bubble above, but delay AI processing until the sender has
 		// paused. Interactive replies and explicit bot calls remain immediate.
 		if len(workAttachments) == 0 && canCollect && !stockQuantityFollowup && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, savesNote)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA turn: %w", err)
 			}
@@ -2160,6 +2164,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if turnTier == agents.TierPrivate {
 			assistants = zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 			secondBrain = zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+			noteZaloOATold(ctx, payload, *matchedChannel, secondBrain)
 		}
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
 		turnContext := outboundBatchContext + replyContext
@@ -3611,6 +3616,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			Input: langflowInput, SystemPrompt: systemPromptToUse,
 			PermissionToken: permissionToken, AgentToken: erpAgentToken, CustomerCode: customerCode,
 		}
+		if agentInput.AgentToken == "" && nativeTurn && secondBrain != nil {
+			// The vault is not in the ERP. As on personal Zalo, a company
+			// without an ERP code for staff still has the tools that check the
+			// signed turn themselves; ERP reads stay shut.
+			if agentInput.AgentToken, err = engine.SignKnowledgePreviewToken(cfg.EncryptionKey, matchedChannel.TenantID, agentType); err != nil {
+				return fmt.Errorf("sign the second brain MCP credential: %w", err)
+			}
+		}
 		runLangflow := func(flow engine.LangflowConfig, flowID string) (engine.LangflowResult, error) {
 			in := agentInput
 			in.FlowID = flowID
@@ -3692,15 +3705,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			lfRes.SePayReportPNG = nil
 			err = nil
 		}
+		if err != nil && !permissionHandover && agents.NoteDraftText(ctx, matchedChannel.TenantID, secondBrain) != "" {
+			// The note was drafted before the agent failed: it is shown below.
+			log.Printf("[second-brain] channel %s: the agent failed after it drafted a note: %v", matchedChannel.ID, err)
+			lfRes.Text, lfRes.SePayReportPNG, err = "", nil, nil
+		}
 		if err != nil && !permissionHandover {
 			// Retry transient failures, but never leave the customer in silence:
 			// on the last attempt tell them the bot could not answer.
 			// Permanent failures get the fallback immediately.
-			if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
+			if noteTurnOver(ctx, err, secondBrain) || isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
 				log.Printf("[zalo-drop] reason=langflow_error sender=%s flow=%s flow_source=%s key_source=%s err=%v", payload.Sender.ID, flowIDToUse, flowSource, lfCfg.APIKeySource, err)
 				reply := botFailureReply(err, false)
 				if requiredStaffHandoverErr != nil {
 					return requiredStaffHandoverErr
+				}
+				if secondBrain != nil {
+					reply = agents.NoteTurnFailed(secondBrain)
 				}
 				if strings.TrimSpace(reply) != "" {
 					if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
@@ -3772,7 +3793,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil // an email written beside is shown under the next answer: one question at a time
 		}
-		emailDrafts := customerEmails.Drafted(ctx, permCtx.InternalWorkTurnID)
+		var emailDrafts CustomerEmailDrafts
+		if noteDraft == "" { // else, as beside an order, under the next answer
+			emailDrafts = customerEmails.Drafted(ctx, permCtx.InternalWorkTurnID)
+		}
 		if caseState.Recorded && (!caseState.Notified || strings.TrimSpace(replyText) == "" || engine.IsZaloScopeWaitReply(replyText)) {
 			replyText = caseRecordedReply
 			adviceImage = models.ProductAdvisoryImage{}

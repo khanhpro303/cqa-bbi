@@ -1,11 +1,11 @@
-# Tác vụ trình duyệt (Browser MCP)
+# Tác vụ trình duyệt (Trình duyệt MCP)
 
 Agent có thể mở trang web, đọc thông tin và đề xuất thao tác trên trình duyệt riêng của tác vụ. **Kết nối MCP** ở menu chính dùng để cho AI bên ngoài đọc dữ liệu CQA. Để giao việc trên website, dùng **Agents AI**.
 
 ## Chuẩn bị và theo dõi
 
-1. Trong **Agents AI**, sửa agent và mở **Trình duyệt MCP**. Người quản lý kiểm tra cấu hình dùng chung, website cho phép và giới hạn thời gian, token. Nếu có quyền quản lý AI Engines nhưng không có quyền sửa AI Agents, kiểm tra mục **Browser MCP** trong **AI Engines**.
-2. Lưu agent rồi cấp riêng quyền trình duyệt cho agent đó. Quyền tương tác còn phụ thuộc vào trang được mở. Nếu chỉ tra cứu, giữ phạm vi đọc cần thiết.
+1. Vào **AI Engines → Trình duyệt MCP (Steel)**. Trang xếp theo thứ tự cần làm và ghi rõ bước nào còn thiếu: **API key Steel**, **Website agent được mở**, **Bật Trình duyệt MCP**, **Cấp quyền cho agent**. Một nút **Lưu** ở cuối trang lưu cả key lẫn cấu hình.
+2. Vào **Agents AI**, sửa agent, mở **Trình duyệt MCP** và bật **Cho agent này dùng trình duyệt**. Quyền này lưu cùng nút **Lưu** của agent. Nếu chỉ tra cứu, để trống **Được làm gì trên trang**.
 3. **Kiểm tra kết nối** mở website và có gọi model. Hãy tính đến chi phí của nhà cung cấp.
 4. Vào **Agents AI → Phiên agent → Giao việc trình duyệt**. Chọn agent, trang đích và mô tả mục tiêu, ví dụ “Đọc bảng thời gian giao hàng và tóm tắt theo từng vùng”.
 5. Theo dõi từng bước trong [Phiên agent](./agent-sessions.md). Trước khi duyệt, kiểm tra đúng website, tài khoản và nội dung thao tác. Khi cho phép mở một website mới, quyền áp dụng trên cả website cho tác vụ đó. Nếu trạng thái yêu cầu kiểm tra, đối chiếu kết quả thực tế trước khi quyết định tiếp tục.
@@ -15,17 +15,17 @@ Agent có thể mở trang web, đọc thông tin và đề xuất thao tác tr�
 [Steel](https://steel.dev) cho thuê trình duyệt trên máy chủ của họ, nên trang web không chạy trên máy chủ CQA. Máy chủ chỉ tốn thêm khoảng 200 MB RAM khi có tác vụ và trả lại sau khoảng 10 phút không dùng.
 
 1. Tạo tài khoản tại [app.steel.dev](https://app.steel.dev) và lấy API key.
-2. Mở **Thiết lập dùng chung** của **Trình duyệt MCP**, dán key vào thẻ **Steel** rồi bấm **Lưu**. Chỉ **Owner** thêm, đổi hoặc gỡ được key, vì mọi đăng nhập nằm trong tài khoản Steel của key đó.
-3. Thêm website, bật **Browser MCP** và lưu như phần trên.
+2. Vào **AI Engines → Trình duyệt MCP (Steel)**, dán key vào bước **API key Steel**. Chỉ **Owner** thêm, đổi hoặc gỡ được key, vì mọi đăng nhập nằm trong tài khoản Steel của key đó.
+3. Chọn website agent được mở, bật công tắc ở bước **Bật Trình duyệt MCP**, rồi bấm **Lưu** một lần. Steel kiểm tra key trước. Key sai thì phần còn lại chưa lưu và vẫn nằm trên trang.
 
 ### Website cần đăng nhập
 
 Owner hoặc Admin có quyền sửa **AI Engines** làm được các bước này.
 
-1. Trong thẻ **Steel**, bấm **Thêm đăng nhập**. Nhập tên, trang đăng nhập, và trang làm việc nếu nằm ở địa chỉ khác.
+1. Ở bước **Website agent được mở**, bấm **Thêm đăng nhập** (cần lưu API key Steel trước). Nhập tên, trang đăng nhập, và trang làm việc nếu nằm ở địa chỉ khác.
 2. Bấm **Đăng nhập**. Cửa sổ Steel mở trong tab mới, bạn tự nhập tài khoản, mật khẩu và mã OTP. CQA và agent không thấy mật khẩu.
 3. Quay lại CQA và bấm **Đã đăng nhập xong**. Steel lưu đăng nhập trong khoảng một phút.
-4. Mở **Trình duyệt MCP** của agent, chọn đăng nhập ở **Đăng nhập được dùng** rồi lưu quyền. Agent chưa được chọn thì mở website như khách.
+4. Mở **Trình duyệt MCP** của agent, chọn đăng nhập ở **Đăng nhập được dùng** rồi bấm **Lưu**. Agent chưa được chọn thì mở website như khách.
 
 CQA dùng đăng nhập có website trùng với trang bắt đầu của tác vụ. Mỗi đăng nhập phục vụ một tác vụ tại một thời điểm, tác vụ khác xếp hàng chờ. Cửa sổ đăng nhập chỉ dành cho người mở nó. Người khác bấm **Đăng nhập lại** thì bắt đầu từ đầu, không vào được tài khoản của người trước.
 
@@ -113,16 +113,18 @@ separate runner, to Steel's hosts under `steel.dev`.
 
 ## Configure a workspace
 
-1. Open **Agents AI → Sửa → Trình duyệt MCP → Thiết lập dùng chung**.
-   Managers with AI Engines access only can use **AI Engines → Browser MCP**.
-   Check the active and parked counts. These settings apply to every agent.
+1. Open **AI Engines → Trình duyệt MCP (Steel)**. These settings apply to every
+   agent. The page lists the steps in order and names the ones still missing.
+   One **Lưu** button saves the Steel key first, then the other settings.
+   Sign-ins are saved as they are added. Check the active and parked counts.
    Add safe HTTPS entry URLs and optional action pages. Choose the tools on each
    page and set 1,000–40,000 tokens and 30–600 seconds per new task. Turn on
-   Browser MCP and save. Enabling requires a healthy runner and allowed origins.
+   **Bật cho cả công ty** and save. Enabling requires a healthy runner and allowed origins.
    Disabling is possible while it is offline. Removing an entry also revokes
    its grants. A stale version returns HTTP 409. Reload before editing again.
 2. Save the agent and runtime first. Open **Agents AI → Sửa → Trình duyệt MCP**,
-   enable access, select entries and save browser permissions separately. Native
+   enable access and select entries. The agent's **Lưu** button saves them with
+   the agent. Changing the runtime turns access off until it is given again. Native
    uses the agent's model and provider. Langflow requires its own decision flow
    as described below. An empty tool selection permits only entry navigation and
    reading. An interaction must be permitted by both the agent and the page.
@@ -140,8 +142,8 @@ separate runner, to Steel's hosts under `steel.dev`.
 ### Open websites
 
 By default a task can start only on a configured entry, and it can open only
-pages of that entry's website. Turn on **Cho phép người giao việc nhập website
-bất kỳ** in the shared settings when staff need to send the agent to websites
+pages of that entry's website. Choose **Website bất kỳ do người giao việc
+nhập** in the shared settings when staff need to send the agent to websites
 that aren't configured in advance. Then:
 
 - The person who starts a task may paste any public HTTPS page. Starting the

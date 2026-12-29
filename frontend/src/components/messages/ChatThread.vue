@@ -174,6 +174,7 @@ import { useI18n } from 'vue-i18n'
 import type { Message } from '../../stores/conversations'
 import {
   archivedMediaCaption,
+  isRecalledMessage,
   parseImageMessagePayload,
   parseReminderPayload,
   parseStructuredMessageText,
@@ -241,6 +242,7 @@ interface MessageBody {
 
 function bodyOf(msg: Message): MessageBody {
   const content = msg.content || ''
+  if (isRecalledMessage(content)) return { text: '', note: 'msg_recalled_note', files: [], bare: false }
   const caption = archivedMediaCaption(msg.content, msg.content_type, msg.attachments)
   const text = caption ?? (parseStructuredMessageText(content) || content)
   const files = messageFiles(msg.attachments).map(file => ({ file, image: isImageFile(file), url: messageFileUrl(file) }))

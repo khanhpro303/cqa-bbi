@@ -202,7 +202,16 @@ describe('Users view Zalo whitelist mapping', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'u-chau' })
     expect(vm.whitelist[0].user_id).toBe('u-chau')
 
+    // Clearing asks first; kept, the picker is drawn anew with the name still in it.
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', ask)
+    const picker = () => wrapper.get('[data-testid="whitelist-user-select-wl-1"]').element
+    const before = picker()
     await vm.mapWhitelistSystemUser(vm.whitelist[0], null)
+    expect(vm.whitelist[0].user_id).toBe('u-chau')
+    expect(picker()).not.toBe(before)
+    await vm.mapWhitelistSystemUser(vm.whitelist[0], null)
+    vi.unstubAllGlobals()
     expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: '' })
     expect(vm.whitelist[0].user_id).toBe('')
   })
@@ -225,6 +234,17 @@ describe('Users view Zalo whitelist mapping', () => {
     await vm.updateUserWhitelistMappings('u-chau', ['wl-1'])
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'u-chau' })
     expect(vm.mappedWhitelistIdsForUser('u-chau')).toEqual(['wl-1'])
+
+    // The small ✕ of a chip asks first.
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', ask)
+    mocks.put.mockClear()
+    await vm.updateUserWhitelistMappings('u-chau', [])
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(vm.mappedWhitelistIdsForUser('u-chau')).toEqual(['wl-1'])
+    await vm.updateUserWhitelistMappings('u-chau', [])
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: '' })
+    vi.unstubAllGlobals()
   })
 
   it('sends optional user_id when inviting or adding Zalo whitelist staff', async () => {

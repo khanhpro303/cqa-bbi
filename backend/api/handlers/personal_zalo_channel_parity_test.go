@@ -49,11 +49,11 @@ func TestInternbotDraftRoutesThroughCoordinator(t *testing.T) {
 	t.Cleanup(func() { agentRouterAsk = previous })
 
 	channel := models.Channel{ID: "channel", TenantID: "tenant", Metadata: `{"session_timeout_minutes":12}`}
-	if plan := ai.routeDraftAgent(t.Context(), channel, req, start); plan.Selection.Agent.Key != "cong-no" || calls != 1 {
+	if plan := ai.routeDraftAgent(t.Context(), channel, req, agents.TierPrivate, start); plan.Selection.Agent.Key != "cong-no" || calls != 1 {
 		t.Fatalf("draft plan = %+v after %d coordinator calls", plan.Selection, calls)
 	}
 	single := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: team.Members[0]}}
-	if plan := ai.routeDraftAgent(t.Context(), channel, req, single); plan.Selection.Agent.Key != "kho" || calls != 1 {
+	if plan := ai.routeDraftAgent(t.Context(), channel, req, agents.TierPrivate, single); plan.Selection.Agent.Key != "kho" || calls != 1 {
 		t.Fatalf("a single agent was routed: %+v", plan.Selection)
 	}
 }

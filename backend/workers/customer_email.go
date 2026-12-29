@@ -43,9 +43,11 @@ func (c CustomerEmailChat) Asked(ctx context.Context) bool { return c.writer(ctx
 
 // Keep hands a chat that no agent holds any more to the one whose email waits
 // here: no other may have the tool to send it. An agent that answered since
-// keeps the chat, and with it a yes to what it asked.
+// keeps the chat, and with it a yes to what it asked. The first message after
+// the email was shown goes to its writer in any case: it may have been shown
+// under the answer of another agent.
 func (c CustomerEmailChat) Keep(ctx context.Context, plan *agents.Plan) {
-	if !plan.NeedsRouting() || plan.Selection.Reason == agents.ReasonSticky {
+	if !plan.NeedsRouting() || (!c.justShown(ctx) && plan.Selection.Reason == agents.ReasonSticky) {
 		return
 	}
 	if key := c.writer(ctx); key != "" {
@@ -149,7 +151,33 @@ func (c CustomerEmailChat) Shown(ctx context.Context, ids []string, at time.Time
 		return nil
 	}
 	// Also when the turn's own time is up: the person has the message.
-	return c.waiting(context.WithoutCancel(ctx)).Where("id IN ?", ids).Update("shown_at", at.UTC()).Error
+	ctx = context.WithoutCancel(ctx)
+	if db.RedisClient != nil {
+		if err := db.RedisClient.Set(ctx, c.shownKey(), 1, customerEmailShownFor).Err(); err != nil {
+			log.Printf("[customer-email] channel %s: note who answers next: %v", c.ChannelID, err)
+		}
+	}
+	return c.waiting(ctx).Where("id IN ?", ids).Update("shown_at", at.UTC()).Error
+}
+
+// customerEmailShownFor is longer than an email waits.
+const customerEmailShownFor = time.Hour
+
+func (c CustomerEmailChat) shownKey() string {
+	return "customer_email_shown:" + c.ChannelID + ":" + c.SenderID
+}
+
+// justShown reports whether no message of this person has come since an email
+// was shown here. It says so once.
+func (c CustomerEmailChat) justShown(ctx context.Context) bool {
+	if db.RedisClient == nil || c.SenderID == "" {
+		return false
+	}
+	gone, err := db.RedisClient.Del(ctx, c.shownKey()).Result()
+	if err != nil {
+		log.Printf("[customer-email] channel %s: read who answers next: %v", c.ChannelID, err)
+	}
+	return gone > 0
 }
 
 // CustomerEmailGap stands between the emails of one answer.

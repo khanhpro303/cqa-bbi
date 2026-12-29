@@ -99,7 +99,7 @@ func (s *Service) settleDue(ctx context.Context) {
 		}
 	}
 	report(drafts.Where("status = ? AND expires_at < ?", models.NoteDraft, now.Add(-lateYes)).
-		Updates(map[string]any{"status": models.NoteExpired, "content": "", "preview": "", "updated_at": now}).Error)
+		Updates(map[string]any{"status": models.NoteExpired, "content": "", "preview": "", "notice": "", "updated_at": now}).Error)
 	// Saved ones stay: they tell who had a note written (wroteNote).
 	report(db.DB.WithContext(ctx).Where("status IN ? AND updated_at < ?",
 		[]string{models.NoteReplaced, models.NoteExpired, models.NoteFailed}, now.Add(-keepDrafts)).Delete(&models.DriveNoteDraft{}).Error)
@@ -382,7 +382,9 @@ func wroteBefore(ctx context.Context, client *driveClient, d models.DriveNoteDra
 var (
 	errNoteMoved  = refuseNote("note_changed", "Ghi chú đã được sửa hoặc chuyển chỗ trên Google Drive sau khi soạn.")
 	errFolderGone = refuseNote("folder_gone", "Thư mục để đặt ghi chú không còn trong kho.")
-	errArchived   = refuseNote("folder_archived", "Thư mục của ghi chú đã được chuyển vào lưu trữ.")
+	// errRightsChanged: the person would agree to other readers than they saw.
+	errRightsChanged = refuseNote("rights_changed", "Thẻ quyền của ghi chú vừa được đổi người đọc trong app sau khi soạn.")
+	errArchived      = refuseNote("folder_archived", "Thư mục của ghi chú đã được chuyển vào lưu trữ.")
 )
 
 // stillAgreed holds a draft that is about to be written to what the person was
@@ -399,7 +401,7 @@ func stillAgreed(ctx context.Context, client *driveClient, src models.DriveKnowl
 		return err
 	}
 	if rightsSum(vaultView{rules: rules}.rightsOf(d.Tags)) != d.RightsMD5 {
-		return refuseNote("rights_changed", "Thẻ quyền của ghi chú vừa được đổi người đọc trong app sau khi soạn.")
+		return errRightsChanged
 	}
 	return nil
 }
@@ -588,7 +590,7 @@ func (s *Service) finished(d *models.DriveNoteDraft, step string) error {
 
 func (s *Service) settle(d models.DriveNoteDraft, status, code string) {
 	_ = s.updateDraft(d, map[string]any{
-		"status": status, "error": code, "skipped": d.Skipped, "content": "", "preview": "", "next_try_at": nil,
+		"status": status, "error": code, "skipped": d.Skipped, "content": "", "preview": "", "notice": "", "next_try_at": nil,
 	})
 	if status == models.NoteFailed {
 		s.logSave(d, "knowledge.drive.note_failed", code)

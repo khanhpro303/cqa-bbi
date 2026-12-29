@@ -230,8 +230,13 @@ type SecondBrainGrant struct {
 	// Answered is that they typed such an order, taken back or not: the agent
 	// has to tell what became of it.
 	Answered bool `json:"answered,omitempty"`
+	// OnlyNote is that they typed nothing else: it is no yes to anything but
+	// the drafts.
+	OnlyNote bool `json:"only_note,omitempty"`
 	// Turn finds the draft that this turn made, to put it under the reply.
 	Turn string `json:"turn"`
+	// At is when the first message of this turn was sent (agents.Told).
+	At time.Time `json:"at,omitzero"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

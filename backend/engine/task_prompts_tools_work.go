@@ -92,8 +92,10 @@ const (
 	ToolBrainAskZalo   = "gọi thẳng với query"
 	ToolBrainAskApp    = "dùng search_drive"
 	toolBrainDraftHead = "theo skill và rules của second_brain_read đã gọi trong lượt này. Công cụ chỉ soạn, chưa ghi gì vào kho. "
-	ToolBrainAgreeZalo = toolBrainDraftHead + "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu."
+	ToolBrainAgreeZalo = toolBrainDraftHead + "App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu. Bản dài, bản cho khách hàng đọc hoặc đổi quyền đọc thì app gửi liên kết để họ xem và bấm Lưu trên trình duyệt; công ty chưa đặt URL ứng dụng thì công cụ từ chối và nói mời họ sang Hỏi CQA."
 	ToolBrainAgreeApp  = toolBrainDraftHead + "Người dùng xem trên thẻ rồi mới bấm lưu."
+	ToolBrainNoteApp   = "Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa."
+	toolBrainNoteZalo  = "Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. " + ToolBrainNoteApp
 )
 
 const (
@@ -199,7 +201,7 @@ var workToolPrompts = []TaskPrompt{
 		`Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN {cach_goi}. Người dùng nhờ "ghi nhớ", "nhớ giúp", "lưu lại" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. {ket_qua} Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. {doc_ghi_chu} Người dùng chỉ hỏi để biết, không nhờ ghi, thì {chi_hoi}.`,
 		fixedText("cach_goi", "Cách gọi lần đầu", "và không tham số"),
 		fixedText("ket_qua", "Kết quả gồm những gì của kho", "Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn."),
-		fixedText("doc_ghi_chu", "Cách đọc một ghi chú trước khi sửa", "Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa."),
+		fixedText("doc_ghi_chu", "Cách đọc lại tin đã nhắn (Zalo) và một ghi chú trước khi sửa", toolBrainNoteZalo),
 		fixedText("chi_hoi", "Công cụ tìm khi chỉ hỏi, khác nhau giữa Zalo và app", ToolBrainAskZalo),
 	),
 	toolText(PromptToolBrainDraft, "second_brain_draft", "Soạn ghi chú cho second brain",
@@ -209,9 +211,11 @@ var workToolPrompts = []TaskPrompt{
 		fixedText("tham_so", "Tham số của ghi chú mới, phần sửa và bản đang soạn", "Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi: bản soạn sau của cùng ghi chú thay bản trước. Ghi chú mới: folder, name, content, index. Sửa ghi chú: note_id, edits. Sửa bản đang soạn: draft_id và phần cần đổi. Luôn có rules_version, và work ở lần soạn đầu."),
 	),
 	toolText(PromptToolBrainSave, "second_brain_save", "Lưu vào second brain",
-		"Chỉ có trên Zalo. Khi nào bot lưu bản đã soạn.",
-		`Lưu vào second brain các bản mà người dùng vừa đồng ý {bang_ma}`,
-		fixedText("bang_ma", "Chỉ lưu khi người dùng nhắn LƯU kèm mã", "bằng cách nhắn LƯU kèm mã số. Không có tham số, mã lấy từ chính tin nhắn của họ. Tin có LƯU và mã số thì gọi ngay rồi báo đúng kết quả nhận được. Tin không có mã thì công cụ không lưu gì."),
+		"Chỉ có trên Zalo. Khi nào bot lưu hoặc bỏ bản đã soạn.",
+		`Lưu vào second brain các bản mà người dùng vừa đồng ý {bang_ma} Người dùng nói bỏ, huỷ hay không lưu một bản đang chờ thì {bo_ban}. Chỉ muốn sửa thì không bỏ, dùng second_brain_draft {sua_ban}.`,
+		fixedText("bang_ma", "Chỉ lưu khi người dùng nhắn LƯU kèm mã", "bằng cách nhắn LƯU kèm mã số. Để lưu thì gọi không tham số, mã lấy từ chính tin nhắn của họ. Tin có LƯU và mã số thì gọi ngay rồi báo đúng kết quả nhận được. Tin không có mã thì công cụ không lưu gì."),
+		fixedText("bo_ban", "Cách bỏ một bản đang chờ", "gọi với discard để bỏ bản đó, kho không thay đổi"),
+		fixedText("sua_ban", "Cách chỉ bản đang soạn", "với draft_id"),
 	),
 
 	toolText(PromptToolFinishTask, "finish_task", "Báo xong việc",

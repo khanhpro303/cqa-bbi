@@ -26,12 +26,11 @@ async function mountNotice() {
   await router.push(start)
   const wrapper = mount(PersonalZaloApprovalNotice, {
     props: { tenantId: 'workspace' },
-    slots: { icon: '<span data-test="notification-icon" />' },
     global: {
       plugins: [router, createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: {
         ChannelAvatar: true,
-        VAlert: { template: '<section><slot name="prepend" /><slot /></section>' },
+        VIcon: true,
         VBtn: { props: ['to'], template: '<RouterLink :to="to"><slot /></RouterLink>' },
       },
     },
@@ -64,7 +63,7 @@ it('shows an app-wide notice after an SSE signal and links each count to its own
   const { wrapper, router } = await mountNotice()
   expect(api.get).toHaveBeenCalledWith(summary, { signal: expect.any(AbortSignal) })
   expect(fetch).toHaveBeenCalledWith('/api/v1/tenants/workspace/events', expect.anything())
-  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.find('.cqa-notice').exists()).toBe(false)
 
   const requests = api.get.mock.calls.length
   notify('cloudify_orders_updated')
@@ -78,13 +77,15 @@ it('shows an app-wide notice after an SSE signal and links each count to its own
   notify()
   await flushPromises()
   expect(router.currentRoute.value.path).toBe(start)
-  expect(wrapper.find('[data-test="notification-icon"]').exists()).toBe(true)
   expect(wrapper.text()).toContain('3 personal Zalo contacts or groups are pending review')
   const links = wrapper.findAll('a')
-  expect(links.map((link) => [link.text(), link.attributes('href')])).toEqual([
+  expect(links.map((link) => [link.attributes('aria-label'), link.attributes('href')])).toEqual([
     ['Review Sales (2)', '/workspace/channels/sales#personal-zalo-approvals'],
     ['Review Support (1)', '/workspace/channels/support#personal-zalo-approvals'],
   ])
+  // On a phone the button says less: with several channels their names, with one only the verb.
+  expect(links.map(link => link.get('.cqa-notice-short').text())).toEqual(['Sales (2)', 'Support (1)'])
+  expect(wrapper.get('.cqa-notice').classes()).toContain('has-many')
   await links[1]!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe('/workspace/channels/support#personal-zalo-approvals')
@@ -92,7 +93,7 @@ it('shows an app-wide notice after an SSE signal and links each count to its own
   api.get.mockResolvedValue({ data: { channels: [] } })
   notify()
   await flushPromises()
-  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.find('.cqa-notice').exists()).toBe(false)
 })
 
 it('reloads on reconnect and clears pending counts when review access is revoked', async () => {
@@ -102,9 +103,10 @@ it('reloads on reconnect and clears pending counts when review access is revoked
   await flushPromises()
   expect(streams).toHaveLength(2)
   expect(wrapper.text()).toContain('1 personal Zalo contact or group is pending review')
+  expect(wrapper.get('.cqa-notice-short').text()).toBe('Review')
 
   api.get.mockRejectedValue({ response: { status: 403 } })
   notify()
   await flushPromises()
-  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.find('.cqa-notice').exists()).toBe(false)
 })

@@ -28,6 +28,7 @@ import {
   type PersonalZaloChatbotReply,
   type PersonalZaloInternbotReply,
 } from '../chatbot/cqa-chatbot-client.js';
+import { isOversizedChatbotText } from '../chatbot/internbot-turn.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
 import { customerDebtDeliveryFilenameFromContent, reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent, sePayReportImageCaption } from './helpers.js';
 import { isAccountOwner, zaloGlobalId } from './global-id.js';
@@ -861,7 +862,9 @@ export class ZaloAccountPool {
     }
     const threadKey = chatbotThreadKey(message.threadType, message.threadId, message.senderUid);
     const existing = chatbot.threads.get(threadKey);
-    if (chatbot.guards.floodDetector.isFlooding(message.senderUid)) {
+    // A text that is too long never counted: whoever sends one is not muted for it.
+    const { floodDetector } = chatbot.guards;
+    if (isOversizedChatbotText(message) ? floodDetector.isMuted(message.senderUid) : floodDetector.isFlooding(message.senderUid)) {
       if (existing) cancelChatbotTurn(existing);
       await this.store.cancelChatbotTurns(accountId, message.threadType, message.threadId, message.senderUid);
       return;
