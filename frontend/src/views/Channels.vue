@@ -160,7 +160,7 @@
             </div>
             <div class="channel-field">
               <span class="channel-label text-caption text-grey">{{ $t('last_sync') }}</span>
-              <span class="channel-synced-at text-body-2">{{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : '—' }}</span>
+              <span class="channel-synced-at text-body-2">{{ ch.last_sync_at ? formatTime(ch.last_sync_at, locale) : '—' }}</span>
             </div>
           </div>
 
@@ -400,6 +400,7 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, shallowRef, onMounted, watch } from 'vue'
+import { formatTime } from '../components/agent-sessions/sessionFormat'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
@@ -422,7 +423,7 @@ import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const channelStore = useChannelStore()
 const chatbotStore = useChatbotStore()
 const authStore = useAuthStore()

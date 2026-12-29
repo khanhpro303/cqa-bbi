@@ -653,6 +653,7 @@
 import { ref, shallowRef, reactive, computed, onMounted, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../api'
+import { formatTime } from './agent-sessions/sessionFormat'
 import CloudifyOrderWatchEvents, { type CloudifyWatchEvent } from './CloudifyOrderWatchEvents.vue'
 import { orderNoticeKinds as kindItems } from './cloudifyOrderWatchKinds'
 import CloudifyPaymentProfiles, { type CloudifyPaymentProfile } from './CloudifyPaymentProfiles.vue'
@@ -1003,7 +1004,7 @@ function apply(d: WatchData, syncPayment = true) {
 }
 
 function fmt(s: string | null) {
-  return s ? new Date(s).toLocaleString() : ''
+  return formatTime(s ?? undefined, 'vi')
 }
 
 function message(err: any, fallback: string) {

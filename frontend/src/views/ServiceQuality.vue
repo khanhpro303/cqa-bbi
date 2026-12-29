@@ -1673,6 +1673,7 @@ onBeforeUnmount(() => {
   .conversation-table.sq-table.v-table :deep(tbody td:nth-child(2)) { grid-area: 2 / 1; justify-content: flex-start; }
   .conversation-table.sq-table.v-table :deep(tbody td:nth-child(3)) { grid-area: 2 / 1 / auto / -1; justify-self: end; gap: 6px; }
   .conversation-table.sq-table.v-table :deep(tbody td:nth-child(3)::before) { flex: none; max-width: none; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(-n+3) > *) { max-width: 100%; }
   .conversation-customer-text { white-space: normal; }
   .conversation-actions-cell { margin: -2px -8px 0 0; }
   .conversation-insight-cell { flex-wrap: wrap; justify-content: flex-end; }
