@@ -92,7 +92,8 @@ func (f aiCostFilter) rows(database *gorm.DB) *gorm.DB {
 			q = q.Where("(sender_external_id = ? OR sender_external_id IN (SELECT zalo_user_id FROM zalo_whitelist"+
 				" WHERE tenant_id = ? AND user_id <> '' AND zalo_user_id <> '' GROUP BY zalo_user_id HAVING MAX(user_id) = ?))", value, f.tenantID, value)
 		default:
-			q = q.Where(column+" = ?", value)
+			// To the letter, as the parts are told apart (readAICost).
+			q = q.Where("BINARY "+column+" = BINARY ?", value)
 		}
 	}
 	return q
@@ -356,7 +357,13 @@ func nameAICostRows(ctx context.Context, database *gorm.DB, tenantID, by string,
 			}
 		}
 	case "employee":
-		accounts := loadAgentTaskUserNames(ctx, keys)
+		// The key may come from an address: only members of this company have a
+		// name here.
+		var members []string
+		if err := database.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id IN ?", tenantID, keys).Pluck("user_id", &members).Error; err != nil {
+			return err
+		}
+		accounts := loadAgentTaskUserNames(ctx, members)
 		var unnamed []string
 		for i := range rows {
 			// The name of the account, else the one in the log, which came as

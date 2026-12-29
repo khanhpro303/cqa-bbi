@@ -56,7 +56,7 @@ describe('AI cost explorer', () => {
     const { wrapper, names, chart } = await open()
     expect(mocks.get.mock.calls[0]![0]).toBe('/tenants/t/analytics/ai-cost')
     expect(asked()).toEqual([{ from: '2026-12-01', to: '2026-12-03' }])
-    expect(chart().props('layers').map(layer => layer.label)).toEqual(['ERP', 'CRM', 'REPLY', 'REPORT', 'SALES', 'aic_others 3'])
+    expect(chart().props('layers').map(layer => layer.label)).toEqual(['ERP', 'CRM', 'REPLY', 'REPORT', 'SALES', 'aic_rest'])
     expect(new Set(chart().props('layers').map(layer => layer.color)).size).toBe(6)
     expect(names()).toEqual(['ERP', 'CRM', 'REPLY', 'REPORT', 'SALES', 'aic_others 3'])
     expect(wrapper.get('.cost-total').text()).toContain('2.600.000đ')
@@ -110,7 +110,7 @@ describe('AI cost explorer', () => {
   })
 
   it('lists every part on the cost page, and finds one by name', async () => {
-    const { wrapper, all, names } = await open({ full: true, filters: { source: 'chatbot' } })
+    const { wrapper, slice, all, names } = await open({ full: true, filters: { source: 'chatbot' } })
     const people = Array.from({ length: 30 }, (_, index) => ({ key: `u${index}`, label: `Nhân viên ${index}`, ...sum(30 - index) }))
     mocks.get.mockResolvedValueOnce({ data: whole({ rows: people, others: { count: 0, ...sum(0) } }) })
     await wrapper.findAll('button.cost-part').at(-1)!.trigger('click')
@@ -119,6 +119,14 @@ describe('AI cost explorer', () => {
     expect(names()).toHaveLength(30)
     await wrapper.get('input').setValue('VIÊN 29')
     expect(names()).toEqual(['Nhân viên 29'])
+    // A column with few people in it: what still filters them stays in view.
+    mocks.get.mockResolvedValueOnce({ data: whole({ rows: people.slice(0, 3), others: { count: 0, ...sum(0) }, points: [] }) })
+    slice.value = { ...slice.value, days: { from: '2026-12-02', to: '2026-12-02' } }
+    await flushPromises()
+    expect(names()).toEqual([])
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('VIÊN 29')
+    slice.value = WHOLE
+    await flushPromises()
     await wrapper.get('input').setValue('không ai')
     expect(wrapper.text()).toContain('aic_find_none')
     await wrapper.findAll('.cost-clear').at(-1)!.trigger('click')
@@ -126,12 +134,15 @@ describe('AI cost explorer', () => {
   })
 
   it('keeps the numbers while it loads, and says when loading fails', async () => {
-    const { wrapper, slice, names } = await open()
+    const { wrapper, slice, names, chart } = await open()
     mocks.get.mockRejectedValueOnce(new Error('down'))
     slice.value = { ...WHOLE, by: 'task' }
     await wrapper.vm.$nextTick()
     expect(names()).toHaveLength(6)
-    expect(wrapper.get('.cost-view').classes()).toContain('is-stale')
+    expect([wrapper.get('.cost-view'), wrapper.get('.cost-total')].map(part => part.classes('is-stale'))).toEqual([true, true])
+    // Its columns are those of the range before.
+    chart().vm.$emit('pick', 1)
+    expect(slice.value.days).toBeNull()
     await flushPromises()
     expect(wrapper.text()).toContain('dashboard_chart_load_error')
     await wrapper.get('.dashboard-chart__state button').trigger('click')

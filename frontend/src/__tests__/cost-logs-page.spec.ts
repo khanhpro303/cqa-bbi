@@ -74,6 +74,10 @@ describe('cost logs page', () => {
     await flushPromises()
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/t/cost-logs?all=1'))
     expect(explorer().props('slice').path).toEqual([])
+    // And the full list stays full for that column.
+    explorer().vm.$emit('update:slice', { ...explorer().props('slice'), days: { from: '2026-12-05', to: '2026-12-05' } })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ all: '1', day: '2026-12-05' })
   })
 
   it('asks nothing more on the way out', async () => {

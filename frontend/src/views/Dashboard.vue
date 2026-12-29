@@ -270,8 +270,6 @@ import { evidencePreview } from '../utils/evidence-transcript'
 import { DATE_PRESETS, presetDays, type DatePreset } from '../utils/datePresets'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
-import '../components/dashboard/dashboard-charts.css'
-import '../components/dashboard/dashboard-skeleton.css'
 import { vAsciiReveal } from '../utils/asciiReveal'
 
 const route = useRoute()

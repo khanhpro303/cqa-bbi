@@ -39,11 +39,13 @@ Bảng bên dưới liệt kê các lượt gọi của đúng phần đang xem 
 | Chi phí USD | Chi phí được ghi cho lượt gọi |
 | Chi phí VND | Chi phí USD nhân tỷ giá VND của công ty |
 
+Nhân viên hỏi bot trong nhóm chat được tính vào **Bot trả lời khách, nhóm chat**, vì nhật ký chỉ tách riêng nhân viên khi họ nhắn 1:1 với bot nội bộ.
+
 Các lượt chạy nền ghi trước khi hệ thống lưu tên tác vụ hiện là **Tác vụ chạy nền (dữ liệu cũ)**.
 
 ## Lọc dữ liệu
 
-Khoảng ngày, **Nguồn** (chatbot với khách, chatbot với nhân viên, tác vụ chạy nền) và **Nhà cung cấp AI** áp dụng cho cả biểu đồ lẫn bảng. Mặc định là 28 ngày gần nhất. Bảng có 20 dòng mỗi trang và sắp xếp lượt mới nhất trước.
+Khoảng ngày, **Nguồn** (chatbot với khách và nhóm chat, chatbot với nhân viên, tác vụ chạy nền) và **Nhà cung cấp AI** áp dụng cho cả biểu đồ lẫn bảng. Mặc định là 28 ngày gần nhất. Bảng có 20 dòng mỗi trang và sắp xếp lượt mới nhất trước.
 
 ::: warning Tổng cuối bảng
 **Cộng trang này** ở cuối bảng chỉ cộng các dòng đang hiển thị. Tổng của toàn bộ phần đang xem nằm ở đầu trang.

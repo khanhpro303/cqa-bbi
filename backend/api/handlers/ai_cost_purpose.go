@@ -14,7 +14,8 @@ import (
 const (
 	// aiCostBotReply is a reply turn of the bot to a customer or a group.
 	aiCostBotReply = "bot_reply"
-	// aiCostBotReplyStaff is a reply turn in a staff member's own chat.
+	// aiCostBotReplyStaff is a reply turn in a staff member's own chat; in a
+	// group the log does not tell staff from customers.
 	aiCostBotReplyStaff = "bot_reply_staff"
 	// aiCostUntagged is background work logged before tasks were recorded.
 	aiCostUntagged = "untagged"
@@ -76,7 +77,7 @@ var aiCostPurposes = sync.OnceValue(func() map[string]aiCostPurpose {
 	}
 	// Spend that is no task of either list.
 	for _, p := range []aiCostPurpose{
-		{aiCostBotReply, "Bot trả lời khách", "reply"},
+		{aiCostBotReply, "Bot trả lời khách, nhóm chat", "reply"},
 		{aiCostBotReplyStaff, "Bot trả lời nhân viên", "reply"},
 		{aiCostUntagged, "Tác vụ chạy nền (dữ liệu cũ)", aiCostAreaOther},
 		{agentTaskCostTask, "Việc giao cho agent", "assistant"},

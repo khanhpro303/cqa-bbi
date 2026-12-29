@@ -15,7 +15,7 @@
     </div>
     <DashboardChartSkeleton v-else-if="!report || !shown" :label="$t('loading')" />
     <template v-else>
-      <p class="cost-total" role="status">
+      <p class="cost-total" :class="{ 'is-stale': busy }" role="status">
         <strong>{{ money(shown.total.total_cost) }}</strong>
         <span>{{ $t('aic_calls', { count: shown.total.call_count.toLocaleString('vi-VN') }) }}</span>
         <span v-if="change"><v-icon v-if="change.icon" size="16" aria-hidden="true">{{ change.icon }}</v-icon>{{ change.text }}</span>
@@ -53,9 +53,9 @@
           :rate="report.exchange_rate" :picked="column" :lit="lit" @pick="pickColumn" />
         <p v-if="!shown.total.call_count" class="cost-none">{{ $t('aic_empty') }}</p>
         <div v-else-if="listed" class="cost-parts">
-          <v-text-field v-if="all && shown.rows.length > 12" v-model="search" class="cost-find" :placeholder="$t('aic_find', { count: shown.rows.length })"
+          <v-text-field v-if="all && (search || shown.rows.length > 12)" v-model="search" class="cost-find" :placeholder="$t('aic_find', { count: shown.rows.length })"
             :aria-label="$t('aic_find', { count: shown.rows.length })" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable />
-          <ul :aria-label="$t(`aic_${shown.group_by}`)" @mouseleave="lit = undefined">
+          <ul ref="list" tabindex="-1" :aria-label="$t(`aic_${shown.group_by}`)" @mouseleave="lit = undefined">
             <li v-for="row in rows" :key="row.key">
               <component :is="canOpen ? 'button' : 'div'" class="cost-part" :type="canOpen ? 'button' : undefined" :title="row.label"
                 :aria-label="canOpen ? `${$t('aic_open', { name: row.label })}, ${money(row.total_cost)}, ${share(row)}` : undefined"
@@ -102,8 +102,6 @@ import ViewModeToggle from '../ViewModeToggle.vue'
 import CostPartIcon from './CostPartIcon.vue'
 import CostTrendChart from './CostTrendChart.vue'
 import { SPLITS, closed, daysWithin, keepSlots, opened, sliceFilters, vnd, type CostPart, type CostReport, type CostSlice, type CostSum, type Split } from './slice'
-import '../dashboard/dashboard-charts.css'
-import '../dashboard/dashboard-skeleton.css'
 
 const props = defineProps<{
   tenantId: string
@@ -139,11 +137,13 @@ const params = computed(() => ({
   ...props.filters, ...props.range, ...sliceFilters(slice.value),
   group_by: slice.value.by || undefined, limit: all.value ? 500 : undefined,
 }))
+/** The chart asked for; `loaded` is the one on screen. */
+const wanted = computed(() => JSON.stringify([props.tenantId, params.value, reload.value]))
 let loaded = ''
 let slots = new Map<string, number>()
 const names = new Map<string, { label: string; hint?: string }>()
 
-watch(() => JSON.stringify([props.tenantId, params.value, days.value, reload.value]), async (_, __, onCleanup) => {
+watch(() => JSON.stringify([wanted.value, days.value]), async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const get = async (query: object) =>
@@ -152,8 +152,8 @@ watch(() => JSON.stringify([props.tenantId, params.value, days.value, reload.val
   failed.value = false
   try {
     // A picked column changes the numbers and the list, not the chart.
-    const wanted = JSON.stringify([props.tenantId, params.value, reload.value])
-    const whole = wanted === loaded && report.value ? report.value : await get(params.value)
+    const asked = wanted.value
+    const whole = asked === loaded && report.value ? report.value : await get(params.value)
     const part = days.value ? await get({ ...params.value, ...days.value, group_by: whole.group_by, trend: 0 }) : undefined
     if (controller.signal.aborted) return
     if (whole !== report.value) slots = keepSlots(whole.group_by === report.value?.group_by ? slots : new Map(), topOf(whole).map(row => row.key))
@@ -161,7 +161,7 @@ watch(() => JSON.stringify([props.tenantId, params.value, days.value, reload.val
       for (const row of rows) names.set(group_by + row.key, row)
       for (const filter of filters) names.set(filter.by + filter.key, filter)
     }
-    loaded = wanted
+    loaded = asked
     report.value = whole
     dayReport.value = part
   } catch {
@@ -197,14 +197,14 @@ const layers = computed(() => {
   if (!report.value) return []
   const top = topOf(report.value).map((row, index) => ({ key: row.key, label: row.label, color: colorOf(row.key), value: (point: { values: number[] }) => point.values[index] ?? 0 }))
     .sort((a, b) => slots.get(a.key)! - slots.get(b.key)!)
-  const count = (report.value.splits[report.value.group_by] ?? 0) - top.length
-  return hasRest.value ? [...top, { key: OTHERS, label: t('aic_others', { count }), color: colorOf(OTHERS), value: (point: { others: number }) => point.others }] : top
+  return hasRest.value ? [...top, { key: OTHERS, label: t('aic_rest'), color: colorOf(OTHERS), value: (point: { others: number }) => point.others }] : top
 })
 function light(key: string) {
   lit.value = slots.has(key) ? key : hasRest.value ? OTHERS : undefined
 }
 
 // ---- List
+const list = ref<HTMLElement>()
 const search = ref<string | null>('')
 const needle = computed(() => (all.value ? search.value ?? '' : '').trim().toLocaleLowerCase('vi'))
 const rows = computed(() => shown.value!.rows.filter(row => !needle.value || row.label.toLocaleLowerCase('vi').includes(needle.value)))
@@ -220,8 +220,14 @@ function share(part: CostSum) {
   return percent > 0 && percent < 1 ? '<1%' : `${Math.round(percent)}%`
 }
 const rest = computed(() => props.full
-  ? all.value ? { is: 'div', props: {} } : { is: 'button', props: { type: 'button', title: t('aic_show_all', { count: shown.value!.rows.length + shown.value!.others.count }), onClick: () => { all.value = true } } }
+  ? all.value ? { is: 'div', props: {} } : { is: 'button', props: { type: 'button', title: t('aic_show_all', { count: shown.value!.rows.length + shown.value!.others.count }), onClick: showAll } }
   : { is: RouterLink, props: { to: props.restTo } })
+
+/** The button goes away with the press, so the focus stays on the list it opens. */
+function showAll() {
+  all.value = true
+  list.value?.focus({ preventScroll: true })
+}
 
 const change = computed(() => {
   const { total_cost: now, previous_cost: before } = shown.value!.total
@@ -260,6 +266,8 @@ function cutBy(split: Split) {
   slice.value = { ...slice.value, by: split }
 }
 function pickColumn(index: number) {
+  // Nor does a column of the old range.
+  if (index >= 0 && loaded !== wanted.value) return
   const point = report.value?.points[index]
   slice.value = { ...slice.value, days: point ? { from: point.date, to: point.end_date } : null }
 }
@@ -300,13 +308,15 @@ function pickColumn(index: number) {
 .cost-clear:hover { background: var(--chart-tint); }
 :is(.cost-chip, .cost-clear, .cost-part):focus-visible { outline: 2px solid var(--chart-accent); outline-offset: -1px; }
 
-.cost-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; transition: opacity 120ms ease; }
-.cost-view.is-stale { opacity: 0.55; }
+.cost-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+:is(.cost-total, .cost-view) { transition: opacity 120ms ease; }
+.is-stale { opacity: 0.55; }
 .cost-none { padding: 32px 16px; color: var(--cqa-muted); font-size: 0.875rem; text-align: center; }
 .cost-parts { min-width: 0; }
 /* One grid for all rows, so the bars start and the amounts end in one line. The
    first track holds the padding of the row too. */
 .cost-parts ul { display: grid; grid-template-columns: 18px 22px minmax(0, 1fr) minmax(40px, 22%) auto auto; column-gap: 10px; margin: 0 -8px; padding: 0; list-style: none; }
+.cost-parts ul:focus { outline: none; }
 .cost-parts li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .cost-find { margin-bottom: 8px; }
 .cost-part {
@@ -338,11 +348,13 @@ function pickColumn(index: number) {
 @container cost (max-width: 440px) {
   .cost-parts ul { grid-template-columns: 18px 22px minmax(0, 1fr) auto auto; column-gap: 8px; }
   .cost-part { min-height: 40px; }
+  /* Nothing to point at a cut name with on a phone. */
+  .cost-part__name { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .cost-part__bar { display: none; }
 }
 @container cost (min-width: 900px) {
   .is-full .cost-view:has(.cost-view__chart):has(.cost-parts) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; }
   .is-full .cost-view__chart { height: 280px; }
 }
-@media (prefers-reduced-motion: reduce) { .cost-view { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :is(.cost-total, .cost-view) { transition: none; } }
 </style>

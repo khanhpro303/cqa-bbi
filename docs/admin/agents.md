@@ -63,7 +63,7 @@ Chấm câu trả lời theo tiêu chí đạt trước khi so chi phí trên l�
 
 ### Chi phí theo agent
 
-Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ và trang [Nhật ký chi phí](/usage/cost-logs) chia được **Theo agent**: tên agent, agent đã xoá hiện bằng mã, trợ lý riêng hiện là của ai. Lượt của bot AI Engine cũ (trước khi mọi bot là agent) và việc không do agent làm gộp vào **Không qua agent**. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
+Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ và trang [Nhật ký chi phí](/usage/cost-logs) chia được **Theo agent**: tên agent, agent đã xoá hiện bằng mã, trợ lý riêng hiện là của ai. Lượt của bot AI Engine cũ (trước khi mọi bot là agent) và việc không do agent làm gộp vào **Không qua agent**. Chi phí gọi Bộ điều phối và bước phân loại tin có dòng riêng theo tác vụ.
 
 ## Agent thay đổi gì trong một lượt chat
 

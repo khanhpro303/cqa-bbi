@@ -41,7 +41,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 const isSplit = (value: string): value is Split => (SPLITS as readonly string[]).includes(value)
 const text = (value: LocationQuery[string]) => (Array.isArray(value) ? value[0] : value) ?? ''
 /** A day of an address, '' when it is not one. */
-export const dayIn = (value: LocationQuery[string]) => DAY.test(text(value)) ? text(value) : ''
+export const dayIn = (value: LocationQuery[string]) => DAY.test(text(value)) && !Number.isNaN(Date.parse(text(value))) ? text(value) : ''
 
 export function sliceOf(query: LocationQuery): CostSlice {
   const by = text(query.by)

@@ -68,6 +68,7 @@ func TestAICostDrillDownMySQL(t *testing.T) {
 		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.ZaloWhitelist{})
 		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.Channel{})
 		db.DB.Where("id LIKE ?", "cost-user-%").Delete(&models.User{})
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.UserTenant{})
 	})
 	channel := func(name string) models.Channel {
 		ch := models.Channel{ID: pkg.NewUUID(), TenantID: f.tenant, Name: name, ChannelType: "zalo_oa", ExternalID: pkg.NewUUID(), CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now}
@@ -80,6 +81,12 @@ func TestAICostDrillDownMySQL(t *testing.T) {
 	user := models.User{ID: "cost-user-" + f.tenant[:8], Email: f.tenant[:8] + "@example.test", Name: "Lan", CreatedAt: now, UpdatedAt: now}
 	if err := db.DB.Create(&user).Error; err != nil {
 		t.Fatal(err)
+	}
+	stranger := models.User{ID: "cost-user-la" + f.tenant[:8], Email: "la-" + f.tenant[:8] + "@example.test", Name: "Người công ty khác", CreatedAt: now, UpdatedAt: now}
+	for _, row := range []any{&stranger, &models.UserTenant{UserID: user.ID, TenantID: f.tenant, Role: "member"}} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Lan is on the list of two channels: her calls must not count twice.
 	for _, ch := range []models.Channel{oa, second} {
@@ -98,30 +105,34 @@ func TestAICostDrillDownMySQL(t *testing.T) {
 	f.log(now, models.AIUsageLog{Source: "job", SenderExternalID: user.ID, AgentKey: "rieng", Task: agentTaskCostTask, Provider: "openai", Model: "gpt-a", CostUSD: 0.75})
 	f.log(now, models.AIUsageLog{Source: "job", Task: engine.AITaskQC, Provider: "gemini", Model: "flash", CostUSD: 0.25})
 	f.log(now, models.AIUsageLog{Source: "job", CostUSD: 0.1})
+	f.log(now, models.AIUsageLog{Source: "job", Provider: "openai", Model: "GPT-a", CostUSD: 0.01}) // its own part, so its own filter
 	f.log(now, models.AIUsageLog{Source: "job", Task: "tac_vu_la", CostUSD: 0.05})
 
 	home := f.ask(url.Values{})
 	f.same("the first split", home["group_by"], "area")
-	f.same("areas", aiCostByLabel(home), map[string]float64{"Bot trả lời": 3, "Trợ lý và agent": 0.75, "Xử lý tin nhắn": 0.5, "Phân tích": 0.25, "Chưa phân loại": 0.15})
-	f.same("total", aiCostOf(home["total"]), 4.65)
+	f.same("areas", aiCostByLabel(home), map[string]float64{"Bot trả lời": 3, "Trợ lý và agent": 0.75, "Xử lý tin nhắn": 0.5, "Phân tích": 0.25, "Chưa phân loại": 0.16})
+	f.same("total", aiCostOf(home["total"]), 4.66)
 
 	byTask := f.ask(url.Values{"group_by": {"task"}, "limit": {"100"}})
-	f.same("tasks", aiCostByLabel(byTask), map[string]float64{"Bot trả lời khách": 2, "Bot trả lời nhân viên": 1, "Việc giao cho agent": 0.75, "Phân loại tin nhắn 1:1": 0.5,
-		"Chấm điểm chất lượng CSKH": 0.25, "Tác vụ chạy nền (dữ liệu cũ)": 0.1, "tac_vu_la": 0.05})
+	f.same("tasks", aiCostByLabel(byTask), map[string]float64{"Bot trả lời khách, nhóm chat": 2, "Bot trả lời nhân viên": 1, "Việc giao cho agent": 0.75, "Phân loại tin nhắn 1:1": 0.5,
+		"Chấm điểm chất lượng CSKH": 0.25, "Tác vụ chạy nền (dữ liệu cũ)": 0.11, "tac_vu_la": 0.05})
 
 	// The same person in a Zalo chat and in the app is one person.
 	people := f.ask(url.Values{"group_by": {"employee"}, "limit": {"100"}})
-	f.same("people", aiCostByLabel(people), map[string]float64{"Khách Một": 2.5, "Lan": 1.75, "Hệ thống tự chạy": 0.4})
-	f.same("agents", aiCostByLabel(f.ask(url.Values{"group_by": {"agent"}})), map[string]float64{"Trợ lý riêng của Lan": 0.75, "Không qua agent": 3.9})
-	f.same("channels", aiCostByLabel(f.ask(url.Values{"group_by": {"channel"}})), map[string]float64{"BBI OA": 3.5, noChannelCostLabel: 1.15})
-	f.same("models", aiCostByLabel(f.ask(url.Values{"group_by": {"model"}})), map[string]float64{"gpt-a": 3.75, "flash": 0.75, "Không rõ model": 0.15})
+	f.same("people", aiCostByLabel(people), map[string]float64{"Khách Một": 2.5, "Lan": 1.75, "Hệ thống tự chạy": 0.41})
+	f.same("agents", aiCostByLabel(f.ask(url.Values{"group_by": {"agent"}})), map[string]float64{"Trợ lý riêng của Lan": 0.75, "Không qua agent": 3.91})
+	f.same("channels", aiCostByLabel(f.ask(url.Values{"group_by": {"channel"}})), map[string]float64{"BBI OA": 3.5, noChannelCostLabel: 1.16})
+	f.same("models", aiCostByLabel(f.ask(url.Values{"group_by": {"model"}})), map[string]float64{"gpt-a": 3.75, "GPT-a": 0.01, "flash": 0.75, "Không rõ model": 0.15})
 
 	// Opening a part splits it by the next thing that tells its calls apart.
 	reply := f.ask(url.Values{"area": {"reply"}})
-	f.same("inside a kind of work", []any{reply["group_by"], aiCostByLabel(reply)}, []any{"task", map[string]float64{"Bot trả lời khách": 2, "Bot trả lời nhân viên": 1}})
+	f.same("inside a kind of work", []any{reply["group_by"], aiCostByLabel(reply)}, []any{"task", map[string]float64{"Bot trả lời khách, nhóm chat": 2, "Bot trả lời nhân viên": 1}})
 	for _, open := range [][3]string{{"area", "reply", "Bot trả lời"}, {"employee", "khach-1", "Khách Một"}, {"employee", user.ID, "Lan"}, {"channel", "", noChannelCostLabel}, {"agent", "rieng", "Trợ lý riêng của Lan"}} {
 		f.same("its name in the path", f.ask(url.Values{open[0]: {open[1]}})["filters"].([]any)[0].(map[string]any)["label"], open[2])
 	}
+
+	// An address with the ID of someone of another company does not name them.
+	f.same("a stranger", f.ask(url.Values{"employee": {stranger.ID}})["filters"].([]any)[0].(map[string]any)["label"], unknownSenderLabel(stranger.ID))
 
 	// Whatever is opened, the parts add up and the log has the same calls.
 	for _, by := range aiCostDimensions {

@@ -59,7 +59,7 @@
             <tr>
               <th>{{ $t('time') }}</th>
               <th>{{ $t('aic_purpose') }}</th>
-              <th>Provider</th>
+              <th class="is-provider">Provider</th>
               <th>Model</th>
               <th class="text-right">Input Tokens</th>
               <th class="text-right">Output Tokens</th>
@@ -99,7 +99,8 @@
           </tbody>
           <tfoot>
             <tr class="font-weight-bold">
-              <td colspan="6" class="text-right">{{ $t('aic_page_total') }}:</td>
+              <td class="is-provider" aria-hidden="true" />
+              <td colspan="5" class="text-right">{{ $t('aic_page_total') }}:</td>
               <td class="text-right">${{ pageCost.toFixed(4) }}</td>
               <td class="text-right">{{ vnd(pageCost, exchangeRate) }}</td>
             </tr>
@@ -115,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import api from '../api'
@@ -151,6 +152,8 @@ const tenantId = computed(() => route.params.tenantId as string)
 const query = shallowRef(route.query)
 const page = ref(1)
 const here = route.name
+// The links to this page sit low on the home page.
+onMounted(() => window.scrollTo({ top: 0, behavior: 'instant' }))
 // The next page's address is not this page's.
 watch(() => route.query, value => { if (route.name === here) query.value = value })
 
@@ -167,7 +170,10 @@ const filters = computed((): Record<string, string> => ({ ...SOURCES[source.valu
 const slice = computed<CostSlice>({
   get: () => sliceOf(query.value),
   // Back returns from a part that was opened, not from every look at a column.
-  set: next => go({ ...sliceQuery(next), all: undefined }, next.path.length !== slice.value.path.length),
+  set: next => {
+    const step = next.path.length !== slice.value.path.length
+    go({ ...sliceQuery(next), ...(step || next.by !== slice.value.by ? { all: undefined } : {}) }, step)
+  },
 })
 const everyPart = computed({ get: () => query.value.all === '1', set: open => go({ all: open ? '1' : undefined }) })
 
@@ -269,12 +275,19 @@ function formatTime(d: string) {
 .cost-purpose b { display: block; font-size: 0.875rem; font-weight: 600; line-height: 1.35; }
 .cost-purpose small { display: block; color: var(--cqa-muted); font-size: 0.75rem; line-height: 1.35; }
 
+/* Beside the chat: the logo of the model already says whose it is. */
+@container cost-page (max-width: 1000px) {
+  .cost-table.v-table :deep(.is-provider) { display: none; }
+  .cost-table.v-table :deep(:is(th, td)) { padding-inline: 8px; }
+  .cost-purpose { min-width: 150px; }
+}
 @container cost-page (max-width: 600px) {
   .cost-filters > .v-select { flex: 1 1 0; }
   .cost-body { padding: 14px; }
 }
 /* On a phone a call is three short lines: what for and how much, the model, when and how many tokens. */
 @media (max-width: 599.98px) {
+  .cost-log .cqa-foot { flex-wrap: wrap; justify-content: center; }
   .cost-table.v-table :deep(tbody tr) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; align-items: center; padding: 10px 14px; }
   .cost-table.v-table :deep(tbody td) { min-height: 0; padding: 2px 0 !important; }
   .cost-table.v-table :deep(tbody td + td) { border-top: 0 !important; }
@@ -283,7 +296,6 @@ function formatTime(d: string) {
   .cost-table.v-table :deep(tbody td:is(.is-time, .is-purpose, .is-provider, .is-model)) { justify-content: flex-start; text-align: start; }
   .cost-table.v-table :deep(tbody .is-purpose) { grid-area: 1 / 1; }
   .cost-table.v-table :deep(tbody .is-usd) { grid-area: 1 / 2 / auto / -1; font-weight: 600; }
-  .cost-table.v-table :deep(tbody .is-provider) { display: none; }
   .cost-table.v-table :deep(tbody .is-model) { grid-area: 2 / 1; }
   .cost-table.v-table :deep(tbody .is-vnd) { grid-area: 2 / 2 / auto / -1; }
   .cost-table.v-table :deep(tbody .is-time) { grid-area: 3 / 1; }
@@ -297,6 +309,6 @@ function formatTime(d: string) {
   .cost-table.v-table :deep(tfoot) { display: block; }
   .cost-table.v-table :deep(tfoot tr) { display: flex; gap: 16px; padding: 4px 14px 8px; }
   .cost-table.v-table :deep(tfoot td) { height: auto; padding: 0; border: 0; }
-  .cost-table.v-table :deep(tfoot td:first-child) { margin-inline-end: auto; }
+  .cost-table.v-table :deep(tfoot td:nth-child(2)) { margin-inline-end: auto; }
 }
 </style>
