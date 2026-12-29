@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/vietbui/chat-quality-agent/sepay"
 )
 
 // Tool groups shown in the configuration UI.
@@ -474,7 +476,7 @@ func ToolTextGroup(tools []string) string {
 		t, ok := LookupTool(name)
 		switch {
 		case ok:
-		case strings.HasPrefix(name, "sepay_"):
+		case strings.HasPrefix(name, "sepay_"), slices.Contains(sepay.ReplyToolNames, name):
 			t.Group = ToolGroupInternalFinance
 		case strings.HasPrefix(name, "cqa_"):
 			t.Group = ToolGroupApp

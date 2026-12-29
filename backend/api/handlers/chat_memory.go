@@ -296,24 +296,30 @@ func SaveTaskPrompt(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_too_long"})
 		return
 	}
+	old := getPlainSetting(tenantID, p.SettingKey())
 	// The code reads these markers in the bot's answer: an edit without one
 	// would quietly switch off what the marker drives (handover, images...).
-	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 {
+	// The text in use may lack one the app gained since: it can be kept.
+	if missing := p.MissingRequired(value); value != "" && value != strings.TrimSpace(old) && len(missing) > 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_missing_required", "missing": missing})
 		return
 	}
-	old := getPlainSetting(tenantID, p.SettingKey())
 	if value == strings.TrimSpace(p.Instructions) {
 		value = ""
 	}
+	kept := value != "" && value == strings.TrimSpace(old) && p.ChangedBase(getPlainSetting(tenantID, p.BaseKey())) != ""
 	if err := engine.SaveTaskPromptEdit(c.Request.Context(), tenantID, p, value); err != nil {
 		log.Printf("[task-prompts] save tenant=%s key=%s: %v", tenantID, p.Key, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return
 	}
-	if value != old {
+	change := fmt.Sprintf("Prompt %s: hash %s→%s", p.Key, shortHash(old), shortHash(value))
+	if kept {
+		change = fmt.Sprintf("Prompt %s: kept hash %s over the new default %s", p.Key, shortHash(value), shortHash(p.Instructions))
+	}
+	if value != old || kept {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "ai.task_prompt_updated", "settings", p.SettingKey(),
-			fmt.Sprintf("Prompt %s: hash %s→%s", p.Key, shortHash(old), shortHash(value)), "", c.ClientIP())
+			change, "", c.ClientIP())
 	}
 	resp := newTaskPromptView(p)
 	if value != "" {

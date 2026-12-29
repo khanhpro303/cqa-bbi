@@ -237,7 +237,7 @@ func toolNeed(prompt engine.TaskPrompt) (ruleNeed, bool) {
 // AI Engine prompt editor, using the same tool requirements as Plan.UsesRule.
 func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
 	need, ok := toolNeed(prompt)
-	if !ok {
+	if !ok || prompt.Kind == engine.TaskKindTool { // its own words say who reads it
 		return prompt.Description
 	}
 	names := slices.Concat(need.tools, need.groups)
@@ -452,11 +452,12 @@ func TaskPromptScope(key string) (scope string, tools []string) {
 }
 
 // ToolRules maps each tool to the AI Engine rules it adds to an agent's
-// prompt, for the agent editor.
+// prompt, for the agent editor. The texts that word the tool itself are not
+// among them.
 func ToolRules() map[string][]string {
 	out := map[string][]string{}
 	for _, prompt := range engine.TaskPrompts() {
-		if need, ok := toolNeed(prompt); ok {
+		if need, ok := toolRules[prompt.Key]; ok {
 			for _, t := range ruleTools(need) {
 				out[t] = append(out[t], prompt.Key)
 			}

@@ -60,6 +60,21 @@ func openPromptPage(t *testing.T) promptPage {
 
 func (p promptPage) send(method, path string, body any, header http.Header) string {
 	p.t.Helper()
+	code, text := p.request(method, path, body, header)
+	if code != http.StatusOK {
+		p.t.Fatalf("%s %s = %d: %s", method, path, code, text)
+	}
+	return text
+}
+
+func (p promptPage) refused(key, value string) {
+	p.t.Helper()
+	if code, text := p.request(http.MethodPut, "/prompts/"+key, gin.H{"value": value}, nil); code != http.StatusBadRequest || !strings.Contains(text, "prompt_missing_required") {
+		p.t.Errorf("saving %q = %d: %s", value, code, text)
+	}
+}
+
+func (p promptPage) request(method, path string, body any, header http.Header) (int, string) {
 	raw, _ := json.Marshal(body)
 	request := httptest.NewRequest(method, path, strings.NewReader(string(raw)))
 	request.Header = header.Clone()
@@ -69,10 +84,7 @@ func (p promptPage) send(method, path string, body any, header http.Header) stri
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	p.router.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		p.t.Fatalf("%s %s = %d: %s", method, path, response.Code, response.Body.String())
-	}
-	return response.Body.String()
+	return response.Code, response.Body.String()
 }
 
 func (p promptPage) save(key, value string) {
@@ -99,6 +111,11 @@ func TestToolTextEditsReachTheBotsMySQL(t *testing.T) {
 	const mark = "[sửa thử]"
 	// The texts that are in the prompt of a turn, beside a description or alone.
 	inPrompts := []string{engine.PromptToolRouting, engine.PromptToolIncomingStock, engine.PromptToolPromotionsStaff, engine.PromptToolPromotionsPublic, engine.PromptToolSePayGuide}
+	for _, prompt := range engine.TaskPrompts() {
+		if strings.HasPrefix(prompt.Key, "tool_rules_") {
+			inPrompts = append(inPrompts, prompt.Key)
+		}
+	}
 	before := toolTextSurfaces(t, page.tenant)
 	for _, prompt := range engine.TaskPrompts() {
 		if prompt.Kind != engine.TaskKindTool {
@@ -228,6 +245,24 @@ func TestChangedDefaultIsShownMySQL(t *testing.T) {
 	expect("the default changed", edit, "Bản gốc cũ.")
 	page.save(key, edit)
 	expect("the company kept its text", edit, "")
+	// A text that lacks a part the app gained since can be kept too, and only
+	// as it is: the bot reads the part after it.
+	const tool, short = engine.PromptToolInventoryLine, "Tra tồn cả dòng {ten_dong}."
+	words, _ := engine.LookupTaskPrompt(tool)
+	for _, row := range [][2]string{{words.SettingKey(), short}, {words.BaseKey(), "Bản gốc cũ."}} {
+		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: page.tenant, SettingKey: row[0], ValuePlain: row[1], CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	page.save(tool, short)
+	if view := page.view(tool); view.Value != short || view.ChangedBase != "" {
+		t.Errorf("kept without the new part: %+v", view)
+	}
+	if got := engine.LoadToolTexts(t.Context(), page.tenant).Text(tool, nil); !strings.HasPrefix(got, "Tra tồn cả dòng (line_name") || !strings.HasSuffix(got, "\nKho hệ thống đang đọc: 1.KHO-TONG") {
+		t.Errorf("the bot reads %q", got)
+	}
+	page.refused(tool, "Tra tồn dòng {ten_dong}.")
+	page.save(tool, "")
 	older()
 	page.save(key, "")
 	expect("the company took the default", prompt.Instructions, "")

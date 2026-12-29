@@ -112,25 +112,24 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:          PromptProductLookup,
 		Group:        "chatbot",
 		Title:        "Tra giá, mã SKU và tồn kho",
-		Description:  "Dùng chung trên Zalo OA, Chatbot Zalo cá nhân và Internbot theo quyền ERP và công cụ của lượt chat. Điều chỉnh cách trình bày tại đây.",
+		Description:  "Dùng chung trên Zalo OA, Chatbot Zalo cá nhân và Internbot theo quyền ERP và công cụ của lượt chat. Điều chỉnh cách trình bày tại đây. Quy tắc tra cứu nằm ở nhóm Công cụ của bot, mục Sản phẩm.",
 		Instructions: `Nêu tên dòng, màu, size, mã SKU, giá và trạng thái tồn khi những thông tin đó đúng với câu hỏi. Khi cần chọn trong danh sách, dùng tên dòng nguyên văn và trình bày để người nhắn dễ chọn.`,
-		Format:       productLookupFixedPolicy + "\n\n" + productSearchPolicy + "\n" + productVariantPolicy + "\n" + productLineStockPolicy + "\n" + productSKUStockPolicy + "\n" + productVariantStockPolicy + "\n\n" + productPublicStockPolicy,
 	},
 	{
 		Key:         PromptPublicOrderLookup,
 		Group:       "chatbot",
 		Title:       "Tra đơn hàng và trạng thái giao hàng",
-		Description: "Cách trình bày kết quả cho lượt được tra đơn qua AI trên Zalo OA, Chatbot Zalo cá nhân và Internbot. Chính sách tra cứu cố định được ghép theo vai trò của lượt chat.",
+		Description: "Cách trình bày kết quả cho lượt được tra đơn qua AI trên Zalo OA, Chatbot Zalo cá nhân và Internbot. Quy tắc tra cứu theo khách, nhân viên và bản nháp nằm ở nhóm Công cụ của bot, mục Đơn hàng.",
 		Instructions: `CÁCH TRÌNH BÀY KẾT QUẢ TRA ĐƠN
 - Trả lời ngắn gọn bằng ngôn ngữ người nhắn. Nêu trạng thái và khoảng đã tra trước, bổ sung mã đơn, giá trị hoặc dòng hàng khi liên quan đến câu hỏi.
 - Với câu hỏi về nhiều đơn, nêu tổng hoặc số đơn theo trạng thái khi kết quả có tổng hợp. Nếu người nhắn hỏi cụ thể đơn nào, liệt kê tối đa 5 đơn gần nhất phù hợp và ghi rõ nếu danh sách chỉ là một phần của kết quả.`,
-		Format: orderFixedPolicy + "\n\n" + orderPublicHeading + "\n" + orderPublicPolicy + "\n\n" + orderDraftPolicy + "\n\n" + orderPrivatePolicy,
+		Format: orderChatQuestions,
 	},
 	{
 		Key:         PromptDebtLookup,
 		Group:       "chatbot",
 		Title:       "Tra cứu công nợ",
-		Description: "Zalo OA, Chatbot Zalo cá nhân và Internbot: nối động vào prompt khi phiên đã xác thực, có quyền công nợ và agent đang dùng được lookup_debt hoặc lookup_customer_debt. Phần này quyết định bot trả lời gì khi khách hỏi công nợ (mặc định: công nợ cuối kỳ và khoản sắp đến hạn gần nhất) và cách trình bày; quy tắc chọn khách, chọn kỳ và bảo mật được hệ thống giữ cố định theo từng chế độ.",
+		Description: "Zalo OA, Chatbot Zalo cá nhân và Internbot: nối động vào prompt khi phiên đã xác thực, có quyền công nợ và agent đang dùng được lookup_debt hoặc lookup_customer_debt. Phần này quyết định bot trả lời gì khi khách hỏi công nợ (mặc định: công nợ cuối kỳ và khoản sắp đến hạn gần nhất) và cách trình bày. Quy tắc chung khi tra nằm ở nhóm Công cụ của bot, mục Công nợ; cách chọn khách và kỳ theo quyền của phiên do hệ thống giữ.",
 		Instructions: `KHI HỎI CÔNG NỢ MÀ CHƯA NÊU KỲ (MẶC ĐỊNH)
 - Khi hỏi công nợ chung như "công nợ", "em còn nợ bao nhiêu", "check nợ giúp anh" mà không nêu kỳ, gọi lookup_customer_debt. Khách hàng gọi không tham số. Nhân viên truyền mã Cloudify chính xác của khách. Nếu nhân viên chỉ nêu tên hoặc mã chưa chắc chắn thì dùng lookup_debt để backend hỏi chọn khách và kỳ.
 - Trả lời đủ hai ý. (1) Công nợ cuối kỳ là closing_balance tính đến ngày as_of. (2) Khoản gần nhất sắp đến hạn là next_due_amount, hạn next_due_date, còn days_until_next_due ngày. Nếu totals.overdue_amount > 0, nói thêm số đã quá hạn. Nếu totals.due_today_amount > 0, nói có khoản đến hạn hôm nay. Nếu không có next_due_date thì nói hiện chưa có khoản nào sắp đến hạn.
@@ -143,7 +142,7 @@ CÁCH TRÌNH BÀY KẾT QUẢ CÔNG NỢ
 - Nêu rõ khách hàng bằng MA_KHACH_HANG và TEN_KHACH_HANG khi công cụ có trả về. Dùng NO_SO_DU_DAU_KY làm nợ đầu kỳ và NO_SO_DU_CUOI_KY làm nợ cuối kỳ; dùng trường nguyên tệ tương ứng khi cần. Không lấy NO_TRUOC hoặc NO_SAU để đổi nghĩa các trường chuẩn.
 - Với lookup_debt, nêu kỳ đã chọn (tháng này, tháng trước hoặc quý này). Chỉ nêu khoảng ngày tu_ngay–den_ngay khi cả hai trường thực sự có trong kết quả; nếu Cloudify không trả ngày thì chỉ nói tên kỳ đã chọn.
 - Khi kết quả có nhiều mã khách hoặc tài khoản công nợ, trình bày riêng từng mã/tài khoản trong đúng phạm vi công cụ trả về, không gộp nhầm và không bỏ sót. Nếu không có dữ liệu, nói đúng là chưa có dữ liệu trong kỳ đã tra; không tự tạo số dư.`,
-		Format: debtFixedPolicy,
+		Format: debtLivePublicPolicy + "\n\n" + debtLivePrivatePolicy + "\n\n" + debtInternbotPolicy,
 	},
 	{
 		Key:         PromptUnansweredHandover,

@@ -66,6 +66,14 @@ func LoadToolTexts(ctx context.Context, tenantID string) ToolTexts {
 	return texts
 }
 
+// toolTextsFor is LoadToolTexts for the company of a signed turn.
+func toolTextsFor(permissions *GroupPermissionContext) ToolTexts {
+	if permissions == nil {
+		return nil
+	}
+	return LoadToolTexts(context.Background(), permissions.TenantID)
+}
+
 // readToolTexts reads them all in one query: a tool list needs dozens.
 func readToolTexts(ctx context.Context, tenantID string) (ToolTexts, error) {
 	if tenantID == "" || db.DB == nil {
@@ -127,8 +135,9 @@ func ToolTextWords(key string, fill map[string]string) ToolWords {
 func IncomingStockGuide(t ToolTexts) string { return t.Text(PromptToolIncomingStock, nil) }
 
 // fillToolText puts the code's parts into text. A part an edit does not hold
-// (the code gained it after the edit was saved) is added at the end: the bot
-// must still learn how the tool works today.
+// (the code gained it after the edit was saved) is added at the end, after
+// what it is about: the bot must still learn how the tool works today. The AI
+// Engine page shows the same in its preview (TaskPromptsCard.vue).
 func (p TaskPrompt) fillToolText(text string, fill map[string]string) string {
 	pairs := make([]string, 0, len(p.Placeholders)*2)
 	var missing []string
@@ -139,7 +148,7 @@ func (p TaskPrompt) fillToolText(text string, fill map[string]string) string {
 		}
 		if !strings.Contains(text, h.token()) {
 			if value != "" {
-				missing = append(missing, value)
+				missing = append(missing, h.Description+": "+value)
 			}
 			continue
 		}

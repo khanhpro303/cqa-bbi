@@ -4658,7 +4658,7 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 		systemPrompt += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptBusinessScope)
 	}
 	if promptKey == engine.PromptIntentClassifier || promptKey == engine.PromptGroupClassifier {
-		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + arrivalClassificationGuide
+		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + engine.TenantToolText(ctx, tenantID, engine.PromptToolArrivalClassify, nil)
 	}
 	for _, rule := range rules {
 		if rule != "" {

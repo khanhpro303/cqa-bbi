@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,12 +42,16 @@ func (p TaskPrompt) ChangedBase(base string) string {
 // SaveTaskPromptEdit stores the company's text for p with the default of today
 // beside it. An empty value goes back to the default.
 func SaveTaskPromptEdit(ctx context.Context, tenantID string, p TaskPrompt, value string) error {
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if value == "" {
-			return tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{p.SettingKey(), p.BaseKey()}).Delete(&models.AppSetting{}).Error
-		}
+	return db.TransactionRetryingDeadlock(db.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		now := time.Now()
+		// The two rows are locked in this order whatever is written.
 		for _, row := range [][2]string{{p.SettingKey(), value}, {p.BaseKey(), strings.TrimSpace(p.Instructions)}} {
+			if value == "" {
+				if err := tx.Where("tenant_id = ? AND setting_key = ?", tenantID, row[0]).Delete(&models.AppSetting{}).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 				DoUpdates: clause.Assignments(map[string]any{"value_plain": row[1], "value_encrypted": nil, "updated_at": now}),
@@ -86,10 +92,24 @@ func NoteTaskPromptBases(ctx context.Context) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	// Another instance may start at the same time.
-	result := db.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 50)
-	if result.Error == nil && result.RowsAffected > 0 {
-		log.Printf("[task-prompts] noted the default of %d edited prompt(s)", result.RowsAffected)
+	// Another instance may start at the same time: each adds the rows in the
+	// same order, a few at a time.
+	slices.SortFunc(rows, func(a, b models.AppSetting) int {
+		return cmp.Or(cmp.Compare(a.TenantID, b.TenantID), cmp.Compare(a.SettingKey, b.SettingKey))
+	})
+	noted := int64(0)
+	for batch := range slices.Chunk(rows, 50) {
+		err := db.TransactionRetryingDeadlock(db.DB.WithContext(ctx), func(tx *gorm.DB) error {
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch)
+			noted += result.RowsAffected
+			return result.Error
+		})
+		if err != nil {
+			return err
+		}
 	}
-	return result.Error
+	if noted > 0 {
+		log.Printf("[task-prompts] noted the default of %d edited prompt(s)", noted)
+	}
+	return nil
 }

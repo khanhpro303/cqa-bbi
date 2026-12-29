@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // The in-app chat asks for no grant of its own, so a tool it offers must name
@@ -71,5 +72,18 @@ func TestCallAppToolMySQL(t *testing.T) {
 	tool, _ := findTool("cqa_list_channels")
 	if _, err := runTool(t.Context(), tool, caller{UserID: reader.ID, TenantID: h.tenant}, nil); err == nil || !strings.Contains(err.Error(), externalAccess) {
 		t.Errorf("an outside AI without the grant: %v", err)
+	}
+}
+
+// The gateway keeps its own copy of these words, for people who ask about
+// several companies at once. It says what the in-app chat says by default.
+func TestAppToolsReadLikeTheGateway(t *testing.T) {
+	for _, tool := range tools {
+		if _, left := notInApp[tool.name]; left {
+			continue
+		}
+		if words := engine.DefaultToolText(engine.ToolTextKey(tool.name), nil); words != tool.title+". "+tool.description {
+			t.Errorf("%s: the in-app chat reads %q", tool.name, words)
+		}
 	}
 }

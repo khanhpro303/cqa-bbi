@@ -77,6 +77,14 @@ func toolTextSpecs(tools []erpMCPTool) []ai.ToolSpec {
 // toolTextFixture is a company that edited nothing.
 const toolTextFixture = "fixture"
 
+var dayInText = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
+
+// digest stands for the rules in the prompts, which are long and mostly
+// edited in AI Engine. It leaves out the day they name.
+func digest(text string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(dayInText.ReplaceAllString(text, "<ngày>"))))
+}
+
 // toolTextSurfaces is everything the bots are told about their tools, by who
 // reads it: each security tier of the ERP MCP server (Zalo OA, personal Zalo
 // and Internbot, native and Langflow agents), the turns that get more tools
@@ -110,6 +118,7 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["memory"] = toolTextsOf(agentMemoryMCPTools())
 	surfaces["assistants"] = toolTextsOf(assistantMCPTools())
 	surfaces["second-brain/zalo"] = toolTextsOf(secondBrainTools(true))
+	surfaces["second-brain/app"] = toolTextsOf(secondBrainTools(false))
 	surfaces["app-read"] = toolTextsOf([]erpMCPTool{appReadMCPTool(appReadModules())})
 	surfaces["chart"] = toolTextsOf([]erpMCPTool{chartMCPTool()})
 	surfaces["sepay"] = toolTextsOfSpecs(append(sepay.Tools(texts), agents.SePayReportToolSpec(texts)))
@@ -137,12 +146,6 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	listed = slices.DeleteFunc(listed, func(spec ai.ToolSpec) bool { return spec.Name == agents.ToolAppFind || spec.Name == agents.ToolAppDo })
 	surfaces["in-app-chat"] = toolTextsOfSpecs(append(listed, appPageFindTool(texts, appPageModules), appPageDoTool(texts, appPageActions)))
 
-	// The rules in the prompts are long and mostly edited in AI Engine: a
-	// digest of them, without the day they name.
-	day := regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
-	digest := func(text string) string {
-		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(day.ReplaceAllString(text, "<ngày>"))))
-	}
 	rules := func(name string, p engine.GroupPermissionContext, draft bool) {
 		p.TenantID = tenant
 		p.Groups = []engine.GroupPermission{{GroupID: "private_bot", Resources: []engine.ResourcePermission{
@@ -150,7 +153,9 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 			{Resource: "orders", IsEnabled: true, ScopeType: "all"}, {Resource: "debt", IsEnabled: true, ScopeType: "all"}}}}
 		_, prompt := engine.AddERPLookupInstructions("", "nền", &p, draft, engine.PromotionAdvice(tenant, p.AgentType))
 		surfaces["prompt/"+name] = []toolText{{Name: "rules", Description: digest(prompt)},
-			{Name: "guide:san-pham", Description: digest(engine.ProductLookupGuide(&p, draft))}}
+			{Name: "guide:san-pham", Description: digest(engine.ProductLookupGuide(&p, draft))},
+			{Name: "guide:don-hang", Description: digest(engine.OrderLookupGuide(&p, draft))},
+			{Name: "guide:cong-no", Description: digest(engine.DebtLookupGuide(&p, draft))}}
 	}
 	rules("oa-customer", engine.GroupPermissionContext{AgentType: agents.TierPublic, CustomerCode: "S001"}, false)
 	rules("oa-staff", engine.GroupPermissionContext{AgentType: agents.TierPrivate}, false)
@@ -159,7 +164,57 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	rules("internbot", engine.GroupPermissionContext{AgentType: agents.TierPublic, CustomerCode: "S001", PersonalZalo: true}, true)
 	rules("task", engine.GroupPermissionContext{AgentType: agents.TierPrivate, AgentTaskID: "task", AgentKey: "fixture", AgentTools: everyTool}, false)
 	surfaces["prompt/sepay"] = []toolText{{Name: "rules", Description: agents.SePayPrompt(texts, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}}
+	surfaces["prompt/arrivals"] = []toolText{{Name: "classify", Description: texts.Text(engine.PromptToolArrivalClassify, nil)},
+		{Name: "review", Description: texts.Text(engine.PromptToolArrivalReview, nil)}, {Name: "answer", Description: texts.Text(engine.PromptToolArrivalAnswer, nil)}}
+	surfaces["prompt/catalog-images"] = []toolText{{Name: "rules", Description: texts.Text(engine.PromptToolCatalogImageRules, nil)}}
+	surfaces["prompt/task-run"] = []toolText{{Name: "rules", Description: agenttask.Guide(t.Context(), tenant)}}
+	surfaces["sepay-replies"] = toolTextsOfSpecs(sepay.ReplyTools(texts))
 	return surfaces
+}
+
+// lookupRulesOfEveryGrant digests the lookup rules of every kind of turn, by
+// tier and place: each customer scope, channel, set of tools and resources.
+func lookupRulesOfEveryGrant(tenant string) []toolText {
+	lookups := []string{"search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku", "lookup_order", "lookup_debt", "lookup_customer_debt", engine.ToolLookupIncomingStock}
+	toolSets := [][]string{lookups, lookups[:2], lookups[2:4], {"search_products", "inventory_by_sku"}}
+	for _, tool := range lookups {
+		toolSets = append(toolSets, []string{tool})
+	}
+	var out []toolText
+	for _, tier := range []string{agents.TierPublic, agents.TierPrivate} {
+		for _, place := range []string{"chat", "task", "app"} {
+			var all strings.Builder
+			for _, customers := range [][]string{nil, {"S001"}, {"S001", "S002"}} {
+				for _, tools := range toolSets {
+					for _, resources := range [][]string{{"products", "inventory", "orders", "debt"}, {"products"}, {"inventory"}, {"orders"}, {"debt"}} {
+						for mode := range 4 {
+							personal, draft := mode&1 != 0, mode&2 != 0
+							p := engine.GroupPermissionContext{TenantID: tenant, AgentType: tier, AgentKey: "fixture", AgentTools: tools, PersonalZalo: personal, CustomerCodes: customers}
+							if len(customers) == 1 {
+								p.CustomerCode = customers[0]
+							}
+							switch place {
+							case "task":
+								p.AgentTaskID = "task"
+							case "app":
+								p.AppChatTurnID = "turn"
+							}
+							group := engine.GroupPermission{GroupID: "private_bot"}
+							for _, resource := range resources {
+								group.Resources = append(group.Resources, engine.ResourcePermission{Resource: resource, IsEnabled: true, ScopeType: "all"})
+							}
+							p.Groups = []engine.GroupPermission{group}
+							input, prompt := engine.AddERPLookupInstructions("hỏi", "", &p, draft, "khuyến mãi")
+							fmt.Fprintln(&all, customers, tools, resources, personal, draft, input, prompt,
+								engine.OrderLookupGuide(&p, draft), engine.DebtLookupGuide(&p, draft), engine.ProductLookupGuide(&p, draft))
+						}
+					}
+				}
+			}
+			out = append(out, toolText{Name: tier + "/" + place, Description: digest(all.String())})
+		}
+	}
+	return out
 }
 
 // toolTextRecord is one text and the surfaces that read it.
@@ -204,7 +259,9 @@ func TestToolTextsAreWhatTheBotsRead(t *testing.T) {
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", " ")
-	if err := encoder.Encode(recordToolTexts(toolTextSurfaces(t, toolTextFixture))); err != nil {
+	surfaces := toolTextSurfaces(t, toolTextFixture)
+	surfaces["prompt/every-grant"] = lookupRulesOfEveryGrant(toolTextFixture)
+	if err := encoder.Encode(recordToolTexts(surfaces)); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join("testdata", "tool_texts.json")

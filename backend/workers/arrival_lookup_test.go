@@ -61,12 +61,12 @@ func TestArrivalLookupBeforeHandover(t *testing.T) {
 			ask := func(ctx context.Context, prompt, input string) (string, error) {
 				asks++
 				if asks == 1 {
-					if prompt != arrivalReviewPrompt || !strings.Contains(input, tc.message) || strings.Contains(input, "Việc cần làm") {
+					if prompt != engine.DefaultToolText(engine.PromptToolArrivalReview, nil) || !strings.Contains(input, tc.message) || strings.Contains(input, "Việc cần làm") {
 						t.Fatal(input)
 					}
 					return tc.decision, nil
 				}
-				if prompt != arrivalAnswerPrompt || calls != 1 || !strings.Contains(input, "SP457996") {
+				if prompt != engine.DefaultToolText(engine.PromptToolArrivalAnswer, nil) || calls != 1 || !strings.Contains(input, "SP457996") {
 					t.Fatal(input)
 				}
 				return tc.second, nil

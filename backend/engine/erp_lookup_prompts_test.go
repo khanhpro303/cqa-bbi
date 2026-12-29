@@ -56,7 +56,7 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			if strings.Count(prompt, "search=\"công nợ tháng này\"") != 1 || !strings.Contains(prompt, "lookup_customer_debt") {
 				t.Fatalf("%s agent=%t wrong debt period default", channel, agent)
 			}
-			if agent && strings.Contains(prompt, productLineStockPolicy) {
+			if agent && strings.Contains(prompt, DefaultToolText(PromptToolLineStockRule, nil)) {
 				t.Fatal("agent received instructions for an ungranted inventory tool")
 			}
 			for _, rule := range []string{"tra giá mái che, không báo giá mũ", "Trả lời ngay phần đã có căn cứ", "khách trả lời bằng chữ", "Chỉ kết luận có kèm hoặc không kèm khi nguồn nói rõ"} {

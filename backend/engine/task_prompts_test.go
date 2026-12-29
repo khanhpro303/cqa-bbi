@@ -194,7 +194,7 @@ func TestMissingRequired(t *testing.T) {
 func TestTurnRuleDefaults(t *testing.T) {
 	checks := map[string][]string{
 		PromptMissingDataRules:   {"QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU", "lookup_outcome=no_visible_match"},
-		PromptPublicOrderLookup:  {"lookup_order", `search="đơn hàng"`},
+		PromptPublicOrderLookup:  {"lookup_order", "is_orders_prompt=true"},
 		PromptUnansweredHandover: {"chỉ trả nguyên văn " + HumanReviewMarker + " trên một dòng"},
 		PromptBusinessScope:      {"OUT_OF_SCOPE", "Bitcoin"},
 		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker, zaloProductPhotoGrounding},

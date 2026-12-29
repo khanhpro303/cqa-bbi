@@ -79,10 +79,26 @@ func TestToolTextsText(t *testing.T) {
 		t.Errorf("edit = %q", got)
 	}
 	// The code gained a part after the edit was saved: the bot still reads it.
-	if got := (ToolTexts{key: "Chỉ tra {ten_dong}."}).Text(key, nil); got != "Chỉ tra "+p.Placeholders[1].Example+".\n"+toolStockWarehouse {
+	if got := (ToolTexts{key: "Chỉ tra {ten_dong}."}).Text(key, nil); got != "Chỉ tra "+p.Placeholders[1].Example+".\nKho hệ thống đang đọc: "+toolStockWarehouse {
 		t.Errorf("edit without a part = %q", got)
 	}
 	if got := DefaultToolText("tool_unknown", nil); got != "" {
 		t.Errorf("unknown key = %q", got)
+	}
+}
+
+// A description sends the reader to another prompt by its title.
+func TestToolTextsNameRealPrompts(t *testing.T) {
+	var titles []string
+	for _, p := range TaskPrompts() {
+		titles = append(titles, p.Title)
+	}
+	named := regexp.MustCompile(`prompt ([^.,]+)[.,]`)
+	for _, p := range toolTextPrompts() {
+		for _, m := range named.FindAllStringSubmatch(p.Description, -1) {
+			if m[1][:1] == strings.ToUpper(m[1][:1]) && !slices.Contains(titles, m[1]) {
+				t.Errorf("%s sends the reader to %q", p.Key, m[1])
+			}
+		}
 	}
 }
