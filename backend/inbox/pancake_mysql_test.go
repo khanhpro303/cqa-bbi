@@ -16,13 +16,14 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func TestPancakeRouteMySQL(t *testing.T) {
 	f := newInbox(t)
 	const key = "12345678901234567890123456789012"
 	status, sent, upload, asked := 200, `{"success":true,"id":"m_1"}`, `{"success":true,"id":"c1"}`, []string{}
-	tags := `{"tags":[]}`
+	tags := `{"conversations":[]}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.URL.Path+" "+string(body))
@@ -31,7 +32,7 @@ func TestPancakeRouteMySQL(t *testing.T) {
 			_, _ = io.WriteString(w, upload)
 			return
 		}
-		if strings.HasSuffix(r.URL.Path, "/tags") {
+		if strings.HasSuffix(r.URL.Path, "/conversations") {
 			_, _ = io.WriteString(w, tags)
 			return
 		}
@@ -234,5 +235,114 @@ func TestCopyAndRecordAtOnceMySQL(t *testing.T) {
 	syncs.Wait()
 	if messages := f.messages(); len(messages) != sent {
 		t.Errorf("%d messages of %d sent", len(messages), sent)
+	}
+}
+
+// A channel of Pancake alone: its own token and conversation ID, no Facebook.
+func TestPancakeOnlyRouteMySQL(t *testing.T) {
+	f := newInbox(t)
+	const key = "12345678901234567890123456789012"
+	asked := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path + " " + r.URL.Query().Get("page_access_token")
+		_, _ = io.WriteString(w, `{"success":true,"id":"x1"}`)
+	}))
+	defer server.Close()
+	route := Pancake{EncryptionKey: key, BaseURL: server.URL}
+	for kind, page := range map[string]string{"instagram": "igo_1", "shopee": "spo_1"} {
+		credentials, err := pkg.Encrypt([]byte(`{"page_id":"`+page+`","page_access_token":"own"}`), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channel := models.Channel{ID: f.conversation.ChannelID, TenantID: f.in.TenantID, ChannelType: kind, ExternalID: page, IsActive: true, CredentialsEncrypted: credentials}
+		chat := models.Conversation{TenantID: f.in.TenantID, ChannelID: channel.ID, ExternalConversationID: page + "_9"}
+		able, err := route.Ability(t.Context(), db.DB, channel, chat)
+		if err != nil || able.Reason != "" || able.MaxText == 0 || able.MaxText >= 1000 || len(able.Accept) == 0 {
+			t.Errorf("%s: %+v %v", kind, able, err)
+		}
+		id, err := route.Send(t.Context(), channel, chat, Outgoing{Kind: Text, Text: "Dạ"})
+		if want := "/v1/pages/" + page + "/conversations/" + page + "_9/messages own"; err != nil || id != "x1" || asked != want {
+			t.Errorf("%s: %q %v, asked %q", kind, id, err, asked)
+		}
+		channel.CredentialsEncrypted = nil
+		if able, err := route.Ability(t.Context(), db.DB, channel, chat); err != nil || able.Reason != ReasonNotConfigured {
+			t.Errorf("%s without a token: %+v %v", kind, able, err)
+		}
+	}
+}
+
+// The same picture twice, listed the later one first: two messages, both ours.
+func TestTwoOfTheSameListedBackwardsMySQL(t *testing.T) {
+	f := newInbox(t)
+	f.route.raw = Pancake{}.Raw(models.Channel{ChannelType: "shopee"}, models.Conversation{})
+	copyOf := func(id string) channels.SyncedMessage {
+		return channels.SyncedMessage{ExternalID: id, SenderType: "agent", SenderName: "Shop", ContentType: "attachment", SentAt: time.Now().UTC(),
+			Attachments: []channels.Attachment{{Type: "image", URL: "https://x/" + id}}, RawData: map[string]any{"id": id}}
+	}
+	bring := func(id string) {
+		t.Helper()
+		if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, []channels.SyncedMessage{copyOf(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 0
+	f.route.do = func(Outgoing) (string, error) {
+		n++
+		if n == 2 {
+			bring("x2")
+		}
+		return fmt.Sprint("x", n), nil
+	}
+	f.in.Text, f.in.Files = "", []NewFile{{"một.png", pngFile(t)}, {"hai.png", pngFile(t)}}
+	f.must(f.in)
+	f.due()
+	bring("x1")
+	bring("x2")
+	files := map[string]bool{}
+	for _, m := range f.messages() {
+		files[m.Attachments] = true
+		if m.SenderName != "Lan" || strings.Contains(m.RawData, engine.AwaitsCopy) {
+			t.Errorf("%+v", m)
+		}
+	}
+	if len(f.messages()) != 2 || len(files) != 2 {
+		t.Errorf("%d messages, files %v", len(f.messages()), files)
+	}
+}
+
+// Pancake names what it sends, maybe not as it lists it later: the copy settles
+// with the message by its ID or by what it says, whichever comes first.
+func TestCopyUnderAnotherNameMySQL(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		for _, id := range []string{"x1", "another"} {
+			f := newInbox(t)
+			f.route.raw = Pancake{}.Raw(models.Channel{ChannelType: "instagram"}, models.Conversation{})
+			copied := channels.SyncedMessage{ExternalID: id, SenderType: "agent", SenderName: "Shop", Content: f.in.Text, ContentType: "text", RawData: map[string]any{"id": id}}
+			bring := func() {
+				t.Helper()
+				copied.SentAt = time.Now().UTC()
+				if _, err := new(engine.IngestService).IngestMessages(f.in.TenantID, f.conversation.ID, []channels.SyncedMessage{copied}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.route.do = func(Outgoing) (string, error) {
+				if first {
+					bring()
+				}
+				return "x1", nil
+			}
+			f.must(f.in)
+			f.due()
+			bring()
+			messages := f.messages()
+			if len(messages) != 1 || messages[0].ExternalMessageID != id || messages[0].SenderName != "Lan" || strings.Contains(messages[0].RawData, engine.AwaitsCopy) {
+				t.Errorf("copy first %v, listed as %s: %+v", first, id, messages)
+			}
+			// The same words once more are another message.
+			copied.ExternalID = "again"
+			if bring(); len(f.messages()) != 2 {
+				t.Errorf("copy first %v, listed as %s: the next one was taken for it", first, id)
+			}
+		}
 	}
 }

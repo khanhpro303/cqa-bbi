@@ -75,7 +75,7 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	// Zalo pages are 10 conversations, so its cap bounds API quota on a long
 	// window (a new channel reads 7 days).
 	conversationLimit := zaloConversationLimit
-	if channel.ChannelType == "facebook" {
+	if channel.ChannelType == "facebook" || channels.IsPancake(channel.ChannelType) {
 		conversationLimit = 0
 	}
 	startedAt := time.Now()

@@ -1,12 +1,13 @@
 # Kết nối kênh chat
 
-CQA hỗ trợ **Zalo OA**, **Facebook Messenger** và **Zalo cá nhân**. Một workspace có thể kết nối nhiều kênh cùng lúc.
+CQA hỗ trợ **Zalo OA**, **Facebook Messenger**, **Zalo cá nhân**, **Instagram** và **Shopee**. Một workspace có thể kết nối nhiều kênh cùng lúc.
 
 | Loại kênh | Cách nhận dữ liệu | Hướng dẫn |
 | --- | --- | --- |
 | Zalo OA | Đồng bộ qua API của ứng dụng Zalo OA | Các bước bên dưới |
 | Facebook Messenger | Đồng bộ Page và nhận một số sự kiện qua webhook | [Kết nối Facebook Messenger](./facebook.md) |
 | Zalo cá nhân | Gateway nhập hội thoại 1:1 và nhóm | [Kết nối Zalo cá nhân](./personal-zalo.md) |
+| Instagram, Shopee | Đọc và gửi qua tài khoản Pancake của công ty | [Kết nối qua Pancake](#pancake) |
 
 ## Thêm kênh
 
@@ -181,6 +182,24 @@ Xem quy trình đầy đủ tại **[Kết nối và vận hành Zalo cá nhân]
 
 ---
 
+## Instagram và Shopee qua Pancake {#pancake}
+
+CQA không nối thẳng vào Instagram hay Shopee mà dùng tài khoản Pancake của công ty. Trang Instagram hoặc shop phải được kết nối trong Pancake trước.
+
+1. Trong Pancake, mở đúng trang đó và lấy hai mục:
+   - **Page ID**: có trong đường dẫn trên trình duyệt. Instagram bắt đầu bằng `igo_`, Shopee bắt đầu bằng `spo_`.
+   - **Page access token**: ở **Cài đặt → Công cụ → Public API access token**.
+2. Trong CQA, vào **Kênh chat → Kết nối kênh mới**, chọn **Instagram** hoặc **Shopee**, đặt tên kênh và dán hai mục trên.
+3. Bấm **Tạo**. CQA hỏi Pancake ngay lúc này, nên sai Page ID hoặc token thì báo lỗi luôn và chưa tạo kênh.
+
+Lần đồng bộ đầu tự chạy sau vài phút và lấy hội thoại của 7 ngày gần nhất. Muốn có ngay thì bấm **Đồng bộ ngay**. Shop có rất nhiều hội thoại thì cần vài lượt mới đủ. Sau đó tin mới về sau khoảng 15 giây. Trả lời khách tại [Tin nhắn](./messages.md#instagram-shopee).
+
+- **Quyền**: quyền Sửa **Kênh chat** để kết nối và đổi token, quyền Sửa **Hội thoại** để trả lời khách.
+- **Đổi token**: mở cài đặt kênh, dán vào ô **Page access token mới**. Token được mã hóa và không hiện lại. Tạo token mới trong Pancake thì token cũ mất hiệu lực, nhớ dán lại ở đây.
+- Hai kênh này không có chatbot và không vào báo cáo **Chất lượng CSKH**.
+
+---
+
 ## Đồng bộ tin nhắn
 
 Sau khi kết nối kênh, bấm nút **Đồng bộ ngay** (icon refresh) để lấy tin nhắn.
@@ -201,7 +220,7 @@ Mỗi kênh hiển thị trạng thái:
 
 ### Xác thực lại
 
-Nếu Zalo OA hoặc Facebook báo lỗi xác thực, bấm **Xác thực lại** để bắt đầu luồng cấp quyền mới. Với Zalo cá nhân, mở chi tiết kênh để **Kết nối lại** hoặc lấy mã QR mới.
+Nếu Zalo OA hoặc Facebook báo lỗi xác thực, bấm **Xác thực lại** để bắt đầu luồng cấp quyền mới. Với Zalo cá nhân, mở chi tiết kênh để **Kết nối lại** hoặc lấy mã QR mới. Với Instagram và Shopee, dán Page access token mới trong cài đặt kênh.
 
 ---
 
@@ -223,7 +242,7 @@ Danh sách kênh có chế độ **Thẻ** và **Danh sách**. Từ mỗi kênh,
 Gạt công tắc trên card kênh để tạm dừng. Tin nhắn gửi và nhận trong lúc kênh tắt được xử lý khác nhau:
 
 - **Zalo cá nhân**: không vào hệ thống, kể cả khi bật lại. Tài khoản vẫn đăng nhập. Tin gửi trước khi tắt mà chưa kịp đồng bộ sẽ vào hệ thống khi bật lại. Nếu tài khoản bị mất kết nối trong lúc kênh tắt, Zalo có thể gửi lại một số tin gần đây khi kết nối lại.
-- **Facebook và chat 1:1 của Zalo OA**: được đồng bộ bù sau khi bật lại (Zalo OA có giới hạn số cuộc chat mỗi lần đồng bộ).
+- **Facebook, Instagram, Shopee và chat 1:1 của Zalo OA**: được đồng bộ bù sau khi bật lại (Zalo OA có giới hạn số cuộc chat mỗi lần đồng bộ).
 
 ### Xóa kênh
 

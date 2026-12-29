@@ -177,7 +177,8 @@ func (c *Client) FetchTags(ctx context.Context) ([]Tag, error) {
 
 // ConversationPage is one page of inbox conversations, newest update first.
 type ConversationPage struct {
-	Updates []ConversationUpdate
+	Updates       []ConversationUpdate
+	Conversations []Conversation
 	// Oldest and Newest are the smallest and largest updated_at seen (zero if
 	// none parsed).
 	Oldest, Newest time.Time
@@ -217,6 +218,9 @@ func (c *Client) ListInboxConversations(ctx context.Context, cursor string) (Con
 			}
 			if at.After(page.Newest) {
 				page.Newest = at
+			}
+			if conv.ID != "" && (conv.Type == "" || strings.EqualFold(conv.Type, "INBOX")) {
+				page.Conversations = append(page.Conversations, conv.conversation(c.PageID, at))
 			}
 		}
 		if conv.Tags == nil {

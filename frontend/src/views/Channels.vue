@@ -171,7 +171,7 @@
                 {{ $t('sync_now') }}
               </v-btn>
             </span>
-            <span v-if="authStore.canEdit('channels') && ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
+            <span v-if="authStore.canEdit('channels') && ch.channel_type !== 'personal_zalo_import' && !pancakePagePrefix(ch.channel_type) && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
               <v-btn size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :title="isList ? $t('reauth') : undefined" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
                 {{ $t('reauth') }}
               </v-btn>
@@ -227,6 +227,7 @@
               { title: $t('channel_zalo'), value: 'zalo_oa', channel_type: 'zalo_oa' },
               { title: $t('channel_facebook'), value: 'facebook', channel_type: 'facebook' },
               { title: $t('channel_personal_zalo'), value: 'personal_zalo_import', channel_type: 'personal_zalo_import' },
+              ...PANCAKE_TYPES.map(type => ({ title: channelLabel(type), value: type, channel_type: type })),
             ]"
             class="mb-3"
           />
@@ -273,6 +274,15 @@
               <v-text-field v-model="newChannel.creds.page_id" :label="$t('fb_page_id')" density="compact" class="mb-2" :hint="$t('facebook_page_id_hint')" persistent-hint />
               <v-text-field v-model="newChannel.creds.access_token" :label="$t('fb_access_token')" type="password" density="compact" class="mb-2" :hint="$t('facebook_page_token_hint')" persistent-hint />
             </template>
+          </template>
+          <!-- Instagram, Shopee: through the company's Pancake account -->
+          <template v-else-if="pagePrefix">
+            <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+              {{ $t('pancake_channel_note', { app: channelLabel(newChannel.channel_type) }) }}
+              <a href="https://khanhpro303.github.io/cqa-bbi/usage/channels.html#pancake" target="_blank" rel="noopener">{{ $t('pancake_channel_guide') }}</a>
+            </v-alert>
+            <v-text-field v-model="newChannel.creds.page_id" :label="$t('pancake_page_id')" :placeholder="pagePrefix + '…'" persistent-placeholder density="compact" class="mb-2" :hint="$t('pancake_page_id_hint', { prefix: pagePrefix })" persistent-hint />
+            <v-text-field v-model="newChannel.creds.page_access_token" :label="$t('pancake_page_token')" type="password" autocomplete="off" density="compact" class="mb-2" :hint="$t('pancake_page_token_hint')" persistent-hint />
           </template>
           <template v-else>
             <v-alert type="info" variant="tonal" class="mb-3">
@@ -352,6 +362,15 @@
             {{ $t('create_personal_zalo') }}
           </v-btn>
           <v-btn
+            v-else-if="pagePrefix"
+            color="primary"
+            :loading="creating"
+            :disabled="!newChannel.name || !newChannel.creds.page_id || !newChannel.creds.page_access_token"
+            @click="createPancake"
+          >
+            {{ $t('create') }}
+          </v-btn>
+          <v-btn
             v-else-if="facebookManualMode"
             color="indigo"
             :loading="creating"
@@ -396,6 +415,7 @@ import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
+import { PANCAKE_ERRORS, PANCAKE_TYPES, channelTypeBareColor, channelTypeLabel, pancakePagePrefix } from '../utils/channel'
 import { readLocalStorage, writeLocalStorage } from '../utils/storage'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import { vAsciiReveal } from '../utils/asciiReveal'
@@ -517,6 +537,10 @@ const newChannel = reactive({
   chatbot_mode: 'chatbot' as PersonalZaloBotMode,
 })
 
+const pagePrefix = computed(() => pancakePagePrefix(newChannel.channel_type))
+// A key typed for one kind of channel is not for another.
+watch(() => newChannel.channel_type, () => { newChannel.creds = {} })
+
 watch(showDialog, (open) => {
   if (open) newChannel.personal_sync_files = false
 })
@@ -628,6 +652,28 @@ async function createFacebook() {
     await channelStore.fetchChannels(tenantId.value)
   } catch {
     showSnack(t('error'), 'error')
+  } finally {
+    creating.value = false
+  }
+}
+
+async function createPancake() {
+  creating.value = true
+  try {
+    await channelStore.createChannel(tenantId.value, {
+      channel_type: newChannel.channel_type,
+      name: newChannel.name,
+      credentials: { page_id: newChannel.creds.page_id, page_access_token: newChannel.creds.page_access_token },
+      metadata: JSON.stringify({ sync_files: newChannel.sync_files, sync_interval: newChannel.sync_interval }),
+    })
+    showDialog.value = false
+    newChannel.name = ''
+    newChannel.creds = {}
+    showSnack(t('pancake_channel_created'), 'success')
+    await channelStore.fetchChannels(tenantId.value)
+  } catch (error: unknown) {
+    const code = isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : ''
+    showSnack(t(PANCAKE_ERRORS[code || ''] || 'error', { prefix: pagePrefix.value }), 'error')
   } finally {
     creating.value = false
   }
@@ -757,14 +803,11 @@ function showSnack(text: string, color: string) {
 
 function channelColor(channelType: string) {
   if (channelType === 'zalo_oa') return 'blue'
-  if (channelType === 'facebook') return 'indigo'
-  return 'teal'
+  return channelTypeBareColor(channelType)
 }
 
 function channelLabel(channelType: string) {
-  if (channelType === 'zalo_oa') return t('channel_zalo')
-  if (channelType === 'facebook') return t('channel_facebook')
-  return 'Zalo cá nhân'
+  return channelTypeLabel(channelType, t)
 }
 
 

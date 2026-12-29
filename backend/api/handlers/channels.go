@@ -31,6 +31,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/messengerjourney"
 	"github.com/vietbui/chat-quality-agent/messengerlabels"
+	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -42,7 +43,7 @@ import (
 var httpClientWithTimeout = &http.Client{Timeout: 30 * time.Second}
 
 type CreateChannelRequest struct {
-	ChannelType string          `json:"channel_type" binding:"required,oneof=zalo_oa facebook personal_zalo_import"`
+	ChannelType string          `json:"channel_type" binding:"required,oneof=zalo_oa facebook personal_zalo_import instagram shopee"`
 	Name        string          `json:"name" binding:"required,min=2,max=255"`
 	Credentials json.RawMessage `json:"credentials"` // JSON: varies by type
 	Metadata    string          `json:"metadata"`
@@ -269,6 +270,14 @@ func CreateChannel(c *gin.Context) {
 		}
 	}
 
+	if channels.IsPancake(req.ChannelType) {
+		creds, stored, ok := pancakePageCredentials(c, cfg, tenantID, req.ChannelType, "", req.Credentials)
+		if !ok {
+			return
+		}
+		externalID, credentialsToStore = creds.PageID, stored
+	}
+
 	now := time.Now()
 	channel := models.Channel{
 		ID:                   pkg.NewUUID(),
@@ -299,7 +308,16 @@ func CreateChannel(c *gin.Context) {
 		}
 	}
 
-	if err := db.DB.Create(&channel).Error; err != nil {
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&channel).Error; err != nil || !channels.IsPancake(channel.ChannelType) {
+			return err
+		}
+		return pancakelabels.ConnectPage(tx, channel)
+	}); err != nil {
+		if channels.IsPancake(channel.ChannelType) && isMySQLDuplicateEntry(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "pancake_page_connected", "details": pancakePageTaken})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create_channel_failed"})
 		return
 	}
@@ -357,6 +375,9 @@ func UpdateChannel(c *gin.Context) {
 		IsActive         *bool  `json:"is_active"`
 		AutoReplyEnabled *bool  `json:"auto_reply_enabled"`
 		Metadata         string `json:"metadata"`
+		// PageToken is a new token to the same Page, for the channels CQA has
+		// through Pancake.
+		PageToken string `json:"page_access_token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -385,6 +406,23 @@ func UpdateChannel(c *gin.Context) {
 	// Reactivating does not auto-enable it (must be turned on explicitly).
 	if req.IsActive != nil && !*req.IsActive {
 		updates[autoReplyColumn] = false
+	}
+	if req.PageToken != "" {
+		if !channels.IsPancake(channel.ChannelType) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+			return
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "configuration unavailable"})
+			return
+		}
+		raw, _ := json.Marshal(channels.PancakeCredentials{PageID: channel.ExternalID, PageToken: req.PageToken})
+		_, stored, ok := pancakePageCredentials(c, cfg, tenantID, channel.ChannelType, channel.ID, raw)
+		if !ok {
+			return
+		}
+		updates["credentials_encrypted"] = stored
 	}
 	var internbotPatch personalZaloInternbotPatch
 	if req.Metadata != "" {
@@ -551,6 +589,14 @@ func UpdateChannel(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "channel_not_found"})
 			return
 		}
+	}
+	if req.PageToken != "" {
+		if err := pancakelabels.ConnectPage(db.DB.WithContext(c.Request.Context()), channel); err != nil {
+			// Only what is new waits for the next channel sync.
+			log.Printf("[channels] Pancake page of channel %s: %v", channelID, err)
+		}
+		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "channel.credentials_updated", "channel", channelID,
+			fmt.Sprintf("Đổi Page access token Pancake của kênh '%s'", channel.Name), "", c.ClientIP())
 	}
 
 	// Audit: ghi lại thay đổi toggle (cũ→mới). `channel` vẫn giữ giá trị cũ vì Updates dùng map.

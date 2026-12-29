@@ -12,11 +12,20 @@ import (
 )
 
 // AwaitsCopy marks, in raw_data, a message sent from CQA of which the channel's
-// own ID is not known: the copy the sync brings later is the same
+// own ID is not known, or not for certain: the copy the sync brings later is the same
 // message. Its value is when it was handed to the channel, in milliseconds. One
 // copy settles one message, so what a colleague writes on the channel itself at
 // the same moment stays a message of its own.
 const AwaitsCopy = "cqa_awaits_copy"
+
+// What a route gives as the value of AwaitsCopy.
+const (
+	// CopyUnlessNamed: the ID the route returns is the one the copy has.
+	CopyUnlessNamed = 0
+	// CopyEvenNamed: that is not certain, so the copy is known by its ID or by
+	// what it says.
+	CopyEvenNamed = 1
+)
 
 // CopyMargin is how far the channel's time of a message may be outside the time
 // it took CQA to hand it over, which is less than copyReach.
@@ -87,4 +96,14 @@ func adoptSentMessage(tx *gorm.DB, tenantID, conversationID string, msg channels
 	done := tx.Model(&models.Message{}).Where("id = ? AND external_message_id = ?", mine.ID, mine.ExternalMessageID).
 		Updates(map[string]any{"external_message_id": msg.ExternalID, "raw_data": string(rawJSON)})
 	return done.RowsAffected > 0, done.Error
+}
+
+// settleSentMessage: the sync knows the message by its ID, so no other copy is
+// it.
+func settleSentMessage(tx *gorm.DB, message models.Message) error {
+	if !strings.Contains(message.RawData, `"`+AwaitsCopy+`"`) {
+		return nil
+	}
+	return tx.Model(&models.Message{}).Where("id = ?", message.ID).
+		Update("raw_data", gorm.Expr("JSON_REMOVE(raw_data, ?)", "$."+AwaitsCopy)).Error
 }

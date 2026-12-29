@@ -18,7 +18,7 @@ App tự đăng nhập. Nếu đã thấy màn hình đăng nhập thông thư�
 
 | Mục tiêu đầu tiên | Thiết lập | Dấu hiệu cần kiểm tra |
 | --- | --- | --- |
-| Đọc hội thoại | Kết nối [Zalo OA](/usage/channels), [Zalo cá nhân](/usage/personal-zalo) hoặc [Facebook](/usage/facebook) | Mở **Tin nhắn**, lọc đúng kênh và tìm một hội thoại đã biết |
+| Đọc hội thoại | Kết nối [Zalo OA](/usage/channels), [Zalo cá nhân](/usage/personal-zalo), [Facebook](/usage/facebook), hoặc [Instagram và Shopee](/usage/channels#pancake) | Mở **Tin nhắn**, lọc đúng kênh và tìm một hội thoại đã biết |
 | Theo dõi CSKH Messenger | Chọn Fanpage và xem [Chất lượng CSKH](/usage/service-quality) | Đối chiếu thời gian chờ và tin cuối với hội thoại gốc |
 | Chấm hoặc phân loại chat | Owner lưu kết nối ở [Cấu hình AI](/usage/ai-settings), sau đó tạo [Tác vụ AI](/usage/jobs) | Kiểm tra [kết quả](/usage/results) của một khoảng thời gian nhỏ trước khi đặt lịch |
 | Chăm sóc khách và theo dõi đơn | Kiểm tra quyền CRM, Đơn hàng và nguồn dữ liệu tương ứng | Mở [CRM Khách hàng](/usage/crm) và đối chiếu đúng mã khách trước khi tra [đơn](/usage/orders) |

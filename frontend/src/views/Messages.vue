@@ -143,7 +143,7 @@ import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import { useElementWidth } from '../composables/useElementWidth'
 import { useKeyboardRoom } from '../composables/usePhoneScreen'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
-import { channelTypeLabel, isZaloOaChannel } from '../utils/channel'
+import { PANCAKE_TYPES, channelTypeLabel, isZaloOaChannel } from '../utils/channel'
 import { buildQcTimeline, type QcEvaluationGroup } from '../utils/qc-evaluation'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import ConversationPane from '../components/messages/ConversationPane.vue'
@@ -211,7 +211,7 @@ function avatarOf(id?: string, type?: string): string {
   const listed = channelById.value.get(id)?.avatar_url || ''
   return type === 'personal_zalo_import' ? refreshedAvatar(id, listed) : listed
 }
-const channelTypes = computed(() => ['facebook', 'zalo_oa', 'personal_zalo_import'].map(type => ({ title: channelTypeLabel(type, t), value: type, channel_type: type })))
+const channelTypes = computed(() => ['facebook', 'zalo_oa', 'personal_zalo_import', ...PANCAKE_TYPES.filter(type => channels.channels.some(item => item.channel_type === type))].map(type => ({ title: channelTypeLabel(type, t), value: type, channel_type: type })))
 /** The same types as a filter: a fanpage goes by the name of its chat app. */
 const kinds = computed(() => channelTypes.value.map(({ title, value }) => ({ title: value === 'facebook' ? 'Messenger' : title, value })))
 const channelOptions = computed(() => channels.channels

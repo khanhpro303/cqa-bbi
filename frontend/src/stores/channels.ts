@@ -146,6 +146,7 @@ export const useChannelStore = defineStore('channels', () => {
     for (const channel of new Set([listedChannel, detailedChannel])) {
       if (!channel) continue
       const changes = { ...payload }
+      delete changes.page_access_token // written, never shown
       const mergesMetadata = channel.channel_type === 'zalo_oa' || channel.channel_type === 'personal_zalo_import'
       if (mergesMetadata && typeof payload.metadata === 'string' && payload.metadata) {
         try {

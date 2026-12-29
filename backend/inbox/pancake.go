@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -21,8 +22,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 )
 
-// Pancake sends as a Facebook Page, through the company's Pancake account and
-// with the Page token the owner stored.
+// Pancake sends as a Page of the company, through its Pancake account: a
+// Facebook Page with the token the owner stored for it, a Page of another
+// platform with the token its channel was connected with.
 type Pancake struct {
 	EncryptionKey string
 	// BaseURL is Pancake's API, "" for the real one.
@@ -41,16 +43,35 @@ func pageCustomer(channel models.Channel, conversation models.Conversation) stri
 
 func (r Pancake) token(ctx context.Context, conn *gorm.DB, channel models.Channel) (pageID, token string, err error) {
 	state, err := pancakelabels.LoadState(conn.WithContext(ctx), channel)
-	return state.PancakePageID, pancakelabels.PageToken(state, r.EncryptionKey), err
+	pageID, token = pancakelabels.PageAccess(channel, state, r.EncryptionKey)
+	return pageID, token, err
+}
+
+// platform is what one platform takes.
+type platform struct {
+	text   int
+	accept []string
+}
+
+var platforms = map[string]platform{
+	"facebook": {2000, append(pictures(), documentTypes...)},
+	// 1,000 bytes, which a Vietnamese text of 700 letters fills.
+	"instagram": {700, append(pictures(), ".mp4")},
+	// Shopee publishes no limit; this one is a careful guess.
+	"shopee": {600, append(pictures(), ".mp4")},
 }
 
 func (r Pancake) Ability(ctx context.Context, conn *gorm.DB, channel models.Channel, conversation models.Conversation) (Ability, error) {
-	able := Ability{MaxText: 2000, MaxFiles: 10, MaxFileMB: 10, MaxTotalMB: 11, Accept: append(pictures(), documentTypes...)}
+	takes := platforms[channel.ChannelType]
+	able := Ability{MaxText: takes.text, MaxFiles: 10, MaxFileMB: 10, MaxTotalMB: 11, Accept: takes.accept}
 	pageID, token, err := r.token(ctx, conn, channel)
 	switch {
 	case pageID == "" || token == "":
 		able.Reason = ReasonNoPageToken
-	case pageCustomer(channel, conversation) == "":
+		if channels.IsPancake(channel.ChannelType) {
+			able.Reason = ReasonNotConfigured
+		}
+	case channel.ChannelType == "facebook" && pageCustomer(channel, conversation) == "":
 		able.Reason = ReasonUnsupported
 	}
 	return able, err
@@ -63,9 +84,14 @@ func (Pancake) Once() bool { return false }
 func (Pancake) Folder() string { return "" }
 
 // Raw has the copy that the sync brings from Facebook settle with this one,
-// when Pancake did not give Facebook's ID; record puts in when it was sent.
-func (Pancake) Raw(models.Channel, models.Conversation) map[string]any {
-	return map[string]any{engine.AwaitsCopy: 0, "cqa_via": "pancake"}
+// when Pancake did not give Facebook's ID. For the other channels the copy comes
+// from Pancake, whose IDs are not documented to be the same in both places.
+func (Pancake) Raw(channel models.Channel, _ models.Conversation) map[string]any {
+	mode := engine.CopyUnlessNamed
+	if channels.IsPancake(channel.ChannelType) {
+		mode = engine.CopyEvenNamed
+	}
+	return map[string]any{engine.AwaitsCopy: mode, "cqa_via": "pancake"}
 }
 
 func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation models.Conversation, out Outgoing) (string, error) {
@@ -116,15 +142,19 @@ func (r Pancake) Send(ctx context.Context, channel models.Channel, conversation 
 		}
 		return "", err
 	}
-	if !strings.HasPrefix(id, "m_") {
+	if channel.ChannelType == "facebook" && !strings.HasPrefix(id, "m_") {
 		id = "" // not Facebook's, which the sync knows it by
 	}
 	return id, nil
 }
 
 // conversationID is Pancake's own ID of the conversation when a scan of its
-// tags saw it, else the one Pancake makes for a customer of a Page.
+// tags saw it, else the one Pancake makes for a customer of a Page. CQA has the
+// conversations of the other channels from Pancake.
 func (Pancake) conversationID(ctx context.Context, channel models.Channel, conversation models.Conversation, pageID string) string {
+	if channels.IsPancake(channel.ChannelType) {
+		return conversation.ExternalConversationID
+	}
 	customer := pageCustomer(channel, conversation)
 	var seen models.PancakeLabelSnapshot
 	err := db.DB.WithContext(ctx).Select("pancake_conversation_id").Where("channel_id = ? AND psid = ? AND pancake_conversation_id <> ''", channel.ID, customer).Limit(1).Find(&seen).Error
@@ -144,8 +174,9 @@ func pancakeRefusal(ctx context.Context, client *pancake.Client, err error) erro
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	case errors.As(err, &refused):
 		log.Printf("[inbox] Pancake refused a message: %v", err)
-		// Facebook's code for a message outside the time a Page may write in.
-		if slices.Contains(refused.Codes, "2018278") {
+		// Meta's codes for a message outside the time a Page may write in, on
+		// Messenger and on Instagram.
+		if slices.Contains(refused.Codes, "2018278") || slices.Contains(refused.Codes, "2534022") {
 			return Refused{CodeWindowClosed}
 		}
 		if slices.Contains(refused.Codes, "invalid_upload_fb_attachments_result") {
@@ -153,7 +184,7 @@ func pancakeRefusal(ctx context.Context, client *pancake.Client, err error) erro
 		}
 		// Pancake says so of a dead token too, with a code it does not document:
 		// one that cannot read either is dead.
-		if _, err := client.FetchTags(ctx); errors.As(err, &answered) && (answered.Kind == "auth" || answered.Kind == "permission") {
+		if _, err := client.ListInboxConversations(ctx, ""); errors.As(err, &answered) && (answered.Kind == "auth" || answered.Kind == "permission") {
 			return Refused{CodeNoAccess}
 		}
 		return Refused{CodeRejected}

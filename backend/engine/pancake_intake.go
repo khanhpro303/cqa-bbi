@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pancake"
@@ -32,8 +33,8 @@ const (
 
 // PancakeIntake brings a Page's new messages into CQA within seconds instead of
 // at the next channel sync. Pancake, asked with the Page token staff also send
-// with, only tells that something happened; the messages come from Facebook as
-// in every sync.
+// with, only tells that something happened; the messages come from where every
+// sync has them: Facebook, or Pancake for the other channels.
 type PancakeIntake struct {
 	DB  *gorm.DB
 	Key string
@@ -80,8 +81,8 @@ func (p *PancakeIntake) look(ctx context.Context, channelID string, gap time.Dur
 	all := new(sync.WaitGroup)
 	due := p.DB.WithContext(ctx).Model(&models.PancakeLabelState{}).
 		Joins("JOIN channels ON channels.id = pancake_label_states.channel_id AND channels.tenant_id = pancake_label_states.tenant_id").
-		Where("channels.channel_type = 'facebook' AND channels.is_active = ?", true).
-		Where("LENGTH(pancake_label_states.page_token_encrypted) > 0").
+		Where("channels.is_active = ?", true).
+		Where("(channels.channel_type = 'facebook' AND LENGTH(pancake_label_states.page_token_encrypted) > 0 OR channels.channel_type IN ?)", channels.PancakeChannelTypes).
 		Where("(pancake_label_states.inbox_checked_at IS NULL OR pancake_label_states.inbox_checked_at <= ?)", time.Now().UTC().Add(-gap))
 	if channelID != "" {
 		due = due.Where("pancake_label_states.channel_id = ?", channelID)
@@ -146,11 +147,7 @@ func (p *PancakeIntake) page(ctx context.Context, state models.PancakeLabelState
 	if err := p.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", state.ChannelID, state.TenantID).Take(&channel).Error; err != nil {
 		return err
 	}
-	pageID := state.PancakePageID
-	if pageID == "" {
-		pageID = channel.ExternalID
-	}
-	client := pancake.NewClient(pageID, pancakelabels.PageToken(state, p.Key))
+	client := pancake.NewClient(pancakelabels.PageAccess(channel, state, p.Key))
 	if p.BaseURL != "" {
 		client.BaseURL = p.BaseURL
 	}

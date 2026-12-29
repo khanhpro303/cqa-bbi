@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func intakeChannel(t *testing.T) models.Channel {
@@ -171,5 +172,41 @@ func TestSyncRecentPassesAFailureMySQL(t *testing.T) {
 	db.DB.Model(&models.Message{}).Where("tenant_id = ?", channel.TenantID).Count(&n)
 	if n != 2 {
 		t.Errorf("%d messages, want 2", n)
+	}
+}
+
+// A Page that CQA has only through Pancake is looked at with its channel's own
+// token, from the moment it is connected.
+func TestPancakeOnlyIntakeMySQL(t *testing.T) {
+	const key = "12345678901234567890123456789012"
+	channel := intakeChannel(t)
+	credentials, err := pkg.Encrypt([]byte(`{"page_id":"spo_1","page_access_token":"own"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel.ChannelType, channel.ExternalID, channel.CredentialsEncrypted = "shopee", "spo_1", credentials
+	if err := db.DB.Save(&channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	asked, brought := "", 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path + " " + r.URL.Query().Get("page_access_token")
+		_, _ = fmt.Fprintf(w, `{"conversations":[{"id":"spo_1_2","type":"INBOX","updated_at":%q}]}`, time.Now().UTC().Format("2006-01-02T15:04:05.999999"))
+	}))
+	defer server.Close()
+	intake := &PancakeIntake{DB: db.DB, Key: key, BaseURL: server.URL, Bring: func(_ context.Context, got models.Channel, _ time.Time) error {
+		if got.ID == channel.ID {
+			brought++
+		}
+		return nil
+	}}
+	if err := pancakelabels.ConnectPage(db.DB, channel); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		intake.look(t.Context(), channel.ID, 0).Wait()
+	}
+	if asked != "/v2/pages/spo_1/conversations own" || brought == 0 {
+		t.Errorf("asked %q, brought %d", asked, brought)
 	}
 }

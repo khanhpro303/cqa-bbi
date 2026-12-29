@@ -61,6 +61,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { channelTypeIcon, pancakePagePrefix } from '../utils/channel'
 import ChannelAvatar from './channels/ChannelAvatar.vue'
 import IdentityAvatar from './channels/IdentityAvatar.vue'
 import ChatAttachmentLink from './ChatAttachmentLink.vue'
@@ -98,7 +99,7 @@ const platform = computed(() => {
   return 'messenger'
 })
 
-const platformIcon = computed(() => (platform.value === 'zalo' ? 'mdi-chat-processing-outline' : 'mdi-facebook-messenger'))
+const platformIcon = computed(() => (platform.value === 'zalo' ? 'mdi-chat-processing-outline' : pancakePagePrefix(props.channelType) ? channelTypeIcon(props.channelType) : 'mdi-facebook-messenger'))
 
 const messages = computed(() => {
   if (props.transcript?.length) return props.transcript

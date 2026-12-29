@@ -1,12 +1,13 @@
 # Quản lý tin nhắn
 
-Vào **Tin nhắn** để đọc và trả lời khách từ một nơi, không phải mở từng ứng dụng chat. Trang này gom hội thoại của Zalo cá nhân, Zalo OA và Messenger, kể cả nhóm.
+Vào **Tin nhắn** để đọc và trả lời khách từ một nơi, không phải mở từng ứng dụng chat. Trang này gom hội thoại của Zalo cá nhân, Zalo OA, Messenger, Instagram và Shopee, kể cả nhóm Zalo.
 
 | Kênh | Đọc | Trả lời từ CQA |
 | --- | --- | --- |
 | **Zalo cá nhân** (chat riêng và nhóm) | Có | Có: chữ, ảnh, file |
 | **Zalo OA** (chat riêng và nhóm) | Có | Có: chữ, ảnh |
 | **Messenger** | Có | Có: chữ, ảnh, file, qua Pancake. [Cần lưu token Pancake](#messenger-qua-pancake) |
+| **Instagram, Shopee** | Có, qua Pancake | Có: chữ, ảnh, video MP4, [qua Pancake](#instagram-shopee) |
 
 ## Giao diện hộp thư
 
@@ -25,7 +26,7 @@ Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất
 | Thao tác | Kết quả |
 | --- | --- |
 | Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
-| Các nút **Messenger / Zalo OA / Zalo cá nhân** | Chỉ xem một loại kênh. Bấm lần nữa để bỏ lọc. |
+| Các nút **Messenger / Zalo OA / Zalo cá nhân** | Chỉ xem một loại kênh. Bấm lần nữa để bỏ lọc. **Instagram** và **Shopee** có thêm nút khi workspace đã kết nối kênh đó. |
 | **Tất cả / Chưa đọc / Chờ trả lời** | Chọn nhóm hội thoại cần xem, kèm số đang có. |
 | **Bộ lọc → Kênh** | Chọn đúng một Page, OA hoặc tài khoản Zalo. Danh sách này đi theo loại kênh đang chọn. |
 | **Bộ lọc → Đánh giá** | Chọn đã/chưa đánh giá, Đạt hoặc Không đạt. |
@@ -46,7 +47,7 @@ Thanh **Hành trình khách hàng** chỉ có ở Messenger, khi hệ thống c�
 Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter để xuống dòng). Kéo thả, dán hoặc bấm nút ghim để thêm ảnh và file. Cần quyền Sửa **Hội thoại**. Mẫu **Nhân viên CS** và **Trưởng phòng Sales/CS** đã có quyền này.
 
 - **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo, OA hoặc Fanpage của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
-- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Messenger không có bot trong CQA.
+- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Messenger, Instagram và Shopee không có bot trong CQA.
 - Chữ và từng file được gửi thành các tin riêng, theo thứ tự bạn bấm gửi.
 
 | | Zalo cá nhân | Zalo OA | Messenger |
@@ -55,13 +56,15 @@ Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter đ�
 | File mỗi lần gửi | 10 file, mỗi file 10 MB, tổng 11 MB | 10 ảnh, mỗi ảnh 5 MB, tổng 11 MB | 10 file, mỗi file 10 MB, tổng 11 MB |
 | Loại file | JPG, PNG, PDF, Word, Excel, CSV, PowerPoint, TXT, ZIP, RAR, MP4 | JPG, PNG | Như Zalo cá nhân. Ảnh lớn được thu nhỏ trước khi gửi; ảnh chụp màn hình quá dài thì cắt thành từng phần |
 
+Instagram nhận 700 ký tự mỗi tin, Shopee 600 ký tự. Cả hai nhận ảnh JPG, PNG và video MP4, số lượng và dung lượng như Messenger.
+
 Tin đang gửi nằm cuối hội thoại cho tới khi đi xong. Có ba trường hợp cần để ý. Chỉ người viết tin mới thấy nút **Gửi lại** và **Bỏ tin**.
 
 - **Chưa gửi được**, kèm lý do: khách chắc chắn chưa nhận. Đọc lý do rồi bấm **Gửi lại** hoặc **Bỏ tin**. Kênh mất kết nối thì hệ thống tự thử lại trong 10 phút, quá 10 phút mới báo lỗi, để câu trả lời không đến quá muộn.
-- **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở Zalo hoặc Messenger xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
+- **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở ứng dụng của kênh xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
 - **Mất kết nối, chưa rõ tin đã đi chưa**: máy của bạn mất mạng. Có mạng lại CQA tự kiểm tra rồi báo tin đã đi hay chưa gửi được.
 
-Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được.
+Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được. Instagram và Shopee cũng có giới hạn tương tự.
 
 ### Messenger đi qua Pancake {#messenger-qua-pancake}
 
@@ -70,6 +73,13 @@ CQA gửi tin Messenger qua tài khoản Pancake của công ty, bằng **Page a
 - Chủ workspace lưu token ở **Chất lượng CSKH → Phân loại → Pancake**, chọn từng Fanpage. Đây cũng là token dùng để [đọc tag](./pancake.md); gửi tin không cần bật phân loại theo tag. Fanpage chưa có token thì vẫn đọc được, chỉ ô trả lời bị khóa.
 - Fanpage đã có token thì tin mới của khách hiện trong CQA sau khoảng 15 giây, không phải chờ lần đồng bộ kế tiếp.
 - Tin bạn gửi từ CQA cũng hiện trong Pancake và Messenger. Đồng nghiệp trả lời ở Pancake thì tin đó cũng về CQA.
+
+### Instagram và Shopee {#instagram-shopee}
+
+Hai kênh này đi hoàn toàn qua Pancake: CQA đọc tin và gửi tin bằng Page access token của trang. [Kết nối ở trang Kênh chat](./channels.md#pancake), mỗi trang Instagram hoặc mỗi shop là một kênh.
+
+- Tin mới hiện sau khoảng 15 giây. Tin gửi từ CQA cũng hiện trong Pancake, và ngược lại.
+- Chỉ có tin nhắn riêng. Bình luận dưới bài viết và đánh giá sản phẩm không vào CQA.
 
 Chưa làm được từ CQA: thu hồi tin, trích dẫn tin, tag thành viên nhóm.
 
@@ -107,7 +117,7 @@ Người có quyền Sửa **Hội thoại** thấy nút **Xuất tin nhắn** p
 | Tùy chọn | Mô tả |
 | --- | --- |
 | **Từ ngày / Đến ngày** | Khoảng thời gian bắt buộc của dữ liệu xuất. |
-| **Loại kênh** | Tất cả, Messenger, Zalo OA hoặc Zalo cá nhân. |
+| **Loại kênh** | Tất cả, hoặc một loại: Messenger, Zalo OA, Zalo cá nhân, Instagram, Shopee. |
 | **TXT** | Văn bản theo từng hội thoại, thuận tiện để người hoặc AI đọc. |
 | **CSV** | Dữ liệu dạng bảng để mở bằng Excel hoặc Google Sheets. |
 
@@ -118,5 +128,5 @@ Xuất dữ liệu dùng phạm vi ngày và loại kênh trong hộp xuất. C�
 1. Kiểm tra đúng loại kênh, kênh cụ thể và bộ lọc đánh giá.
 2. Mở **Kênh chat** để xem kênh có đang hoạt động và lần đồng bộ gần nhất có thành công không.
 3. Với Zalo cá nhân, kiểm tra thêm trạng thái gateway và bấm đồng bộ trong trang chi tiết kênh.
-4. Kênh Zalo cá nhân đưa tin mới vào ngay khi có, Messenger có token Pancake thì sau khoảng 15 giây. Riêng ảnh và file do lần đồng bộ định kỳ tải về nên có thể đến sau.
+4. Kênh Zalo cá nhân đưa tin mới vào ngay khi có, Instagram, Shopee và Messenger có token Pancake thì sau khoảng 15 giây. Riêng ảnh và file do lần đồng bộ định kỳ tải về nên có thể đến sau.
 5. Nếu kênh vừa bị tạm dừng, xem quy tắc từng loại kênh tại [Kết nối kênh chat](./channels.md).
