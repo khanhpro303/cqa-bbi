@@ -156,8 +156,15 @@ export const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 
 // The policy goes in a head of our own, ahead of anything the report holds:
 // a policy outside the first head is ignored, and the parser folds the
 // report's own <html>/<head> into this document (its styles still apply).
+// A frame does not get the app's scrollbar, so it brings its own, in a gray that
+// reads on a light and on a dark report.
+const FRAME_SCROLLBAR = '::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}'
+  + '::-webkit-scrollbar-thumb{background:rgba(128,128,128,.4) padding-box;border:2px solid transparent;border-radius:999px}'
+  + '::-webkit-scrollbar-thumb:hover{background-color:rgba(128,128,128,.65)}'
+  + '@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.4) transparent}}'
+
 export function framedHTML(html: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta charset="utf-8"><base target="_blank">`
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta charset="utf-8"><base target="_blank"><style>${FRAME_SCROLLBAR}</style>`
   return `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`
 }
 

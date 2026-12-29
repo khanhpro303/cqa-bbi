@@ -436,13 +436,13 @@ func inboxAbility(ctx context.Context, person workspacePerson, conversation mode
 	able := inbox.Ability{Reason: inbox.ReasonNotConfigured, Accept: []string{}}
 	if inboxSender != nil {
 		var err error
-		if able, err = inboxSender.Ability(ctx, conversation); err != nil {
+		if able, err = inboxSender.Ability(ctx, person.userID, conversation); err != nil {
 			log.Printf("[inbox] what can be sent to %s: %v", conversation.ID, err)
 			able.Allowed, able.Reason, able.Accept = false, inbox.ReasonNotConfigured, []string{}
 		}
 	}
-	if !person.may(models.PermMessages, "w") {
-		able.Allowed, able.Reason = false, inbox.ReasonNoPermission
+	if able.Account == inbox.AccountStaff && able.OwnerID != "" {
+		able.OwnerName = loadAgentTaskUserNames(ctx, []string{able.OwnerID})[able.OwnerID]
 	}
 	return able
 }

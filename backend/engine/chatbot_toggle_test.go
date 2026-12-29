@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/db"
@@ -76,4 +77,12 @@ func TestChatbotToggleMySQL(t *testing.T) {
 	run(`["`+personal.ID+`"]`, true, false, false)
 	run(`["personal:`+personal.ID+`"]`, true, false, true)
 	run(`["global_zalo"]`, true, true, true)
+
+	// A schedule made before the account became a staff member's own says so.
+	must(db.DB.Model(&personal).Update("metadata", `{"staff_account":true}`).Error)
+	calls = nil
+	if _, err := applyChatbotToggle(t.Context(), db.DB, tenant, `["personal:`+personal.ID+`"]`, true); err == nil || !strings.Contains(err.Error(), personal.Name) || len(calls) != 0 {
+		t.Fatalf("a bot started on a staff member's own Zalo: %v %v", err, calls)
+	}
+	run(`["personal:`+personal.ID+`"]`, false, true, true)
 }

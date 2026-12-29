@@ -45,6 +45,16 @@ export default {
   msg_copy: 'Sao chép',
   msg_copied: 'Đã sao chép',
 
+  // Whose Zalo it is on
+  msg_zalo_mine: 'Zalo của tôi',
+  msg_zalo_mine_hint: 'Chỉ hiện hội thoại trên Zalo của bạn',
+  msg_zalo_company: 'Zalo công ty',
+  msg_zalo_staff: 'Zalo của {name}',
+  msg_zalo_nobody: 'Zalo riêng chưa có chủ',
+  msg_account_change: 'Đổi Zalo để nhắn',
+  msg_account_other: 'Nhắn bằng Zalo khác',
+  msg_account_with: 'Nhắn bằng {account}',
+
   // Answering
   msg_reply_as: 'Khách thấy tin từ {name}',
   msg_reply_seen: 'Khách sẽ thấy tin này',
@@ -67,6 +77,9 @@ export default {
   msg_file_total: 'Tổng các file mỗi lần gửi tối đa {max} MB. Hãy gửi làm nhiều lần.',
 
   // Why nothing can be sent
+  msg_shut_company_account: 'Đây là Zalo công ty, bạn chỉ đọc được. Cần nhắn bằng Zalo này, nhờ quản trị viên bật quyền Nhắn bằng Zalo công ty.',
+  msg_shut_staff_account: 'Đây là Zalo của {name}, chỉ {name} nhắn được từ đây.',
+  msg_shut_nobodys_account: 'Zalo riêng này chưa có chủ nên chưa ai nhắn được. Nhờ quản trị viên chọn chủ ở trang Kênh chat.',
   msg_shut_no_permission: 'Bạn đang có quyền xem. Cần trả lời khách, nhờ quản trị viên bật quyền Sửa ở mục Hội thoại.',
   msg_shut_channel_off: 'Kênh này đang tắt nên chưa gửi được tin.',
   msg_shut_account_changed: 'Kênh đã đổi sang tài khoản {app} khác nên không gửi tiếp vào hội thoại này được.',
@@ -94,8 +107,10 @@ export default {
   msg_send_err_interrupted: 'Hệ thống khởi động lại khi đang gửi.',
   msg_send_err_invalid_message: 'Tin chưa hợp lệ.',
   msg_send_err_not_found: 'Hội thoại này không còn nữa.',
+  msg_send_err_company_account: 'Bạn chưa có quyền Nhắn bằng Zalo công ty.',
+  msg_send_err_staff_account: 'Chỉ chủ của Zalo này nhắn được.',
   msg_send_err_forbidden: 'Bạn không có quyền trả lời khách.',
-  msg_send_err_no_permission: 'Bạn không có quyền trả lời khách.',
+  msg_send_err_no_permission: 'Bạn không còn quyền nhắn bằng tài khoản này.',
   msg_send_err_account_changed: 'Kênh đã đổi sang tài khoản khác.',
   msg_send_err_unsupported: 'Kênh này chưa hỗ trợ gửi từ CQA.',
   msg_send_err_not_configured: 'Kênh này chưa cài đặt xong phần gửi tin.',

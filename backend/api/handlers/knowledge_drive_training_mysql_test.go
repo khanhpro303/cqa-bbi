@@ -164,8 +164,11 @@ func TestNoteTrainersMySQL(t *testing.T) {
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.UserTenant{})
 		db.DB.Delete(&models.Tenant{}, "id = ?", tenant)
 	})
+	if err := db.DB.Model(&models.User{}).Where("id = ?", f.users[0].ID).Update("avatar", "mascot:cat").Error; err != nil {
+		t.Fatal(err)
+	}
 	got, err := noteTrainers(t.Context(), tenant)
-	if err != nil || len(got) != 1 || got[0].UserID != f.users[0].ID {
+	if err != nil || len(got) != 1 || got[0].UserID != f.users[0].ID || got[0].Avatar != "mascot:cat" {
 		t.Fatalf("trainers = %+v, %v", got, err)
 	}
 	h := &DriveKnowledge{service: &drivekb.Service{}}

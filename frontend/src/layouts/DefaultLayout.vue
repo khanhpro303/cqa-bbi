@@ -16,7 +16,6 @@
         {{ currentTenantName }}
       </v-chip>
     </v-app-bar-title>
-    <v-spacer />
     <v-btn v-if="tenantId && testChat.modes.length" icon size="small" :aria-label="$t('tc_open')" data-guide="test-chat" data-testid="test-chat-open" @click="testChat.openOn(route)">
       <v-badge color="surface" icon="mdi-message-flash" offset-x="2" offset-y="2" location="bottom end">
         <IdentityAvatar src="mascot:robot" size="26" />
@@ -27,6 +26,14 @@
         <IdentityAvatar :src="`mascot:${mascotOf(authStore.user?.avatar)}`" size="30" />
       </v-badge>
     </v-btn>
+    <ApprovalBell
+      v-if="tenantId && !mdAndUp"
+      :key="`${tenantId}-${canReviewPersonalZalo}`"
+      :tenant-id="tenantId"
+      :oa-count="pendingCustomers.length"
+      :personal="canReviewPersonalZalo"
+      @review-oa="openGlobalApproveModal"
+    />
     <CampaignWarningBell />
   </v-app-bar>
 
@@ -175,15 +182,15 @@
         </div>
       </v-alert>
 
-      <!-- Customers of the Zalo OA who wait for approval -->
-      <NoticeBar v-if="pendingCustomers.length" :text="$t('zalo_oa_approval_notice', { count: pendingCustomers.length })" :count="pendingCustomers.length" data-testid="zalo-oa-notice">
+      <!-- Customers of the Zalo OA who wait for approval; a phone has both as an icon in the top bar -->
+      <NoticeBar v-if="mdAndUp && pendingCustomers.length" :text="$t('zalo_oa_approval_notice', { count: pendingCustomers.length })" :count="pendingCustomers.length" data-testid="zalo-oa-notice">
         <v-btn color="warning" variant="flat" class="text-none cqa-notice__way" :aria-label="$t('zalo_oa_approval_open')" @click="openGlobalApproveModal">
           <span class="cqa-notice-long">{{ $t('zalo_oa_approval_open') }}</span>
           <span class="cqa-notice-short">{{ $t('notice_review') }}</span>
         </v-btn>
       </NoticeBar>
 
-      <PersonalZaloApprovalNotice v-if="tenantId && canReviewPersonalZalo" :key="tenantId" :tenant-id="tenantId" />
+      <PersonalZaloApprovalNotice v-if="mdAndUp && tenantId && canReviewPersonalZalo" :key="tenantId" :tenant-id="tenantId" />
 
       <slot />
     </v-container>
@@ -351,6 +358,7 @@ import CampaignWarningBell from '../components/CampaignWarningBell.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import NoteDraftDialog from '../components/app-chat/NoteDraftDialog.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
+import ApprovalBell from '../components/ApprovalBell.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
 import ProfileDialog from '../components/profile/ProfileDialog.vue'

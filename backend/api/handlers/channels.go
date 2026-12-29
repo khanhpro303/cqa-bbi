@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,7 +71,10 @@ type ChannelResponse struct {
 	ImportSecret              string                               `json:"import_secret,omitempty"`
 	ImportSecretMasked        string                               `json:"import_secret_masked,omitempty"`
 	AccountOwners             []contracts.PersonalZaloAccountOwner `json:"account_owners,omitempty"`
-	CreatedAt                 time.Time                            `json:"created_at"`
+	// StaffAccount: the account is a staff member's own Zalo, StaffOwner's.
+	StaffAccount bool      `json:"staff_account,omitempty"`
+	StaffOwner   string    `json:"staff_owner,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 func ListChannels(c *gin.Context) {
@@ -94,9 +99,16 @@ func ListChannels(c *gin.Context) {
 		countMap[c.ChannelID] = c.Count
 	}
 
+	staffOwners, err := db.StaffZaloOwners(db.DB.WithContext(c.Request.Context()), channels...)
+	if err != nil {
+		log.Printf("channels: tenant=%s: load the owners of staff accounts: %v", tenantID, err)
+	}
+	ownerNames := loadAgentTaskUserNames(c.Request.Context(), slices.Collect(maps.Values(staffOwners)))
+
 	results := make([]ChannelResponse, len(channels))
 	for i, ch := range channels {
 		results[i] = channelToResponse(ch)
+		results[i].StaffOwner = ownerNames[staffOwners[ch.ID]]
 		if ch.ChannelType == "personal_zalo_import" && !canReadPersonalZaloSalesAssignment(c) {
 			results[i].Metadata = redactPersonalZaloSalesAssignmentMetadata(results[i].Metadata)
 		}
@@ -168,7 +180,7 @@ func CreateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata"})
 			return
 		}
-		if !mayWriteLegacyChannelLangflow(c, metadata) {
+		if !mayWriteLegacyChannelLangflow(c, metadata) || refuseAccountOwnersMetadata(c, metadata) {
 			return
 		}
 		if _, exists := metadata[personalzaloalerts.ConfirmedGroupsKey]; exists {
@@ -431,7 +443,7 @@ func UpdateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
 			return
 		}
-		if !mayWriteLegacyChannelLangflow(c, incoming) {
+		if !mayWriteLegacyChannelLangflow(c, incoming) || refuseAccountOwnersMetadata(c, incoming) {
 			return
 		}
 		if _, reserved := incoming[personalZaloSalesAssignmentKey]; reserved {
@@ -558,6 +570,9 @@ func UpdateChannel(c *gin.Context) {
 		switch {
 		case errors.Is(err, errInvalidPersonalZaloInternbotSettings):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_internbot_settings"})
+			return
+		case errors.Is(err, errStaffZaloNoBot):
+			c.JSON(http.StatusConflict, gin.H{"error": "staff_account_no_bot", "details": "Đây là Zalo riêng của nhân viên nên không bật bot được. Chuyển về Zalo công ty trước ở trang chi tiết kênh."})
 			return
 		case errors.Is(err, errPersonalZaloInternbotEnableSeparately):
 			c.JSON(http.StatusConflict, gin.H{"error": "internbot_enable_separately"})
@@ -1689,7 +1704,7 @@ func mayWriteLegacyChannelLangflow(c *gin.Context, metadata map[string]interface
 }
 
 func channelToResponse(ch models.Channel) ChannelResponse {
-	supportsAutoReply := channelSupportsAutoReply(ch.ChannelType)
+	supportsAutoReply := channelSupportsAutoReply(ch.ChannelType) && !ch.StaffZalo()
 	metadata := "{}"
 	hasLegacyOverride := false
 	if parsed, err := decodeMetadataObject(ch.Metadata); err == nil {
@@ -1713,6 +1728,7 @@ func channelToResponse(ch models.Channel) ChannelResponse {
 		ExternalID:                ch.ExternalID,
 		IsActive:                  ch.IsActive,
 		SupportsAutoReply:         supportsAutoReply,
+		StaffAccount:              ch.StaffZalo(),
 		AutoReplyEnabled:          supportsAutoReply && channelAutoReplyEnabled(ch),
 		HasLegacyLangflowOverride: hasLegacyOverride,
 		Metadata:                  metadata,
@@ -1788,7 +1804,7 @@ func enrichPersonalZaloImportResponse(c *gin.Context, resp *ChannelResponse, ch 
 	if err != nil {
 		return
 	}
-	accountOwners, err = normalizePersonalZaloAccountOwners(accountOwners, usersByID)
+	accountOwners, err = normalizePersonalZaloAccountOwners(presentPersonalZaloAccountOwners(accountOwners, usersByID), usersByID)
 	if err != nil {
 		return
 	}

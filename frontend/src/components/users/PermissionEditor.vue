@@ -15,7 +15,8 @@
       <section v-for="area in areas" :key="area.key" class="cqa-panel perm-area">
         <h3>{{ $t(`up_area_${area.key}`) }}<span v-if="area.key === 'ai' && role === 'member'">{{ $t('up_owner_only') }}</span></h3>
         <div v-for="feature in area.features" :key="feature.key" class="perm-row" :data-testid="`permission-${feature.key}`">
-          <v-icon class="perm-icon" :class="{ 'is-on': levelOf(feature.key) }" size="20">{{ feature.icon }}</v-icon>
+          <img v-if="feature.logo" class="perm-icon is-logo" :class="{ 'is-on': levelOf(feature.key) }" :src="feature.logo" alt="" width="20" height="20">
+          <v-icon v-else class="perm-icon" :class="{ 'is-on': levelOf(feature.key) }" size="20">{{ feature.icon }}</v-icon>
           <div class="perm-words"><strong>{{ feature.label }}</strong><span>{{ feature.hint }}</span></div>
           <div class="perm-level" role="radiogroup" :aria-label="feature.label" :style="{ '--at': levelOf(feature.key) }">
             <label v-for="(level, i) in LEVELS" :key="level" :class="{ 'is-on': levelOf(feature.key) === i }">
@@ -87,6 +88,8 @@ function apply(key: string) {
 .perm-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 14px; border-top: 1px solid var(--cqa-line); }
 .perm-icon { flex: none; color: rgba(var(--v-theme-on-surface), .34); transition: color .2s ease; }
 .perm-icon.is-on { color: rgb(var(--v-theme-primary)); }
+.perm-icon.is-logo { border-radius: 5px; opacity: .45; transition: opacity .2s ease; }
+.perm-icon.is-logo.is-on { opacity: 1; }
 .perm-words { flex: 1; min-width: 0; }
 .perm-words strong { display: block; font-size: .875rem; font-weight: 600; line-height: 1.35; }
 .perm-words span { display: block; color: var(--cqa-muted); font-size: .75rem; line-height: 1.4; }

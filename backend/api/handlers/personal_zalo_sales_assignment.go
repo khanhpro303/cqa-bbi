@@ -144,7 +144,8 @@ func resolvePersonalZaloSalesAssignment(ctx context.Context, tenantID string, ch
 	if err != nil {
 		return config, agents.Agent{}, false, err
 	}
-	if !channel.IsActive || channel.ChannelType != "personal_zalo_import" {
+	// No agent works on a staff member's own Zalo.
+	if !channel.IsActive || channel.ChannelType != "personal_zalo_import" || channel.StaffZalo() {
 		return config, agents.Agent{}, false, nil
 	}
 	agent, unique, err := personalZaloSalesAssignmentAgent(ctx, tenantID, channel.ID)
@@ -189,7 +190,7 @@ func personalZaloSalesAssignmentResponseFor(ctx context.Context, channel models.
 		return personalZaloSalesAssignmentResponse{}, err
 	}
 	agent, available, err := personalZaloSalesAssignmentAgent(ctx, channel.TenantID, channel.ID)
-	available = available && channel.IsActive && channel.ChannelType == "personal_zalo_import"
+	available = available && channel.IsActive && channel.ChannelType == "personal_zalo_import" && !channel.StaffZalo()
 	response := personalZaloSalesAssignmentResponse{
 		Available:             available,
 		Enabled:               config.Enabled,
@@ -260,6 +261,9 @@ func PatchPersonalZaloSalesAssignmentSession(c *gin.Context) {
 			Where("id = ? AND tenant_id = ? AND channel_type = ?", channel.ID, channel.TenantID, "personal_zalo_import").
 			First(&latest).Error; err != nil {
 			return err
+		}
+		if latest.StaffZalo() {
+			return errPersonalZaloSalesAssignmentUnavailable
 		}
 		previous, err := parsePersonalZaloSalesAssignmentConfig(latest)
 		if err != nil {

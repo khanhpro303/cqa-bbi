@@ -74,7 +74,11 @@
                 </v-alert>
               </section>
               <template v-if="editChannelType === 'personal_zalo_import'">
-                <section class="settings-section">
+                <section v-if="initialChannel?.staff_account" class="settings-section staff-zalo" data-testid="edit-staff-zalo">
+                  <img :src="ZALO_LOGO_URL" alt="" width="20" height="20" />
+                  <p class="text-body-2 text-medium-emphasis mb-0">{{ $t('channel_staff_no_bot') }}</p>
+                </section>
+                <section v-else class="settings-section">
                   <PersonalZaloBotModePicker
                     :model-value="editBotSettings.chatbot_mode"
                     :disabled="!canManageBotMode || saving"
@@ -281,7 +285,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useChannelStore, type Channel } from '../../stores/channels'
 import { useChatbotStore } from '../../stores/chatbot'
-import { PANCAKE_ERRORS, channelTypeLabel, pancakePagePrefix } from '../../utils/channel'
+import { PANCAKE_ERRORS, ZALO_LOGO_URL, channelTypeLabel, pancakePagePrefix } from '../../utils/channel'
 import ChannelAvatar from './ChannelAvatar.vue'
 import ComplaintCaseSettings from './ComplaintCaseSettings.vue'
 import InternalWorkAlertSettings from './InternalWorkAlertSettings.vue'
@@ -626,6 +630,7 @@ async function saveEdit() {
     const response = isAxiosError<{ error?: string; details?: string }>(error) ? error.response?.data : undefined
     const errorLabels = {
       ai_agents_off: 'ag_off_error',
+      staff_account_no_bot: 'channel_staff_no_bot',
       internbot_enable_separately: 'personal_zalo_internbot_save_mode_first',
       internbot_supervisor_unavailable: 'personal_zalo_internbot_group_unavailable',
       personal_zalo_roster_unavailable: 'personal_zalo_internbot_groups_unavailable',
@@ -773,6 +778,8 @@ async function saveEdit() {
 .editor-content { padding: 18px 20px; }
 .channel-editor__panel { min-width: 0; padding: 6px 2px 0; }
 .general-panel { display: grid; gap: 12px; padding: 0; }
+.staff-zalo { display: flex; align-items: center; gap: 10px; }
+.staff-zalo img { flex: none; border-radius: 5px; }
 .settings-section {
   min-width: 0;
   padding: 16px;

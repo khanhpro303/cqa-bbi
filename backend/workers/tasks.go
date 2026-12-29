@@ -64,6 +64,14 @@ const (
 	TypeSessionTimeout = "session:timeout"
 )
 
+// ZaloWebhookMaxRetry is how often a Zalo OA turn runs again after a passing
+// error, whether it comes straight from the webhook or merged from several
+// messages. While a model error may pass, only the last attempt tells the
+// customer and staff (see isLastAttempt), so this bounds that wait to about 1
+// to 4 minutes plus the runs. At the queue's default (25) a lasting error
+// outlives the session, the turn is dropped as stale, and nobody is told.
+const ZaloWebhookMaxRetry = 3
+
 type ZaloWebhookAttachment struct {
 	Type    string `json:"type"`
 	Payload struct {
