@@ -244,7 +244,7 @@
                 <span><strong>{{ $t(`channel_account_${use.name}`) }}</strong><small>{{ $t(`channel_account_${use.name}_hint`) }}</small></span>
               </label>
             </div>
-            <UserSelect v-model="accountOwner" :readonly="!canEditOwners || savingAccountOwners" :clearable="canEditOwners" :items="tenantUserOptions" :label="$t(staffAccount ? 'channel_account_owner' : 'channel_assigned_user')" density="compact" />
+            <UserSelect v-model="accountOwner" :readonly="!canEditOwners || savingAccountOwners" :clearable="canEditOwners && !!accountOwner" :items="tenantUserOptions" :label="$t(staffAccount ? 'channel_account_owner' : 'channel_assigned_user')" density="compact" />
             <v-alert v-if="staffAccount && !accountOwner" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="account-nobody">{{ $t('channel_account_nobody') }}</v-alert>
             <p v-if="staffAccount" class="text-body-2 text-medium-emphasis mb-4">{{ $t('channel_account_staff_groups') }}</p>
             <template v-if="otherOwners.length">
