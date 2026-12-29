@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Gọn giao diện điện thoại, avatar và thanh cuộn
+
+- Trên điện thoại, hai dải báo chờ duyệt (khách Zalo OA và bạn bè, nhóm Zalo cá nhân) gom thành một biểu tượng có số trên thanh đầu. Máy tính vẫn giữ hai dải.
+- Mục **Ai được train** ở tab Google Drive hiện ảnh đại diện từng người.
+- Các khung cuộn còn dùng thanh cuộn của trình duyệt đã chuyển sang thanh cuộn của app.
+- Chỉ đổi giao diện. Quyền và chatbot không đổi.
+
 ## 29/12/2026 · Train second brain trên Zalo gần như trong app
 
 - **[Xem và lưu bằng liên kết](/admin/drive-knowledge#train-lien-ket)**: ghi chú dài (tới 8.000 ký tự), ghi chú cho khách đọc hoặc đổi quyền đọc giờ làm được từ Zalo. Bot gửi liên kết, bạn đăng nhập, xem lại rồi bấm lưu trên trình duyệt. Ghi chú riêng của bộ phận vẫn làm ở Hỏi CQA.

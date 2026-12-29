@@ -137,7 +137,7 @@ function onKey(event: KeyboardEvent) {
 
 .lane-panel { position: relative; display: flex; flex: 1 1 0; min-block-size: 0; overflow: hidden; }
 .lane-view { flex: 1 1 0; min-inline-size: 0; }
-.lane-scroll { display: grid; align-content: start; gap: 12px; padding: 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lane-scroll { display: grid; align-content: start; gap: 12px; padding: 14px; overflow-y: auto; overscroll-behavior: contain; }
 .lane-scroll > * { min-inline-size: 0; }
 .lane-scroll:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 

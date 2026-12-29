@@ -40,7 +40,13 @@
       <li data-testid="kd-train-who">
         <div class="train-about">
           <strong>{{ t('kd_train_who') }}</strong>
-          <p>{{ training.trainers.length ? training.trainers.map((person) => person.name).join(', ') : t('kd_train_nobody') }}</p>
+          <div v-if="training.trainers.length" class="train-people">
+            <span v-for="person in training.trainers" :key="person.user_id" class="train-person">
+              <IdentityAvatar :name="person.name" :src="person.avatar" size="24" />
+              <span>{{ person.name }}</span>
+            </span>
+          </div>
+          <p v-else>{{ t('kd_train_nobody') }}</p>
         </div>
         <div class="train-actions"><v-btn variant="text" class="text-none" :to="`/${tenantId}/users`">{{ t('kd_train_users') }}</v-btn></div>
       </li>
@@ -66,6 +72,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 import { providerRedirect } from '../utils/provider-redirect'
+import IdentityAvatar from './channels/IdentityAvatar.vue'
 
 interface Training {
   can_edit: boolean
@@ -75,7 +82,7 @@ interface Training {
   author: { email: string; error: string } | null
   author_works: boolean
   google_ready: boolean
-  trainers: { user_id: string; name: string }[]
+  trainers: { user_id: string; name: string; avatar?: string }[]
 }
 
 const props = defineProps<{ tenantId: string; canEdit: boolean; serviceEmail: string }>()
@@ -175,6 +182,9 @@ li + li { border-top: 1px solid var(--cqa-line); }
 .train-about { display: flex; flex: 1 1 260px; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .train-about strong { display: inline-flex; align-items: center; gap: 7px; font-size: .9375rem; font-weight: 650; line-height: 1.4; }
 .train-about p { flex-basis: 100%; margin: 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.train-people { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.train-person { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 12px 3px 4px; border: 1px solid var(--cqa-line); border-radius: 999px; font-size: .8125rem; line-height: 1.5; }
+.train-person > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .train-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .train-actions .v-btn { letter-spacing: normal; }
 .train-actions .v-btn--variant-text { margin-inline-end: -16px; }
