@@ -11,7 +11,7 @@ Mở **Tác vụ AI → Tạo tác vụ mới**, chọn **Báo cáo vận hành 
 1. Chọn hôm qua hoặc hôm nay đến thời điểm chạy.
 2. Chọn phần Zalo, Messenger hoặc cả hai.
 3. Chọn số nhóm khách được liệt kê trong tin Zalo.
-4. Chọn có gửi kèm ảnh biểu đồ Messenger hay không.
+4. Khi chọn phần Messenger, bạn có thể bật gửi kèm ảnh biểu đồ vào nhóm Zalo. Bỏ chọn Messenger sẽ tắt và khóa tùy chọn gửi ảnh.
 5. Chọn nơi nhận và lịch chạy.
 
 Nếu không chọn kênh đầu vào, báo cáo lấy tất cả kênh Zalo và Fanpage mà tác vụ được phép đọc.
