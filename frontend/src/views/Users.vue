@@ -57,6 +57,7 @@
                 <td>
                   <v-autocomplete
                     v-if="canManageMembers"
+                    :key="`${u.user_id}:${keptLinks}`"
                     :model-value="mappedWhitelistIdsForUser(u.user_id)"
                     :items="whitelistOptionsForUser(u.user_id)"
                     item-title="title"
@@ -218,6 +219,7 @@
                     class="users-inline-picker users-inline-picker--single"
                     :loading="Boolean(savingWhitelistUser[item.id])"
                     :disabled="Boolean(savingWhitelistUser[item.id])"
+                    :key="`${item.id}:${keptLinks}`"
                     :data-testid="`whitelist-user-select-${item.id}`"
                     @update:model-value="val => mapWhitelistSystemUser(item, val)"
                   />
@@ -764,9 +766,19 @@ async function addWhitelist() {
   }
 }
 
+/** The ✕ of a picker is small and close to the name: it asks before it unlinks. */
+const keptLinks = ref(0)
+function mayUnlink(items: { name: string }[]) {
+  if (confirm(t('users_whitelist_confirm_unlink', { names: items.map(({ name }) => name).join(', ') }))) return true
+  // The picker has already dropped the name by itself: drawn anew, it shows it again.
+  keptLinks.value++
+  return false
+}
+
 async function mapWhitelistSystemUser(item: any, nextUserId: string | null) {
   const userId = (nextUserId || '').trim()
   if (userId === (item.user_id || '')) return
+  if (!userId && !mayUnlink([item])) return
   savingWhitelistUser.value = { ...savingWhitelistUser.value, [item.id]: true }
   try {
     const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${item.id}/user`, {
@@ -791,6 +803,7 @@ async function updateUserWhitelistMappings(userId: string, nextIds: string[]) {
   const added = nextIds.filter(id => !currentIds.includes(id))
   const removed = currentIds.filter(id => !nextIds.includes(id))
   if (added.length === 0 && removed.length === 0) return
+  if (removed.length && !mayUnlink(mappedWhitelistItemsForUser(userId).filter(item => removed.includes(item.id)))) return
   savingUserWhitelist.value = { ...savingUserWhitelist.value, [userId]: true }
   try {
     for (const id of added) {

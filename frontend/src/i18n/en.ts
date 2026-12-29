@@ -269,6 +269,10 @@ export default {
   facebook_account_already_linked: 'A Facebook account is already linked on one side of this connection. Unlink it first.',
 
   // Navigation
+  nav_section_customers: 'Customers',
+  nav_section_ai: 'AI and chatbots',
+  nav_section_records: 'Reports and logs',
+  nav_section_system: 'System',
   nav_home: 'Home',
   nav_channels: 'Channels',
   nav_jobs: 'AI Tasks',
@@ -1359,6 +1363,7 @@ export default {
   users_whitelist_toast_linked_live: 'Staff member verified their Zalo account',
   users_whitelist_toast_load_err: 'Failed to load Zalo whitelist',
   users_whitelist_toast_add_direct_success: 'Staff member added directly to whitelist',
+  users_whitelist_confirm_unlink: 'Unlink the Zalo account of {names} from this user? You can link it again later.',
   users_whitelist_confirm_delete: 'Are you sure you want to remove this staff member from the Zalo whitelist?',
   users_whitelist_toast_delete_success: 'Removed from whitelist successfully',
   users_whitelist_toast_delete_error: 'Error removing from whitelist',

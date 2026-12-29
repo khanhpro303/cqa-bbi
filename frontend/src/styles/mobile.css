@@ -97,6 +97,17 @@
     mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 28px), transparent 100%);
   }
 
+  /* Tabs that do not fit take a second line instead of going out of the screen. Pages with a tab
+     strip of their own, and the sheets of a file, keep one line. */
+  .v-tabs--horizontal:not(.crm-tabs *, .channel-nav, .channel-editor__nav, .av-sheets, .v-tabs--grow, .v-tabs--fixed-tabs) {
+    height: auto;
+    .v-slide-group__container { -webkit-mask-image: none; mask-image: none; }
+    .v-slide-group__content { flex: 1 1 0; flex-wrap: wrap; gap: 4px; min-width: 0; }
+    .v-tab.v-btn { flex: 0 0 auto; min-width: 0; max-width: 100%; height: 40px; padding-inline: 12px; border-radius: 10px; }
+    .v-tab--selected { background: rgba(var(--v-theme-primary), 0.09); }
+    .v-tab__slider { display: none; }
+  }
+
   /* chip rows (periods, status filters) swipe sideways; the fade shows that more chips are there */
   .v-chip-group:not(.v-chip-group--column) .v-slide-group__prev,
   .v-chip-group:not(.v-chip-group--column) .v-slide-group__next { display: none; }

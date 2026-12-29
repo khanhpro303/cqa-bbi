@@ -482,3 +482,5 @@ td.cqa-actions-cell { width: 1%; white-space: nowrap; text-align: end; }
 :where(.v-alert--variant-tonal) > .v-alert__content { color: color-mix(in srgb, currentcolor 36%, rgb(var(--v-theme-on-surface))); }
 /* An outlined card without a color draws a black frame and lets the page show through. */
 :where(.v-card--variant-outlined:not([class*='text-'], [class*='bg-'], [class*='border-'])) { border-color: rgba(var(--v-theme-on-surface), 0.14); background-color: rgb(var(--v-theme-surface)); }
+/* An outlined button or chip without a color draws a black line; with one, a hard line in it. */
+:where(.v-btn--variant-outlined:not(.v-btn-group > *), .v-chip--variant-outlined) { border-color: color-mix(in srgb, currentcolor 30%, transparent); }

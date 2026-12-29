@@ -88,23 +88,7 @@
     <v-divider v-if="tenantId" class="mb-1" />
 
     <!-- Nav items -->
-    <v-list density="comfortable" nav data-guide="menu">
-      <v-list-item
-        v-for="item in navItems"
-        :key="item.route"
-        :to="item.route"
-        :exact="item.exact"
-        :active="isItemActive(item)"
-        :prepend-icon="item.icon"
-        :title="$t(item.label)"
-        rounded="lg"
-        color="primary"
-        class="mb-1"
-        @click="onNavClick"
-      >
-        <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t(item.label)" />
-      </v-list-item>
-    </v-list>
+    <NavMenu :items="navItems" :path="route.path" :phone="!mdAndUp" :shown="drawer" :rail="isRail" @pick="onNavClick" />
 
     <template #append>
       <v-divider />
@@ -359,6 +343,7 @@ import { formatTime } from '../components/agent-sessions/sessionFormat'
 import AppChat from '../components/app-chat/AppChat.vue'
 import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
+import NavMenu, { type NavItem } from '../components/NavMenu.vue'
 import NoticeBar from '../components/NoticeBar.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import CampaignWarningBell from '../components/CampaignWarningBell.vue'
@@ -387,12 +372,12 @@ const { mdAndUp } = useDisplay()
 const { t, locale } = useI18n()
 
 const drawer = ref(mdAndUp.value)
-// On a phone the 21-item menu is taller than the screen: open it with the current page in view.
+// A menu taller than the screen opens with the current page in view.
 watch(drawer, async (open) => {
   if (!open || mdAndUp.value) return
   await nextTick()
   setTimeout(() => {
-    document.querySelector('.app-sidebar .v-list-item--active')?.scrollIntoView({ block: 'center' })
+    document.querySelector('.app-sidebar .v-list-item--active')?.scrollIntoView({ block: 'nearest' })
   }, 250)
 })
 const rail = ref(false)
@@ -563,47 +548,39 @@ watch(() => route.name === 'dashboard' && !!authStore.tenantPerms.role && authSt
   if (isNew && guide.view === 'closed') guide.open()
 }, { immediate: true })
 
-const navItems = computed(() => {
+const navItems = computed<NavItem[]>(() => {
   if (!tenantId.value) return []
   const base = `/${tenantId.value}`
-  type NavEntry = { icon: string; label: string; route: string; exact: boolean; perm: string | null; readPerm?: string; anyPerm?: string[] }
+  type NavEntry = NavItem & { perm: string | null; readPerm?: string; anyPerm?: string[] }
   const all: NavEntry[] = [
-    { icon: 'mdi-view-dashboard', label: 'nav_home', route: base, exact: true, perm: null },
-    { icon: 'mdi-connection', label: 'nav_channels', route: `${base}/channels`, exact: false, perm: 'channels' },
-    { icon: 'mdi-forum', label: 'nav_messages', route: `${base}/messages`, exact: false, perm: 'messages' },
-    { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, perm: 'service_quality' },
-    { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, perm: null },
-    { icon: 'mdi-bookmark-multiple-outline', label: 'nav_agent_memory', route: `${base}/agent-memory`, exact: false, perm: null },
-    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'reports' },
-    { icon: 'mdi-robot', label: 'nav_jobs', route: `${base}/jobs`, exact: false, perm: 'jobs' },
-    { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, perm: 'logs' },
-    { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, perm: 'logs' },
-    { icon: 'mdi-bell-ring', label: 'nav_notification_logs', route: `${base}/notifications`, exact: false, perm: null, anyPerm: ['jobs', 'logs'] },
-    { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, perm: 'settings' },
-    { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, perm: 'ai_engines' },
-    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: null, anyPerm: ['ai_agent_management', 'sales_agent_management'] },
-    { icon: 'mdi-robot-happy-outline', label: 'nav_my_assistants', route: `${base}/my-assistants`, exact: false, perm: 'personal_assistants' },
-    { icon: 'mdi-flag-checkered', label: 'ag_tab_missions', route: `${base}/sales-missions`, exact: false, perm: 'sales_missions' },
-    { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, perm: 'ai_agents' },
-    { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'knowledge' },
-    { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, perm: null, anyPerm: ['crm', 'orders'] },
-    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, perm: 'orders' },
-    { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, perm: 'settings' },
-    { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: null, anyPerm: ['settings', 'ai_configuration'] },
+    { icon: 'mdi-view-dashboard', label: 'nav_home', route: base, exact: true, section: '', perm: null },
+    { icon: 'mdi-connection', label: 'nav_channels', route: `${base}/channels`, exact: false, section: 'customers', perm: 'channels' },
+    { icon: 'mdi-forum', label: 'nav_messages', route: `${base}/messages`, exact: false, section: 'customers', perm: 'messages' },
+    { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, section: 'customers', perm: 'service_quality' },
+    { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, section: 'customers', perm: null },
+    { icon: 'mdi-bookmark-multiple-outline', label: 'nav_agent_memory', route: `${base}/agent-memory`, exact: false, section: 'ai', perm: null },
+    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, section: 'records', perm: 'reports' },
+    { icon: 'mdi-robot', label: 'nav_jobs', route: `${base}/jobs`, exact: false, section: 'ai', perm: 'jobs' },
+    { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, section: 'records', perm: 'logs' },
+    { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, section: 'records', perm: 'logs' },
+    { icon: 'mdi-bell-ring', label: 'nav_notification_logs', route: `${base}/notifications`, exact: false, section: 'records', perm: null, anyPerm: ['jobs', 'logs'] },
+    { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, section: 'system', perm: 'settings' },
+    { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, section: 'ai', perm: 'ai_engines' },
+    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, section: 'ai', perm: null, anyPerm: ['ai_agent_management', 'sales_agent_management'] },
+    { icon: 'mdi-robot-happy-outline', label: 'nav_my_assistants', route: `${base}/my-assistants`, exact: false, section: 'ai', perm: 'personal_assistants' },
+    { icon: 'mdi-flag-checkered', label: 'ag_tab_missions', route: `${base}/sales-missions`, exact: false, section: 'ai', perm: 'sales_missions' },
+    { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, section: 'ai', perm: 'ai_agents' },
+    { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, section: 'ai', perm: 'knowledge' },
+    { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, section: 'customers', perm: null, anyPerm: ['crm', 'orders'] },
+    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, section: 'customers', perm: 'orders' },
+    { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, section: 'system', perm: 'settings' },
+    { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, section: 'system', perm: null, anyPerm: ['settings', 'ai_configuration'] },
   ]
   return all.filter(item =>
     (!item.perm || authStore.canView(item.perm)) &&
     (!item.readPerm || authStore.canView(item.readPerm)) &&
     (!item.anyPerm || item.anyPerm.some(p => authStore.canView(p))))
 })
-
-const isItemActive = (item: any) => {
-  const currentPath = route.path
-  if (item.exact) {
-    return currentPath === item.route
-  }
-  return currentPath === item.route || currentPath.startsWith(item.route + '/')
-}
 
 const userLabel = computed(() => authStore.user?.name || authStore.user?.email || '')
 
@@ -846,12 +823,12 @@ async function deleteGlobalCustomer(customerId: string) {
   line-height: 1.3;
 }
 
-.app-sidebar.v-navigation-drawer--rail .v-list--nav {
+.app-sidebar.v-navigation-drawer--rail :deep(.v-list--nav) {
   padding-inline: 4px;
 }
 
 /* Center the icon in the actual item width, including when a scrollbar takes space. */
-.app-sidebar.v-navigation-drawer--rail .v-list-item--nav {
+.app-sidebar.v-navigation-drawer--rail :deep(.v-list-item--nav) {
   --v-list-prepend-gap: 0px;
   grid-template-columns: max-content 0 0;
   justify-content: center;

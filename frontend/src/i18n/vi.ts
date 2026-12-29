@@ -269,6 +269,10 @@ export default {
   facebook_account_already_linked: 'Một trong hai tài khoản đã có liên kết Facebook khác. Hãy hủy liên kết trước.',
 
   // Navigation
+  nav_section_customers: 'Khách hàng',
+  nav_section_ai: 'AI và chatbot',
+  nav_section_records: 'Báo cáo và nhật ký',
+  nav_section_system: 'Hệ thống',
   nav_home: 'Trang chủ',
   nav_channels: 'Kênh chat',
   nav_jobs: 'Tác vụ AI',
@@ -1358,6 +1362,7 @@ export default {
   users_whitelist_toast_linked_live: 'Nhân viên đã xác thực Zalo thành công',
   users_whitelist_toast_load_err: 'Không thể tải whitelist Zalo',
   users_whitelist_toast_add_direct_success: 'Đã thêm nhân viên trực tiếp vào Whitelist',
+  users_whitelist_confirm_unlink: 'Gỡ liên kết Zalo của {names} khỏi tài khoản này? Bạn có thể gắn lại sau.',
   users_whitelist_confirm_delete: 'Xóa nhân viên này khỏi whitelist Zalo?',
   users_whitelist_toast_delete_success: 'Đã xóa khỏi whitelist',
   users_whitelist_toast_delete_error: 'Lỗi xóa whitelist',
