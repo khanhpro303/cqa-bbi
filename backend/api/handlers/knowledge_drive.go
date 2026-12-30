@@ -485,8 +485,8 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 		TenantID: middleware.GetTenantID(c), Tag: tags[0], Audience: req.Audience, Departments: departments, Purpose: req.Purpose,
 		UpdatedBy: middleware.GetUserEmail(c),
 	}
-	if err := h.changeRights(c, func(tx *gorm.DB) ([]string, error) {
-		return nil, tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns(changed)}).Create(&row).Error
+	if err := h.changeRights(c, func(tx *gorm.DB) (bool, []string, error) {
+		return true, nil, tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns(changed)}).Create(&row).Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return
@@ -496,18 +496,20 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 }
 
 // changeRights changes the rights table and has it copied into the vault.
-// change returns the tags it deletes. The copy goes on after the answer: the
-// rights count whether or not Google Drive takes it.
-func (h *DriveKnowledge) changeRights(c *gin.Context, change func(tx *gorm.DB) (removed []string, err error)) error {
+// change reports whether it changed a right and which tags it removed. The
+// copy goes on after the answer: the rights count whether Google Drive takes it.
+func (h *DriveKnowledge) changeRights(c *gin.Context, change func(tx *gorm.DB) (changed bool, removed []string, err error)) error {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	changed := false
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		removed, err := change(tx)
-		if err != nil {
+		applied, removed, err := change(tx)
+		if err != nil || !applied {
 			return err
 		}
+		changed = true
 		return h.service.RequestRightsCopy(tx, tenantID, removed...)
 	})
-	if err == nil {
+	if err == nil && changed {
 		go h.service.CopyRightsNow(context.WithoutCancel(ctx), tenantID)
 	}
 	return err
@@ -516,10 +518,10 @@ func (h *DriveKnowledge) changeRights(c *gin.Context, change func(tx *gorm.DB) (
 func (h *DriveKnowledge) DeleteRight(c *gin.Context) {
 	tag := knowledge.NormalizeTag(c.Query("tag"))
 	found := false
-	if err := h.changeRights(c, func(tx *gorm.DB) ([]string, error) {
+	if err := h.changeRights(c, func(tx *gorm.DB) (bool, []string, error) {
 		deleted := tx.Where("tenant_id = ? AND tag = ?", middleware.GetTenantID(c), tag).Delete(&models.KnowledgeAccessTag{})
 		found = deleted.RowsAffected > 0
-		return []string{tag}, deleted.Error
+		return found, []string{tag}, deleted.Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return

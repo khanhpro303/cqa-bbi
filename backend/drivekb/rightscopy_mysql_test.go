@@ -184,3 +184,45 @@ func TestRightsCopyFollowsTheFolderMySQL(t *testing.T) {
 		t.Fatalf("%d copies wait without a folder, %v", rows, err)
 	}
 }
+
+func TestRightsCopyStopsWhenFolderDisconnectsDuringReadMySQL(t *testing.T) {
+	for _, scenario := range []string{"table needs rewriting", "table already matches"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newRightsVault(t)
+			original := h.drive.textOf(rightsMemory)
+			if scenario == "table already matches" {
+				var err error
+				original, _, err = copyRights(original, h.rights(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.drive.put(rightsMemory, testRoot, "MEMORY.md", original)
+			}
+			h.askCopy()
+			var disconnectErr error
+			disconnected := false
+			h.drive.set(func() {
+				h.drive.onRead = func(id string) {
+					if id == rightsMemory && !disconnected {
+						disconnected = true
+						disconnectErr = h.svc.Disconnect(context.Background(), h.tenant)
+					}
+				}
+			})
+			h.svc.CopyRightsNow(context.Background(), h.tenant)
+			// textOf takes the fake server's mutex after the content request.
+			got := h.drive.textOf(rightsMemory)
+			if !disconnected || disconnectErr != nil || h.source().Enabled {
+				t.Fatalf("disconnect during read = %t, %v", disconnected, disconnectErr)
+			}
+			if got != original {
+				t.Fatal("copy wrote to the disconnected folder")
+			}
+			for _, right := range h.rights() {
+				if right.Purpose != nil {
+					t.Fatalf("copy imported a purpose from the disconnected folder: %s", right.Tag)
+				}
+			}
+		})
+	}
+}

@@ -1,7 +1,9 @@
 package drivekb
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log"
 	"runtime/debug"
 	"slices"
@@ -161,6 +163,33 @@ func (s *Service) copyRightsOf(ctx context.Context, row models.KnowledgeRightsCo
 		return err
 	}
 	writer := client.with(writeScope, nil)
+	// An admin can disconnect, move, or rotate the key while Drive is being
+	// read. Hold the source row during each write, including imports into the
+	// app when the table on Drive already matches.
+	withCurrentSource := func(ctx context.Context, write func(*gorm.DB) error) error {
+		return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var current models.DriveKnowledgeSource
+			err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("credentials_encrypted").
+				Take(&current, "tenant_id = ? AND folder_id = ? AND enabled = ?", row.TenantID, row.FolderID, true).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return refuseNote("drive_off", "Kho Google Drive đã ngắt kết nối hoặc đổi cấu hình.")
+			}
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(current.CredentialsEncrypted, src.CredentialsEncrypted) {
+				return refuseNote("drive_off", "Kho Google Drive đã ngắt kết nối hoặc đổi cấu hình.")
+			}
+			return write(tx)
+		})
+	}
+	replace := func(ctx context.Context, fileID string, content []byte) (file driveFile, err error) {
+		err = withCurrentSource(ctx, func(_ *gorm.DB) error {
+			file, err = writer.replace(ctx, fileID, content)
+			return err
+		})
+		return file, err
+	}
 	today := s.now().In(s.location(row.TenantID)).Format(time.DateOnly)
 	var purposes map[string]string
 	if err := s.again(ctx, client, func() error {
@@ -171,16 +200,21 @@ func (s *Service) copyRightsOf(ctx context.Context, row models.KnowledgeRightsCo
 			}
 			text, purposes, err = copyRights(text, rights, row.Removed)
 			return text, err
-		})
+		}, replace)
 	}); err != nil {
 		return err
 	}
 	// From here on the app has the words too, and they can be changed there.
-	for tag, purpose := range purposes {
-		if err := db.DB.WithContext(ctx).Model(&models.KnowledgeAccessTag{}).Where("tenant_id = ? AND tag = ? AND purpose IS NULL", row.TenantID, tag).
-			UpdateColumn("purpose", purpose).Error; err != nil {
-			return err
-		}
+	if len(purposes) == 0 {
+		return nil
 	}
-	return nil
+	return withCurrentSource(ctx, func(tx *gorm.DB) error {
+		for tag, purpose := range purposes {
+			if err := tx.Model(&models.KnowledgeAccessTag{}).Where("tenant_id = ? AND tag = ? AND purpose IS NULL", row.TenantID, tag).
+				UpdateColumn("purpose", purpose).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

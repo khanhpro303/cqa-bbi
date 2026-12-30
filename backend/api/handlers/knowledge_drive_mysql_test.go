@@ -325,6 +325,17 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	if state := settled()["rights_copy"].(map[string]any); state["error"] != drivekb.ErrCredentials || state["next_at"] != nil {
 		t.Fatalf("copy = %v", state)
 	}
+	var copyBefore, copyAfter models.KnowledgeRightsCopy
+	if err := database.Take(&copyBefore, "tenant_id = ?", tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	call(h.DeleteRight, http.MethodDelete, "tag=chi-co-trong-memory", "", http.StatusOK)
+	if err := database.Take(&copyAfter, "tenant_id = ?", tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	if copyAfter.Asked != copyBefore.Asked || !slices.Equal(copyAfter.Removed, copyBefore.Removed) {
+		t.Fatalf("deleting an absent tag changed the copy: asked = %d, removed = %v", copyAfter.Asked, copyAfter.Removed)
+	}
 
 	// Notes with the pending tag are counted, not offered for rights.
 	waiting := note(tenant, "cho", "a", "a", drivekb.PendingTag)

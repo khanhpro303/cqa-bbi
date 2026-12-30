@@ -223,7 +223,9 @@ func (s *Service) save(ctx context.Context, d *models.DriveNoteDraft) (string, e
 		if !table.wanted || d.HasDone(table.step) || d.WhySkipped(table.step) != "" {
 			continue
 		}
-		err := s.again(ctx, client, func() error { return addToFile(ctx, client, writer, src.FolderID, table.file, today, table.add) })
+		err := s.again(ctx, client, func() error {
+			return addToFile(ctx, client, writer, src.FolderID, table.file, today, table.add, writer.replace)
+		})
 		if err != nil && !final(err) {
 			return table.step, err
 		}
@@ -474,7 +476,8 @@ func nameTaken(ctx context.Context, client *driveClient, src models.DriveKnowled
 
 // addToFile changes one of the vault's own files by the text it has right now.
 // The writer signs in first: nothing slow may come between reading and changing.
-func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, day string, add func(text string) (string, error)) error {
+func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, day string, add func(text string) (string, error),
+	replace func(context.Context, string, []byte) (driveFile, error)) error {
 	if _, err := writer.accessToken(ctx); err != nil {
 		return err
 	}
@@ -498,7 +501,7 @@ func addToFile(ctx context.Context, client, writer *driveClient, rootID, name, d
 	if err != nil || text == string(data) {
 		return err
 	}
-	_, err = writer.replace(ctx, f.ID, []byte(touchUpdated(text, day)))
+	_, err = replace(ctx, f.ID, []byte(touchUpdated(text, day)))
 	return err
 }
 
