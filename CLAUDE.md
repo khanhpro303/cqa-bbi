@@ -5,7 +5,7 @@ TUÂN THỦ TUYỆT ĐỐI:
 0. Mục tiêu hướng tới đây là app all in one, nhân viên chỉ cần làm việc trong 1 platform duy nhất tương tác và reach out được ra các hệ thống khác, system design chuẩn <20 nhân sự có thể dùng đồng thời
 1. Không bao giờ thay đổi hay làm ảnh hưởng bất kỳ luồng nào gây nợ hệ thống, không gây ảnh hưởng chéo hoặc làm thay đổi hành vi của chatbot, không vi phạm hệ thống harness đã build hiện tại
 2. Bất kỳ sự thay đổi, cải thiện nào về hệ thống phải ưu tiên sử dụng các luồng đã build sẵn có, chưa có thì mới build mới nhưng vẫn tuân thủ nguyên tắc số 1; đảm bảo dùng subagent phản biện, review lẫn nhau (nếu có yêu cầu mới dùng model bên ngoài, còn không thì thôi) để có sự suy xét nhất quán
-3. Khi cập nhật hay sửa chữa một tính năng hay một giao diện mới cần thiết review lại phần phân quyền của người dùng hệ thống và UI UX chung của toàn app và các description tính năng trong app ("làm được gì...?") và docs của app để làm đồng bộ, tránh thiếu nhất quán
+3. Khi cập nhật hay sửa chữa một tính năng hay một giao diện mới cần thiết review lại phần phân quyền của người dùng hệ thống và UI UX chung của toàn app và các description tính năng trong app ("làm được gì...?") và docs của app và phần giao diện màn hình hướng dẫn người dùng mới đăng nhập lần đầu để làm đồng bộ, tránh thiếu nhất quán
 4. Bất kỳ sự tinh chỉnh, cải thiện, nâng cấp năng lực hay tính năng AI nào cũng làm trên nguyên tắc MCP tool của nó, gắn thêm vào hệ thống sẵn có, và cân nhắc thêm lớp phân quyền của từng người dùng được phép khai thác
 5. Luôn điều tra và check kỹ codebase trước khi tư duy, trả lời hay hành động gì, tránh kết luận vội hay võ đoán
 6. Khi thay đổi UI UX webapp phải cân nhắc sửa luôn mobile UI UX cho chính thay đổi đó
