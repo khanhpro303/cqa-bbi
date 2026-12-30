@@ -229,6 +229,8 @@ func ERPMCP(c *gin.Context) {
 			if failed, _ := result["isError"].(bool); !failed {
 				result = withJITMemories(c.Request.Context(), permissionToken, turn.permissions, toolName, callArgs, result)
 			}
+			// Last, after a guide that ends the search at the chatbot documents.
+			result = withSearchDriveToo(c.Request.Context(), tenantID, agentType, turn, toolName, result)
 		}
 		if timing != nil {
 			timing.outcome = "ok"
@@ -284,9 +286,11 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
-		listed = append(listed, visibleSecondBrainMCPTools(agentType, turn)...)
+		staffDrive := visibleStaffDriveMCPTools(c.Request.Context(), tenantID, agentType, turn)
+		listed = append(listed, askSearchDrive(visibleSecondBrainMCPTools(agentType, turn), len(staffDrive) > 0)...)
 		listed = append(listed, visibleAppReadMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleChartMCPTools(turn)...)
+		listed = append(listed, staffDrive...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -315,7 +319,12 @@ func ERPMCP(c *gin.Context) {
 			// A customer with a sales mission: the agent's mission tools.
 			listed = append(listed, salesMissionToolsForTurn(c.Request.Context(), tenantID, turn.permissions)...)
 		}
-		reply(gin.H{"tools": wordTools(engine.LoadToolTexts(c.Request.Context(), tenantID), listed)})
+		texts := engine.LoadToolTexts(c.Request.Context(), tenantID)
+		listed = wordTools(texts, listed)
+		if len(staffDrive) > 0 {
+			describeSearchDriveToo(texts, listed)
+		}
+		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
 			Name      string                     `json:"name"`
@@ -375,6 +384,12 @@ func ERPMCP(c *gin.Context) {
 		// the task tools below.
 		if params.Name == agents.ToolEmailCustomer && (turn.permissions == nil || turn.permissions.AgentTaskID == "") {
 			reply(handleCustomerEmailTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
+			return
+		}
+		// So is this one: there it reads what the staff member may, here what is
+		// open to all of them.
+		if params.Name == agents.ToolSearchDrive && staffDriveTurn(tenantID, agentType, turn.permissions) {
+			reply(handleStaffDriveTool(c.Request.Context(), tenantID, turn.permissions, params.Arguments))
 			return
 		}
 		if agenttask.IsTool(params.Name) {

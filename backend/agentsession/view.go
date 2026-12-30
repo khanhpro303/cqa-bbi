@@ -68,7 +68,7 @@ type Person struct {
 	ID     string `json:"id,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Kind   string `json:"kind,omitempty"`
-	Avatar string `json:"avatar,omitempty"` // web users only; see db.UserAvatars
+	Avatar string `json:"avatar,omitempty"` // web users only (db.UserAvatars); the API reads others' from their channel
 }
 
 // Ref names a channel or a group.

@@ -82,7 +82,7 @@ export default {
   guide_knowledge_add_title: 'Teach the bot with documents',
   guide_knowledge_add_text: 'Upload a file, type text or paste a link. The bot looks these up when it answers customers.',
   guide_knowledge_drive_title: 'The notes on Google Drive',
-  guide_knowledge_drive_text: 'Connect the folder with the notes of the company in this tab. Staff ask through Ask CQA and only get the notes they may read. The bot that answers customers does not use them.',
+  guide_knowledge_drive_text: 'Connect the folder with the notes of the company in this tab. Staff ask through Ask CQA and only get the notes they may read. Tick “Search the Google Drive library” on the staff agent in Agents AI and they can ask on Zalo too, in the notes open to all staff. The bot that answers customers does not use them.',
   guide_knowledge_try_title: 'Ask like a customer',
   guide_knowledge_try_text: 'Press the small robot in the corner to open the test chat, then write as a customer to see how the bot answers. This is a test session, customers never see it.',
   guide_knowledge_try_text_phone: 'Tap the robot in the top bar to open the test chat, then write as a customer to see how the bot answers. This is a test session, customers never see it.',

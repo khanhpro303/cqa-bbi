@@ -184,6 +184,7 @@ var standalonePrompts = []string{
 	engine.PromptBusinessScope,      // added to the classifiers' prompts
 	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
 	engine.PromptSecondBrainIntent,  // likewise
+	engine.PromptStaffDriveIntent,   // likewise
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,

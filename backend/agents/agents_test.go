@@ -470,23 +470,30 @@ func TestConversationToolsAreTicked(t *testing.T) {
 	}
 }
 
-// The Drive store is searched with a person's own rights, so only their
-// assistants have it: a company agent is neither saved with it nor given it.
-func TestDriveSearchIsForAssistants(t *testing.T) {
+// A person's assistants search the Drive store with that person's rights. A staff
+// agent of the company may have it ticked too, to answer staff in their own
+// chats: whoever serves customers may not, and its tasks do not have it.
+func TestDriveSearchIsForStaff(t *testing.T) {
 	draft := personalDraft("Trợ lý")
 	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolSearchDrive}
 	saved, err := Normalize(draft)
 	if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || !slices.Contains(saved.TaskTools(), ToolSearchDrive) {
 		t.Errorf("an assistant with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
 	}
-	draft.Key, draft.Kind, draft.OwnerUserID, draft.Audience = "kho", "", "", AudienceStaff
-	var refused *ValidationError
-	if _, err := Normalize(draft); !errors.As(err, &refused) || refused.Field != "tools" {
-		t.Errorf("a company agent was saved with it: %v", err)
-	}
-	draft.Tools = nil
-	if _, err := Normalize(draft); err != nil {
-		t.Errorf("the same agent without it: %v", err)
+	draft.Key, draft.Kind, draft.OwnerUserID = "kho", "", ""
+	for audience, allowed := range map[string]bool{AudienceStaff: true, AudienceCustomer: false, AudienceAll: false} {
+		draft.Audience = audience
+		saved, err := Normalize(draft)
+		if allowed {
+			if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || slices.Contains(saved.TaskTools(), ToolSearchDrive) {
+				t.Errorf("a staff agent with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
+			}
+			continue
+		}
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Field != "tools" {
+			t.Errorf("an agent for %s was saved with it: %v", audience, err)
+		}
 	}
 	for _, kind := range []string{"", KindSales} {
 		a := Agent{Kind: kind, Tools: []string{ToolSearchDrive, ToolLookupOrder}}
@@ -494,8 +501,30 @@ func TestDriveSearchIsForAssistants(t *testing.T) {
 			t.Errorf("a company agent of kind %q got it on a task", kind)
 		}
 	}
+	// Section rules are the customer agents' too: adding this tool changes none.
+	if slices.ContainsFunc(sectionGuideTools("tenant"), func(tool guideTool) bool { return tool.Name == ToolSearchDrive }) {
+		t.Error("section rules may be attached to it")
+	}
+	// On Zalo OA the classifier lets staff ask about the company, when an agent
+	// of theirs can look it up.
+	with, without := Agent{Key: "a", Tools: []string{ToolSearchDrive}}, Agent{Key: "b", Tools: []string{ToolLookupOrder}}
+	for name, c := range map[string]struct {
+		plan Plan
+		told bool
+	}{
+		"the agent has it":     {Plan{Mode: ModeAgent, Selection: Selection{Agent: with}}, true},
+		"another candidate":    {Plan{Mode: ModeAgent, Selection: Selection{Agent: without, Candidates: []Agent{without, with}}}, true},
+		"none has it":          {Plan{Mode: ModeAgent, Selection: Selection{Agent: without, Candidates: []Agent{without}}}, false},
+		"no agent answers":     {Plan{Mode: ModeSilent, Selection: Selection{Agent: with}}, false},
+		"nothing was resolved": {Plan{}, false},
+	} {
+		rule := c.plan.StaffDriveIntentRule("", "cũ")
+		if told := strings.HasPrefix(rule, "cũ\n\n") && strings.Contains(rule, "phòng ban"); told != c.told || !told && rule != "cũ" {
+			t.Errorf("%s: the classifier reads %q", name, rule)
+		}
+	}
 	info, _ := LookupTool(ToolSearchDrive)
-	if !info.Hidden || info.Writes || ToolResultShareable(ToolSearchDrive) {
-		t.Errorf("%+v: it only reads, and no run log keeps what it read", info)
+	if info.Hidden || info.Writes || ToolResultShareable(ToolSearchDrive) {
+		t.Errorf("%+v: the editor lists it, it only reads, and no run log keeps what it read", info)
 	}
 }

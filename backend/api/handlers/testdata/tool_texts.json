@@ -397,6 +397,10 @@
    "ask_staff",
    "finish_reading"
   ],
+  "staff-drive": [
+   "search_knowledge",
+   "search_drive"
+  ],
   "task-run": [
    "finish_task",
    "ask_assigner",
@@ -1961,9 +1965,15 @@
   },
   {
    "name": "search_drive",
+   "description": "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive, còn gọi là second brain (cơ cấu, phòng ban, quy trình, quy định, quy chuẩn, hướng dẫn...). Chỉ tìm trong các ghi chú mở cho mọi nhân viên. Ghi chú dành cho một bộ phận hoặc một số người không hiện ở đây: mời người dùng hỏi ở Hỏi CQA trong app hoặc Telegram. Khác search_knowledge (Tài liệu chatbot). Nhân viên hỏi về công ty, kiến thức, quy định, tài liệu nội bộ thì tìm ở đây trước khi nói chưa có nguồn hay chuyển cho người khác, kể cả khi search_knowledge đã trả về đoạn gần nghĩa. Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói ở đây chưa thấy, đừng suy đoán. Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link.",
+   "read_by": [
+    "guide-mapping/private"
+   ]
+  },
+  {
+   "name": "search_drive",
    "description": "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive (quy trình, quy định, giá nội bộ, hướng dẫn...), chỉ trong phần người giao việc được xem. Khác search_knowledge (tài liệu của chatbot) và read_file (file của việc này). Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link.",
    "read_by": [
-    "guide-mapping/private",
     "guide-mapping/public"
    ]
   },
@@ -1973,6 +1983,14 @@
    "schema": "6b6bdefe9fb66b96",
    "read_by": [
     "in-app-chat"
+   ]
+  },
+  {
+   "name": "search_drive",
+   "description": "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive, còn gọi là second brain (cơ cấu, phòng ban, quy trình, quy định, quy chuẩn, hướng dẫn...). Chỉ tìm trong các ghi chú mở cho mọi nhân viên. Ghi chú dành cho một bộ phận hoặc một số người không hiện ở đây: mời người dùng hỏi ở Hỏi CQA trong app hoặc Telegram. Khác search_knowledge (Tài liệu chatbot). Nhân viên hỏi về công ty, kiến thức, quy định, tài liệu nội bộ thì tìm ở đây trước khi nói chưa có nguồn hay chuyển cho người khác, kể cả khi search_knowledge đã trả về đoạn gần nghĩa. Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói ở đây chưa thấy, đừng suy đoán. Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link.",
+   "schema": "6b6bdefe9fb66b96",
+   "read_by": [
+    "staff-drive"
    ]
   },
   {
@@ -2007,7 +2025,8 @@
    "description": "Tra tài liệu nghiệp vụ của công ty (chính sách bán hàng, bảo hành, đổi trả, giao hàng, thanh toán, hướng dẫn sử dụng, giới thiệu sản phẩm, quy trình nội bộ...). Gọi khi câu hỏi cần kiến thức không có trong dữ liệu ERP (giá, tồn, đơn, công nợ dùng tool ERP). query là câu hỏi viết lại ngắn gọn, đủ ý, bằng tiếng Việt. Kết quả có passages và images; mỗi ảnh có image_id và mô tả (caption) nếu đã nhập. Chỉ trả lời theo dữ liệu tài liệu trả về; nếu không đoạn nào khớp thì nói chưa có thông tin, không tự bịa. Đoạn trả về không có hoặc chỉ nhắc sơ điều được hỏi thì phải tìm tiếp bằng search_drive (kho ghi chú nội bộ trên Google Drive) rồi mới được nói là tài liệu chưa có.",
    "schema": "9d93d2f040e511bb",
    "read_by": [
-    "in-app-chat"
+    "in-app-chat",
+    "staff-drive"
    ]
   },
   {

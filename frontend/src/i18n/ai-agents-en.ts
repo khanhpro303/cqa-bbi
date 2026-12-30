@@ -373,7 +373,7 @@ export default {
   ag_tool_email_customer: 'Write and send customer emails',
   ag_tool_help_email_customer: 'AI writes an email, with files (Google Drive too), to the customer’s address in Cloudify. Sent only after staff read it and agree in their own Zalo chat or on the task page. Needs CRM edit rights.',
   ag_tool_search_drive: 'Search the Google Drive library',
-  ag_tool_help_search_drive: 'Personal assistants and Ask CQA find and read internal notes in the company’s Google Drive library, only those you may read. On the tasks page, only you and the workspace owner can read the result. It is built into Ask CQA, so there is nothing to select there.',
+  ag_tool_help_search_drive: 'Finds and reads internal notes (second brain) in the Google Drive library. Staff agents: verified staff in their own Zalo chat, notes open to all staff only. Personal assistants and Ask CQA (built in): the notes you may read.',
   ag_tool_second_brain_read: 'Read the second brain',
   ag_tool_help_second_brain_read: 'Opens the Google Drive notes for training: the AGENTS rules, MEMORY, the index and notes the sender may read; on Zalo also files they just sent. Needs the Train second brain permission, in Ask CQA or a private Zalo chat. Nothing to select.',
   ag_tool_second_brain_draft: 'Draft a note for the second brain',

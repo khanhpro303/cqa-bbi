@@ -48,7 +48,7 @@ func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert 
 	if err != nil || location == nil {
 		location = time.Local
 	}
-	body := BuildCaseAlertMessage(alert, time.Now().In(location))
+	body := BuildCaseAlertMessage(alert.identified(ctx), time.Now().In(location))
 	err = personalzaloalerts.SendGroupNotice(ctx, cfg, target, group.ID, "complaint:"+deliveryKey, body)
 	if err != nil {
 		code := "delivery_failed"
@@ -77,7 +77,7 @@ func NotifyPersonalZaloHandover(ctx context.Context, sender unansweredHandoverSe
 	if err != nil {
 		location = time.Local
 	}
-	body := BuildHandoverAlertMessage(alert, time.Now().In(location))
+	body := BuildHandoverAlertMessage(alert.identified(ctx), time.Now().In(location))
 	if reason := strings.TrimSpace(alert.Reason); reason != "" {
 		body += "\nLý do: " + reason
 	}

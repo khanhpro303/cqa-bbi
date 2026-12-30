@@ -119,6 +119,12 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["memory"] = toolTextsOf(agentMemoryMCPTools())
 	surfaces["assistants"] = toolTextsOf(assistantMCPTools())
 	surfaces["second-brain/zalo"] = toolTextsOf(secondBrainTools(true))
+	staffDrive := wordTools(texts, []erpMCPTool{knowledgeMCPTool(tenant), staffDriveMCPTool()})
+	describeSearchDriveToo(texts, staffDrive)
+	for i := range staffDrive {
+		staffDrive[i].words = nil // worded, with the line that sends one tool on to the other
+	}
+	surfaces["staff-drive"] = toolTextsOf(staffDrive)
 	surfaces["second-brain/app"] = toolTextsOf(secondBrainTools(false))
 	surfaces["app-read"] = toolTextsOf([]erpMCPTool{appReadMCPTool(appReadModules())})
 	surfaces["chart"] = toolTextsOf([]erpMCPTool{chartMCPTool()})

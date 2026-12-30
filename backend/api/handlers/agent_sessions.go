@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -31,6 +32,8 @@ type AgentSessionsAPI struct {
 	Hub agentsession.Hub
 	// Ask is how a review asks the tenant's AI; nil turns reviews off.
 	Ask agentreview.Ask
+	// Config opens the channels a requester's photo is read from; nil reads none.
+	Config *config.Config
 }
 
 // NewAgentSessionsAPI reads recorded runs and the given providers' runs.
@@ -62,6 +65,7 @@ func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group.POST("/delete", write, a.deleteIDs)
 	group.POST("/delete-matching", write, a.deleteMatching)
 	group.GET("/:sessionId", a.get)
+	group.GET("/:sessionId/requester-photo", a.requesterPhoto)
 	group.DELETE("/:sessionId", write, a.deleteOne)
 }
 

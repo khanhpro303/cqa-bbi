@@ -283,6 +283,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		}
 		sessions := handlers.NewAgentSessionsAPI(sessionProviders...)
 		sessions.Ask = agentreview.TenantAsk(cfg)
+		sessions.Config = cfg
 		sessions.Register(tenant)
 		handlers.AgentTasksAPI{Sessions: sessions.Hub}.Register(tenant)
 		handlers.RegisterPersonalAssistantRoutes(tenant, cfg)
