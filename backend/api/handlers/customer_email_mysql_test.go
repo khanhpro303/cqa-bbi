@@ -456,12 +456,7 @@ func TestCustomerEmailTaskMySQL(t *testing.T) {
 
 	assistant := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Viết mail", map[string]any{"tools": []string{agents.ToolEmailCustomer}}), http.StatusOK)["id"].(string)
 	company, err := agents.SaveAgent(t.Context(), f.tenant, "admin", agents.Agent{Key: "viet-mail", Name: "Viết mail", Audience: "staff",
-		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn viết mail.", IsActive: true, Tools: []string{agents.ToolEmailCustomer, agents.ToolProposeCustomerMessage}})
-	if err != nil {
-		// The personal tools cannot be saved on a company agent at all.
-		company, err = agents.SaveAgent(t.Context(), f.tenant, "admin", agents.Agent{Key: "viet-mail", Name: "Viết mail", Audience: "staff",
-			Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn viết mail.", IsActive: true, Tools: []string{agents.ToolEmailCustomer}})
-	}
+		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn viết mail.", IsActive: true, Tools: []string{agents.ToolEmailCustomer}})
 	if err != nil {
 		t.Fatal(err)
 	}

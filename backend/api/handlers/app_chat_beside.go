@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -96,12 +98,12 @@ const noConversation = "none"
 func describeWorkConversation(schema map[string]any) {
 	schemaObject(schema["properties"])["conversation_id"] = gin.H{"type": "string",
 		"description": "Hội thoại khách mà việc này xử lý (conversation_id trong <hoi_thoai_dang_mo> hoặc trong kết quả cqa_list_conversations, cqa_search_messages). Agent nhận việc đọc được hội thoại đó và soạn được tin trả lời để người dùng duyệt, nhưng việc như vậy không tìm được trên web. " +
-			"Để trống thì theo hội thoại đang mở, nếu có; riêng việc tới được trợ lý có công cụ tra web thì phải ghi rõ. Việc không cần tới hội thoại đang mở thì truyền \"" + noConversation + "\"."}
+			"Để trống thì theo hội thoại đang mở, nếu có; riêng việc tới được agent hay trợ lý có công cụ tra web thì phải ghi rõ. Việc không cần tới hội thoại đang mở thì truyền \"" + noConversation + "\"."}
 }
 
-// appChatWorkConversation is the conversation work given in a chat is about:
-// the one named, or else the one the chat is beside. The zero one is none.
-func appChatWorkConversation(ctx context.Context, person workspacePerson, chatID, named string) (models.Conversation, error) {
+// appChatWorkConversation is the conversation work given to worker in a chat is
+// about: the one named, or else the one the chat is beside. The zero one is none.
+func appChatWorkConversation(ctx context.Context, person workspacePerson, chatID, named string, worker appchat.Mention) (models.Conversation, error) {
 	named = strings.TrimSpace(named)
 	if named == noConversation {
 		return models.Conversation{}, nil
@@ -116,9 +118,47 @@ func appChatWorkConversation(ctx context.Context, person workspacePerson, chatID
 	}
 	conversation, err := conversationToGive(ctx, person, chat.ConversationID)
 	if errors.Is(err, errNoConversation) { // gone, or no longer theirs to read
-		err = nil
+		return models.Conversation{}, nil
 	}
-	return conversation, err
+	if err != nil {
+		return models.Conversation{}, err
+	}
+	owner := ""
+	if worker.Personal {
+		owner = person.userID
+	}
+	team, err := agents.ListAgentsOf(ctx, person.tenantID, owner)
+	if err != nil {
+		return models.Conversation{}, err
+	}
+	if searchesWeb(team, worker.ID) {
+		// Work about a customer may not go to the web, which this one could be
+		// for: the model says which it is.
+		return models.Conversation{}, assistantRefusal{"which_conversation", "Agent này (hoặc agent được nó giao việc) có công cụ tra web, mà việc gắn với hội thoại khách thì không ra web được. " +
+			"Việc cần đọc hay trả lời hội thoại đang mở thì gọi lại với conversation_id \"" + conversation.ID + "\". Việc cần tra web thì gọi lại với conversation_id \"" + noConversation + "\"."}
+	}
+	return conversation, nil
+}
+
+// searchesWeb reports whether the agent id of team, or one its work can reach,
+// reads the web.
+func searchesWeb(team []agents.Agent, id string) bool {
+	reached := []string{id}
+	for i := 0; i < len(reached); i++ {
+		at := slices.IndexFunc(team, func(agent agents.Agent) bool { return agent.ID == reached[i] && agent.CanRunTasks() })
+		if at < 0 {
+			continue
+		}
+		if slices.Contains(team[at].Tools, agents.ToolSearchWeb) {
+			return true
+		}
+		for _, mate := range team[at].Options.Delegates {
+			if !slices.Contains(reached, mate) {
+				reached = append(reached, mate)
+			}
+		}
+	}
+	return false
 }
 
 // addConversation names on a card the conversation of the work it gives.

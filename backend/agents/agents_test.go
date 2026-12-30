@@ -329,10 +329,11 @@ func TestToolsThatServeTasks(t *testing.T) {
 			got = append(got, tool.Name)
 		}
 	}
-	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolSearchWeb, ToolReadAgentPlaybook,
+	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock", ToolB2BPromotions,
+		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolDraftShipment, ToolLookupPaymentAccount, ToolLookupCustomerDebt, ToolDraftDebtReminder,
+		"search_knowledge", ToolSearchDrive, ToolSearchWeb, ToolReadAgentPlaybook,
 		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage, ToolEmailCustomer,
-		ToolReadConversations, ToolProposeReply}
+		ToolReadConversations, ToolProposeReply, ToolRecommendProducts, ToolPurchaseHistory, ToolAppRead}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)
 	}
@@ -342,7 +343,8 @@ func TestToolsThatServeTasks(t *testing.T) {
 // customers' data takes the rights of the app's own pages, the rest none.
 func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 	want := map[string]string{"find_customer": "crm", ToolLookupOrder: "orders,crm", ToolLookupDelivery: "orders,crm",
-		ToolLookupShipment: "dropship", ToolLookupCustomerDebt: "jobs,crm",
+		ToolLookupShipment: "dropship", ToolDraftShipment: "dropship", ToolLookupCustomerDebt: "jobs,crm", ToolDraftDebtReminder: "jobs,crm",
+		ToolLookupPaymentAccount: "orders", ToolB2BPromotions: "crm", ToolRecommendProducts: PermAdmin, ToolPurchaseHistory: PermAdmin,
 		ToolProposeOrder: "orders,crm", ToolProposeComplaint: "cases,crm", ToolProposeCustomerMessage: "crm", ToolEmailCustomer: "crm",
 		ToolReadConversations: "messages", ToolProposeReply: "messages"}
 	for _, tool := range Catalog() {
@@ -361,7 +363,7 @@ func TestPersonalTools(t *testing.T) {
 	needs := map[string][]string{}
 	for _, tool := range PersonalTools(func(perm, action string) bool { return perm == models.PermOrders && action == "r" }) {
 		info, known := LookupTool(tool.Name)
-		if !known || !info.Tasks || (info.Hidden && !info.Personal) {
+		if !known || !info.Tasks || info.Hidden {
 			t.Errorf("%s does not work on a task", tool.Name)
 		}
 		needs[tool.Name] = tool.Needs
@@ -376,8 +378,14 @@ func TestPersonalTools(t *testing.T) {
 	if got, ok := needs[ToolProposeOrder]; !ok || !slices.Equal(got, []string{models.PermOrders, models.PermCRM}) {
 		t.Errorf("needs of %s = %v", ToolProposeOrder, got)
 	}
-	if _, ok := needs[ToolCreateFile]; ok {
-		t.Error("create_file comes with every task: there is nothing to tick")
+	// Its page is the owner's and the admins'.
+	if got, ok := needs[ToolPurchaseHistory]; !ok || !slices.Equal(got, []string{PermAdmin}) {
+		t.Errorf("needs of %s = %v", ToolPurchaseHistory, got)
+	}
+	for _, tool := range []string{ToolCreateFile, ToolAppRead} {
+		if _, ok := needs[tool]; ok {
+			t.Errorf("%s comes with every task: there is nothing to tick", tool)
+		}
 	}
 	if _, ok := needs[ToolLookupDebt]; ok {
 		t.Error("lookup_debt needs a chat")
@@ -394,7 +402,7 @@ func TestPersonalTools(t *testing.T) {
 }
 
 // A change takes the edit right on what it changes: someone who only sees
-// orders gets no draft of one, and a company agent never has the tools.
+// orders gets no draft of one. The company's agents propose as the assistants do.
 func TestProposingTakesTheEditRight(t *testing.T) {
 	for tool, edits := range map[string]string{ToolProposeOrder: models.PermOrders, ToolProposeComplaint: models.PermCases, ToolProposeCustomerMessage: models.PermCRM} {
 		sees := func(_, action string) bool { return action == "r" }
@@ -404,11 +412,11 @@ func TestProposingTakesTheEditRight(t *testing.T) {
 		if got := ToolsFor([]string{tool}, func(p, action string) bool { return action == "r" || p == edits }); len(got) != 1 {
 			t.Errorf("%s refused with %s:w", tool, edits)
 		}
-		if slices.Contains((Agent{Tools: []string{tool}}).TaskTools(), tool) {
-			t.Errorf("a company agent got %s on a task", tool)
+		if !slices.Contains((Agent{Tools: []string{tool}}).TaskTools(), tool) || slices.Contains(Agent{}.TaskTools(), tool) {
+			t.Errorf("a company agent has %s on a task when it is ticked, and only then", tool)
 		}
 		info, _ := LookupTool(tool)
-		if !info.Writes || !info.Hidden || !info.Personal || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(tool) {
+		if !info.Writes || info.Hidden || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(tool) {
 			t.Errorf("%s = %+v", tool, info)
 		}
 	}
@@ -418,7 +426,7 @@ func TestProposingTakesTheEditRight(t *testing.T) {
 // and it takes the right to edit customers.
 func TestEmailCustomerIsTicked(t *testing.T) {
 	info, _ := LookupTool(ToolEmailCustomer)
-	if info.Hidden || info.Personal || !info.Writes || !info.Tasks || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(ToolEmailCustomer) {
+	if info.Hidden || !info.Writes || !info.Tasks || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(ToolEmailCustomer) {
 		t.Errorf("tool = %+v", info)
 	}
 	if slices.Contains(AllToolNames(), ToolEmailCustomer) {
@@ -451,7 +459,7 @@ func TestEmailCustomerIsTicked(t *testing.T) {
 func TestConversationToolsAreTicked(t *testing.T) {
 	for _, name := range []string{ToolReadConversations, ToolProposeReply} {
 		info, _ := LookupTool(name)
-		if info.Hidden || info.Personal || !info.Tasks || info.Writes != (name == ToolProposeReply) || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(name) {
+		if info.Hidden || !info.Tasks || info.Writes != (name == ToolProposeReply) || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(name) {
 			t.Errorf("tool = %+v", info)
 		}
 		if slices.Contains(AllToolNames(), name) || slices.Contains((Agent{Tools: []string{"find_customer"}}).TaskTools(), name) {
@@ -470,35 +478,42 @@ func TestConversationToolsAreTicked(t *testing.T) {
 	}
 }
 
-// A person's assistants search the Drive store with that person's rights. A staff
-// agent of the company may have it ticked too, to answer staff in their own
-// chats: whoever serves customers may not, and its tasks do not have it.
-func TestDriveSearchIsForStaff(t *testing.T) {
-	draft := personalDraft("Trợ lý")
-	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolSearchDrive}
-	saved, err := Normalize(draft)
-	if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || !slices.Contains(saved.TaskTools(), ToolSearchDrive) {
-		t.Errorf("an assistant with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
-	}
-	draft.Key, draft.Kind, draft.OwnerUserID = "kho", "", ""
-	for audience, allowed := range map[string]bool{AudienceStaff: true, AudienceCustomer: false, AudienceAll: false} {
-		draft.Audience = audience
-		saved, err := Normalize(draft)
-		if allowed {
-			if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || slices.Contains(saved.TaskTools(), ToolSearchDrive) {
-				t.Errorf("a staff agent with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
+// The Drive store and the web are ticked on an agent, the company's or a
+// person's own. They only read, for whoever gave the task: no agent starts
+// with them, and no run log keeps what they read.
+func TestDriveAndWebAreTicked(t *testing.T) {
+	for _, tool := range []string{ToolSearchDrive, ToolSearchWeb} {
+		for name, draft := range map[string]Agent{
+			"assistant": {Key: "rieng-1", Kind: KindPersonal, OwnerUserID: "user", Audience: AudienceStaff},
+			"company":   {Key: "kho", Audience: AudienceStaff},
+		} {
+			in := personalDraft("Kho")
+			in.Key, in.Kind, in.OwnerUserID, in.Audience, in.Tools = draft.Key, draft.Kind, draft.OwnerUserID, draft.Audience, []string{tool}
+			saved, err := Normalize(in)
+			if err != nil || !slices.Equal(saved.Tools, []string{tool}) || !slices.Contains(saved.TaskTools(), tool) {
+				t.Errorf("%s with %s: tools %v, on a task %v, %v", name, tool, saved.Tools, saved.TaskTools(), err)
 			}
-			continue
 		}
-		var refused *ValidationError
-		if !errors.As(err, &refused) || refused.Field != "tools" {
-			t.Errorf("an agent for %s was saved with it: %v", audience, err)
+		info, _ := LookupTool(tool)
+		if info.Hidden || info.Writes || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(tool) {
+			t.Errorf("%+v", info)
+		}
+		if slices.Contains(AllToolNames(), tool) || slices.Contains(Agent{}.TaskTools(), tool) {
+			t.Errorf("%s comes without being ticked", tool)
 		}
 	}
-	for _, kind := range []string{"", KindSales} {
-		a := Agent{Kind: kind, Tools: []string{ToolSearchDrive, ToolLookupOrder}}
-		if slices.Contains(a.TaskTools(), ToolSearchDrive) {
-			t.Errorf("a company agent of kind %q got it on a task", kind)
+}
+
+// Staff alone are answered from the Drive store, on tasks and in their own Zalo
+// chats: an agent that serves customers cannot have it.
+func TestDriveSearchIsForStaff(t *testing.T) {
+	draft := personalDraft("Kho")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "kho", "", "", []string{ToolSearchDrive}
+	for _, audience := range []string{AudienceCustomer, AudienceAll} {
+		draft.Audience = audience
+		var refused *ValidationError
+		if _, err := Normalize(draft); !errors.As(err, &refused) || refused.Field != "tools" {
+			t.Errorf("an agent for %s was saved with it: %v", audience, err)
 		}
 	}
 	// Section rules are the customer agents' too: adding this tool changes none.
@@ -522,9 +537,5 @@ func TestDriveSearchIsForStaff(t *testing.T) {
 		if told := strings.HasPrefix(rule, "cũ\n\n") && strings.Contains(rule, "phòng ban"); told != c.told || !told && rule != "cũ" {
 			t.Errorf("%s: the classifier reads %q", name, rule)
 		}
-	}
-	info, _ := LookupTool(ToolSearchDrive)
-	if info.Hidden || info.Writes || ToolResultShareable(ToolSearchDrive) {
-		t.Errorf("%+v: the editor lists it, it only reads, and no run log keeps what it read", info)
 	}
 }

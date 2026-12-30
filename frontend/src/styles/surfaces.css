@@ -5,7 +5,8 @@
  *
  *   .cqa-floating   card that floats over the page (CRM groups, agent list)
  *   .cqa-directory  grouped, collapsible list inside a floating card
- *   .cqa-dialog     dialog card (put it on the v-card inside v-dialog)
+ *   .cqa-dialog     dialog card (put it on the v-card inside v-dialog);
+ *                   with .is-sectioned, one with a menu of sections
  *   .cqa-panel      bordered block inside a dialog (tables, diagrams, lists)
  *
  * Parts of a floating card, in the order they come:
@@ -367,6 +368,35 @@
   background: rgba(var(--v-theme-on-surface), 0.06);
   font-size: 0.8125em;
 }
+
+/* A dialog with several sections (SectionDialogBody.vue): one height whatever
+   section is open. Give the v-dialog content-class="cqa-sectioned-content". */
+.cqa-dialog.is-sectioned {
+  container: cqa-dialog / inline-size;
+  display: flex;
+  /* Vuetify sizes the card of a dialog by its flex basis; let the height count. */
+  flex: 0 1 auto;
+  flex-direction: column;
+  height: min(720px, calc(100dvh - 48px));
+}
+.cqa-dialog.is-sectioned > .v-card-title { flex: none; flex-wrap: nowrap; }
+.cqa-dialog.is-sectioned > .v-card-title h2 { margin: 0; font: inherit; }
+.cqa-dialog.is-sectioned > .v-card-title p { margin: 0; color: var(--cqa-muted); font-size: 0.8125rem; font-weight: 400; }
+.cqa-dialog.is-sectioned > .v-card-actions > .cqa-state { flex: 1; min-width: 0; font-size: 0.8125rem; line-height: 1.4; }
+.cqa-section { max-width: 760px; animation: cqa-section-in 0.18s ease-out; }
+@keyframes cqa-section-in { from { opacity: 0; translate: 0 6px; } }
+.cqa-section h3 { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.5; letter-spacing: normal; }
+.cqa-section-head { margin-bottom: 18px; }
+.cqa-section-head p { margin: 0; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.5; }
+.cqa-section .v-alert { font-size: 0.875rem; line-height: 1.5; }
+/* Two fields side by side while there is room; a hint under one never stretches the other. */
+.cqa-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-items: start; gap: 8px 16px; }
+@media (max-width: 599.98px) {
+  .v-dialog > .cqa-sectioned-content { max-height: calc(100% - 16px); }
+  .cqa-dialog.is-sectioned { height: calc(100dvh - 16px); }
+  .cqa-dialog.is-sectioned > .v-card-title { padding: 12px 12px 12px 16px !important; }
+}
+@media (prefers-reduced-motion: reduce) { .cqa-section { animation: none; } }
 
 /* Bordered block inside a dialog. */
 .cqa-panel {

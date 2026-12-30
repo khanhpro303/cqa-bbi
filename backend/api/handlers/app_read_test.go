@@ -142,14 +142,14 @@ func TestAppReadModulesAreComplete(t *testing.T) {
 		t.Errorf("the tool's description has %d characters", n)
 	}
 	info, ok := agents.LookupTool(agents.ToolAppRead)
-	if !ok || info.Writes || info.Tasks || !info.Hidden || !slices.Equal(info.Tiers, []string{agents.TierPrivate}) {
+	if !ok || info.Writes || !info.Tasks || !info.Hidden || !slices.Equal(info.Tiers, []string{agents.TierPrivate}) {
 		t.Errorf("catalog = %+v", info)
 	}
 }
 
 func TestAppReadArguments(t *testing.T) {
 	may := func(allowed ...string) appReadPerson {
-		return appReadPerson{"t", "u", func(permission, action string) bool { return slices.Contains(allowed, permission+":"+action) }}
+		return appReadPerson{tenantID: "t", userID: "u", may: func(permission, action string) bool { return slices.Contains(allowed, permission+":"+action) }}
 	}
 	turn := &engine.GroupPermissionContext{AgentKey: "noi-bo", AgentTools: []string{agents.ToolAppRead}}
 	parse := func(person appReadPerson, args string) (appReadModule, appReadInput, string) {

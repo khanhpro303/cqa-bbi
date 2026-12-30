@@ -156,7 +156,7 @@ func prepareAppChatAgentWork(ctx context.Context, person workspacePerson, chatID
 	if strings.TrimSpace(in.Goal) == "" {
 		return appChatDraft{}, assistantRefusal{"invalid_request", "Cần nói rõ việc giao cho agent."}
 	}
-	conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID)
+	conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID, list[at].Mention)
 	if err != nil {
 		return appChatDraft{}, err
 	}

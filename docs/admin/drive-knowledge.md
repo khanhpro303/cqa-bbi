@@ -8,21 +8,22 @@ Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đ
 **Ai được đọc**, **Lớp quyền Google**, **Train bằng chat** và **File trong thư mục**; cột phải là **Tìm thử nội
 dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
-> Nhân viên hỏi kho này ở ba nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
+> Nhân viên hỏi kho này ở bốn nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
 >
 > - [Hỏi CQA](./app-chat.md#kho-google-drive), trong ứng dụng và qua Telegram: có sẵn khi đã nối thư mục.
 > - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
 >   **Tìm trong kho Google Drive**.
+> - [Agent của công ty](./agent-tasks.md#tool): khi được chọn công cụ đó và đang làm việc nhân viên giao.
 > - [Chat riêng với bot trên Zalo](#hoi-tren-zalo): khi agent nội bộ được tick công cụ đó, chỉ trong ghi chú mở cho mọi nhân viên.
 >
 > Các file khác trong thư mục (PDF, Word, Excel...) không nằm trong kho, nhưng nhân viên có thể nhờ bot
 > [kèm vào mail gửi khách](./customer-email.md#file-tren-google-drive), theo quyền chia sẻ trên Google Drive.
 >
-> Chatbot trả lời khách, bot trong nhóm Zalo và việc giao cho agent của công ty **không** đọc kho này.
+> Chatbot trả lời khách và bot trong nhóm Zalo **không** đọc kho này.
 >
 > Người có quyền **Train second brain** còn thêm và sửa được ghi chú bằng chat, xem [Train bằng chat](#train-bang-chat).
 
-Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA, trợ lý riêng và agent nội bộ trên Zalo.
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA, trợ lý riêng, việc giao cho agent của công ty và agent nội bộ trên Zalo.
 
 ## Kết nối
 
@@ -159,7 +160,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 ## Tìm thử nội dung
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
-hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA và trợ lý riêng của họ tìm được đúng phần đó.
+hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA, trợ lý riêng và agent làm việc họ giao tìm được đúng phần đó.
 Trên Zalo thì chỉ tìm được phần mở cho mọi nhân viên, xem [Hỏi trên Zalo](#hoi-tren-zalo).
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
@@ -178,7 +179,7 @@ Trên Zalo thì chỉ tìm được phần mở cho mọi nhân viên, xem [Hỏ
 ## Hỏi trên Zalo {#hoi-tren-zalo}
 
 Nhân viên nhắn riêng cho bot trên Zalo OA, Zalo cá nhân hoặc Internbot thì bot tìm được trong kho này. Quản trị viên bật một lần:
-**Agents AI → Agent chuyên môn → agent nội bộ (đối tượng Nhân viên) → Công cụ MCP được gọi → Tài liệu chatbot**, tick **Tìm trong kho Google Drive** rồi lưu.
+**Agents AI → Agent chuyên môn → agent nội bộ (đối tượng Nhân viên) → mục Công cụ → nhóm Tài liệu chatbot**, tick **Tìm trong kho Google Drive** rồi lưu.
 
 - **Chỉ ghi chú mở cho mọi nhân viên.** Đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** đọc được, nên ghi chú dành cho một bộ phận
   hay một số người không hiện ở đây, kể cả với người được đọc nó. Bot mời hỏi ở [Hỏi CQA](./app-chat.md#kho-google-drive).

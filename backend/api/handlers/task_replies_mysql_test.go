@@ -512,8 +512,18 @@ func TestAppChatGivesWorkAboutAConversationMySQL(t *testing.T) {
 		db.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Update("status", agenttask.Cancelled)
 	}
 	// Work about a customer may not go to the web: the model says which it is.
-	for _, name := range []string{"Trợ lý Web", "Trưởng nhóm"} {
-		if _, _, cards := lan.ask(beside, toolOnce(&got, agents.ToolMyAssistantWork, gin.H{"action": "give", "assistant": name, "goal": "x"})); len(cards) != 0 || !strings.Contains(got, "which_conversation") || !strings.Contains(got, f.huy) {
+	if err := db.DB.Model(&models.AIAgent{}).Where("tenant_id = ? AND name = ?", f.tenant, "Tra cứu").Update("tools", `["`+agents.ToolSearchWeb+`"]`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		tool string
+		args gin.H
+	}{
+		"an assistant":             {agents.ToolMyAssistantWork, gin.H{"action": "give", "assistant": "Trợ lý Web", "goal": "x"}},
+		"one with such a teammate": {agents.ToolMyAssistantWork, gin.H{"action": "give", "assistant": "Trưởng nhóm", "goal": "x"}},
+		"an agent of the company":  {agents.ToolGiveAgentWork, gin.H{"agent": "Tra cứu", "goal": "x"}},
+	} {
+		if _, _, cards := lan.ask(beside, toolOnce(&got, c.tool, c.args)); len(cards) != 0 || !strings.Contains(got, "which_conversation") || !strings.Contains(got, f.huy) {
 			t.Errorf("%s = %v, %s", name, cards, got)
 		}
 	}

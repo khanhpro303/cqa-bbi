@@ -42,7 +42,7 @@ describe('agent rules', () => {
   })
 
   it('offers the Google Drive library to staff agents only', () => {
-    const drive: ToolInfo = { name: 'search_drive', group: 'knowledge', tiers: ['private'], writes: false, tasks: true, personal: true }
+    const drive: ToolInfo = { name: 'search_drive', group: 'knowledge', tiers: ['private'], writes: false, tasks: true }
     expect(groupTools([drive], [], 'staff')).toEqual([{ group: 'knowledge', tools: [{ info: drive, usable: true }] }])
     for (const audience of ['customer', 'all'] as const) expect(groupTools([drive], [], audience)[0].tools[0].usable).toBe(false)
   })

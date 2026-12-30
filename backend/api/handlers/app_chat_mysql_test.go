@@ -968,6 +968,14 @@ func TestAppChatReadsStaffPromotions(t *testing.T) {
 	if webDealerPromotionCatalogStaff(t.Context(), &grant) {
 		t.Error("open to a test turn")
 	}
+	task := engine.GroupPermissionContext{TenantID: "t", AgentType: agents.TierPrivate, AgentKey: "kho", AgentTaskID: "task", AgentTools: []string{agents.ToolB2BPromotions}}
+	if !webDealerPromotionCatalogStaff(t.Context(), &task) {
+		t.Error("closed to a task whose giver may have it")
+	}
+	task.AgentTools = nil
+	if webDealerPromotionCatalogStaff(t.Context(), &task) {
+		t.Error("open to a task without the tool")
+	}
 }
 
 // An answer goes to the question on the card, not to a later one.

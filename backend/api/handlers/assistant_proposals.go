@@ -15,13 +15,13 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// assistantProposals prepares what a personal assistant proposes (an order, a
-// complaint, a message to a customer), and does it once the person it works
-// for approved it on the app. Each goes the way the app already has for it:
+// assistantProposals prepares what an agent or a personal assistant proposes in
+// given work (an order, a complaint, a message to a customer), and does it once
+// the person it works for approved it on the app. Each goes the way the app already has for it:
 // order drafts, complaint cases, the senders of order notices.
 type assistantProposals struct{ cfg *config.Config }
 
-// AssistantProposals serves the proposing tools of personal assistants.
+// AssistantProposals serves the proposing tools of given work.
 func AssistantProposals(cfg *config.Config) agenttask.Proposer { return assistantProposals{cfg} }
 
 func (a assistantProposals) Propose(ctx context.Context, t models.AgentTask, tool string, args map[string]json.RawMessage) (agenttask.Proposal, error) {

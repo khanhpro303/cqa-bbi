@@ -223,14 +223,14 @@ func joinNotes(notes ...string) string {
 	return strings.Join(slices.DeleteFunc(notes, func(note string) bool { return note == "" }), " ")
 }
 
-// searchDrive answers search_drive with what the person t is for may read. Its
-// tree becomes its owner's alone (GivenFiles) before it learns what not
+// searchDrive answers search_drive with what the person who gave t may read.
+// The tree becomes theirs alone (GivenFiles) before it learns what not
 // everyone in the company may read.
 func (b Toolbox) searchDrive(ctx context.Context, t models.AgentTask, args map[string]json.RawMessage) Result {
-	if t.OwnerUserID == "" {
+	if t.CreatedBy == "" {
 		return refuse("not_found", ErrNotFound)
 	}
-	return DriveSearch{Drive: b.Drive, TenantID: t.TenantID, UserID: t.OwnerUserID, Who: "người giao việc", Log: "[agent-tasks] " + t.ID,
+	return DriveSearch{Drive: b.Drive, TenantID: t.TenantID, UserID: t.CreatedBy, Who: "người giao việc", Log: "[agent-tasks] " + t.ID,
 		Restricted: func(ctx context.Context) (string, error) {
 			return "", b.Store.NoteDataRead(ctx, t.TenantID, t.ID, []string{GivenFiles})
 		}}.Do(ctx, args)

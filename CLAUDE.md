@@ -10,8 +10,10 @@ TUÂN THỦ TUYỆT ĐỐI:
 5. Luôn điều tra và check kỹ codebase trước khi tư duy, trả lời hay hành động gì, tránh kết luận vội hay võ đoán
 6. Khi thay đổi UI UX webapp phải cân nhắc sửa luôn mobile UI UX cho chính thay đổi đó
 7. Nếu app có thể được chat, tương tác, tác động thông qua kênh ngoài tương tự như chatbot in app thì bất cứ thay đổi nào trong app phải cân nhắc thêm kênh đó, tốt nhất là tuân thủ nguyên tắc 2
-8. UI UX nếu có dính tới các nhà cung cấp hệ thống bên ngoài phải render logo cạnh tên NCC; logo có thể kiếm ở https://github.com/RinNguyens/vnlogos/tree/main
+8. UI UX nếu có dính tới các nhà cung cấp hệ thống bên ngoài phải render logo cạnh tên NCC, theo repo này: https://github.com/RinNguyens/vnlogos
 9. Hành vi backend kỹ thuật MCP năng lực của harness system không được lệch với mô tả của MCP đó để tránh năng lực AI không được thực hiện đúng
-10. Luôn trả lời câu hỏi của tôi một cách ngắn gọn và trọng tâm dễ quyết định và bắt vấn đề
+10. Toàn bộ MCP - một phần gắn liền với lõi harness - trong quá trình phát triển không được bị cục bộ, luôn đồng nhất (cho chọn hoặc năng lực lõi) tránh luồng này có luồng kia thì không, tốt nhất là tuần thủ nguyên tắc 4
+11. Hệ thống và chatbot AI luôn cân nhắc xây dựng theo hướng phân biệt được tính xác thực của nhân viên whitelist và khách hàng để làm việc cho đúng tránh nhầm lẫn
+12. Luôn trả lời câu hỏi của tôi một cách ngắn gọn và trọng tâm dễ quyết định và bắt vấn đề
 
 @AGENTS.md

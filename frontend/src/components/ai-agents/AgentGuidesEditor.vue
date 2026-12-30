@@ -1,11 +1,8 @@
 <template>
-  <div class="form-section" data-testid="agent-guides">
+  <div data-testid="agent-guides">
     <div class="d-flex align-center flex-wrap ga-2 mb-1">
-      <div class="section-title mb-0">
-        <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-book-open-variant</v-icon>
-        {{ $t('ag_guides_title') }}
-        <v-chip size="x-small" class="ml-2 tabular" variant="tonal" color="primary" data-testid="agent-guides-count">{{ rows.length }}/{{ MAX_PLAYBOOKS }}</v-chip>
-      </div>
+      <h4>{{ $t('ag_guides_title') }}</h4>
+      <span class="cqa-pill is-quiet tabular" data-testid="agent-guides-count">{{ rows.length }}/{{ MAX_PLAYBOOKS }}</span>
       <v-spacer />
       <v-btn v-if="!readonly" size="small" variant="tonal" prepend-icon="mdi-plus" :disabled="rows.length >= MAX_PLAYBOOKS"
         data-testid="agent-guide-add" @click="addTopic">{{ $t('ag_guides_add') }}</v-btn>
@@ -20,11 +17,11 @@
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="agent-guides-error">{{ error }}</v-alert>
     <div v-if="rows.length === 0" class="field-hint py-2" data-testid="agent-guides-empty">{{ $t('ag_guides_empty') }}</div>
 
-    <v-expansion-panels v-else v-model="open" multiple variant="accordion" class="guide-panels">
+    <v-expansion-panels v-else v-model="open" multiple variant="accordion" class="cqa-panel">
       <v-expansion-panel v-for="row in rows" :key="row.id" :value="row.id" elevation="0" class="guide-panel" :data-testid="`agent-guide-${row.key || row.id}`">
         <v-expansion-panel-title class="guide-panel-title">
           <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1 mr-2">
-            <code class="tool-code">{{ row.key || '—' }}</code>
+            <code>{{ row.key || '—' }}</code>
             <span class="text-body-2 text-truncate">{{ row.description || $t('ag_guides_no_description') }}</span>
             <v-chip v-if="builtinTitle(row.key)" size="x-small" color="indigo" variant="tonal">{{ $t('ag_guides_extends_short') }}</v-chip>
             <v-spacer />
@@ -302,30 +299,19 @@ defineExpose({ rows, validate, aiMap, addTopic, remove, update })
 </script>
 
 <style scoped>
-.form-section {
-  margin-top: 22px;
-  padding-top: 20px;
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.section-title {
-  display: flex;
-  align-items: center;
+h4 {
+  margin: 0;
+  font-size: 0.875rem;
   font-weight: 600;
-  font-size: 0.9375rem;
   line-height: 1.4;
 }
 .field-hint {
-  font-size: 0.75rem;
-  line-height: 1.45;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-}
-.guide-panels {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  overflow: hidden;
+  color: var(--cqa-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 .guide-panel + .guide-panel {
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-top: 1px solid var(--cqa-line);
 }
 .guide-panel :deep(.v-expansion-panel__shadow) {
   display: none;
@@ -333,13 +319,6 @@ defineExpose({ rows, validate, aiMap, addTopic, remove, update })
 .guide-panel-title {
   min-height: 52px !important;
   padding: 8px 16px;
-}
-.tool-code {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: rgba(var(--v-theme-on-surface), 0.75);
 }
 .guide-tools {
   min-width: 260px;

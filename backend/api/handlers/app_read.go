@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/mcp"
 )
@@ -31,8 +32,8 @@ import (
 //
 // It only reads, and only what the person may open in the app: the turn (their
 // own Zalo chat with the bot, or the chat in the app) is signed with their app
-// account, and both the list and each call check who
-// they are and what they may see now. Answers are numbers, statuses and short
+// account, a task with the person who gave it (app_read_task.go), and both the
+// list and each call check who they are and what they may see now. Answers are numbers, statuses and short
 // names. Text customers wrote stays out: the same turn may hold tools that
 // write.
 
@@ -56,6 +57,8 @@ type appReadModule struct {
 	title, answers string
 	// needs are the permissions of that page (agents.HasGrants).
 	needs []string
+	// adds are the permissions that add to the answer, for those who hold them.
+	adds []string
 	// params are the arguments it takes besides module.
 	params []string
 	// statuses are the values of its status argument.
@@ -73,6 +76,8 @@ type appReadModule struct {
 type appReadPerson struct {
 	tenantID, userID string
 	may              func(permission, action string) bool
+	// task is the task that reads for them, nil in a chat.
+	task *models.AgentTask
 }
 
 // appReadInput is one call, its arguments checked against the module.
@@ -98,13 +103,16 @@ func refuseAppRead(code, format string, args ...any) error {
 var errAppReadDenied = refuseAppRead("not_allowed", "Người đang chat chưa có quyền xem phần này trong app. Chủ hoặc quản trị viên cấp quyền ở trang Người dùng.")
 
 // appReadTurn reports whether a turn is a staff member's own chat, signed
-// with their app account. Groups, customers, drafts and tasks are not.
+// with their app account, or a task. Groups, customers and drafts are not.
 func appReadTurn(tenantID, agentType string, p *engine.GroupPermissionContext) bool {
 	if db.DB == nil || p == nil || p.TenantID != tenantID || agentType != agents.TierPrivate || p.AgentType != agents.TierPrivate ||
-		p.AgentKey == "" || p.StaffUserID == "" || p.GroupChat || p.ZaloGroupID != "" || p.AgentTaskID != "" || p.Simulate {
+		p.AgentKey == "" || p.GroupChat || p.ZaloGroupID != "" || p.Simulate || !p.ToolAllowed(agents.ToolAppRead) {
 		return false
 	}
-	if !p.ToolAllowed(agents.ToolAppRead) {
+	if p.AgentTaskID != "" {
+		return appReadTaskGrant(p)
+	}
+	if p.StaffUserID == "" {
 		return false
 	}
 	// The test console and the in-app chat have no Zalo chat: their user is
@@ -123,6 +131,9 @@ func appReadPersonOf(ctx context.Context, tenantID, agentType string, p *engine.
 	if !appReadTurn(tenantID, agentType, p) {
 		return appReadPerson{}, errAppReadDenied
 	}
+	if p.AgentTaskID != "" {
+		return appReadTaskPerson(ctx, tenantID, p)
+	}
 	if p.ChannelID != "" {
 		userID, err := assistantChatUser(ctx, tenantID, p.ChannelID, p.ZaloUserID)
 		if err != nil {
@@ -136,7 +147,7 @@ func appReadPersonOf(ctx context.Context, tenantID, agentType string, p *engine.
 	if err == nil && member.role == "" {
 		err = errAppReadDenied // no longer in the company
 	}
-	return appReadPerson{tenantID, p.StaffUserID, member.may}, err
+	return appReadPerson{tenantID: tenantID, userID: p.StaffUserID, may: member.may}, err
 }
 
 // appReadModulesFor are the modules a person may read in this turn.
@@ -156,7 +167,7 @@ func appReadModulesFor(ctx context.Context, person appReadPerson, p *engine.Grou
 		return ok
 	}
 	return slices.DeleteFunc(appReadModules(), func(m appReadModule) bool {
-		return !agents.HasGrants(m.needs, person.may) || served(m.servedBy)
+		return !agents.HasGrants(m.needs, person.may) || served(m.servedBy) || (person.task != nil && !m.onTask(person))
 	})
 }
 
@@ -207,7 +218,11 @@ func visibleAppReadMCPTools(ctx context.Context, tenantID, agentType string, tur
 	if len(modules) == 0 {
 		return nil
 	}
-	return []erpMCPTool{appReadMCPTool(modules)}
+	tool := appReadMCPTool(modules)
+	if person.task != nil {
+		tool = appReadTaskTool(tool, turn.permissions)
+	}
+	return []erpMCPTool{tool}
 }
 
 func handleAppReadTool(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext, args map[string]json.RawMessage) gin.H {
@@ -225,7 +240,11 @@ func handleAppReadTool(ctx context.Context, tenantID, agentType string, p *engin
 			refusal = &appReadRefusal{"too_slow", "Dữ liệu quá nhiều nên chưa tổng hợp kịp. Hãy chọn khoảng ngày ngắn hơn."}
 		}
 	}
-	body, _ = json.Marshal(gin.H{"error": refusal.code, "message": refusal.message})
+	message := refusal.message
+	if p != nil && p.AgentTaskID != "" {
+		message = appReadTaskWords.Replace(message)
+	}
+	body, _ = json.Marshal(gin.H{"error": refusal.code, "message": message})
 	return erpMCPResult(body, true)
 }
 
@@ -253,6 +272,9 @@ func runAppRead(ctx context.Context, tenantID, agentType string, p *engine.Group
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	if err := markAppRead(ctx, person, module); err != nil {
+		return nil, fmt.Errorf("mark the task that reads %s: %w", module.key, err)
 	}
 	out, err := module.run(ctx, in)
 	if err != nil {
