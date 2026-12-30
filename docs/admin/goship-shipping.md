@@ -8,8 +8,8 @@ Nếu bạn cần thao tác hằng ngày thay vì cấu hình kỹ thuật, xem 
 
 | Quyền | Phạm vi |
 | --- | --- |
-| **Đơn hàng · Xem** | Xem vận đơn, hành trình, bản đồ và tình trạng thông báo. |
-| **Đơn hàng · Sửa** | Tạo vận đơn, gán định danh, lấy báo giá và yêu cầu đối soát hãng. |
+| **Giao hàng Dropship · Xem** | Xem vận đơn, hành trình, bản đồ và tình trạng thông báo. |
+| **Giao hàng Dropship · Sửa** | Tạo vận đơn, gán định danh, lấy báo giá và yêu cầu đối soát hãng. |
 | Owner hoặc Admin | Lưu token, đăng ký webhook, bật kế toán và xác nhận tiền đã thu. |
 
 ## 1. Lấy thông tin trên Goship
@@ -25,7 +25,7 @@ Sandbox (`sandbox.goship.io`) dùng token sandbox riêng và **không gửi webh
 
 ## 2. Cấu hình trong CQA
 
-Không cần bật gì thêm: mọi công ty (tenant) có quyền **Đơn hàng** đều thấy menu **Giao hàng Dropship**. Giống KiotViet hay SePay, khi công ty lưu kết nối hãng vận chuyển đầu tiên, webhook, thông báo hành trình và công cụ AI `lookup_shipment` tự chạy cho công ty đó. Mỗi công ty dùng chung địa chỉ HTTPS công khai mà máy chủ đã cấu hình.
+Không cần bật gì thêm: ở mọi công ty (tenant), ai có quyền **Giao hàng Dropship** đều thấy menu này. Giống KiotViet hay SePay, khi công ty lưu kết nối hãng vận chuyển đầu tiên, webhook, thông báo hành trình và công cụ AI `lookup_shipment` tự chạy cho công ty đó. Mỗi công ty dùng chung địa chỉ HTTPS công khai mà máy chủ đã cấu hình.
 
 Trang **Giao hàng Dropship > Kết nối hãng vận chuyển** (chỉ owner/admin):
 
@@ -109,6 +109,8 @@ Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent t
 - Nhân viên thấy đủ, kèm thống kê theo giai đoạn và vận đơn chưa gán khách.
 - Tra đúng mã vận đơn của vận đơn chưa gán khách: khách, và nhân viên chỉ được xem một số khách, chỉ thấy trạng thái và hành trình (như trang tra cứu của hãng); nhân viên xem được mọi khách tra được bằng mọi mã và thấy đủ để gán.
 - Mô tả công cụ và hướng dẫn trả lời sửa được ở **AI Engines** (`chatbot_shipment_tool`, `chatbot_shipment_guide`).
+
+Trong chat Zalo, các công cụ vận đơn theo phạm vi **Đơn hàng** đã cấu hình cho bot, không theo bảng phân quyền người dùng. Trong Hỏi CQA và trợ lý cá nhân, chúng theo quyền **Giao hàng Dropship** của từng người.
 
 Hai công cụ cho nhân viên (lượt nhân viên có quyền ghi đơn hàng, đúng phạm vi khách của nhân viên):
 

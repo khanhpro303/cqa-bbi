@@ -80,6 +80,26 @@ func TestNormalizeMemberPermissionsKeepsCompanyZalo(t *testing.T) {
 	}
 }
 
+// Dropship left Orders: a page from before the split neither gives it nor
+// takes it away.
+func TestNormalizeMemberPermissionsKeepsDropship(t *testing.T) {
+	for _, tc := range []struct{ input, previous, want string }{
+		{`{"dropship":"rw"}`, "", "rw"},
+		{`{"orders":"rw"}`, "", ""},
+		{`{"orders":"rw"}`, `{"orders":"rw","dropship":""}`, ""},
+		{`{"orders":""}`, `{"orders":"rw","dropship":"rw"}`, "rw"},
+		{`{"orders":"rw","dropship":""}`, `{"orders":"rw","dropship":"rw"}`, ""},
+	} {
+		normalized, ok := normalizeMemberPermissions(tc.input, tc.previous)
+		if !ok {
+			t.Fatalf("input %s refused", tc.input)
+		}
+		if grant := permissionMap(normalized)[models.PermDropship]; grant != tc.want {
+			t.Errorf("input %s, previous %s: dropship = %q, want %q", tc.input, tc.previous, grant, tc.want)
+		}
+	}
+}
+
 func TestNormalizeMemberPermissionsKeepsPersonalAssistants(t *testing.T) {
 	for _, tc := range []struct{ input, previous, want string }{
 		{`{"messages":"rw"}`, `{"messages":"r","personal_assistants":"rw"}`, "rw"},

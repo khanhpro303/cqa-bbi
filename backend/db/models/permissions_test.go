@@ -66,6 +66,24 @@ func TestExpandCompanyZaloPermission(t *testing.T) {
 	}
 }
 
+func TestExpandDropshipPermission(t *testing.T) {
+	for _, tc := range []struct {
+		legacy, want string
+		changed      bool
+	}{
+		{`{"orders":"rw"}`, `{"dropship":"rw","orders":"rw"}`, true},
+		{`{"orders":"r"}`, `{"dropship":"r","orders":"r"}`, true},
+		{`{"orders":"rwd"}`, `{"dropship":"rw","orders":"rwd"}`, true},
+		{`{"jobs":"rw"}`, `{"dropship":"","jobs":"rw"}`, true},
+		{`{"dropship":"","orders":"rw"}`, `{"dropship":"","orders":"rw"}`, false},
+		{"", "", false}, {"null", "null", false}, {"{", "{", false},
+	} {
+		if got, changed := ExpandDropshipPermission(tc.legacy); got != tc.want || changed != tc.changed {
+			t.Errorf("ExpandDropshipPermission(%s) = %s, %t; want %s, %t", tc.legacy, got, changed, tc.want, tc.changed)
+		}
+	}
+}
+
 func TestExpandServiceQualityPermission(t *testing.T) {
 	for _, tc := range []struct {
 		legacy, want string

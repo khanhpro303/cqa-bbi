@@ -140,10 +140,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
   {
     page: 'dropship',
     preview: 'board',
-    weight: a => a.manager ? 40 : a.edit('orders') ? 65 : 55,
+    weight: a => a.manager ? 40 : a.edit('dropship') ? 65 : 55,
     steps: [
       { key: 'dropship_track', target: 'dropship-track', query: { tab: 'shipments' } },
-      { key: 'dropship_create', target: 'dropship-create', when: a => a.edit('orders') },
+      { key: 'dropship_create', target: 'dropship-create', when: a => a.edit('dropship') },
     ],
   },
   {

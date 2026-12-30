@@ -15,6 +15,7 @@ const (
 	PermJobs      = "jobs"      // Công việc phân tích
 	PermCRM       = "crm"       // CRM: nhóm, khách, chiến dịch
 	PermOrders    = "orders"    // Theo dõi đơn hàng
+	PermDropship  = "dropship"  // Giao hàng Dropship: vận đơn (r = theo dõi, w = tạo, gán khách)
 	PermKnowledge = "knowledge" // Knowledge, tư vấn sản phẩm
 	PermAIAgents  = "ai_agents" // Legacy key for product recommendation operations
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
@@ -56,7 +57,7 @@ const (
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermCompanyZalo, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
-	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
+	PermOrders, PermDropship, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
 	PermAppChatTelegram, PermSecondBrain,
 }
@@ -156,6 +157,25 @@ func ExpandCompanyZaloPermission(permissions string) (string, bool) {
 	if hasLetter(perms[PermMessages], 'w') {
 		perms[PermCompanyZalo] = "rw"
 	}
+	out, err := json.Marshal(perms)
+	if err != nil {
+		return permissions, false
+	}
+	return string(out), true
+}
+
+// ExpandDropshipPermission gives whoever worked with shipments, when they were
+// part of Orders, the same grant on their own right. An explicit value,
+// including "", takes precedence.
+func ExpandDropshipPermission(permissions string) (string, bool) {
+	var perms map[string]string
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
+		return permissions, false
+	}
+	if _, ok := perms[PermDropship]; ok {
+		return permissions, false
+	}
+	perms[PermDropship] = readWrite(perms[PermOrders])
 	out, err := json.Marshal(perms)
 	if err != nil {
 		return permissions, false

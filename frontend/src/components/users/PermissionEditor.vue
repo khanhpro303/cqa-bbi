@@ -55,7 +55,7 @@ function apply(key: string) {
 
 <style scoped>
 .perm { letter-spacing: normal; }
-.perm-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+.perm-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
 .perm-presets button {
   position: relative;
   display: flex;
@@ -112,7 +112,10 @@ function apply(key: string) {
 .perm-level label.is-on:not(:first-child) { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 80%, rgb(var(--v-theme-on-surface))); }
 .perm-level input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .perm-level label:focus-within:has(:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); }
-@media (max-width: 839.98px) { .perm-areas { columns: 1; } }
+@media (max-width: 839.98px) {
+  .perm-areas { columns: 1; }
+  .perm-presets { grid-template-columns: repeat(2, 1fr); }
+}
 @media (max-width: 599.98px) {
   .perm-presets { grid-template-columns: 1fr; gap: 8px; }
   .perm-level { width: 138px; }

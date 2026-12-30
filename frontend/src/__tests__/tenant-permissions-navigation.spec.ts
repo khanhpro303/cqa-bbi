@@ -122,21 +122,21 @@ it('opens the link that confirms a Zalo account to a member who may only train t
   }
 })
 
-it('opens dropship to every tenant with orders access, like other connected features', async () => {
+it('opens dropship with its own right, which Orders does not give', async () => {
   setActivePinia(createPinia())
   clearTenantCache()
   vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
   api.get.mockImplementation(async (path: string) => {
-    if (path === '/tenants/tenant-new/me') return { data: { role: 'member', permissions: '{"orders":"r"}' } }
-    if (path === '/tenants/tenant-no-orders/me') return { data: { role: 'member', permissions: '{}' } }
+    if (path === '/tenants/tenant-new/me') return { data: { role: 'member', permissions: '{"dropship":"r"}' } }
+    if (path === '/tenants/tenant-orders-only/me') return { data: { role: 'member', permissions: '{"orders":"rw"}' } }
     return { data: {} }
   })
 
   try {
     await router.push('/tenant-new/dropship')
     expect(router.currentRoute.value.name).toBe('dropship')
-    await router.push('/tenant-no-orders/dropship')
-    expect(router.currentRoute.value.path).toBe('/tenant-no-orders')
+    await router.push('/tenant-orders-only/dropship')
+    expect(router.currentRoute.value.path).toBe('/tenant-orders-only')
   } finally {
     vi.unstubAllGlobals()
     clearTenantCache()

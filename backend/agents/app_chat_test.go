@@ -65,6 +65,11 @@ func TestAppChatToolsFollowGrants(t *testing.T) {
 		"search_knowledge":     {[]string{"orders:r", "crm:r"}, false},
 		ToolMyAssistantWork:    {[]string{"personal_assistants:r"}, false},
 		"order_cart_update":    {[]string{"orders:w", "crm:r"}, false},
+		// Shipments follow the Dropship page's right, not Orders.
+		ToolLookupShipment:       {[]string{"dropship:r"}, true},
+		ToolDraftShipment:        {[]string{"dropship:r", "orders:w"}, false},
+		ToolAssignShipment:       {[]string{"dropship:w", "crm:r"}, true},
+		ToolLookupPaymentAccount: {[]string{"dropship:w"}, false},
 	} {
 		if got := slices.Contains(AppChatTools("member", grants(c.grants...)), tool); got != c.want {
 			t.Errorf("%s with %v = %t, want %t", tool, c.grants, got, c.want)

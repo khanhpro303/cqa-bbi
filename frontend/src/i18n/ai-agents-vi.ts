@@ -427,7 +427,7 @@ export default {
   ag_tool_help_lookup_order: 'Bot tra đơn hàng: đơn hôm nay, đơn mấy ngày gần đây hoặc một đơn theo mã, kèm trạng thái và ngày hẹn giao nếu có.',
   ag_tool_help_lookup_delivery: 'Bot xem đơn nào của khách đã lên bảng kê giao hàng trên Cloudify (đang đi giao): nhà xe, người giao, tiền thu khi giao. Mặc định xem 3 ngày gần đây.',
   ag_tool_help_lookup_shipment: 'Bot xem vận đơn của các hãng (qua Goship hoặc kết nối trực tiếp) và hành trình mới nhất do webhook đẩy về. Khách chỉ thấy đơn của mình, không thấy phí.',
-  ag_tool_help_assign_shipment: 'Chỉ cho nhân viên có quyền ghi đơn hàng: bot gán vận đơn tạo ngoài CQA (trên Goship) cho khách, nhóm nhận tin và đơn hàng, hoặc sửa vận đơn gán nhầm khi chưa tính phí. Không bật tính phí.',
+  ag_tool_help_assign_shipment: 'Chỉ cho nhân viên: bot gán vận đơn tạo ngoài CQA cho khách, nhóm nhận tin và đơn hàng, hoặc sửa gán nhầm khi chưa tính phí. Bot Zalo theo quyền ghi đơn; Hỏi CQA cần Sửa Giao hàng Dropship và Xem CRM.',
   ag_tool_help_draft_shipment: 'Chỉ cho nhân viên: bot điền sẵn form Tạo vận đơn rồi gửi link. Nhân viên mở link, xem giá cước và tự bấm Tạo; bot không tạo vận đơn thật.',
   ag_tool_help_lookup_payment_account: 'Bot đưa số tài khoản ngân hàng công ty cho khách chuyển khoản, đúng tài khoản VietQR in trên phiếu xác nhận đơn (Cài đặt › Cloudify). Số tiền lấy từ tra đơn.',
   ag_tool_help_reconcile_kiotviet_invoices: 'Bot đối soát hoá đơn KiotViet trong đúng chi nhánh được gán cho khách đã xác minh. Chỉ khách có nhãn “Cần quản lý” và đã được gán chi nhánh mới dùng được.',

@@ -27,6 +27,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'jobs', label: 'Công việc', icon: 'mdi-briefcase-outline', area: 'operations', hint: 'Jobs phân tích, kết quả, xuất file' },
   { key: 'crm', label: 'CRM', icon: 'mdi-account-heart-outline', area: 'customers', hint: 'Nhóm, khách Zalo/Cloudify, chiến dịch (sửa = duyệt khách, gửi chiến dịch, duyệt tin cho khách do trợ lý riêng soạn)' },
   { key: 'orders', label: 'Đơn hàng', icon: 'mdi-package-variant-closed', area: 'sales', hint: 'Theo dõi đơn, bằng chứng xác nhận (sửa = tải bằng chứng, duyệt đơn do trợ lý riêng soạn)' },
+  { key: 'dropship', label: 'Giao hàng Dropship', icon: 'mdi-truck-fast-outline', area: 'sales', hint: 'Vận đơn và hành trình (sửa = tạo vận đơn, xem giá, gán khách cho vận đơn). Kết nối hãng và thu phí vẫn do Owner, Admin.' },
   { key: 'knowledge', label: 'Knowledge', icon: 'mdi-book-open-variant', area: 'operations', hint: 'Tài liệu bot, tư vấn sản phẩm' },
   { key: 'ai_agents', label: 'Gợi ý sản phẩm', icon: 'mdi-lightbulb-on-outline', area: 'sales', hint: 'Cấu hình, theo dõi và làm mới gợi ý sản phẩm' },
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', icon: 'mdi-bullseye-arrow', area: 'sales', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
@@ -53,19 +54,25 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
     key: 'sales_cs_head',
     label: 'Trưởng phòng Sales/CS',
     icon: 'mdi-account-tie-outline',
-    permissions: { channels: 'r', messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
+    permissions: { channels: 'r', messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', dropship: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
   },
   {
     key: 'cs_staff',
     label: 'Nhân viên CS',
     icon: 'mdi-headset',
-    permissions: { messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
+    permissions: { messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', dropship: 'r', knowledge: 'r' },
   },
   {
     key: 'sales_staff',
     label: 'Nhân viên Sales',
     icon: 'mdi-shopping-outline',
-    permissions: { messages: 'r', service_quality: 'r', cases: 'r', crm: 'r', orders: 'r' },
+    permissions: { messages: 'r', service_quality: 'r', cases: 'r', crm: 'r', orders: 'r', dropship: 'r' },
+  },
+  {
+    key: 'warehouse_head',
+    label: 'Trưởng kho',
+    icon: 'mdi-warehouse',
+    permissions: { dropship: 'rw' },
   },
 ]
 

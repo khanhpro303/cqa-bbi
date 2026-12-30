@@ -698,7 +698,7 @@ const authStore = useAuthStore()
 const { t, locale } = useI18n()
 const tenantId = computed(() => String(route.params.tenantId || ''))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
-const canWrite = computed(() => authStore.canEdit('orders'))
+const canWrite = computed(() => authStore.canEdit('dropship'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
 const tab = ref('shipments')
 watch(() => route.query?.tab, (wanted) => {

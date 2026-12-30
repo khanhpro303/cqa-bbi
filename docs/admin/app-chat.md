@@ -137,10 +137,11 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Sản phẩm, giá, tồn kho, hàng sắp về | Xem một trong: Đơn hàng, CRM, Kiến thức |
 | Khách hàng, khuyến mãi B2B | Xem CRM |
 | Đơn hàng, giao hàng | Xem Đơn hàng và CRM |
-| Vận đơn, tài khoản nhận chuyển khoản | Xem Đơn hàng |
+| Vận đơn | Xem Giao hàng Dropship; soạn sẵn vận đơn cần Sửa |
+| Tài khoản nhận chuyển khoản | Xem Đơn hàng |
 | Lập, sửa, hủy đơn nháp | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn. Ngoài Owner và Admin, người đó phải là nhân viên đã liên kết Zalo |
 | Thao tác trên các trang | Đúng quyền mà trang đó đòi hỏi, xem [Thao tác trên các trang](#thao-tac-tren-cac-trang) |
-| Gán vận đơn cho khách | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
+| Gán vận đơn cho khách | Sửa Giao hàng Dropship, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu chatbot | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |

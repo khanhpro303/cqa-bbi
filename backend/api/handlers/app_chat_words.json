@@ -28,7 +28,7 @@
   "ag_tool_help_app_read": "Bot trả lời số liệu của các trang trong app như Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI. Chỉ đọc, đúng những trang người nhắn được xem. Tự có trong chat riêng với nhân viên có tài khoản app.",
   "ag_tool_help_aria": "Giải thích: {tool}",
   "ag_tool_help_ask_assigner": "Agent tạm dừng và hỏi người giao việc; làm tiếp khi có trả lời.",
-  "ag_tool_help_assign_shipment": "Chỉ cho nhân viên có quyền ghi đơn hàng: bot gán vận đơn tạo ngoài CQA (trên Goship) cho khách, nhóm nhận tin và đơn hàng, hoặc sửa vận đơn gán nhầm khi chưa tính phí. Không bật tính phí.",
+  "ag_tool_help_assign_shipment": "Chỉ cho nhân viên: bot gán vận đơn tạo ngoài CQA cho khách, nhóm nhận tin và đơn hàng, hoặc sửa gán nhầm khi chưa tính phí. Bot Zalo theo quyền ghi đơn; Hỏi CQA cần Sửa Giao hàng Dropship và Xem CRM.",
   "ag_tool_help_check_task": "Agent xem trạng thái và kết quả các việc con nó đã giao.",
   "ag_tool_help_complaint_record": "Khi khách báo lỗi hoặc phàn nàn, bot ghi lại thành một vụ khiếu nại và báo nhân viên xử lý. Khách nhắc lại chuyện cũ thì bot gộp vào vụ cũ, không tạo vụ mới.",
   "ag_tool_help_create_file": "Agent lập file Excel, CSV, văn bản hoặc báo cáo HTML từ dữ liệu nó có; file lưu trong việc, mở xem ngay trong khung bên phải và tải được trên app. Mọi việc giao đều có sẵn công cụ này.",
