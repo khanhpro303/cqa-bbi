@@ -24,8 +24,9 @@ import (
 // read. What a chat on Zalo shows, colleagues may read, and nobody has proven on
 // the app that the account is theirs; what only some may read stays in the app.
 //
-// Customers, senders nobody verified, groups and the tasks of a company's agent
-// have no such turn (staffDriveTurn), and each search asks the staff list again.
+// Customers, senders nobody verified and groups have no such turn
+// (staffDriveTurn), and each search asks the staff list again. A task has none
+// either: it searches with the rights of who gave it (agenttask.Toolbox).
 
 // staffDriveTurn reports whether the turn is signed as a staff member's own chat
 // with an agent that has search_drive. An Internbot draft is one too: it only

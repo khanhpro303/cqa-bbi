@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -385,15 +386,23 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 
 // What a personal assistant did is on the sessions page for its owner and the
 // workspace owner only: other admins do not list, open or delete it. They keep
-// every run of the company's agents, on tasks too.
+// the runs of the company's agents, on tasks too, but for work that read what
+// they may not, as on the tasks' page.
 func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 	f := personalFixture(t)
 	mine := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Trợ lý", nil), http.StatusOK)["id"].(string)
-	gone, companyTask := uuid.NewString(), models.AgentTask{ID: uuid.NewString(), TenantID: f.tenant, Title: "Việc công ty", Goal: "Việc công ty", Status: "succeeded", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	companyTask.RootID = companyTask.ID
-	if err := db.DB.Create(&companyTask).Error; err != nil {
-		t.Fatal(err)
+	companyTask := func(root, read string) string {
+		task := models.AgentTask{ID: uuid.NewString(), TenantID: f.tenant, ParentID: root, RootID: root, Title: "Việc công ty", Goal: "Việc công ty",
+			Status: "succeeded", DataPermissions: read, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		if root == "" {
+			task.RootID = task.ID
+		}
+		if err := db.DB.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
 	}
+	gone, plain, note, engines := uuid.NewString(), companyTask("", ""), companyTask("", agenttask.GivenFiles), companyTask("", models.PermAIEngines)
 	start := time.Now().Add(-time.Hour)
 	var rows []models.AgentSession
 	save := func(source, agent, task, requester string) string {
@@ -403,9 +412,15 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 		return "run:" + run.ID
 	}
 	chat := save(agentsession.SourceChat, gone, "", "staff-9")
-	company := save(agentsession.SourceTask, f.agentID, gone, "user-1")
-	agentGone := save(agentsession.SourceTask, gone, companyTask.ID, "user-1")
-	bothGone := save(agentsession.SourceTask, gone, gone, "user-1")
+	company := save(agentsession.SourceTask, f.agentID, plain, "user-1")
+	agentGone := save(agentsession.SourceTask, gone, plain, "user-1")
+	readEngines := save(agentsession.SourceTask, f.agentID, engines, "user-1")
+	closed := []string{
+		save(agentsession.SourceTask, f.agentID, note, "user-1"),                  // a note not everyone may read
+		save(agentsession.SourceTask, f.agentID, companyTask(note, ""), "user-1"), // a part of that work
+		save(agentsession.SourceTask, f.agentID, gone, "user-1"),                  // nothing tells what it read
+		save(agentsession.SourceTask, gone, gone, "user-1"),
+	}
 	var personal []string
 	for range 40 { // more than a page of them, newest
 		personal = append(personal, save(agentsession.SourceTask, mine, uuid.NewString(), "user-1"))
@@ -445,6 +460,13 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 			t.Errorf("an admin lists %d at a time: %v", limit, got)
 		}
 	}
+	granted := admin
+	granted.Can = func(permission, action string) bool {
+		return permission == models.PermAIEngines || admin.Can(permission, action)
+	}
+	if got := listed(granted, agentsession.Query{Limit: 30}); !slices.Equal(got, []string{readEngines, agentGone, company, chat}) {
+		t.Errorf("an admin the owner let into AI Engines lists %v", got)
+	}
 	if got := listed(admin, agentsession.Query{Source: agentsession.SourceTask, AgentID: mine}); len(got) != 0 {
 		t.Errorf("an admin lists the assistant's runs: %v", got)
 	}
@@ -457,7 +479,7 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 		}
 	}
 	upper := "run:" + strings.ToUpper(strings.TrimPrefix(personal[0], "run:"))
-	for _, id := range []string{personal[0], bothGone, upper, personal[0] + " "} {
+	for _, id := range slices.Concat(closed, []string{readEngines, personal[0], upper, personal[0] + " "}) {
 		if _, _, err := hub.Get(t.Context(), admin, id); !errors.Is(err, agentsession.ErrNotFound) {
 			t.Errorf("an admin opens %s: %v", id, err)
 		}
@@ -485,7 +507,7 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 	if bulk, err := hub.DeleteMatching(t.Context(), admin, agentsession.Query{Before: &now}, 100, true); err != nil || bulk.Count != 3 {
 		t.Errorf("an admin would delete %+v, %v", bulk, err)
 	}
-	if deleted, err := hub.Delete(t.Context(), admin, []string{personal[0], upper, chat}); err != nil || !slices.Equal(deleted, []string{chat}) {
+	if deleted, err := hub.Delete(t.Context(), admin, slices.Concat(closed, []string{personal[0], upper, chat})); err != nil || !slices.Equal(deleted, []string{chat}) {
 		t.Errorf("an admin deletes %v, %v", deleted, err)
 	}
 	if deleted, err := hub.Delete(t.Context(), owner, []string{personal[0]}); err != nil || len(deleted) != 1 {

@@ -4,6 +4,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import MyAssistants from '../views/MyAssistants.vue'
 import AssistantDialog from '../components/my-assistants/AssistantDialog.vue'
+import ToolAccordion from '../components/ai-agents/ToolAccordion.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AssistantCard from '../components/my-assistants/AssistantCard.vue'
@@ -218,7 +219,7 @@ describe('MyAssistants', () => {
 describe('AssistantDialog', () => {
   function open(extra: Partial<{ assistant: Assistant | null, all: Assistant[], options: AssistantOptions }> = {}) {
     const wrapper = mount(AssistantDialog, {
-      props: { modelValue: true, tenantId: 'tenant-1', assistant: null, all: [], options: options(), ...extra }, global, shallow: true,
+      props: { modelValue: true, tenantId: 'tenant-1', assistant: null, all: [], options: options(), ...extra }, global: { ...global, stubs: { ToolAccordion: false } }, shallow: true,
     })
     return { wrapper, vm: wrapper.vm as any }
   }
@@ -229,7 +230,7 @@ describe('AssistantDialog', () => {
     expect(vm.ready).toBe(false)
     expect(vm.form).toMatchObject({ provider: 'openai', model: 'model-a' })
     Object.assign(vm.form, { name: 'Điều phối', system_prompt: 'Chia việc.' })
-    vm.setTool('search_knowledge', true)
+    vm.setTools(['search_knowledge'], true)
     vm.form.provider = 'gemini'
     vm.pickProvider('gemini')
     vm.form.budget_usd = 2
@@ -251,16 +252,33 @@ describe('AssistantDialog', () => {
     expect(ticked.wrapper.find('[data-testid="assistant-tool-lookup_order"]').attributes('disabled')).toBe('false')
   })
 
+  it('lists the tools in closed groups that say what is chosen in each', async () => {
+    const { wrapper, vm } = open({ assistant: assistant() })
+    const text = (id: string) => wrapper.get(`[data-testid="assistant-tool-${id}"]`).text()
+    expect(wrapper.findAll('.tool-panel').map(panel => panel.attributes('data-testid'))).toEqual(['assistant-tool-group-products', 'assistant-tool-group-orders', 'assistant-tool-group-knowledge'])
+    expect(wrapper.getComponent(ToolAccordion).props('open')).toEqual([])
+    expect(text('group-summary-products')).toBe('inventory_by_sku')
+    expect(text('group-count-products')).toBe('1/1')
+    expect(text('group-count-orders')).toBe('0/1')
+    // "Select all" leaves out what the person has no right to.
+    expect(wrapper.find('[data-testid="assistant-tool-group-toggle-orders"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="assistant-tool-group-toggle-knowledge"]').trigger('click')
+    expect(vm.form.tools).toEqual(['inventory_by_sku', 'search_knowledge'])
+    await wrapper.get('[data-testid="assistant-tool-group-toggle-products"]').trigger('click')
+    expect(vm.form.tools).toEqual(['search_knowledge'])
+  })
+
   it('tells the right to change data from the right to see it', () => {
     const { vm } = open()
     expect(vm.needs({ name: 'propose_order', group: 'orders', writes: true, needs: ['orders', 'crm'], edit: 'orders' })).toBe('ma_tool_needs_edit, CRM')
     expect(vm.needs({ name: 'lookup_order', group: 'orders', writes: false, needs: ['orders'] })).toBe('Đơn hàng')
+    expect(vm.needs({ name: 'customer_purchase_history', group: 'orders', writes: false, needs: ['admin'] })).toBe('ma_tool_needs_admin')
   })
 
   it('edits a copy, never itself as a teammate, and shows which field was refused', async () => {
     const own = assistant()
     const { wrapper, vm } = open({ assistant: own, all: [own, assistant({ id: 'a2', name: 'Lan' })] })
-    vm.setTool('search_knowledge', true)
+    vm.setTools(['search_knowledge'], true)
     expect(own.tools).toEqual(['inventory_by_sku'])
     expect(vm.mates.map((m: { value: string }) => m.value)).toEqual(['a2'])
     mocks.put.mockRejectedValueOnce({ response: { status: 400, data: { error: 'invalid_agent', field: 'name', message: 'Tên đã có' } } })

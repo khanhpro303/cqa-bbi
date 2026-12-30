@@ -17,10 +17,10 @@ import (
 )
 
 // A proposal is a change outside the task that an agent only prepares: an
-// order, a complaint, a message to a customer (personal assistants), an email
-// to a customer or answers to conversations (any agent with the tool). Like an email
-// (draftEmail), it waits until a person approves it on the app, and is then
-// carried out once.
+// order, a complaint, a message or an email to a customer, answers to
+// conversations. Like an email (draftEmail), it waits until a person approves
+// it on the app, and is then carried out once. The company's agents and the
+// personal assistants propose alike, each with the rights of who gave the task.
 
 // Proposal is a change as its approver reads it.
 type Proposal struct {
@@ -33,14 +33,14 @@ type Proposal struct {
 }
 
 // ProposalRefused is why a change is not proposed or, once approved, not
-// carried out: nothing was changed. The assistant and its owner read it.
+// carried out: nothing was changed. The agent and who gave the task read it.
 type ProposalRefused struct{ Reason string }
 
 func (e ProposalRefused) Error() string { return e.Reason }
 
 // Proposer prepares and carries out the changes of the proposing tools.
 type Proposer interface {
-	// Propose checks what the assistant of t asks for and writes it out,
+	// Propose checks what the agent of t asks for and writes it out,
 	// changing nothing.
 	Propose(ctx context.Context, t models.AgentTask, tool string, args map[string]json.RawMessage) (Proposal, error)
 	// Carry does what was approved and says what it did. ProposalRefused means
@@ -53,7 +53,7 @@ type Proposer interface {
 const proposeTimeout = time.Minute
 
 var (
-	errProposeOff   = errors.New("công cụ này chỉ dùng cho trợ lý riêng")
+	errProposeOff   = errors.New("chưa soạn được loại thay đổi này: nói rõ với người giao")
 	errProposeLater = errors.New("chưa kiểm tra được dữ liệu lúc này, thử lại sau; vẫn không được thì nói rõ với người giao")
 )
 
@@ -61,16 +61,9 @@ var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplai
 
 func proposes(tool string) bool { return slices.Contains(proposingTools, tool) }
 
-// proposalOff reports a proposing tool that t may not use: the personal ones
-// belong to personal assistants, the others also to the company's agents.
-func proposalOff(t models.AgentTask, tool string) bool {
-	info, ok := agents.LookupTool(tool)
-	return !ok || (info.Personal && t.OwnerUserID == "")
-}
-
 // propose checks a change and parks the task until a person approves it.
 func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool string, args map[string]json.RawMessage) Result {
-	if b.Proposer == nil || proposalOff(t, tool) {
+	if b.Proposer == nil || !proposes(tool) {
 		return refuse("unavailable", errProposeOff)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, proposeTimeout)
@@ -98,7 +91,7 @@ func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool st
 
 // carry does an approved change and says what it did.
 func (b Toolbox) carry(ctx context.Context, t models.AgentTask, a Action) (string, error) {
-	if b.Proposer == nil || proposalOff(t, a.Tool) {
+	if b.Proposer == nil || !proposes(a.Tool) {
 		return "", errProposeOff
 	}
 	outcome, err := b.Proposer.Carry(ctx, t, a)

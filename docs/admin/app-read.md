@@ -2,10 +2,11 @@
 
 Nhân viên hỏi bot bằng lời, bot đọc số ở đúng các trang của app rồi trả lời. Ví dụ: "Tháng này có bao nhiêu hội thoại tiềm năng cao?", "Còn khiếu nại nào quá hạn không?", "Chiến dịch tuần trước gửi được bao nhiêu tin?".
 
-Dùng được ở hai nơi, không cần bật hay cài đặt thêm:
+Dùng được ở ba nơi, không cần bật hay cài đặt thêm:
 
 - **Chat riêng với bot trên Zalo**, khi Zalo của nhân viên đã liên kết với tài khoản app.
 - **[Chat trong app](./app-chat.md)**.
+- **[Việc giao cho agent](./agent-tasks.md)** và [trợ lý riêng](./my-assistants.md): agent đọc đúng những trang người giao việc được xem.
 
 Khách hàng, nhóm Zalo và nhân viên chưa liên kết tài khoản không dùng được. Nhân viên khai báo từ trước mà chưa gắn với kênh nào cũng chưa dùng được, xoá dòng cũ rồi khai báo lại đúng kênh Zalo là có.
 

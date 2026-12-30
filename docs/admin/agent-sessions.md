@@ -70,8 +70,10 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
   không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
 - Phiên của [trợ lý riêng](./my-assistants.md#ai-thay-va-lam-đuoc-gi) chỉ chủ của trợ lý đó và chủ
-  tài khoản thấy, mở, soát hay xóa được; admin khác không thấy. Phiên việc giao mà cả agent lẫn việc
-  đều đã xóa thì không biết của ai, nên cũng chỉ người giao và chủ tài khoản thấy.
+  tài khoản thấy, mở, soát hay xóa được; admin khác không thấy.
+- Phiên [việc giao](./agent-tasks.md) cho agent của công ty theo đúng quyền xem ở tab **Giao việc**: người giao và chủ tài
+  khoản luôn thấy, admin khác chỉ thấy khi có quyền xem dữ liệu mà việc đã đọc. Việc đã đọc ghi chú Google Drive không mở cho
+  mọi nhân viên thì admin khác không thấy. Việc đã xóa thì không còn biết đã đọc gì, nên cũng chỉ người giao và chủ tài khoản thấy.
 - Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
   dịch vụ ngoài (model, Langflow) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong

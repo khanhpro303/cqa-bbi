@@ -81,7 +81,7 @@ export default {
   guide_agents_view_title: 'Bot trả lời khách thế nào',
   guide_agents_view_text: 'Mỗi agent là trợ lý AI lo một việc. Agent nằm trong Bộ điều phối của kênh mới trả lời, hiện là trên Zalo.',
   guide_agents_create_title: 'Tạo agent',
-  guide_agents_create_text: 'Đặt tên, viết cách làm việc và chọn công cụ. Agent chỉ dùng được những công cụ bạn chọn.',
+  guide_agents_create_text: 'Đi lần lượt từng mục: tên, cách làm việc, công cụ. Công cụ nào chỉ chạy khi giao việc hay đã có sẵn đều được ghi rõ.',
   guide_knowledge_add_title: 'Dạy bot bằng tài liệu',
   guide_knowledge_add_text: 'Tải file, nhập văn bản hoặc dán link. Bot tra các tài liệu này khi trả lời khách.',
   guide_knowledge_drive_title: 'Kho ghi chú trên Google Drive',

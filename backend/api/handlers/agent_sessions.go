@@ -51,8 +51,8 @@ func NewAgentSessionsAPI(providers ...agentsession.Provider) AgentSessionsAPI {
 }
 
 // Register mounts the routes: managers who may read agent settings see
-// every agent's work (chats included), as for browser tasks, except what
-// personal assistants do for others (recordedRuns). Deleting runs
+// every agent's work (chats included), as for browser tasks, except tasks of
+// others whose content is not theirs to read (recordedRuns). Deleting runs
 // and having the AI review them take the edit grant. Workspace retention also affects Sales runs.
 func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/agent-sessions", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "r"))

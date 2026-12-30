@@ -41,10 +41,10 @@ const (
 	webCut     = "Trang dài, đây chỉ là phần đầu: nói rõ là chưa đọc hết."
 )
 
-// What a Web answers when it could not search or read, for the assistant to
-// tell its owner. Anything else is "try later".
+// What a Web answers when it could not search or read, for the agent to tell
+// who gave the task. Anything else is "try later".
 var (
-	ErrWebOff     = errors.New("công ty chưa bật tìm web cho trợ lý riêng: nhờ Owner bật ở AI Engines › Đọc web · Firecrawl")
+	ErrWebOff     = errors.New("công ty chưa bật tìm web khi làm việc được giao: nhờ Owner bật ở AI Engines › Đọc web · Firecrawl")
 	ErrWebAccount = errors.New("tài khoản Firecrawl của công ty hết credit hoặc khóa không còn dùng được: nhờ Owner kiểm tra ở AI Engines › Đọc web · Firecrawl")
 	ErrWebPage    = errors.New("không đọc được trang này (trang chặn, cần đăng nhập, không còn hoặc không có chữ): dùng đoạn trích trong kết quả tìm hoặc mở trang khác")
 )
@@ -53,7 +53,7 @@ var (
 	errWebLater = errors.New("chưa vào được web, thử lại sau")
 	errWebArgs  = errors.New("cần query hoặc page")
 	errWebCalls = errors.New("việc này đã dùng hết số lần tìm và đọc web: làm tiếp với những gì đã có, nói rõ phần còn thiếu")
-	errWebData  = errors.New("việc này đã đọc dữ liệu khách hàng nên không ra web được nữa, để dữ liệu đó không lọt ra ngoài: làm tiếp với những gì đã có, và nói người giao tách phần tìm web thành một việc riêng")
+	errWebData  = errors.New("việc này đã đọc dữ liệu khách hàng hoặc số liệu trong app nên không ra web được nữa, để dữ liệu đó không lọt ra ngoài: làm tiếp với những gì đã có, và nói người giao tách phần tìm web thành một việc riêng")
 	errWebLink  = errors.New("page phải là page_id trong kết quả search_web của việc này, hoặc link do chính người giao việc gửi. Link lấy từ chỗ khác thì gọi search_web với query là link đó, rồi mở theo page_id")
 )
 
@@ -93,9 +93,6 @@ func webPageID(link string) string {
 
 // searchWeb answers search_web: pages for a query, or the text of one page.
 func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page string) Result {
-	if t.OwnerUserID == "" {
-		return refuse("not_found", ErrNotFound)
-	}
 	if b.Web == nil || db.RedisClient == nil {
 		return refuse("unavailable", errWebLater)
 	}
@@ -174,7 +171,7 @@ func webHits(found []WebPage) (answer any, known map[string]any) {
 }
 
 // webLink is the link of page, which the tree's searches found or the person
-// it works for wrote; refused says why it is not to be opened.
+// who gave the task wrote; refused says why it is not to be opened.
 func webLink(ctx context.Context, t models.AgentTask, key, page string) (link string, refused, err error) {
 	if asked, bad := knowledge.PageLink(page); bad == nil {
 		link, page = asked, webPageID(asked)
@@ -187,7 +184,7 @@ func webLink(ctx context.Context, t models.AgentTask, key, page string) (link st
 	case link == "":
 		return "", errWebLink, nil
 	}
-	own, err := agents.IsOwnLink(ctx, t.TenantID, t.OwnerUserID, link)
+	own, err := agents.IsOwnLink(ctx, t.TenantID, t.CreatedBy, link)
 	if err == nil && !own {
 		refused = errWebLink
 	}

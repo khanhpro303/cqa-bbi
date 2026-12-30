@@ -332,7 +332,7 @@ var workToolPrompts = []TaskPrompt{
 		`Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. {co_query} Đoạn trích chưa đủ thì {doc_trang}. {bao_mat} {gioi_han}`,
 		fixedText("co_query", "Kết quả của một lần tìm", "Có query: các trang khớp nhất kèm đoạn trích."),
 		fixedText("doc_trang", "Cách đọc cả trang", toolWebPage),
-		fixedText("bao_mat", "Quy tắc không đưa dữ liệu công ty ra ngoài", "query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: việc đã đọc dữ liệu khách hàng thì không ra web được nữa."),
+		fixedText("bao_mat", "Quy tắc không đưa dữ liệu công ty ra ngoài", "query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng hay số liệu trong app thì tìm web trước: việc đã đọc các dữ liệu đó thì không ra web được nữa."),
 		fixedText("gioi_han", "Số lần tìm và đọc", "Cả việc chỉ được tìm và đọc tổng cộng 10 lần."),
 	),
 	toolText(PromptToolSearchWebApp, "search_web", "Tìm trên web (chat trên app)",

@@ -339,9 +339,6 @@ func Normalize(a Agent) (Agent, error) {
 		if a.Kind == KindPersonal && !info.Tasks {
 			return a, invalid("tools", "công cụ %q chỉ dùng được khi đang chat", name)
 		}
-		if a.Kind != KindPersonal && info.Personal && info.Hidden {
-			return a, invalid("tools", "công cụ %q chỉ dành cho trợ lý riêng", name)
-		}
 	}
 	a.Tools = tools
 

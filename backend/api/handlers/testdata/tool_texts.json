@@ -959,7 +959,7 @@
   {
    "name": "give_agent_work",
    "description": "Giao việc cho một agent của công ty (không phải trợ lý riêng của người dùng: trợ lý riêng thì dùng my_assistant_work). Việc chạy nền, agent tự báo kết quả vào cuộc chat này. Agent của công ty không nhận file. Ai có quyền Agents AI cũng đọc được việc và kết quả. Công cụ chỉ soạn sẵn: ứng dụng hiện thẻ để người dùng xem và bấm xác nhận.",
-   "schema": "02858903c0d0550d",
+   "schema": "b040c46715cca70a",
    "read_by": [
     "in-app-chat"
    ]
@@ -1477,7 +1477,7 @@
   {
    "name": "my_assistant_work",
    "description": "Giao việc cho trợ lý riêng của người đang chat, hoặc trả lời và dừng việc đã giao. Việc chạy nền, kết quả xem bằng my_assistants. give: giao việc mới (assistant, goal); mỗi tin nhắn giao cho một trợ lý tối đa một việc. answer: trả lời câu trợ lý hỏi (task_id, text). raise_budget: nâng ngân sách việc đang chờ (task_id, budget_usd). reject: không cho làm việc đang chờ duyệt, như gửi email, ghi đơn, nhắn khách (task_id, text là lý do). stop: dừng việc (task_id).",
-   "schema": "61ea2c9a0a1dd66a",
+   "schema": "204f193e72e679af",
    "read_by": [
     "in-app-chat"
    ]
@@ -2097,7 +2097,7 @@
   },
   {
    "name": "search_web",
-   "description": "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: việc đã đọc dữ liệu khách hàng thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
+   "description": "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng hay số liệu trong app thì tìm web trước: việc đã đọc các dữ liệu đó thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -2113,7 +2113,7 @@
   },
   {
    "name": "search_web",
-   "description": "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: việc đã đọc dữ liệu khách hàng thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
+   "description": "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. Cần cả web lẫn dữ liệu khách hàng hay số liệu trong app thì tìm web trước: việc đã đọc các dữ liệu đó thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
    "schema": "25df1459cda99e8d",
    "read_by": [
     "task-run"

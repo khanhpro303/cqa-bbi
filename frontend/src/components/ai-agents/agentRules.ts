@@ -7,7 +7,7 @@ export const AUDIENCES: Audience[] = ['customer', 'staff', 'all']
 // Order of tool groups in the editor.
 export const TOOL_GROUP_ORDER = [
   'products', 'orders', 'customers', 'debt', 'internal_finance', 'reconciliation', 'kiotviet',
-  'knowledge', 'complaints', 'internal_work',
+  'knowledge', 'complaints', 'internal_work', 'teamwork', 'sales', 'app', 'memory', 'assistants',
 ]
 
 // SePay reads come from the tenant's SePay MCP connection, not from the ERP
@@ -75,6 +75,27 @@ export interface ToolGroup {
   tools: Array<{ info: ToolInfo, usable: boolean }>
 }
 
+// What ToolAccordion.vue shows of a group: its panel, and the tools in it.
+export interface ToolPanel {
+  group: string
+  // Every tool of the group, for its count and the line of what is chosen.
+  names: string[]
+  // The ones "select all" ticks.
+  bulk: string[]
+  // The ones listed now: a search leaves some out.
+  tools: ToolRow[]
+}
+export interface ToolRow {
+  name: string
+  pills: { text: string, tone: 'info' | 'warning' | 'error' | 'quiet' }[]
+  // The name the bot calls it by.
+  code?: string
+  // Always on.
+  locked?: boolean
+  // It cannot be ticked, only cleared.
+  blocked?: boolean
+}
+
 // groupTools lists the catalog by group for the checklist. Hidden tools are
 // left out unless the agent already has them, so they can still be removed.
 export function groupTools(catalog: ToolInfo[], selected: string[], audience: Audience): ToolGroup[] {
@@ -93,6 +114,27 @@ export function groupTools(catalog: ToolInfo[], selected: string[], audience: Au
     return i < 0 ? TOOL_GROUP_ORDER.length : i
   }
   return [...groups.values()].sort((a, b) => rank(a.group) - rank(b.group) || a.group.localeCompare(b.group))
+}
+
+export interface BuiltinTools {
+  // task | staff_chat | guides: this agent has them then. elsewhere: only the
+  // in-app chat and personal assistants do.
+  when: 'task' | 'staff_chat' | 'guides' | 'elsewhere'
+  tools: string[]
+}
+
+// builtinTools lists what nobody ticks: the tools the system brings this agent
+// by itself, and those it keeps for the in-app chat and personal assistants, so
+// the page never hides that one exists.
+export function builtinTools(catalog: ToolInfo[], agent: { runsTasks: boolean, chatsWithStaff: boolean }): BuiltinTools[] {
+  const hidden = catalog.filter(tool => tool.hidden && tool.comes?.length)
+  const agentWays = ['task', 'staff_chat', 'guides'] as const
+  const names = (list: ToolInfo[]) => list.map(tool => tool.name)
+  const has = { task: agent.runsTasks, staff_chat: agent.chatsWithStaff, guides: true }
+  return [
+    ...agentWays.filter(when => has[when]).map(when => ({ when, tools: names(hidden.filter(tool => tool.comes?.includes(when))) })),
+    { when: 'elsewhere' as const, tools: names(hidden.filter(tool => !agentWays.some(when => tool.comes?.includes(when)))) },
+  ].filter(group => group.tools.length > 0)
 }
 
 // unusableTools returns the selected tools the audience may not use (the
@@ -136,6 +178,8 @@ export function normalizeTags(tags: unknown[]): string[] {
 export const AGENT_KEY_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const FLOW_ID_PATTERN = /^[A-Za-z0-9-]{0,64}$/
 export const MAX_PROMPT_CHARS = 120_000
+// The most one given task may cost, in USD (backend agents.MaxTaskBudgetUSD).
+export const MAX_TASK_BUDGET_USD = 100
 
 // moveItem returns a copy of list with the item at from moved to to.
 export function moveItem<T>(list: T[], from: number, to: number): T[] {

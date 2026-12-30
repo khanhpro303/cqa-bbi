@@ -104,7 +104,7 @@ Mỗi agent chọn **runtime**: `langflow` (mặc định, chạy trên flow Lan
 
 - **Model**: agent native chọn nhà cung cấp và mã model như ô chọn model ở **Cài đặt → Cấu hình AI**: `claude`, `gemini`, `openai`, `openrouter`, `9router`. Khoá API và Base URL lấy từ cấu hình của tenant cho đúng nhà cung cấp đó. Agent native bắt buộc có system prompt.
 - **Một lượt chat**: prompt (giọng chung + prompt agent + ngữ cảnh như với Langflow) và hội thoại gần đây lấy từ trí nhớ chat (tối đa 20 tin, khoảng 10.000 ký tự; trong nhóm chỉ lấy tin của người đang hỏi và câu bot trả lời họ) được gửi cho model cùng danh sách công cụ của agent. Model gọi công cụ, backend chạy công cụ trên máy chủ MCP `/mcp/erp/:tenantId` ngay trong tiến trình, với đúng token agent và token quyền ký của lượt đó (nên vẫn lọc công cụ theo agent, giới hạn dữ liệu theo người nhắn, chặn công cụ ghi khi chạy thử), rồi gửi kết quả lại cho model tới khi model trả lời.
-- **Công cụ được đưa cho model**: giao của các công cụ máy chủ MCP liệt kê cho token của lượt đó và công cụ của agent, cộng các công cụ tự có theo lượt (`read_agent_playbook`, và trí nhớ dài hạn `recall_memory`, `remember`, `forget_memory` khi người nhắn là nhân viên đã xác minh, và ba công cụ [trợ lý riêng](./my-assistants.md#dung-qua-zalo) khi người nhắn có quyền Trợ lý cá nhân, công cụ [đọc nhóm nội bộ](./dong-nghiep.md) khi nhân viên đã xác minh chat riêng, công cụ báo tin cho cả nhóm khi người nhắn là chủ đơn vị hoặc quản trị viên chat với Đồng nghiệp, và [`app_read`](./app-read.md) đọc số liệu các trang trong app khi nhân viên có tài khoản app, và ba công cụ [Train second brain](./drive-knowledge.md#train-bang-chat) khi nhân viên có quyền này chat riêng và công ty đã nối kho Google Drive). Công cụ [Tìm trong kho Google Drive](./drive-knowledge.md#hoi-tren-zalo) thì phải tick cho agent nội bộ, và chỉ có trong chat riêng của nhân viên đã xác minh. Lượt không có token agent ERP (ví dụ tenant chưa cài token) thì model trả lời không có công cụ.
+- **Công cụ được đưa cho model**: giao của các công cụ máy chủ MCP liệt kê cho token của lượt đó và công cụ của agent, cộng các công cụ tự có theo lượt (`read_agent_playbook`, và trí nhớ dài hạn `recall_memory`, `remember`, `forget_memory` khi người nhắn là nhân viên đã xác minh, và ba công cụ [trợ lý riêng](./my-assistants.md#dung-qua-zalo) khi người nhắn có quyền Trợ lý cá nhân, công cụ [đọc nhóm nội bộ](./dong-nghiep.md) khi nhân viên đã xác minh chat riêng, công cụ báo tin cho cả nhóm khi người nhắn là chủ đơn vị hoặc quản trị viên chat với Đồng nghiệp, và [`app_read`](./app-read.md) đọc số liệu các trang trong app khi nhân viên có tài khoản app, và ba công cụ [Train second brain](./drive-knowledge.md#train-bang-chat) khi nhân viên có quyền này chat riêng và công ty đã nối kho Google Drive). Công cụ [Tìm trong kho Google Drive](./drive-knowledge.md#hoi-tren-zalo) thì phải chọn cho agent nội bộ: trong chat chỉ có khi nhân viên đã xác minh nhắn riêng, ngoài ra có khi agent [làm việc được giao](./agent-tasks.md#tool). Lượt không có token agent ERP (ví dụ tenant chưa cài token) thì model trả lời không có công cụ.
 - **Tuỳ chọn** (`options`): `max_tool_calls` (1–20, để 0 là 8) giới hạn số lần gọi công cụ trong một lượt; hết lượt thì model phải trả lời bằng thông tin đã có. `temperature` (0–2, Claude tối đa 1); model không nhận temperature (một số model suy luận) thì backend gửi lại không kèm temperature.
 - **Phần còn lại của lượt chat giữ nguyên**: xử lý `[RICH_MESSAGE_SENT]`, chuyển người hỗ trợ, ảnh tài liệu/sản phẩm, bỏ mã case, ghi chi phí AI (token cộng dồn mọi lần gọi model trong lượt, tính theo model thật của agent).
 - **Thời gian**: một lượt native (mọi lần gọi model và công cụ, kể cả thử lại) tối đa 2 phút.
@@ -147,7 +147,7 @@ Mục lục được tạo tự động theo công cụ của agent:
 
 ### Chủ đề riêng của agent
 
-Sửa ở trang **Agents AI → sửa agent → Hướng dẫn theo chủ đề**: mỗi chủ đề có mã,
+Sửa ở trang **Agents AI → sửa agent → Kiến thức → Hướng dẫn theo chủ đề**: mỗi chủ đề có mã,
 mô tả ngắn (tối đa 100 ký tự, agent đọc trong mục lục) và nội dung (tối đa 12.000
 ký tự). Tối đa 16 chủ đề. Agent có chủ đề cần prompt vai trò ngắn (tối đa 2.000
 ký tự): chuyển phần nghiệp vụ dài trong prompt vai trò sang chủ đề. Không cần tích
@@ -232,9 +232,35 @@ Trước đây có hai công tắc: "AI Chatbot" (dừng mọi bot) và "Agents 
 Menu **Agents AI** (quyền settings) có công tắc ở đầu trang và ba tab:
 
 - **Công tắc**: bật, tắt mọi bot (hỏi lại trước khi đổi, liệt kê kênh đang chạy bot và cảnh báo Bộ điều phối nào sẽ im lặng với ai). Chưa có agent thì có nút tạo hai agent đầu tiên mà chưa bật.
-- **Agent chuyên môn**: danh sách agent (đối tượng, số công cụ, flow riêng hay flow AI Engine, nằm trong Bộ điều phối nào). Cửa sổ sửa agent có tên, mã (chỉ đặt lúc tạo, tự sinh từ tên), mô tả, đối tượng, bật/tắt, system prompt, danh sách công cụ MCP theo nhóm (đánh dấu công cụ ghi dữ liệu), runtime, flow Langflow riêng, nhãn tài liệu. Tab **Lịch sử phiên bản** so prompt của từng bản với bản đang soạn, nêu các phần khác cũng thay đổi (công cụ, model, hướng dẫn theo chủ đề...) và đưa cả bản cũ vào bản soạn (bấm Lưu mới áp dụng). Công cụ không còn trong danh mục thì bỏ qua. Nút bật/tắt agent không nằm trong phiên bản: đưa bản cũ về không tự bật hay tắt bot. Bản lưu trước khi có tính năng này chỉ có tên, mô tả và prompt. Agent đang nằm trong Bộ điều phối thì không xoá được.
+- **Agent chuyên môn**: danh sách agent (đối tượng, số công cụ, flow riêng hay flow AI Engine, nằm trong Bộ điều phối nào). Bấm một agent, hoặc **Tạo agent**, mở [cửa sổ cấu hình](#cua-so-cau-hinh-agent). Mục **Lịch sử phiên bản** so prompt của từng bản với bản đang soạn, nêu các phần khác cũng thay đổi (công cụ, model, hướng dẫn theo chủ đề...) và đưa cả bản cũ vào bản soạn (bấm Lưu mới áp dụng). Công cụ không còn trong danh mục thì bỏ qua. Nút bật/tắt agent không nằm trong phiên bản: đưa bản cũ về không tự bật hay tắt bot. Bản lưu trước khi có tính năng này chỉ có tên, mô tả và prompt. Agent đang nằm trong Bộ điều phối thì không xoá được.
 - **Bộ điều phối**: mỗi thẻ có giọng chung, agent theo thứ tự (ngôi sao là agent mặc định), ai trả lời khách và nhân viên, cảnh báo im lặng, các kênh đang dùng. Cửa sổ sửa cho đổi thứ tự, bật/tắt từng agent trong bộ, thêm/gỡ agent và xem ngay ai sẽ trả lời. Phần "Tự chọn agent theo nội dung" có prompt điều phối riêng của Bộ điều phối, số phút giữ agent và công tắc không cho chuyển lượt (xem mục Bộ điều phối chọn agent). Nút **Thử** mở khung **Chat thử**.
 - **Kênh**: chọn Bộ điều phối cho từng kênh Zalo OA và Zalo cá nhân (hoặc theo mặc định), kèm agent sẽ trả lời khách và nhân viên trên kênh đó.
+
+### Cửa sổ cấu hình agent {#cua-so-cau-hinh-agent}
+
+Danh mục nằm bên trái, trên điện thoại là một ô chọn. Nút **Lưu** dùng chung cho mọi mục; mục chưa lưu hoặc còn lỗi có dấu chấm và được
+gọi tên cạnh nút.
+
+| Mục | Có gì |
+|---|---|
+| **Thông tin chung** | Tên, mã (chỉ đặt lúc tạo, tự sinh từ tên), mô tả, trả lời ai, bật/tắt, xoá |
+| **System prompt** | Vai trò và cách làm việc |
+| **Công cụ** | Mọi công cụ agent dùng được, thu gọn theo nhóm: mỗi nhóm một dòng ghi số đang chọn, bấm vào thì mở. Có ô tìm và bộ lọc **Đang chọn** |
+| **Kiến thức** | Hướng dẫn riêng theo chủ đề và nhãn tài liệu |
+| **Việc được giao** | Giao việc tiếp cho agent nào, chi phí tối đa một việc (cao nhất 100 USD). Agent bán hàng không có mục này |
+| **Chạy trên** | Langflow hay native, flow riêng, nhà cung cấp, model, nhiệt độ, số lần gọi công cụ |
+| **Lịch sử phiên bản** | Xem và đưa bản cũ vào bản soạn. Chỉ có khi sửa agent |
+
+**Công cụ nào chọn được, công cụ nào tự có**
+
+- Công cụ ghi **Chỉ khi làm việc được giao** không chạy trong chat. Agent không nhận việc (runtime Langflow, bán hàng, hoặc phục vụ khách) mà
+  chọn các công cụ này thì cửa sổ báo ngay công cụ nào sẽ không chạy.
+- Phần **Có sẵn, không cần chọn** cuối mục liệt kê công cụ hệ thống tự đưa cho agent và lúc nào: khi làm việc được giao, khi nhân viên đã xác minh nhắn riêng,
+  khi agent có hướng dẫn để đọc. Công cụ chỉ có ở Hỏi CQA hay trợ lý riêng cũng nằm ở đây, có ghi rõ.
+- Agent của công ty và [trợ lý riêng](./my-assistants.md) chọn từ cùng một danh sách khi làm việc được giao. Khác nhau ở chỗ trợ lý riêng đọc được
+  [file gửi kèm](./my-assistants.md#gui-file-cho-tro-ly) và việc cũ của chính nó, còn agent của công ty thì chưa.
+- Thêm công cụ mới vào `agents/catalog.go`: ẩn khỏi danh sách (`Hidden`) thì phải ghi lúc nào hệ thống tự đưa (`Comes`). Hỏi CQA có mà việc được giao không có thì phải ghi
+  lý do ở `notOnTasks` (`agents/capabilities_test.go`). Thiếu một trong hai thì test không đạt.
 
 ## API (theo tenant, `/api/v1/tenants/:tenantId`)
 
@@ -244,7 +270,7 @@ Menu **Agents AI** (quyền settings) có công tắc ở đầu trang và ba ta
 | PUT | `/settings/ai-agents` | owner/admin | `{enabled}`; bật lần đầu thì tạo hai agent đầu tiên |
 | GET | `/chatbot/status` | xem kênh, cài đặt, AI Engines hoặc AI Agents | `{active, channels}`: công tắc và các kênh đang bật bot |
 | POST | `/settings/ai-agents/migrate` | owner/admin | tạo hai agent đầu tiên mà chưa bật |
-| GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không) và runtime cài được |
+| GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không, `tasks` chạy được khi giao việc, `tasks_only` chỉ chạy khi giao việc, `hidden` không chọn được, `comes` lúc nào tự có) và runtime cài được |
 | GET/POST | `/ai-agents` | settings:r / settings:w | danh sách (không kèm prompt) / tạo |
 | GET/PUT/DELETE | `/ai-agents/:agentId` | settings:r / w / w | xem (kèm prompt), lưu (gửi đủ mọi trường), xoá (chỉ khi không nằm trong Bộ điều phối nào) |
 | GET | `/ai-agents/:agentId/revisions` | settings:r | các phiên bản đã lưu |

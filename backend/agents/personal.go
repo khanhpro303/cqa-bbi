@@ -304,7 +304,7 @@ type PersonalTool struct {
 func PersonalTools(has func(permission, action string) bool) []PersonalTool {
 	out := []PersonalTool{}
 	for _, t := range Catalog() {
-		if !t.Tasks || (t.Hidden && !t.Personal) {
+		if !t.Tasks || t.Hidden {
 			continue
 		}
 		needs, known := toolMissing(t, has)

@@ -78,7 +78,7 @@ export default {
   guide_agents_view_title: 'How the bot answers customers',
   guide_agents_view_text: 'Each agent is an AI assistant for one job. Only agents in the team of a channel answer there, on Zalo for now.',
   guide_agents_create_title: 'Create an agent',
-  guide_agents_create_text: 'Give it a name, instructions and tools. An agent can only use the tools you pick.',
+  guide_agents_create_text: 'Go section by section: name, instructions, tools. The list says which tools work only on given tasks and which come built in.',
   guide_knowledge_add_title: 'Teach the bot with documents',
   guide_knowledge_add_text: 'Upload a file, type text or paste a link. The bot looks these up when it answers customers.',
   guide_knowledge_drive_title: 'The notes on Google Drive',
