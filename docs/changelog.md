@@ -5,6 +5,7 @@
 - **Agent mới** và hai trợ lý tạo sẵn khi bật [Agents AI](/admin/agents) lần đầu chạy native bằng model mặc định của công ty. Công ty chưa lưu khóa AI mà có flow Langflow thì vẫn bắt đầu ở Langflow.
 - **Agent đang có không đổi**: cách chạy, prompt, công cụ và quyền giữ nguyên.
 - Thẻ **Sức khoẻ AI chatbot Zalo** ở [AI Engines](/usage/ai-engines) kiểm tra theo cách agent của từng kênh đang chạy. Kênh chỉ có agent native không còn báo lỗi Langflow. Agent có flow riêng thì kiểm tra đúng flow đó. Thiếu khóa của nhà cung cấp thì báo rõ thiếu khóa nào.
+- Trên Zalo OA, agent native trả lời lâu hơn 90 giây không còn bị tin kế tiếp của cùng người chạy chồng lên.
 - Có hướng dẫn [chuyển từng agent từ Langflow sang native](/admin/langflow-to-native) và cách quay lại.
 
 ## 30/12/2026 · Cửa sổ Agent AI mới, agent không còn thiếu công cụ

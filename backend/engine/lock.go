@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,9 @@ import (
 // SHORTER than the 60s Langflow ceiling, so a long AI turn let the lock lapse
 // mid-flight and a second message could acquire the "free" lock and run
 // concurrently against the same session state. 90s gives headroom over 60s.
+// A native agent may work longer than that: its run is held by
+// KeepSessionLock instead of a longer TTL, which would leave a chat waiting
+// for as long after a crash.
 const SessionLockTTL = 90 * time.Second
 
 // releaseLockScript deletes the lock key only if it still holds the caller's
@@ -89,4 +93,73 @@ func ExtendSessionLock(ctx context.Context, lockKey, token string) (bool, error)
 		log.Printf("[lock] extend %s: %v", lockKey, err)
 	}
 	return false, err
+}
+
+// KeepSessionLock renews the lease of lockKey at once and then regularly while
+// its holder works on a step that may outlast SessionLockTTL (a native agent's
+// run), until stop. stop leaves a fresh lease for what follows and may be
+// called more than once; defer it too, so that a panic ends the renewal before
+// the lock is released. A lock that lapsed and that nobody took is taken back.
+// An error means that the lease could not be renewed at the start: another
+// turn may hold the lock. A lease lost later is logged and the step goes on.
+// If the process dies, the lock lapses as usual.
+func KeepSessionLock(ctx context.Context, lockKey, token string) (stop func(), err error) {
+	return keepSessionLock(ctx, lockKey, token, SessionLockTTL/3)
+}
+
+func keepSessionLock(ctx context.Context, lockKey, token string, every time.Duration) (func(), error) {
+	if db.RedisClient == nil || token == "" {
+		return func() {}, nil
+	}
+	n, err := renewSessionLock(ctx, lockKey, token)
+	if err != nil {
+		n, err = renewSessionLock(ctx, lockKey, token)
+	}
+	if err == nil && n != 1 {
+		err = errors.New("lock held by another turn")
+	}
+	if err != nil {
+		return func() {}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				// A Redis error may pass before the lease ends: try again.
+				if n, err := renewSessionLock(ctx, lockKey, token); err == nil && n != 1 {
+					log.Printf("[lock] %s was lost while its turn was working", lockKey)
+					return
+				}
+			}
+		}
+	}()
+	parent := context.WithoutCancel(ctx)
+	return sync.OnceFunc(func() {
+		cancel()
+		<-done
+		renewCtx, cancel := context.WithTimeout(parent, 3*time.Second)
+		defer cancel()
+		_, _ = renewSessionLock(renewCtx, lockKey, token)
+	}), nil
+}
+
+// keepLockScript is extendLockScript that also takes back a lock nobody holds.
+var keepLockScript = redis.NewScript(`
+local holder = redis.call("get", KEYS[1])
+if holder == false or holder == ARGV[1] then
+	redis.call("set", KEYS[1], ARGV[1], "PX", ARGV[2])
+	return 1
+end
+return 0
+`)
+
+func renewSessionLock(ctx context.Context, lockKey, token string) (int, error) {
+	return keepLockScript.Run(ctx, db.RedisClient, []string{lockKey}, token, SessionLockTTL.Milliseconds()).Int()
 }

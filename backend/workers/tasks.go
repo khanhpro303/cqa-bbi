@@ -20,6 +20,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -1220,7 +1221,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Concurrency control: sequential processing per lock key using a safe,
 		// owner-token Redis lock (engine.AcquireSessionLock / ReleaseSessionLock).
 		// The lock TTL (engine.SessionLockTTL) comfortably exceeds the Langflow
-		// timeout so it never lapses mid-flight, and release is compare-and-del so
+		// timeout so it never lapses mid-flight (a native agent's longer run
+		// renews it, see engine.KeepSessionLock), and release is compare-and-del so
 		// a holder can only ever release its own lock — never one a later worker
 		// acquired after a TTL lapse. Locking on workKey means different senders in
 		// a group run in parallel (when the feature is on) instead of serialising.
@@ -1229,7 +1231,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if db.RedisClient != nil {
 			lockKey = workKey + ":lock"
 			var err error
-			lockToken, err = waitForZaloSessionLock(ctx, lockKey)
+			lockToken, err = waitForZaloTurnLock(ctx, lockKey)
 			if err != nil {
 				return err
 			}
@@ -1265,7 +1267,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			turn := zaloOAGroupWorkTurn(ctx, *matchedChannel, groupAccess, payload, workAttachments)
 			turn.SenderName, turn.TurnID, turn.Text, turn.Quotes = memSenderName, turnID, staffRequestText, replyContext
 			turn.Called = botAccountMentioned || callsGroupBot(staffRequestText, groupBotNames(meta), "")
+			// Its native agent's run may outlast the lock's lease.
+			keepLock, err := engine.KeepSessionLock(ctx, lockKey, lockToken)
+			if err != nil && !isLastAttempt(ctx) {
+				return fmt.Errorf("session lock not renewed before the group's work (sender=%s): %w", payload.Sender.ID, err)
+			}
+			defer keepLock()
 			reply, handled, err := handleGroupWork(ctx, turn)
+			keepLock()
 			if err != nil {
 				return err
 			}
@@ -3751,8 +3760,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				historySender = payload.Sender.ID
 			}
 			agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender, turnTier == agents.TierPrivate)
+			// The run may outlast the lock's lease (native.DefaultTurnTimeout).
+			keepLock, lockErr := engine.KeepSessionLock(ctx, lockKey, lockToken)
+			if lockErr != nil && !isLastAttempt(ctx) {
+				return fmt.Errorf("session lock not renewed before the agent's run (sender=%s): %w", payload.Sender.ID, lockErr)
+			}
+			defer keepLock()
 			var runRes agents.RunResult
 			runRes, err = nativeRuntime.Run(agentCtx, agentInput)
+			keepLock()
 			lfRes = langflowResultFromRun(runRes)
 		} else {
 			lfRes, err = runLangflow(lfCfg, flowIDToUse)
@@ -4173,7 +4189,32 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 // waitForZaloSessionLock polls for up to 30 seconds so queued turns can reuse
 // the state created by the turn ahead of them.
 func waitForZaloSessionLock(ctx context.Context, key string) (string, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return waitZaloLock(ctx, key, zaloLockWait)
+}
+
+const (
+	zaloLockWait = 30 * time.Second
+	// zaloLastLockWait outlasts a turn ahead with the longest native run.
+	zaloLastLockWait = native.DefaultTurnTimeout + engine.SessionLockTTL
+)
+
+// waitForZaloTurnLock is waitForZaloSessionLock for a customer's message. A
+// wait that ends without the lock uses up one of the message's few attempts
+// (ZaloWebhookMaxRetry), and after the last nobody answers it: the last one
+// waits until the turn ahead, a native agent's too, must be over.
+func waitForZaloTurnLock(ctx context.Context, key string) (string, error) {
+	return waitZaloLock(ctx, key, zaloTurnLockWait(isLastAttempt(ctx)))
+}
+
+func zaloTurnLockWait(lastAttempt bool) time.Duration {
+	if lastAttempt {
+		return zaloLastLockWait
+	}
+	return zaloLockWait
+}
+
+func waitZaloLock(ctx context.Context, key string, wait time.Duration) (string, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
