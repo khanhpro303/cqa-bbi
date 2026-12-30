@@ -48,7 +48,7 @@ func appReadModules() []appReadModule {
 		{key: "channels", title: "Kênh chat", answers: "Các kênh, đang bật hay tắt, bot tự trả lời, lần đồng bộ cuối, số hội thoại",
 			needs: []string{"channels:r"}, params: []string{"search"}, run: readAppChannels},
 		{key: "jobs", title: "Tác vụ AI", answers: "Các tác vụ, đang bật hay tắt, lần chạy cuối, số lần chạy lỗi trong kỳ",
-			needs: []string{"jobs:r"}, params: with("search", "limit"), run: readAppJobs},
+			needs: []string{"jobs:r"}, adds: []string{"crm:r"}, params: with("search", "limit"), run: readAppJobs},
 		{key: "crm_customers", title: "CRM, khách hàng Zalo", answers: "Số khách đã duyệt, chờ duyệt mã, chờ quét QR, khách mới trong kỳ",
 			needs: []string{"crm:r"}, params: appReadDays, run: readAppCustomers},
 		{key: "crm_groups", title: "CRM, nhóm Zalo", answers: "Số nhóm khách hàng, nội bộ, chưa phân loại, danh sách tên nhóm",

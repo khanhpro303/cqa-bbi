@@ -110,8 +110,7 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		}
 		// The playbook reader is hidden from manual agent configuration but its
 		// static schema remains discoverable to Langflow before a signed turn.
-		// So does what only a personal assistant may have: it is ticked there.
-		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook && !info.Personal {
+		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook {
 			t.Errorf("catalog hidden=%t for %s, but the server lists it=%t", info.Hidden, name, listed[name])
 		}
 	}
@@ -222,14 +221,11 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		if tool.Group == agents.ToolGroupInternalWork {
 			continue // Requires a signed, verified Personal Zalo staff turn.
 		}
-		if tool.Group == agents.ToolGroupTeamwork {
+		if tool.Group == agents.ToolGroupTeamwork || tool.TasksOnly {
 			continue // Requires a signed run of an agent task.
 		}
 		if tool.Name == agents.ToolEmailCustomer {
 			continue // Requires a verified staff turn of an agent it is ticked on.
-		}
-		if tool.Name == agents.ToolReadConversations || tool.Name == agents.ToolProposeReply {
-			continue // Require a signed run of an agent task.
 		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
 			!isShipmentStaffTool(tool.Name) && tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {

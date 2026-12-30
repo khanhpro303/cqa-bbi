@@ -461,15 +461,9 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ch
 		in.Assistant, card.Subject = mate.ID, mate.Name
 		card.add("assistant", mate.Name)
 		card.add("title", in.Title)
-		conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID)
+		conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID, appchat.Mention{ID: mate.ID, Personal: true})
 		if err != nil {
 			return appChatDraft{}, err
-		}
-		if conversation.ID != "" && strings.TrimSpace(in.ConversationID) == "" && team.searchesWeb(mate) {
-			// Work about a customer may not go to the web, which this one could
-			// be for: the model says which it is.
-			return appChatDraft{}, assistantRefusal{"which_conversation", "Trợ lý này (hoặc trợ lý được nó giao việc) có công cụ tra web, mà việc gắn với hội thoại khách thì không ra web được. " +
-				"Việc cần đọc hay trả lời hội thoại đang mở thì gọi lại với conversation_id \"" + conversation.ID + "\". Việc cần tra web thì gọi lại với conversation_id \"" + noConversation + "\"."}
 		}
 		in.ConversationID = conversation.ID
 		card.addConversation(conversation)

@@ -11,8 +11,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
-// Each is "true" when the workspace owner lets personal assistants, or the
-// in-app chat, use the company's Firecrawl account.
+// Each is "true" when the workspace owner lets given work (of agents and
+// personal assistants), or the in-app chat, use the company's Firecrawl account.
 const (
 	firecrawlAssistantsSetting = "knowledge_firecrawl_assistants"
 	firecrawlAppChatSetting    = "knowledge_firecrawl_app_chat"

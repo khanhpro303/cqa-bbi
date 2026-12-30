@@ -297,26 +297,6 @@ func (a assistantChat) page(taskID string) string {
 // team is the person's assistants, found by name.
 type assistantTeam []personalAssistant
 
-// searchesWeb reports whether mate, or one its work can reach, reads the web.
-func (t assistantTeam) searchesWeb(mate personalAssistant) bool {
-	reached := []string{mate.ID}
-	for i := 0; i < len(reached); i++ {
-		at := slices.IndexFunc(t, func(other personalAssistant) bool { return other.ID == reached[i] })
-		if at < 0 {
-			continue
-		}
-		if slices.Contains(t[at].Tools, agents.ToolSearchWeb) {
-			return true
-		}
-		for _, id := range t[at].Delegates {
-			if !slices.Contains(reached, id) {
-				reached = append(reached, id)
-			}
-		}
-	}
-	return false
-}
-
 func (t assistantTeam) find(name string) (personalAssistant, error) {
 	name = strings.TrimSpace(name)
 	for _, mate := range t {

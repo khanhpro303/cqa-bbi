@@ -69,7 +69,7 @@ const appChatStockNeeds = "orders:r|crm:r|knowledge:r"
 const (
 	appNoCart     = "Giỏ hàng gắn với một chat Zalo; soạn đơn bằng draft_order_create."
 	appNoCustomer = "Chỉ dùng trong chat của khách đã xác thực."
-	appNoTask     = "Chỉ dùng trong việc giao cho trợ lý; giao việc bằng my_assistant_work."
+	appNoTask     = "Chỉ dùng khi làm việc được giao; giao việc bằng my_assistant_work hoặc give_agent_work."
 	// These come with a verified Zalo chat and are confirmed there.
 	appNoStaffZalo = "Hỏi về nhóm nội bộ và báo tin cho cả nhóm làm trong chat Zalo riêng với bot."
 )
@@ -155,7 +155,7 @@ var appChatRules = map[string]AppChatRule{
 	ToolDelegateTask:  appNo(appNoTask),
 	ToolPastWork:      appNo(appNoTask),
 	// The bots and this chat draft orders themselves; these are the drafts of
-	// work given to an assistant.
+	// work given to an agent.
 	ToolProposeOrder:           appNo(appNoTask),
 	ToolProposeComplaint:       appNo(appNoTask),
 	ToolProposeCustomerMessage: appNo(appNoTask),

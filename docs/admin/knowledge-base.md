@@ -108,7 +108,7 @@ Mở **Tài liệu chatbot → Nhập từ link**, dán URL HTTP(S) công khai v
 **Ai được dùng**. Có thể nhập tiêu đề riêng. Nếu để trống, CQA lấy tiêu đề
 trang từ Firecrawl hoặc dùng tên miền. Tài liệu lưu link gốc để mở lại khi cần.
 
-Khóa này chỉ dùng để nhập link, cho tới khi Owner bật **Cho trợ lý riêng tìm và đọc web** hoặc **Cho trợ lý Hỏi CQA
+Khóa này chỉ dùng để nhập link, cho tới khi Owner bật **Cho agent và trợ lý riêng tìm, đọc web khi làm việc được giao** hoặc **Cho trợ lý Hỏi CQA
 tìm và đọc web** trên cùng thẻ: xem [Tìm trên web](./my-assistants.md#tim-tren-web) và
 [Tra web trong khung chat](./app-chat.md#tra-web). Xóa khóa thì cả hai công tắc cũng tắt.
 

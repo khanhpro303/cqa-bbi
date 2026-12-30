@@ -38,7 +38,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | --- | --- |
 | Tên, mô tả | Mô tả là câu mà các trợ lý khác đọc để biết nên giao việc gì |
 | Lời dặn | Prompt của trợ lý, không có mẫu ghi sẵn trong code |
-| Công cụ | Các công cụ chạy được khi giao việc. Công cụ cần quyền mà người đó chưa có thì bị khóa và ghi rõ quyền còn thiếu |
+| Công cụ | Các công cụ chạy được khi giao việc, cùng danh sách với agent của công ty, thu gọn theo nhóm: bấm vào nhóm để mở. Trợ lý nào cũng tự đọc được [số liệu các trang trong app](./app-read.md) mà người đó được xem. Công cụ cần quyền mà người đó chưa có thì bị khóa và ghi rõ quyền còn thiếu |
 | Model | Nhà cung cấp mà công ty đã có khóa, model bất kỳ của nhà cung cấp đó |
 | Chi phí tối đa một việc | Để 0 là dùng mức chung ở Giới hạn; không vượt quá mức quản trị đặt |
 | Được giao việc cho | Chỉ các trợ lý khác của chính người đó. Trợ lý điều phối là trợ lý được giao việc cho các trợ lý còn lại |
@@ -136,15 +136,15 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 - Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
   cũ vẫn còn. Xóa việc đó thì mất kết quả, lịch sử và file; tin đã gửi qua Zalo, phiên agent đã ghi và việc khác
   đã dùng lại kết quả thì không mất theo.
-- [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này. Agent của công ty và chatbot thì không, kể cả khi lưu tên nó vào agent.
+- [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này. Agent của công ty chọn được, và chỉ dùng khi làm [việc được giao](./agent-tasks.md#tool), theo quyền của người giao. Chatbot trả lời khách thì không.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
 
 ## Tìm trên web
 
 Tick công cụ **Tìm trên web** (`search_web`) thì trợ lý tìm trên web và đọc được trang web công khai, ví dụ
-giá thị trường, đối thủ, quy định, thông số. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho trợ lý
-riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Chưa bật thì trợ lý nhận câu báo rõ và nói lại với bạn.
+giá thị trường, đối thủ, quy định, thông số. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho agent và trợ
+lý riêng tìm, đọc web khi làm việc được giao** ở **AI Engines → Đọc web · Firecrawl**. Chưa bật thì trợ lý nhận câu báo rõ và nói lại với bạn.
 
 - Mỗi lần tìm trả về tối đa 8 trang kèm đoạn trích và link. Cần kỹ hơn thì trợ lý mở từng trang; trang dài
   hoặc PDF quá 10 trang chỉ đọc phần đầu và trợ lý được dặn nói rõ. Trang cần đăng nhập thì không đọc được.
@@ -153,7 +153,7 @@ riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Ch�
   link có thể mang theo dữ liệu ra ngoài. Lựa chọn trợ lý soạn sẵn cho bạn bấm, lời việc cũ khi **Giao lại** và lịch do bot
   soạn mà bạn chỉ mở ra lưu lại cũng tính là chữ của AI: link nào bạn chưa từng gửi thì gõ lại vào chat hay việc mới. Gõ tắt
   như `shop.vn/bang-gia` cũng được.
-- **Việc đã đọc dữ liệu khách hàng (đơn, công nợ, CRM, khiếu nại) thì không ra web được nữa**, kể cả trợ lý khác trong
+- **Việc đã đọc dữ liệu khách hàng (đơn, công nợ, CRM, khiếu nại) hoặc số liệu trong app thì không ra web được nữa**, kể cả trợ lý khác trong
   cùng việc. Cần cả hai thì trợ lý được dặn tìm web trước; không thì tách thành hai việc.
 - Câu tìm được gửi tới Firecrawl. Trợ lý được dặn không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ
   hay nội dung file, nhưng lời dặn không chặn được tuyệt đối: đừng tick công cụ này cho trợ lý hay cầm file hoặc ghi chú mật,
@@ -164,14 +164,14 @@ riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Ch�
   1 credit một trang web, PDF 1 credit mỗi trang. Mỗi việc, gồm cả việc con, tối đa 10 lần tìm và đọc.
 - Lịch cũng theo quy tắc này: link bạn gõ khi đặt lịch, trên trang hay qua Zalo, thì mở được, và mỗi lần lịch chạy thì được
   nhớ thêm 60 ngày. Lịch đặt qua Zalo có link không mở được thì bot báo ngay.
-- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent. Hỏi CQA [tra web](./app-chat.md#tra-web)
-  theo một công tắc riêng.
+- Agent của công ty chọn được công cụ này, dùng khi làm [việc được giao](./agent-tasks.md#tool) và theo cùng công tắc; link mở được là link của
+  người giao việc. Chatbot trả lời khách không có. Hỏi CQA [tra web](./app-chat.md#tra-web) theo một công tắc riêng.
 
 Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_web.go`, `knowledge/firecrawl_web.go`.
 
 ## Soạn đơn hàng, khiếu nại và tin cho khách
 
-Ba công cụ tick riêng cho từng trợ lý. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc
+Ba công cụ tick riêng cho từng trợ lý, agent của công ty cũng chọn được. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc
 nguyên văn trên trang rồi bấm **Duyệt và thực hiện** hoặc **Từ chối**. Chưa duyệt thì chưa có gì được ghi hay
 gửi. Chỉ người giao duyệt được, trên trang hoặc ngay trên báo cáo trong [Hỏi CQA](./app-chat.md#giao-viec-cho-agent).
 
@@ -188,7 +188,7 @@ Trợ lý còn tick được **Soạn và gửi mail cho khách** (`email_custom
 dưới tên bạn từ chính hội thoại đó, còn **Soạn tin cho khách** nhờ bot nhắn vào nhóm Zalo theo mã khách.
 
 Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
-trợ lý riêng soạn.
+trợ lý riêng hoặc agent của công ty soạn trong việc mà người đó giao.
 
 **Đơn hàng**
 

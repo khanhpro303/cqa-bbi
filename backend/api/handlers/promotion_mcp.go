@@ -219,6 +219,11 @@ func webDealerPromotionCatalogStaff(ctx context.Context, p *engine.GroupPermissi
 	if appChatGrant(p) {
 		return true // a member signed in on the app, checked for this call (authorizeAppChatERP)
 	}
+	if p.AgentTaskID != "" {
+		// A task of someone who may open the CRM pages (agents.ToolPermission),
+		// checked for this run (AgentTaskExec) and call (authorizeAgentTaskERP).
+		return p.AgentType == agents.TierPrivate && p.ToolAllowed(agents.ToolB2BPromotions)
+	}
 	if p.AgentType != agents.TierPrivate || p.ChannelID == "" || p.ZaloUserID == "" ||
 		p.GroupChat || p.ZaloGroupID != "" || p.DryRun {
 		return false

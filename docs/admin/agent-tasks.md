@@ -56,8 +56,8 @@ Agent làm việc **thay cho người giao việc** (người giao việc gốc 
 - Việc gắn với một hội thoại thì đồng nghiệp không có quyền Hội thoại chỉ thấy
   "Việc về một hội thoại", không thấy tên khách và lời giao.
 
-Trong cửa sổ sửa agent, mục **Giao việc tiếp cho agent khác** chọn các agent mà
-agent này được chia việc con. Không chọn ai thì agent tự làm hết.
+Trong cửa sổ sửa agent, mục **Việc được giao** chọn các agent mà agent này được chia việc con
+(không chọn ai thì agent tự làm hết) và **Chi phí tối đa một việc**, dùng khi người giao không đặt ngân sách.
 
 ## Một việc chạy thế nào
 
@@ -83,16 +83,17 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
 | `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gui-file-cho-tro-ly) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ảnh và bản scan do model AI nhìn rồi chép lại, tính vào chi phí của việc. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent. Hỏi CQA dùng cùng bộ đọc cho [file gửi trong khung chat](./app-chat.md#gui-file) |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#tro-ly-nho-gi) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
-| `search_drive` | Tick ở [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Không hiện ở form agent công ty; lưu tên tool này vào agent công ty bị từ chối. [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này |
+| `search_drive` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Việc đã dùng công cụ này thì chỉ người giao và chủ tài khoản đọc được nội dung. [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này |
 | `second_brain_read`, `second_brain_draft`, `second_brain_save` | Không chạy trong việc giao | Chỉ có khi người có quyền **Train second brain** tự nhắn [Hỏi CQA hoặc chatbot Zalo](./drive-knowledge.md#train-bang-chat). Ẩn khỏi cấu hình agent |
-| `search_web` | Tick ở [trợ lý riêng](./my-assistants.md#tim-tren-web), và Owner bật ở thẻ Firecrawl | Chỉ đọc web công khai qua Firecrawl, tối đa 10 lần mỗi cây việc; từ chối khi cây việc đã đọc dữ liệu khách hàng. Không hiện ở form agent công ty. Hỏi CQA có [công tắc riêng](./app-chat.md#tra-web) |
-| `propose_order`, `propose_complaint`, `propose_customer_message` | Tick ở [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin. Agent công ty không có |
+| `search_web` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#tim-tren-web), và Owner bật ở thẻ Firecrawl | Chỉ đọc web công khai qua Firecrawl, tối đa 10 lần mỗi cây việc; từ chối khi cây việc đã đọc dữ liệu khách hàng hoặc số liệu trong app. Hỏi CQA có [công tắc riêng](./app-chat.md#tra-web) |
+| `propose_order`, `propose_complaint`, `propose_customer_message` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin |
+| `app_read` | Mọi lượt việc giao | [Đọc số liệu các trang trong app](./app-read.md), đúng những trang người giao được xem. Chỉ đọc, ẩn khỏi cấu hình |
 | `email_customer` | Tick trong nhóm "Khách hàng", ở agent công ty hoặc trợ lý riêng | [Soạn mail cho khách](./customer-email.md); gửi tới email của khách trên Cloudify sau khi duyệt. Người giao cần quyền CRM: sửa |
 | `read_conversations`, `propose_reply` | Tick trong nhóm "Khách hàng", ở agent công ty hoặc trợ lý riêng; hoặc việc có gắn hội thoại (chỉ hội thoại đó) | [Hội thoại mọi kênh](#hoi-thoai-moi-kenh). Quyền cần có ghi ở đó |
-| `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
+| `create_file` | Mọi lượt việc giao | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |
-| Tool ERP / tài liệu có nhãn "Chạy được khi giao việc" | Theo agent | Tra sản phẩm, tồn kho, hàng sắp về, đơn hàng, khách hàng, công nợ của một khách, bảng kê giao hàng, vận đơn, tài liệu, hướng dẫn agent |
+| Tool ERP / tài liệu có nhãn "Chạy được khi giao việc" | Theo agent | Tra sản phẩm, tồn kho, hàng sắp về, đơn hàng, khách hàng, công nợ của một khách, bảng kê giao hàng, vận đơn, khuyến mãi B2B, tài khoản nhận tiền, tài liệu, hướng dẫn agent; soạn vận đơn, soạn nhắc nợ. Gợi ý sản phẩm và lịch sử mua của khách cần người giao là chủ hoặc quản trị viên, như trang có dữ liệu đó |
 
 Danh sách này là cờ `Tasks` ở `agents/catalog.go` (test `TestToolsThatServeTasks`
 ghim đúng từng tên). Bật cờ cho một tool là mở nó cho mọi agent đang tick tool đó.
@@ -133,7 +134,7 @@ Messenger, Instagram và Shopee:
 - Tick công cụ thì đọc được mọi hội thoại mà người giao đọc được ở trang **Tin nhắn**.
 - Không tick mà việc có gắn hội thoại thì chỉ đọc và soạn trả lời được đúng hội thoại đó. Việc con cũng vậy.
 - Hội thoại được gắn vào việc khi giao từ [Hỏi CQA cạnh một hội thoại](/usage/messages#luong-tro-ly), hiện trên thẻ xác nhận. Bấm **Giao lại** thì giữ hội thoại cũ và bỏ ra được.
-- Trợ lý riêng có công cụ **Tìm trên web** (hoặc giao việc được cho trợ lý có công cụ đó) thì không tự gắn: Hỏi CQA phải chọn gắn hội thoại hay để trợ lý ra web, vì việc có dữ liệu khách không ra web được. Xem dòng **Hội thoại** trên thẻ trước khi xác nhận.
+- Agent hay trợ lý có công cụ **Tìm trên web** (hoặc giao việc được cho nơi có công cụ đó) thì không tự gắn: Hỏi CQA phải chọn gắn hội thoại hay để trợ lý ra web, vì việc có dữ liệu khách không ra web được. Xem dòng **Hội thoại** trên thẻ trước khi xác nhận.
 - Mã khách ERP chỉ gắn với hội thoại Zalo. Messenger, Instagram và Shopee không có mã khách, nên agent không tự kết luận hai
   tài khoản trùng tên là một người.
 

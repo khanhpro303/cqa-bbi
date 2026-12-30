@@ -17,7 +17,7 @@ import (
 
 // The links a person wrote themselves are remembered for ownLinksFor (longer
 // than a monthly schedule waits): besides what a web search finds, they are the
-// only pages their assistants open. A link that a model wrote may carry what
+// only pages the agents and assistants working for them open. A link that a model wrote may carry what
 // the model read to whoever runs the website.
 const (
 	ownLinksFor  = 60 * 24 * time.Hour

@@ -51,15 +51,39 @@ type ToolInfo struct {
 	Group  string   `json:"group"`
 	Tiers  []string `json:"tiers"`
 	Writes bool     `json:"writes"`
-	// Hidden tools still answer but are not offered for new agents.
-	Hidden bool `json:"hidden,omitempty"`
+	// Hidden tools are not ticked on an agent. Comes says when the harness
+	// brings one by itself: a hidden tool with none is a gap, and a test
+	// refuses it.
+	Hidden bool     `json:"hidden,omitempty"`
+	Comes  []string `json:"comes,omitempty"`
 	// Tasks marks tools that work in a task given on the app (no chat to
 	// ask back in): an agent running a task is offered only these.
 	Tasks bool `json:"tasks,omitempty"`
-	// Personal tools are for personal assistants alone, who are offered them
-	// although they are Hidden from everyone else.
-	Personal bool `json:"personal,omitempty"`
+	// TasksOnly marks the ones that answer on a task and in no chat of an
+	// agent, so the settings page can say so before one is ticked.
+	TasksOnly bool `json:"tasks_only,omitempty"`
 }
+
+// When the harness brings a tool that nobody ticks (ToolInfo.Comes).
+const (
+	// ComesTask: every task of an agent; the delegation tools when it has
+	// teammates.
+	ComesTask = "task"
+	// ComesOwnTask: a task of a personal assistant.
+	ComesOwnTask = "own_task"
+	// ComesStaffChat: the private chat of a verified staff member, each with
+	// the rights it takes (Selection.ApplyTo).
+	ComesStaffChat = "staff_chat"
+	// ComesAppChat: the in-app chat (appChatRules).
+	ComesAppChat = "app_chat"
+	// ComesGuides: every turn of an agent with guides it opens when needed.
+	ComesGuides = "guides"
+)
+
+// PermAdmin stands among the permissions a tool takes for being the owner or
+// an admin of the workspace, as the page with the same data asks. No member
+// can be granted it (models.MemberPermissionGroups).
+const PermAdmin = "admin"
 
 var bothTiers = []string{TierPublic, TierPrivate}
 
@@ -72,45 +96,45 @@ var toolCatalog = []ToolInfo{
 	{Name: "inventory_by_sku", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "lookup_incoming_stock", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
-	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers, Tasks: true},
 	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	{Name: ToolLookupDelivery, Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	{Name: ToolLookupShipment, Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	{Name: ToolAssignShipment, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
-	{Name: ToolDraftShipment, Group: ToolGroupOrders, Tiers: []string{TierPrivate}},
-	{Name: ToolLookupPaymentAccount, Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: ToolDraftShipment, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Tasks: true},
+	{Name: ToolLookupPaymentAccount, Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	// Not for tasks: a period with no customer reads every customer's ledger.
 	{Name: "lookup_debt", Group: ToolGroupDebt, Tiers: bothTiers},
 	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers, Tasks: true},
-	{Name: ToolDraftDebtReminder, Group: ToolGroupDebt, Tiers: []string{TierPrivate}},
+	{Name: ToolDraftDebtReminder, Group: ToolGroupDebt, Tiers: []string{TierPrivate}, Tasks: true},
 	{Name: "order_cart_update", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "order_cart_view", Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: "order_cart_checkout", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "order_cart_clear", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
-	{Name: "draft_order_create", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true, Hidden: true},
+	{Name: "draft_order_create", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true, Hidden: true, Comes: []string{ComesAppChat}},
 	{Name: "draft_order_update", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "draft_order_cancel", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
-	// The company's Google Drive notes (package drivekb), as the person the
-	// assistant works for may read them.
-	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
+	// The company's Google Drive notes (package drivekb), as the person who
+	// gave the task may read them.
+	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
 	// Training that vault by chat (second_brain.go): comes with a turn signed
 	// for it (Selection.ApplyTo) and with the in-app chat, never ticked.
-	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true},
-	{Name: ToolSecondBrainDraft, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
-	{Name: ToolSecondBrainSave, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolSecondBrainDraft, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolSecondBrainSave, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
 	// The web, through the company's Firecrawl account, when its owner lets
-	// personal assistants use it.
-	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
-	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
-	// What a personal assistant only prepares: nothing is written or sent until
-	// the person it works for approves it on the app (agenttask.Proposer).
-	{Name: ToolProposeOrder, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
-	{Name: ToolProposeComplaint, Group: ToolGroupComplaints, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
-	{Name: ToolProposeCustomerMessage, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
+	// tasks use it.
+	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
+	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Comes: []string{ComesGuides, ComesAppChat}, Tasks: true},
+	// What an agent on a task only prepares: nothing is written or sent until
+	// the person who gave the task approves it on the app (agenttask.Proposer).
+	{Name: ToolProposeOrder, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true, Tasks: true, TasksOnly: true},
+	{Name: ToolProposeComplaint, Group: ToolGroupComplaints, Tiers: []string{TierPrivate}, Writes: true, Tasks: true, TasksOnly: true},
+	{Name: ToolProposeCustomerMessage, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true, TasksOnly: true},
 	// An email to a customer, at the address the ERP has for them. Ticked per
 	// agent, never given by default; it is always a draft until a person agrees:
 	// in the staff member's own Zalo chat, or on the page for a given task.
@@ -119,11 +143,11 @@ var toolCatalog = []ToolInfo{
 	// and answers to them, which go out in the name of the person who gave the
 	// task once they approve. An agent it is not ticked on still has both for
 	// the one conversation its task is about (agenttask.Runner).
-	{Name: ToolReadConversations, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Tasks: true},
-	{Name: ToolProposeReply, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	{Name: ToolReadConversations, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
+	{Name: ToolProposeReply, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true, TasksOnly: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
-	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
+	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	// Staff/all agents may be reused by a public channel. The live MCP scope,
 	// rather than the editable agent audience, enforces verified customer-only use.
 	{Name: "lookup_reconciliation_summary", Group: ToolGroupReconciliation, Tiers: bothTiers},
@@ -141,49 +165,50 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	// What the bot knows of the staff's own Zalo groups, and one notice to a
 	// whole group: they come with the turn (Selection.ApplyTo), never ticked.
-	{Name: ToolInternalGroups, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Hidden: true},
-	{Name: ToolInternalNoticeDraft, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
-	{Name: ToolInternalNoticeSend, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolInternalGroups, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat}},
+	{Name: ToolInternalNoticeDraft, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
+	{Name: ToolInternalNoticeSend, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
 	// Teamwork (package agenttask): served only on a task run. find_people
 	// and send_email are ticked per agent; the task tools, create_file
 	// included (a task's result is often a sheet or a report: its artifact),
 	// come with every task run (TaskTools), the delegation tools with the
 	// agent's teammates.
-	{Name: ToolCreateFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolFindPeople, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Tasks: true},
-	{Name: ToolSendEmail, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
-	{Name: ToolFinishTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolAskAssigner, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolCheckTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
-	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
-	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolReadFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
-	{Name: ToolPastWork, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
+	{Name: ToolCreateFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolFindPeople, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
+	{Name: ToolSendEmail, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true, TasksOnly: true},
+	{Name: ToolFinishTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolAskAssigner, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolCheckTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesTask}, Tasks: true},
+	{Name: ToolReadFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesOwnTask, ComesAppChat}, Tasks: true},
+	{Name: ToolPastWork, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesOwnTask}, Tasks: true},
 	// Long-term memory (package agentmemory): a default capability of every
 	// staff turn (Selection.ApplyTo), never ticked on an agent.
-	{Name: ToolRemember, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
-	{Name: ToolRecallMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Hidden: true},
-	{Name: ToolForgetMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolRemember, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolRecallMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolForgetMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
 	// The sender's personal assistants (personal.go), run by chat: they come
 	// with a turn signed for it (Selection.ApplyTo), never ticked either.
-	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true},
-	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
-	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
-	{Name: ToolSaveMyAssistantSchedule, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolSaveMyAssistantSchedule, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
 	// The app's modules, read for a staff member with an app account: comes
-	// with their turn (Selection.ApplyTo), never ticked.
-	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
+	// with their turn (Selection.ApplyTo) and with every task, which reads
+	// what the person who gave it may open; never ticked.
+	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesTask, ComesStaffChat, ComesAppChat}, Tasks: true},
 	// Draws in the answer of the in-app chat, which every member has: the
 	// server serves it to those turns alone, and it is never ticked.
-	{Name: ToolDrawChart, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolDrawChart, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesAppChat}},
 	// Gives one of the company's agents work from the in-app chat, which
 	// serves it itself: the "Giao việc" page does the same.
-	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesAppChat}},
 	// The pages of the app, for the member of the in-app chat, which serves
 	// both itself: what is on a page, and its buttons.
-	{Name: ToolAppFind, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
-	{Name: ToolAppDo, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolAppFind, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesAppChat}},
+	{Name: ToolAppDo, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesAppChat}},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -238,7 +263,7 @@ const (
 	ToolSecondBrainRead  = "second_brain_read"
 	ToolSecondBrainDraft = "second_brain_draft"
 	ToolSecondBrainSave  = "second_brain_save"
-	// Changes a personal assistant proposes (agenttask.Proposer).
+	// Changes an agent on a task proposes (agenttask.Proposer).
 	ToolProposeOrder           = "propose_order"
 	ToolProposeComplaint       = "propose_complaint"
 	ToolProposeCustomerMessage = "propose_customer_message"
@@ -287,10 +312,11 @@ func IsAssistantTool(name string) bool { return slices.Contains(AssistantTools, 
 // taskCoreTools come with every task run; delegationTools with an agent
 // that has teammates (Options.Delegates). create_file writes only into the
 // task's own files (bounded per tree), so every task run may deliver its
-// result as an artifact. personalTaskTools come with every task run of a
+// result as an artifact. app_read reads what the person who gave the task may
+// open in the app. personalTaskTools come with every task run of a
 // personal assistant and with no other agent's.
 var (
-	taskCoreTools     = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile}
+	taskCoreTools     = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile, ToolAppRead}
 	delegationTools   = []string{ToolListTeammates, ToolDelegateTask}
 	personalTaskTools = []string{ToolReadFile, ToolPastWork}
 )
@@ -308,9 +334,6 @@ func ToolServesTasks(name string) bool {
 func (a Agent) TaskTools() []string {
 	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools)+len(personalTaskTools))
 	for _, name := range a.Tools {
-		if t, _ := LookupTool(name); t.Personal && a.OwnerUserID == "" {
-			continue
-		}
 		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) && !slices.Contains(personalTaskTools, name) {
 			out = append(out, name)
 		}
@@ -373,6 +396,13 @@ var ToolPermission = map[string][]string{
 	ToolDraftShipment:  {"dropship"},
 	// The app shows a customer's debt on the debt report, a job's page.
 	ToolLookupCustomerDebt: {"jobs", "crm"},
+	ToolDraftDebtReminder:  {"jobs", "crm"},
+	// Dealers' promotions are on the CRM pages.
+	ToolB2BPromotions: {"crm"},
+	// What a customer bought, and what to offer them next, is on a page of
+	// the owner and the admins.
+	ToolRecommendProducts: {PermAdmin},
+	ToolPurchaseHistory:   {PermAdmin},
 	// They name the customer, and the groups to write to.
 	ToolProposeOrder:     {"orders", "crm"},
 	ToolProposeComplaint: {"cases", "crm"},
@@ -389,6 +419,7 @@ var ToolEditPermission = map[string]string{
 	ToolProposeOrder:           "orders",
 	ToolAssignShipment:         "dropship",
 	ToolDraftShipment:          "dropship",
+	ToolDraftDebtReminder:      "jobs",
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
 	ToolEmailCustomer:          "crm",
@@ -432,15 +463,15 @@ func toolMissing(t ToolInfo, has func(permission, action string) bool) ([]string
 }
 
 // CustomerDataPermissions lists what a person needs to see what the tool
-// answers, when that is customers' data (orders, customers, debt, complaints);
-// none for any other tool.
+// answers, when that is customers' data (orders, customers, debt, complaints,
+// promotions and recommendations); none for any other tool.
 func CustomerDataPermissions(tool string) []string {
 	t, ok := LookupTool(tool)
 	if !ok {
 		return nil
 	}
 	switch t.Group {
-	case ToolGroupOrders, ToolGroupDebt, ToolGroupCustomers, ToolGroupComplaints:
+	case ToolGroupProducts, ToolGroupOrders, ToolGroupDebt, ToolGroupCustomers, ToolGroupComplaints:
 		perms, _ := toolPermissions(t)
 		return perms
 	}
@@ -472,7 +503,7 @@ var SalesRequiredTools = []string{ToolSalesMissionAsk, ToolSalesMissionClose, To
 func Catalog() []ToolInfo {
 	out := make([]ToolInfo, len(toolCatalog))
 	for i, t := range toolCatalog {
-		t.Tiers = append([]string(nil), t.Tiers...)
+		t.Tiers, t.Comes = slices.Clone(t.Tiers), slices.Clone(t.Comes)
 		out[i] = t
 	}
 	return out

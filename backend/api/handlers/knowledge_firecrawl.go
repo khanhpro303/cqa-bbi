@@ -68,8 +68,8 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 	var req struct {
 		APIKey   string `json:"api_key"`
 		ClearKey bool   `json:"clear_key"`
-		// Assistants lets personal assistants search the web with the key,
-		// AppChat the in-app chat; each is sent alone.
+		// Assistants lets agents and personal assistants search the web with
+		// the key in given work, AppChat the in-app chat; each is sent alone.
 		Assistants *bool `json:"assistants"`
 		AppChat    *bool `json:"app_chat"`
 	}
