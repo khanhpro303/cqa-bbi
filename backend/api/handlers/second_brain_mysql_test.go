@@ -288,6 +288,9 @@ func TestSecondBrainOnPersonalZaloMySQL(t *testing.T) {
 		t.Fatalf("opened with %v", opened)
 	}
 	note := map[string]any{"rules_version": "abc", "folder": "quy-trinh", "name": "Đổi trả", "content": "Đổi trong 7 ngày", "work": "tạo ghi chú"}
+	if out, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"note_id": "MEMORY"}); !failed || out["error"] != "rule_file" || out["message"] != "file=MEMORY" {
+		t.Errorf("a file of the vault itself = %v", out)
+	}
 	if out, failed := call(p, agents.ToolSecondBrainRead, map[string]any{"note_id": "closed"}); !failed || out["error"] != "not_found" || !strings.Contains(fmt.Sprint(out["message"]), "mời họ nhắn ở Hỏi CQA, đừng tạo ghi chú mới thay thế") {
 		t.Errorf("a note that Zalo must not show: %v", out)
 	}

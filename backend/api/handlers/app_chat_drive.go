@@ -8,6 +8,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -38,5 +39,14 @@ func appChatDriveMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 func (s *appChatTools) searchDrive(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) native.ToolResult {
 	found := agenttask.DriveSearch{Drive: s.drive, TenantID: person.tenantID, UserID: person.userID, Who: "người dùng", Log: "[app-chat] " + s.answerID,
 		Restricted: func(context.Context) (string, error) { return appChatDriveRestricted, nil }}.Do(ctx, args)
+	// To whoever may train the vault, its own files are not missing: another
+	// tool reads them.
+	if found.IsError && appChatErrorCodeOf(found.Text) == "not_found" && s.signed(agents.ToolSecondBrainRead) {
+		var noteID string
+		_ = json.Unmarshal(args["note_id"], &noteID)
+		if err := drivekb.RefuseRuleFile(ctx, person.tenantID, noteID); err != nil {
+			return appChatResult(secondBrainError(person.tenantID, err), true)
+		}
+	}
 	return native.ToolResult{Text: found.Text, IsError: found.IsError}
 }

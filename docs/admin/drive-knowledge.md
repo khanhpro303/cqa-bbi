@@ -70,7 +70,7 @@ như** cho xem trước danh sách file của từng nhóm người đọc, ho�
 Bấm các ô số trên danh sách để lọc file theo trạng thái. Cột **Sửa trên Drive** là tờ lịch
 nhỏ kèm giờ, hoặc kèm năm nếu file sửa từ năm khác; rê chuột để xem đủ ngày giờ.
 
-## Danh sách phòng ban
+## Danh sách phòng ban {#danh-sach-phong-ban}
 
 Ô **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) lấy tên phòng từ file `MEMORY.md`
 nằm ngay trong thư mục đã kết nối, để không ai phải gõ tay. Ghi ở đầu file, mỗi dòng một phòng:
@@ -218,7 +218,7 @@ Gửi file cho bot rồi nhắn “nạp vào tri thức”, “train file này�
 **Bot không làm**
 
 - Không xoá, đổi tên, chuyển thư mục hay đưa vào lưu trữ. Không sửa ghi chú đã lưu trữ.
-- Không sửa `AGENTS.md`, `MEMORY.md`. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
+- Không sửa `AGENTS.md`, `MEMORY.md`. Nhờ việc cần đổi hai file này, như thêm phòng ban, thì bot chỉ [cách làm](#danh-sach-phong-ban) thay vì soạn. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
 - Không ghi chồng: sát lúc ghi, app xem lại ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
   Google Drive không có lệnh ghi kèm điều kiện, nên chỗ người khác lưu đúng trong khoảnh khắc app đang ghi vẫn có thể
   bị đè. Khi đó lấy lại trong **Lịch sử phiên bản** của Google Drive.

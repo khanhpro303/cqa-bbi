@@ -53,7 +53,8 @@ Nhắn điều cần nhớ, trợ lý soạn ghi chú cho [kho Google Drive](./d
 - Có sẵn văn bản thì gửi file rồi nhắn “nạp vào tri thức”: trợ lý đọc file rồi soạn ghi chú, file dài thì chia thành nhiều ghi chú để bạn duyệt từng thẻ. Xem [Nạp từ file](./drive-knowledge.md#train-file).
 - Cần Owner cấp quyền **Train second brain** ở trang **Người dùng**, và quản trị viên đã nối thư mục.
 - Muốn sửa bản soạn thì nhắn tiếp, trợ lý soạn thẻ mới và thẻ cũ tự bỏ.
-- Trợ lý không xoá, đổi tên hay chuyển ghi chú.
+- Trợ lý không xoá, đổi tên hay chuyển ghi chú, và không sửa `AGENTS.md`, `MEMORY.md`. Nhờ thêm phòng ban thì trợ lý chỉ [cách thêm](./drive-knowledge.md#danh-sach-phong-ban).
+- Một bước báo **không được** thì log của app ghi tên công cụ và mã lỗi (dòng `[app-chat] turn ... failed: ...`), không ghi nội dung chat.
 
 ## Tra web {#tra-web}
 

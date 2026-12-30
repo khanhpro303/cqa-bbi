@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -223,7 +225,38 @@ func (s *appChatTools) CallTool(ctx context.Context, tenantID string, auth nativ
 		status = "waiting"
 	}
 	s.stepEnded(n, status, time.Since(started))
+	logFailedAppChatStep(s.answerID, name, result, err)
 	return result, err
+}
+
+// appChatStepCode is what a code of a refusal looks like. Anything else may be
+// words of the chat or of the company's data.
+var appChatStepCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// logFailedAppChatStep leaves the tool and the code of a step that failed in
+// the server's log: the chat keeps neither arguments nor results
+// (models.AppChatMessage.Steps).
+func logFailedAppChatStep(answerID, tool string, result native.ToolResult, err error) {
+	code := "call_failed" // the runtime logs err
+	if err == nil {
+		if !result.IsError {
+			return
+		}
+		code = cmp.Or(appChatErrorCodeOf(result.Text), "no_code")
+	}
+	log.Printf("[app-chat] turn %s: %s failed: %s", answerID, tool, code)
+}
+
+// appChatErrorCodeOf is the code in the answer of a tool that refused, "" when
+// it has none.
+func appChatErrorCodeOf(text string) string {
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(text), &refusal) != nil || !appChatStepCode.MatchString(refusal.Error) {
+		return ""
+	}
+	return refusal.Error
 }
 
 func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Auth, name string, raw json.RawMessage) (result native.ToolResult, waiting bool, err error) {

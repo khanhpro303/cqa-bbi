@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -107,6 +109,31 @@ func TestAppChatSearchesDriveMySQL(t *testing.T) {
 	// Company documents, as those of search_knowledge: the web stays open.
 	if !agents.AppChatKeepsWeb(agents.ToolSearchDrive) {
 		t.Error("reading a note closes the web")
+	}
+
+	// The vault's own files are read with the tool of whoever may train it.
+	trainer := f.member(t, "Hoa", "member", `{"second_brain":"rw"}`)
+	for id, path := range map[string]string{"memory0001": "MEMORY.md", "memory0002": "001-Kho/MEMORY.md"} {
+		create(&models.DriveKnowledgeFile{TenantID: f.tenant, FileID: id, Name: "MEMORY.md", Path: path, MD5: "a", ModifiedAt: now})
+	}
+	var logged bytes.Buffer
+	was := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(was)
+	for _, id := range []string{"MEMORY.md", "memory0001", "https://drive.google.com/file/d/memory0001/view"} {
+		if text := search(trainer, gin.H{"note_id": id}); !strings.Contains(text, `"rule_file"`) || !strings.Contains(text, "file=MEMORY") {
+			t.Errorf("a trainer opens %s: %s", id, text)
+		}
+		if text := search(other, gin.H{"note_id": id}); !strings.Contains(text, `"not_found"`) || strings.Contains(text, agents.ToolSecondBrainRead) {
+			t.Errorf("someone else opens %s: %s", id, text)
+		}
+	}
+	if text := search(trainer, gin.H{"note_id": "memory0002"}); !strings.Contains(text, `"not_found"`) {
+		t.Errorf("a note of that name in another folder: %s", text)
+	}
+	log.SetOutput(was)
+	if text := logged.String(); strings.Count(text, "search_drive failed: rule_file") != 3 || strings.Count(text, "search_drive failed: not_found") != 4 {
+		t.Errorf("logged %s", text)
 	}
 
 	// Someone who changed departments, or a folder that was disconnected.

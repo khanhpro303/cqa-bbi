@@ -145,6 +145,51 @@ func isRuleName(name string) bool {
 	return slices.ContainsFunc(ruleFiles, func(rule string) bool { return strings.EqualFold(rule, name) })
 }
 
+// ruleFileOf returns which of ruleFiles a note_id names, with or without .md.
+// It is "" for the ID of a file, and for any other name.
+func ruleFileOf(noteID string) string {
+	name := strings.TrimSpace(noteID)
+	for _, rule := range ruleFiles {
+		if strings.EqualFold(name, rule) || strings.EqualFold(name+".md", rule) {
+			return rule
+		}
+	}
+	return ""
+}
+
+// RefuseRuleFile refuses a note_id that is the name, the ID or the link of one
+// of the vault's own files, and says how to read it. It returns nil for any
+// other.
+func RefuseRuleFile(ctx context.Context, tenantID, noteID string) error {
+	if rule := ruleFileOf(noteID); rule != "" {
+		return refuseRuleFile(rule)
+	}
+	var files []models.DriveKnowledgeFile
+	// The path of a file directly in the connected folder is its name.
+	if err := db.DB.WithContext(ctx).Select("path").
+		Where("tenant_id = ? AND file_id = ? AND is_folder = ? AND removed_at IS NULL", tenantID, idOf(noteID, "/file/d/"), false).
+		Limit(1).Find(&files).Error; err != nil {
+		return err
+	}
+	if len(files) == 1 && isRuleName(files[0].Path) {
+		return refuseRuleFile(files[0].Path)
+	}
+	return nil
+}
+
+// refuseRuleFile says what the bot may do with a file of ruleFiles, which has
+// no rights and opens as no note.
+func refuseRuleFile(name string) error {
+	name = strings.ToUpper(strings.TrimSuffix(strings.ToLower(name), ".md"))
+	switch name + ".md" {
+	case vaultRules, vaultMemory:
+		return refuseNote("rule_file", "%[1]s.md là file nguyên tắc của kho, không phải ghi chú. Đọc bằng second_brain_read với file=%[1]s. App không cho bot sửa file này: người quản lý kho sửa trong Obsidian.", name)
+	case vaultLog:
+		return refuseNote("rule_file", "%s.md là nhật ký của kho, không phải ghi chú. App tự ghi khi lưu, bot không đọc và không sửa.", name)
+	}
+	return refuseNote("rule_file", "%[1]s.md là mục lục của kho, không phải ghi chú. Đọc bằng second_brain_read với file=%[1]s. Bot không sửa file này, app chỉ thêm dòng khi lưu ghi chú.", name)
+}
+
 // folder finds a folder by its path. New notes never go into the connected
 // folder itself, which holds the vault's own files, nor among the archived.
 func (v vaultView) folder(path string) (models.DriveKnowledgeFile, bool) {
@@ -339,6 +384,9 @@ func (s *Service) ReadLive(ctx context.Context, tenantID string, who Trainer, fi
 }
 
 func (s *Service) readLive(ctx context.Context, client *driveClient, v vaultView, fileID string) (LiveNote, error) {
+	if rule := ruleFileOf(fileID); rule != "" {
+		return LiveNote{}, refuseRuleFile(rule)
+	}
 	if !driveIDExpr.MatchString(fileID) {
 		return LiveNote{}, ErrNoNote
 	}
@@ -385,6 +433,9 @@ func (s *Service) readLive(ctx context.Context, client *driveClient, v vaultView
 			if mine {
 				return note, nil
 			}
+		}
+		if v.isRuleFile(note.File) {
+			return LiveNote{}, refuseRuleFile(note.File.Name)
 		}
 		return LiveNote{}, ErrNoNote
 	}
