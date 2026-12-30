@@ -23,12 +23,39 @@ type KnowledgeAccessTag struct {
 	// Departments are normalized InternalWorkStaffProfile.Department values,
 	// used by the department audience only.
 	Departments KnowledgeTagList `gorm:"type:json" json:"departments"`
-	UpdatedBy   string           `gorm:"type:varchar(255)" json:"updated_by"`
-	CreatedAt   time.Time        `gorm:"not null" json:"created_at"`
-	UpdatedAt   time.Time        `gorm:"not null" json:"updated_at"`
+	// Purpose says what the tag is for, to people and to the bot that writes
+	// notes. It opens nothing. Nil was never set in the app: the vault's own
+	// table may have words for it (KnowledgeRightsCopy).
+	Purpose   *string   `gorm:"type:varchar(300)" json:"purpose"`
+	UpdatedBy string    `gorm:"type:varchar(255)" json:"updated_by"`
+	CreatedAt time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (KnowledgeAccessTag) TableName() string { return "knowledge_access_tags" }
+
+// KnowledgeRightsCopy is how far the access tags of a tenant got into the table
+// in its vault's MEMORY.md (drivekb.RequestRightsCopy). One per tenant.
+type KnowledgeRightsCopy struct {
+	TenantID string `gorm:"type:char(36);primaryKey" json:"-"`
+	// FolderID is the folder this is about. It says nothing about another one.
+	FolderID string `gorm:"type:varchar(128);not null;default:''" json:"-"`
+	// Removed are the tags deleted in the app that may still be in the table.
+	Removed KnowledgeTagList `gorm:"type:json" json:"-"`
+	// Asked counts the requests, so that a copy that ends knows whether it has
+	// seen the last one.
+	Asked int `gorm:"not null;default:0" json:"-"`
+	// Attempts counts the tries since the last request.
+	Attempts int `gorm:"not null;default:0" json:"-"`
+	// NextAt is when to copy next, nil when nothing waits.
+	NextAt   *time.Time `gorm:"index" json:"next_at"`
+	CopiedAt *time.Time `json:"copied_at"`
+	// Error is why the last try failed, a code the UI translates.
+	Error     string    `gorm:"type:varchar(60);not null;default:''" json:"error"`
+	UpdatedAt time.Time `gorm:"not null" json:"-"`
+}
+
+func (KnowledgeRightsCopy) TableName() string { return "knowledge_rights_copies" }
 
 // DriveKnowledgeSource is the Google Drive folder a tenant reads Markdown
 // notes from (package drivekb). One per tenant.

@@ -114,9 +114,10 @@ func openVault(t *testing.T, v noteVault) (vaultOpening, int) {
 // The first answer holds all that the bot works by: how to write such notes
 // and what the vault itself asks for.
 func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
+	purpose := "Quy trình chung"
 	v := &vaultStub{
 		vault: drivekb.Vault{Rules: "# Nguyên tắc\n> Hỏi quyền trước khi ghi", Memory: "Phòng ban: Kho", RulesVersion: "abc", Folders: []string{"01-quy-trinh"}, CanEdit: true, CanCreate: true,
-			Tags: []models.KnowledgeAccessTag{{Tag: "noi-bo", Audience: models.AccessInternal}, {Tag: "kho", Audience: models.AccessDepartment, Departments: models.KnowledgeTagList{"kho"}}}},
+			Tags: []models.KnowledgeAccessTag{{Tag: "noi-bo", Audience: models.AccessInternal, Purpose: &purpose}, {Tag: "kho", Audience: models.AccessDepartment, Departments: models.KnowledgeTagList{"kho"}}}},
 		index:  drivekb.Contents{Text: "### Quy trình\n- [[Đổi trả]] — cách đổi", Hidden: 2},
 		drafts: []models.DriveNoteDraft{{ID: "d1", Status: models.NoteDraft, Path: "01-quy-trinh/Đổi trả.md", ExpiresAt: time.Now().Add(time.Hour)}},
 	}
@@ -127,7 +128,7 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 	if out.Rules != v.vault.Rules || out.Memory != v.vault.Memory || out.Index != v.index.Text || out.RulesVersion != "abc" || !slices.Equal(out.Folders, v.vault.Folders) {
 		t.Errorf("the vault = %+v", out)
 	}
-	if want := []vaultTag{{"quyen/noi-bo", "mọi nhân viên"}, {"quyen/kho", "chỉ nhân viên bộ phận kho"}, {"quyen/cho-duyet", "chưa ai đọc được, dùng khi chưa chốt quyền"}}; !slices.Equal(out.AccessTags, want) {
+	if want := []vaultTag{{"quyen/noi-bo", "mọi nhân viên", purpose}, {"quyen/kho", "chỉ nhân viên bộ phận kho", ""}, {"quyen/cho-duyet", "chưa ai đọc được, dùng khi chưa chốt quyền", ""}}; !slices.Equal(out.AccessTags, want) {
 		t.Errorf("tags = %v", out.AccessTags)
 	}
 	if len(out.Drafts) != 1 || out.Drafts[0]["status"] != noteWaiting || !strings.Contains(out.Next, "2 dòng") || strings.Contains(out.Next, "chưa tạo được ghi chú mới") {
@@ -194,7 +195,7 @@ func TestSecondBrainOffersTheRightsOfTheChatMySQL(t *testing.T) {
 	if out := open(false); len(out.AccessTags) != 4 {
 		t.Errorf("in the app: %v", out.AccessTags)
 	}
-	if out := open(true); !slices.Equal(out.AccessTags, []vaultTag{{"quyen/noi-bo", "mọi nhân viên"}}) {
+	if out := open(true); !slices.Equal(out.AccessTags, []vaultTag{{"quyen/noi-bo", "mọi nhân viên", ""}}) {
 		t.Errorf("on Zalo: %v", out.AccessTags)
 	}
 	v.vault.Tags = []models.KnowledgeAccessTag{kho}

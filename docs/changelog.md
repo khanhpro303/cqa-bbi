@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Bảng tag quyền tự chép sang second brain
+
+- Thêm, sửa hoặc bỏ tag ở **Ai được đọc** thì app [tự chép bảng tag vào `MEMORY.md`](/admin/drive-knowledge#chep-bang-tag), không phải sửa hai nơi. Phần khác của file giữ nguyên.
+- Mỗi tag có thêm ô **Dùng cho**, giúp người và bot chọn đúng tag. Chữ đang có trong bảng cũ được giữ lại.
+- Tag `cho-duyet` không chia quyền được nữa. Nơi nào đã lỡ chia thì app cảnh báo để bỏ.
+- Cần tài khoản dịch vụ là **Người chỉnh sửa** của thư mục. Chưa chép được thì quyền trong app vẫn có hiệu lực, và app ghi rõ lý do.
+
 ## 30/12/2026 · Danh sách phòng ban không còn mất khi MEMORY.md sai định dạng
 
 - Phần đầu file `MEMORY.md` trên Google Drive bị viết sai thì ô **Bộ phận** ở **Cấu hình giao việc** vẫn cho chọn từ [danh sách đọc được gần nhất](/admin/drive-knowledge), kèm cảnh báo để sửa file. Trước đây ô này lặng lẽ chuyển sang gõ tay.

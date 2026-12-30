@@ -123,11 +123,8 @@ func (s *Service) Run(ctx context.Context) {
 	slots := make(chan struct{}, tenantsAtOnce)
 	var running sync.WaitGroup
 	defer running.Wait()
-	running.Add(1)
-	go func() {
-		defer running.Done()
-		s.settleDrafts(ctx)
-	}()
+	running.Go(func() { s.settleDrafts(ctx) })
+	running.Go(func() { s.copyRightsEachMinute(ctx) })
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {

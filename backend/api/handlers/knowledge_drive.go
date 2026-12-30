@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -98,6 +99,11 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		sharing = &drivekb.SharingSummary{}
 	}
 	known := drivekb.RightTags(rights)
+	rightsCopy, err := drivekb.RightsCopyOf(ctx, src)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+		return
+	}
 	states, tagFiles := map[string]int{}, map[string]int{}
 	var loadedAt *time.Time
 	for _, f := range files {
@@ -117,6 +123,9 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		saved[i] = driveRight{KnowledgeAccessTag: r, Files: tagFiles[r.Tag]}
 		delete(tagFiles, r.Tag)
 	}
+	// Not an unknown tag that waits for its rights: it has none on purpose.
+	pending := driveTagCount{Tag: drivekb.PendingTag, Files: tagFiles[drivekb.PendingTag]}
+	delete(tagFiles, drivekb.PendingTag)
 	unknown := make([]driveTagCount, 0, len(tagFiles))
 	for tag, n := range tagFiles {
 		unknown = append(unknown, driveTagCount{Tag: tag, Files: n})
@@ -125,7 +134,7 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"source": src, "running": src.LeaseUntil != nil && src.LeaseUntil.After(time.Now()), "loaded_at": loadedAt,
 		"states": states, "rights": saved, "unknown_tags": unknown, "departments": driveDepartments(members), "tag_prefix": drivekb.AccessTagPrefix,
-		"members": members, "sharing": sharing,
+		"members": members, "sharing": sharing, "pending_tag": pending, "rights_copy": rightsCopy,
 	})
 }
 
@@ -427,6 +436,8 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 		Tag         string   `json:"tag"`
 		Audience    string   `json:"audience"`
 		Departments []string `json:"departments"`
+		// Purpose is left as it is when it is missing.
+		Purpose *string `json:"purpose"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -437,6 +448,20 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 	if err != nil || len(tags) != 1 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_tag"})
 		return
+	}
+	if tags[0] == drivekb.PendingTag {
+		// The bot gives it to notes that nobody may read yet.
+		c.JSON(http.StatusBadRequest, gin.H{"error": "pending_tag"})
+		return
+	}
+	changed := []string{"audience", "departments", "updated_by", "updated_at"}
+	if req.Purpose != nil {
+		purpose, err := drivekb.CleanPurpose(*req.Purpose)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_purpose"})
+			return
+		}
+		req.Purpose, changed = &purpose, append(changed, "purpose")
 	}
 	departments := models.KnowledgeTagList{}
 	switch req.Audience {
@@ -457,9 +482,12 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 		return
 	}
 	row := models.KnowledgeAccessTag{
-		TenantID: middleware.GetTenantID(c), Tag: tags[0], Audience: req.Audience, Departments: departments, UpdatedBy: middleware.GetUserEmail(c),
+		TenantID: middleware.GetTenantID(c), Tag: tags[0], Audience: req.Audience, Departments: departments, Purpose: req.Purpose,
+		UpdatedBy: middleware.GetUserEmail(c),
 	}
-	if err := db.DB.WithContext(c.Request.Context()).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+	if err := h.changeRights(c, func(tx *gorm.DB) ([]string, error) {
+		return nil, tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns(changed)}).Create(&row).Error
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return
 	}
@@ -467,15 +495,36 @@ func (h *DriveKnowledge) SaveRight(c *gin.Context) {
 	h.Get(c)
 }
 
+// changeRights changes the rights table and has it copied into the vault.
+// change returns the tags it deletes. The copy goes on after the answer: the
+// rights count whether or not Google Drive takes it.
+func (h *DriveKnowledge) changeRights(c *gin.Context, change func(tx *gorm.DB) (removed []string, err error)) error {
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		removed, err := change(tx)
+		if err != nil {
+			return err
+		}
+		return h.service.RequestRightsCopy(tx, tenantID, removed...)
+	})
+	if err == nil {
+		go h.service.CopyRightsNow(context.WithoutCancel(ctx), tenantID)
+	}
+	return err
+}
+
 func (h *DriveKnowledge) DeleteRight(c *gin.Context) {
 	tag := knowledge.NormalizeTag(c.Query("tag"))
-	deleted := db.DB.WithContext(c.Request.Context()).Where("tenant_id = ? AND tag = ?", middleware.GetTenantID(c), tag).
-		Delete(&models.KnowledgeAccessTag{})
-	if deleted.Error != nil {
+	found := false
+	if err := h.changeRights(c, func(tx *gorm.DB) ([]string, error) {
+		deleted := tx.Where("tenant_id = ? AND tag = ?", middleware.GetTenantID(c), tag).Delete(&models.KnowledgeAccessTag{})
+		found = deleted.RowsAffected > 0
+		return []string{tag}, deleted.Error
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return
 	}
-	if deleted.RowsAffected > 0 {
+	if found {
 		logDrive(c, "knowledge.access_tag_deleted", tag)
 	}
 	h.Get(c)
