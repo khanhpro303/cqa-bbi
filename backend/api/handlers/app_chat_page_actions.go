@@ -325,11 +325,28 @@ func editAppPageGroup(call appPageCall) (any, error) {
 	if len(codes) > 0 {
 		primary = codes[0]
 	}
-	return gin.H{"name": call.or("name", "name"), "description": call.or("description", "description"), "customer_code": primary,
-		"customer_codes": codes, "bot_internal": call.or("internal", "bot_internal")}, nil
+	body := gin.H{"name": call.or("name", "name"), "description": call.or("description", "description"), "customer_code": primary,
+		"customer_codes": codes, "bot_internal": call.or("internal", "bot_internal")}
+	if call.has("work_updates") {
+		body["bot_work_updates"] = call.In["work_updates"]
+	}
+	return body, nil
 }
 
-var appPageGroupState = []string{"name", "description", "customer_code", "customer_codes", "bot_internal"}
+var appPageGroupState = []string{"name", "description", "customer_code", "customer_codes", "bot_internal", "bot_work_updates"}
+
+func fitsAppPageGroup(call appPageCall) string {
+	if !call.has("work_updates") {
+		return ""
+	}
+	if call.Person.role != "owner" && call.Person.role != "admin" {
+		return "Chỉ chủ đơn vị và quản trị viên được đổi work_updates."
+	}
+	if internal, _ := call.or("internal", "bot_internal").(bool); !internal && call.In["work_updates"] == true {
+		return "Chỉ nhóm nội bộ mới bật work_updates được."
+	}
+	return ""
+}
 
 var appPageMembers = []appPageField{
 	{Name: "employee_ids", Kind: "list", Ref: "staff"},
@@ -480,13 +497,14 @@ var appPageActions = []appPageAction{
 		}},
 
 	{
-		Name: "group_edit", Module: "crm_groups", Method: http.MethodPut, Path: "/crm/groups/:id", Some: true, Does: "Sửa tên, mô tả, mã khách hoặc loại nhóm.",
+		Name: "group_edit", Module: "crm_groups", Method: http.MethodPut, Path: "/crm/groups/:id", Some: true, Does: "Sửa tên, mô tả, mã khách, loại nhóm, hoặc cho báo tiến độ việc trong nhóm.",
 		Fields: []appPageField{
 			{Name: "name", Kind: "text", Was: "name"}, {Name: "description", Kind: "text", Was: "description"},
 			{Name: "customer_codes", Kind: "list", Code: true, Help: "danh sách mã mới, thay cho danh sách cũ; mã đầu là mã chính"},
 			{Name: "internal", Kind: "bool", Help: "true: nhóm nội bộ, không gắn khách"},
+			{Name: "work_updates", Kind: "bool", Help: "true: nhân viên trả lời tin việc hoặc gọi bot kèm mã việc ngay trong nhóm để báo tiến độ. Chỉ nhóm nội bộ, chỉ chủ đơn vị và quản trị viên đổi được"},
 		},
-		Body: editAppPageGroup, Watch: appPageGroupState,
+		Fits: fitsAppPageGroup, Body: editAppPageGroup, Watch: appPageGroupState,
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			if call.has("customer_codes") {
 				card.add("current_codes", strings.Join(appPageGroupCodes(call.Row), ", "))

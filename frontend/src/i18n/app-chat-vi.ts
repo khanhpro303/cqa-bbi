@@ -276,6 +276,7 @@ export default {
   apc_f_cron: 'Lịch lặp lại (cron)',
   apc_f_customer_codes: 'Mã khách',
   apc_f_internal: 'Nhóm nội bộ',
+  apc_f_work_updates: 'Báo tiến độ việc trong nhóm',
   apc_f_customer_ids: 'Khách hàng',
   apc_f_employee_ids: 'Nhân viên',
   apc_f_crm_only: 'Chỉ đổi trong CRM',

@@ -25,6 +25,11 @@ const (
 	PromptToolBrainDraft    = "tool_second_brain_draft"
 	PromptToolBrainSave     = "tool_second_brain_save"
 
+	// internal_work_find and internal_work_progress in a turn of an internal
+	// group, about the group's work only.
+	PromptToolWorkFindGroup     = "tool_internal_work_find_group"
+	PromptToolWorkProgressGroup = "tool_internal_work_progress_group"
+
 	PromptToolFinishTask        = "tool_finish_task"
 	PromptToolAskAssigner       = "tool_ask_assigner"
 	PromptToolCheckTask         = "tool_check_task"
@@ -127,8 +132,8 @@ var workToolPrompts = []TaskPrompt{
 
 	toolText(PromptToolWorkFind, "internal_work_find", "Tra việc nội bộ",
 		"Tra việc nội bộ của người nhắn.",
-		`Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ và việc của cấp dưới. {ket_qua}`,
-		fixedText("ket_qua", "Các trường trong kết quả", "Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng."),
+		`Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). {ket_qua}`,
+		fixedText("ket_qua", "Các trường trong kết quả", "Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn."),
 	),
 	toolText(PromptToolWorkPlan, "internal_work_plan", "Lập bản nháp giao việc (Zalo)",
 		"Soạn việc giao cho nhân viên trong chat Zalo.",
@@ -151,12 +156,22 @@ var workToolPrompts = []TaskPrompt{
 	toolText(PromptToolWorkProgress, "internal_work_progress", "Cập nhật tiến độ việc",
 		"Ghi tiến độ một việc nội bộ.",
 		`Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. {quyen}`,
-		fixedText("quyen", "Ai cập nhật được việc nào", "Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại."),
+		fixedText("quyen", "Ai cập nhật được việc nào", "Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú."),
+	),
+	toolText(PromptToolWorkFindGroup, "internal_work_find", "Tra việc nội bộ (trong nhóm)",
+		"Tra việc của nhóm nội bộ.",
+		`Tra việc nội bộ của nhóm chat này: việc được giao vào nhóm, việc bot tự ghi từ nhóm, việc bot đã báo vào nhóm. Không thấy việc khác, kể cả việc riêng của người nhắn. {ket_qua}`,
+		fixedText("ket_qua", "Các trường trong kết quả", "Kết quả theo giờ địa phương: mã việc (ref), tên việc, người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn. recorded_from_chat=true là việc bot tự ghi từ chat, không có hạn và giờ dự kiến. can_update=false là người nhắn không được cập nhật việc đó. maybe_more=true là danh sách bị cắt bớt."),
+	),
+	toolText(PromptToolWorkProgressGroup, "internal_work_progress", "Cập nhật tiến độ việc (trong nhóm)",
+		"Ghi tiến độ một việc của nhóm nội bộ.",
+		`Ghi tiến độ một việc của nhóm chat này: đang làm, đã xong, giờ dự kiến xong hoặc ghi chú. {quyen}`,
+		fixedText("quyen", "Ai cập nhật được việc nào", "Việc có người giao: người phụ trách, người giao, quản lý trực tiếp và quản trị viên. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên, chỉ gồm trạng thái và ghi chú. Người khác bị từ chối kèm tên người phụ trách. Hủy hoặc mở lại việc thì không làm được trong nhóm. Người giao được báo lại."),
 	),
 	toolText(PromptToolWorkReminder, "internal_work_reminder", "Quản lý lịch nhắc việc",
 		"Đổi kênh hoặc lịch nhắc việc.",
 		`Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. {tham_so}`,
-		fixedText("tham_so", "Tham số kênh nhắc", "Bỏ qua reminder_channel để giữ nguyên kênh đã chọn."),
+		fixedText("tham_so", "Tham số kênh nhắc và việc không nhắc được", "Bỏ qua reminder_channel để giữ nguyên kênh đã chọn. Việc bot tự ghi từ chat (recorded_from_chat) không có lịch nhắc."),
 	),
 	toolText(PromptToolStaffGroups, "internal_work_groups", "Tra nhóm Zalo nội bộ",
 		"Xem các nhóm Zalo nội bộ trong CRM.",

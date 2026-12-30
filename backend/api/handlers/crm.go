@@ -404,6 +404,9 @@ func UpdateCRMGroup(c *gin.Context) {
 		CustomerCode  string   `json:"customer_code"`
 		CustomerCodes []string `json:"customer_codes"`
 		BotInternal   bool     `json:"bot_internal"`
+		// BotWorkUpdates is left as it is when it is not given. Only an owner or
+		// admin may change it (models.CRMGroup.BotWorkUpdates).
+		BotWorkUpdates *bool `json:"bot_work_updates"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -438,6 +441,21 @@ func UpdateCRMGroup(c *gin.Context) {
 		}
 	}
 
+	// A group that stops being internal stops taking work updates, and does not
+	// start again by itself when it becomes internal once more.
+	workUpdates := req.BotInternal && group.BotWorkUpdates
+	if req.BotWorkUpdates != nil && *req.BotWorkUpdates != workUpdates {
+		if !middleware.IsTenantManager(c) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "insufficient_role", "details": "Chỉ chủ đơn vị và quản trị viên được đổi mục báo tiến độ việc trong nhóm."})
+			return
+		}
+		if !req.BotInternal {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Chỉ nhóm nội bộ mới báo tiến độ việc trong nhóm được."})
+			return
+		}
+		workUpdates = *req.BotWorkUpdates
+	}
+
 	previous, err := crmGroupCodes(tx, tenantID, group)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_read_group_codes"})
@@ -447,8 +465,9 @@ func UpdateCRMGroup(c *gin.Context) {
 	group.Name = req.Name
 	group.Description = req.Description
 	group.BotInternal = req.BotInternal
+	group.BotWorkUpdates = workUpdates
 	group.UpdatedAt = time.Now()
-	if err := tx.Model(&group).Updates(map[string]any{"name": group.Name, "description": group.Description, "bot_internal": group.BotInternal, "updated_at": group.UpdatedAt}).Error; err != nil {
+	if err := tx.Model(&group).Updates(map[string]any{"name": group.Name, "description": group.Description, "bot_internal": group.BotInternal, "bot_work_updates": group.BotWorkUpdates, "updated_at": group.UpdatedAt}).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_group"})
 		return
@@ -475,7 +494,7 @@ func UpdateCRMGroup(c *gin.Context) {
 	}
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.update", "crm_group", group.ID,
-		fmt.Sprintf("Cập nhật nhóm GMF '%s' (nội bộ=%t, khách=%s)", group.Name, group.BotInternal, strings.Join(codes, ", ")), "", c.ClientIP())
+		fmt.Sprintf("Cập nhật nhóm GMF '%s' (nội bộ=%t, báo tiến độ việc trong nhóm=%t, khách=%s)", group.Name, group.BotInternal, group.BotWorkUpdates, strings.Join(codes, ", ")), "", c.ClientIP())
 
 	c.JSON(http.StatusOK, group)
 }

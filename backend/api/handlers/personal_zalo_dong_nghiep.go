@@ -376,6 +376,23 @@ func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope d
 	if channel.ID == "" {
 		return casework.ErrManagedForbidden
 	}
+	if err := confirmDongNghiepChannel(tx, channel, req, scope); err != nil {
+		return err
+	}
+	linkedUser, err := dongNghiepStaffUser(tx, channel, req.SenderID, true)
+	if err != nil {
+		return err
+	}
+	if linkedUser != userID {
+		return casework.ErrManagedForbidden
+	}
+	return nil
+}
+
+// confirmDongNghiepChannel checks inside a write that the same Đồng nghiệp
+// agent still serves the channel, just read as channel, and the chat of req.
+func confirmDongNghiepChannel(tx *gorm.DB, channel models.Channel, req personalZaloChatbotRequest, scope dongNghiepScope) error {
+	locked := tx.Clauses(clause.Locking{Strength: "SHARE"})
 	active, err := agentswitch.Enabled(locked.Session(&gorm.Session{}), req.TenantID)
 	if err != nil {
 		return err
@@ -397,13 +414,6 @@ func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope d
 		return err
 	}
 	if !enabled || current.binding != scope.binding {
-		return casework.ErrManagedForbidden
-	}
-	linkedUser, err := dongNghiepStaffUser(tx, channel, req.SenderID, true)
-	if err != nil {
-		return err
-	}
-	if linkedUser != userID {
 		return casework.ErrManagedForbidden
 	}
 	return nil

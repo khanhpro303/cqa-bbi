@@ -50,7 +50,11 @@ Khi việc chuyển sang **Đã xong** hoặc **Đã hủy**, các lịch nhắc
 
 Bot có thể tạo việc từ chat Zalo OA, Zalo cá nhân hoặc Internbot khi kênh đã bật và có người nhận hợp lệ. Việc từ chat vẫn xuất hiện trong cùng tab, kèm nguồn hội thoại, bằng chứng và tệp nếu có.
 
-Nhận tin báo việc qua chat riêng, người phụ trách có thể trích dẫn tin đó và nhắn luôn để ghi chú vào việc, không cần từ khóa. Cần có tài khoản CQA đã gắn Zalo. Xem [Trả lời tin báo việc trên Zalo](../admin/staff-alerts.md#tra-loi-tin-bao-viec).
+Người phụ trách, chủ workspace và quản trị viên tra và báo tiến độ các việc này được ngay trong chat: nhắn riêng [Đồng nghiệp](../admin/dong-nghiep.md) trên Zalo, hỏi ở [Hỏi CQA](../admin/app-chat.md) hoặc bot Telegram của mình, ví dụ «tôi có việc gì», «việc soạn áo FF399 xong rồi». Trạng thái ghi thẳng vào bảng này, bảng đang mở thì tải lại trang để thấy. Việc bot ghi nhận chỉ có trạng thái và ghi chú, không có hạn, giờ dự kiến hay lịch nhắc; người phụ trách được tự hủy hoặc mở lại, như trên trang này.
+
+Nhận tin giao việc, tin nhắc hoặc tin báo việc qua chat riêng, người phụ trách trích dẫn (Trả lời) tin đó rồi nhắn «xong rồi» hay «chiều nay xong»: bot cập nhật đúng việc, không cần từ khóa hay mã việc. Kênh không có Đồng nghiệp thì nội dung chỉ được ghi chú vào việc. Cần có tài khoản CQA đã gắn Zalo. Xem [Trả lời tin báo việc trên Zalo](../admin/staff-alerts.md#tra-loi-tin-bao-viec).
+
+Trong nhóm nội bộ, chủ workspace hoặc quản trị viên bật [Báo tiến độ việc ngay trong nhóm](../admin/dong-nghiep.md#trong-nhom) thì nhân viên trích dẫn tin việc, hoặc gọi bot kèm mã việc, để cập nhật ngay tại nhóm. Mặc định tắt.
 
 Quy tắc gửi cảnh báo, luồng và fallback được mô tả tại [Tin báo nhân viên](../admin/staff-alerts.md). Cấu hình Đồng nghiệp và cách bot hỏi lại trước khi giao nằm tại [Đồng nghiệp](../admin/dong-nghiep.md).
 

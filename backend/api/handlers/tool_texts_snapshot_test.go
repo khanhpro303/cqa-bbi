@@ -113,6 +113,7 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["reconciliation"] = toolTextsOf(reconciliationMCPTools())
 	surfaces["sales-missions"] = toolTextsOf(salesMissionMCPTools())
 	surfaces["internal-work"] = toolTextsOf(dongNghiepMCPTools())
+	surfaces["internal-work/group"] = toolTextsOf(groupWorkMCPTools())
 	surfaces["internal-groups"] = toolTextsOf(internalGroupMCPTools())
 	surfaces["customer-email"] = toolTextsOf([]erpMCPTool{customerEmailMCPTool(tenant)})
 	surfaces["memory"] = toolTextsOf(agentMemoryMCPTools())

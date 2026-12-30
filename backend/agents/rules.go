@@ -53,7 +53,9 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 	// Đồng nghiệp: assigning and following up internal work by chat.
-	engine.PromptInternalWorkGuide: {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkGuide:  {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkQuoted: {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkGroup:  {tools: []string{ToolInternalWorkFind, ToolInternalWorkProgress}},
 	// The pre-loaded customer data: only the answers of these read tools.
 	engine.PromptSalesCustomerContext: {tools: SalesContextTools},
 

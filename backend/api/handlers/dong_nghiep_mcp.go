@@ -47,6 +47,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"assignee": dongNghiepField("string", "Tên người phụ trách, một phần tên cũng được."),
 				"scope":    map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: chỉ việc chưa xong (mặc định); all: cả việc đã xong hoặc đã hủy."},
 				"mine":     map[string]any{"type": "string", "enum": []string{"assigned_by_me", "assigned_to_me"}, "description": "Chỉ việc người nhắn giao, hoặc chỉ việc người nhắn phải làm."},
+				"source":   map[string]any{"type": "string", "enum": []string{casework.WorkAssigned, casework.WorkRecorded}, "description": "assigned: chỉ việc có người giao; recorded: chỉ việc bot tự ghi từ chat. Để trống để xem cả hai."},
 				"limit":    dongNghiepField("integer", "Số việc tối đa, mặc định 20, tối đa 50."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkPlan,
@@ -70,9 +71,9 @@ func dongNghiepMCPTools() []erpMCPTool {
 		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
 			toolWords(engine.PromptToolWorkProgress, nil),
 			[]string{"ref"}, map[string]any{
-				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find."),
-				"status": map[string]any{"type": "string", "enum": []string{"open", "in_progress", "resolved", "cancelled"}, "description": "resolved: đã xong; in_progress: đang làm; cancelled: hủy (chỉ người giao)."},
-				"eta":    dongNghiepField("string", "Dự kiến xong. "+dongNghiepTimeFormat),
+				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find, hoặc từ <viec_dang_tra_loi> khi có."),
+				"status": map[string]any{"type": "string", "enum": []string{"open", "in_progress", "resolved", "cancelled"}, "description": "resolved: đã xong; in_progress: đang làm; cancelled: hủy (việc có người giao thì chỉ người giao hoặc quản lý)."},
+				"eta":    dongNghiepField("string", "Dự kiến xong. "+dongNghiepTimeFormat+" Việc recorded_from_chat không có trường này, ghi giờ hẹn vào note."),
 				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkReminder,
@@ -145,6 +146,9 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 }
 
 func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
+	if turn.permissions != nil && turn.permissions.GroupWorkID != "" {
+		return visibleGroupWorkMCPTools(ctx, tenantID, agentType, turn)
+	}
 	if _, ok := dongNghiepMCPScope(ctx, tenantID, agentType, turn.permissions); !ok {
 		return nil
 	}
@@ -153,6 +157,9 @@ func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, 
 
 func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	permission *engine.GroupPermissionContext, name string, raw map[string]json.RawMessage) gin.H {
+	if permission != nil && permission.GroupWorkID != "" {
+		return handleGroupWorkMCPTool(ctx, tenantID, agentType, permission, name, raw)
+	}
 	caller, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {
 		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
@@ -174,6 +181,8 @@ func dongNghiepMCPResult(result any, err error) gin.H {
 			code = "not_found"
 		case errors.Is(err, casework.ErrManagedForbidden):
 			code = "permission_denied"
+		case errors.Is(err, casework.ErrWorkGroupClosed):
+			code = "group_takes_no_updates"
 		case errors.Is(err, casework.ErrManagedRecipient):
 			code = "recipient_unverified_on_channel"
 		case errors.Is(err, casework.ErrManagedConflict):
@@ -190,7 +199,7 @@ func dongNghiepMCPResult(result any, err error) gin.H {
 }
 
 func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name string, raw map[string]json.RawMessage) (any, error) {
-	tenantID, userID := caller.scope.channel.TenantID, caller.userID
+	userID := caller.userID
 	text := func(key string) (string, error) { return mcpString(raw, key, false) }
 	switch name {
 	case agents.ToolInternalWorkFind:
@@ -210,22 +219,33 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		if err != nil {
 			return nil, err
 		}
+		if limit <= 0 || limit > 50 {
+			limit = 20
+		}
 		assignee, err := text("assignee")
 		if err != nil {
 			return nil, err
 		}
-		filter := casework.ManagedWorkQuery{Text: query, AssigneeName: assignee, ActiveOnly: scope != "all", Limit: limit}
+		source, err := text("source")
+		if err != nil {
+			return nil, err
+		}
+		filter := casework.ManagedWorkQuery{Text: workCode(query), AssigneeName: assignee, Source: source, ActiveOnly: scope != "all", Limit: limit}
 		switch mine {
 		case "assigned_by_me":
 			filter.CreatedBy = userID
 		case "assigned_to_me":
 			filter.AssigneeID = userID
 		}
-		items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenantID, UserID: userID}, filter)
+		items, err := casework.SearchManagedWork(ctx, caller.workScope(), filter)
 		if err != nil {
 			return nil, err
 		}
-		return dongNghiepWorkBriefs(ctx, tenantID, items, dongNghiepClock())
+		found, err := caller.briefs(ctx, items, dongNghiepClock())
+		if err == nil && len(items) == limit {
+			found["maybe_more"] = true
+		}
+		return found, err
 	case agents.ToolInternalWorkPlan:
 		var input dongNghiepPlanInput
 		var err error
@@ -299,6 +319,8 @@ type dongNghiepWorkBrief struct {
 	Detail      string `json:"detail,omitempty"`
 	Assignee    string `json:"assignee"`
 	AssignedBy  string `json:"assigned_by,omitempty"`
+	Recorded    bool   `json:"recorded_from_chat,omitempty"`
+	ReportedBy  string `json:"reported_by,omitempty"`
 	Status      string `json:"status"`
 	Due         string `json:"due,omitempty"`
 	ETA         string `json:"eta,omitempty"`
@@ -335,6 +357,10 @@ func dongNghiepWorkBriefs(ctx context.Context, tenantID string, items []casework
 		}
 		if item.Detail == item.Title {
 			brief.Detail = ""
+		}
+		if item.Recorded() {
+			// Nobody assigned it: the name is of whoever wrote in the chat.
+			brief.Recorded, brief.ReportedBy, brief.AssignedBy = true, item.ReporterName, ""
 		}
 		if active {
 			brief.ETA, brief.NextRemind, brief.Delivery = format(item.ETA), format(item.NextReminderAt), problems[item.ID]

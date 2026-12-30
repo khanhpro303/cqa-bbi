@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
@@ -38,15 +39,44 @@ type dongNghiepCaller struct {
 	sender string // the sender's Zalo user ID on this channel
 	turnID string // stable ID of the message being answered
 	retry  bool   // the same message is processed again after a failure
+	// group is the internal group the caller writes in, nil in their own chat
+	// with the bot. There they only find and update the group's work
+	// (group_work_mcp.go).
+	group *casework.WorkGroup
 }
 
 // req is the chat the caller writes from, for the checks shared with the
 // channel's own Zalo handling (thread approval, staff link).
 func (c dongNghiepCaller) req(now time.Time) personalZaloChatbotRequest {
-	return personalZaloChatbotRequest{
+	req := personalZaloChatbotRequest{
 		TenantID: c.scope.channel.TenantID, ChannelID: c.scope.channel.ID, AccountExternalID: c.scope.channel.ExternalID,
 		SenderID: c.sender, ThreadType: personalZaloThreadUser, ThreadID: c.sender, SentAt: now,
 	}
+	if c.group != nil {
+		req.ThreadType, req.ThreadID = personalZaloThreadGroup, c.group.ZaloGroupID
+	}
+	return req
+}
+
+func (c dongNghiepCaller) workScope() casework.ManagedWorkScope {
+	return casework.ManagedWorkScope{TenantID: c.scope.channel.TenantID, UserID: c.userID, Group: c.group}
+}
+
+// confirm checks the caller once more inside the write.
+func (c dongNghiepCaller) confirm(tx *gorm.DB, now time.Time) error {
+	if c.group != nil {
+		return confirmGroupWorkStaff(tx, c, now)
+	}
+	return confirmDongNghiepStaff(tx, c.req(now), c.scope, c.userID)
+}
+
+// briefs is what a tool tells the agent about items: in a group, only what
+// everyone there may read.
+func (c dongNghiepCaller) briefs(ctx context.Context, items []casework.ManagedWorkView, now time.Time) (gin.H, error) {
+	if c.group != nil {
+		return groupWorkBriefs(c.scope.channel.TenantID, items, now), nil
+	}
+	return dongNghiepWorkBriefs(ctx, c.scope.channel.TenantID, items, now)
 }
 
 func (c dongNghiepCaller) session(ctx context.Context) (models.DongNghiepSession, error) {
@@ -824,14 +854,18 @@ func dongNghiepCommitResult(created casework.ManagedBatchResult, plan dongNghiep
 	return result
 }
 
+// workCode is a work code without the # the bot's messages write before it.
+func workCode(text string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "#"))
+}
+
 // findDongNghiepRef returns the one card with this ref the caller may see.
 func findDongNghiepRef(ctx context.Context, caller dongNghiepCaller, ref string) (casework.ManagedWorkView, error) {
-	ref = strings.TrimSpace(ref)
+	ref = workCode(ref)
 	if ref == "" {
 		return casework.ManagedWorkView{}, casework.ErrManagedInvalid
 	}
-	items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: caller.scope.channel.TenantID, UserID: caller.userID},
-		casework.ManagedWorkQuery{Text: ref, Limit: 50})
+	items, err := casework.SearchManagedWork(ctx, caller.workScope(), casework.ManagedWorkQuery{Text: ref, Limit: 50})
 	if err != nil {
 		return casework.ManagedWorkView{}, err
 	}
@@ -841,6 +875,34 @@ func findDongNghiepRef(ctx context.Context, caller dongNghiepCaller, ref string)
 		}
 	}
 	return casework.ManagedWorkView{}, gorm.ErrRecordNotFound
+}
+
+// updateWorkProgress writes the progress of work the way its kind keeps it:
+// change names the Revision of item.
+func updateWorkProgress(ctx context.Context, item casework.ManagedWorkView, change casework.ManagedProgressInput) (casework.ManagedWorkView, error) {
+	if !item.Recorded() {
+		return casework.UpdateManagedProgress(ctx, change)
+	}
+	if err := recordedWorkTakes(item, change.ETA != nil, false); err != nil {
+		return casework.ManagedWorkView{}, err
+	}
+	return customercases.UpdateRecordedWork(ctx, change)
+}
+
+// recordedWorkTakes refuses what work recorded by a bot cannot hold, and tells
+// the agent what to do instead.
+func recordedWorkTakes(item casework.ManagedWorkView, eta, reminder bool) error {
+	switch {
+	case !item.Recorded():
+		return nil
+	case eta:
+		return dongNghiepToolError{code: "recorded_work_has_no_eta", details: gin.H{
+			"message": "Việc bot tự ghi từ chat chỉ có trạng thái và ghi chú, không có giờ dự kiến xong. Chưa ghi gì. Gọi lại không kèm eta và ghi giờ hẹn vào note."}}
+	case reminder:
+		return dongNghiepToolError{code: "recorded_work_has_no_reminder", details: gin.H{
+			"message": "Việc bot tự ghi từ chat không có hạn và lịch nhắc nên không đặt nhắc được: nói rõ như vậy. Người nhắn có quyền giao việc và muốn được nhắc thì soạn một việc giao mới có giờ nhắc."}}
+	}
+	return nil
 }
 
 // progressDongNghiepWork records a status, an expected time or a note. The
@@ -868,15 +930,20 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 	if status == "" && at == nil && strings.TrimSpace(note) == "" {
 		return nil, dongNghiepToolError{code: "nothing_to_update"}
 	}
-	req := caller.req(now)
 	var updated casework.ManagedWorkView
 	var receipt string
 	var already bool
+	var seen string
 	for attempt := 0; attempt < 2; attempt++ {
 		item, err := findDongNghiepRef(ctx, caller, ref)
 		if err != nil {
 			return nil, err
 		}
+		if attempt > 0 && item.Recorded() && item.Status != seen {
+			// Someone just moved it; assigned work refuses by who did.
+			return nil, casework.ErrManagedConflict
+		}
+		seen = item.Status
 		receipt = caller.writeReceipt(agents.ToolInternalWorkProgress, item.ID, status, at, strings.TrimSpace(note))
 		if already, err = caller.wrote(ctx, receipt); err != nil {
 			return nil, err
@@ -885,11 +952,14 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 			updated = item
 			break
 		}
-		updated, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
+		if err := caller.refusesInGroup(item, status); err != nil {
+			return nil, err
+		}
+		updated, err = updateWorkProgress(ctx, item, casework.ManagedProgressInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Status: status, Note: note,
-			Version: item.Version, ETA: at, At: now,
+			Version: item.Revision(), ETA: at, At: now,
 			Confirm: func(tx *gorm.DB, _ string, _ *time.Time) error {
-				return confirmDongNghiepStaff(tx, req, caller.scope, caller.userID)
+				return caller.confirm(tx, now)
 			},
 		})
 		if errors.Is(err, casework.ErrManagedConflict) && attempt == 0 {
@@ -901,11 +971,11 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 		break
 	}
 	caller.noteWrite(ctx, receipt)
-	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
+	brief, err := caller.briefs(ctx, []casework.ManagedWorkView{updated}, now)
 	if err != nil {
 		return nil, err
 	}
-	result := gin.H{"updated": brief["items"], "assigner_notified": updated.CreatorUserID != caller.userID}
+	result := gin.H{"updated": brief["items"], "assigner_notified": !updated.Recorded() && updated.CreatorUserID != caller.userID}
 	if already {
 		result["already_updated"] = true
 	}
@@ -965,6 +1035,9 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		if already {
 			updated = item
 			break
+		}
+		if err := recordedWorkTakes(item, false, true); err != nil {
+			return nil, err
 		}
 		updated, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Version: item.Version,

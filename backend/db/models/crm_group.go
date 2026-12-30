@@ -23,6 +23,11 @@ type CRMGroup struct {
 	// BotInternal explicitly classifies this as a staff-only chatbot group.
 	// It is mutually exclusive with customer codes.
 	BotInternal bool `gorm:"not null;default:false" json:"bot_internal"`
+	// BotWorkUpdates lets staff update the group's internal work by talking to
+	// the bot in the group: replying to its work messages, or calling it with a
+	// work code. Only an internal group has it, off until an owner or admin
+	// turns it on (casework.OpenWorkGroup).
+	BotWorkUpdates bool `gorm:"not null;default:false" json:"bot_work_updates"`
 	// NeedsManagementExplicit is the operator-controlled source of truth for
 	// group-level management. NeedsManagement is the effective value returned
 	// by list APIs after also considering manually managed customers.

@@ -214,3 +214,61 @@ func TestRecordAlertReplyNotesConcurrentDeliveriesOnceMySQL(t *testing.T) {
 		t.Fatalf("one message left %d notes", len(events))
 	}
 }
+
+// An assignee's note on work from Đồng nghiệp reaches whoever assigned it in
+// their next progress report, once however often Zalo sends the message.
+func TestRecordAlertReplyReportsToTheAssignerMySQL(t *testing.T) {
+	f := newAlertReplyFixture(t)
+	if err := db.DB.AutoMigrate(&models.ManagedInternalWork{}, &models.InternalWorkManagerReport{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.InternalWorkManagerReport{})
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.ManagedInternalWork{})
+	})
+	if err := db.DB.Model(&models.User{}).Where("id = ?", f.other.UserID).Update("name", "Chị Lan").Error; err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ creator, want string }{
+		"assigned by someone else": {f.other.UserID, "Chị Lan"},
+		"assigned to oneself":      {f.user, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := pkg.NewUUID()
+			work := f.alertedWork(t, id, func(w *models.CustomerCase) { w.WorkSource = casework.ManagedWorkSource })
+			managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: f.tenant, CreatorUserID: tc.creator, BatchID: pkg.NewUUID(),
+				Version: 1, CreatedAt: work.CreatedAt, UpdatedAt: work.UpdatedAt}
+			if err := db.DB.Create(&managed).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			var got casework.AlertReplyResult
+			for range 2 {
+				var err error
+				if got, err = casework.RecordAlertReply(t.Context(), f.reply("33001", id, "turn-"+id)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if got.Status != casework.AlertReplyNoted || got.AssignerName != tc.want {
+				t.Fatalf("status=%q assigner=%q, want %q", got.Status, got.AssignerName, tc.want)
+			}
+			var reports []models.InternalWorkManagerReport
+			if err := db.DB.Where("batch_id = ?", managed.BatchID).Find(&reports).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(reports) != 0 {
+					t.Fatalf("a report to the writer themselves: %+v", reports)
+				}
+				return
+			}
+			if len(reports) != 1 || reports[0].CreatorUserID != tc.creator {
+				t.Fatalf("reports: %+v", reports)
+			}
+			if changes := casework.DecodeManagedReportChanges(reports[0].Changes); len(changes) != 1 || changes[0].CaseID != work.ID || changes[0].Note != "Cho em xin link shop" {
+				t.Fatalf("changes: %+v", changes)
+			}
+		})
+	}
+}

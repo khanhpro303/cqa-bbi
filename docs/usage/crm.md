@@ -17,6 +17,7 @@ Tab **Danh bạ nhóm** gồm nhóm đang hoạt động và nhóm đã lưu tr�
 Một nhóm CRM có thể chứa một hoặc nhiều mã khách hàng. Từ từng dòng nhóm, người có quyền phù hợp có thể:
 
 - sửa tên, kênh, mã khách và loại nhóm;
+- với nhóm nội bộ, bật hoặc tắt [Báo tiến độ việc ngay trong nhóm](../admin/dong-nghiep.md#trong-nhom) (chỉ chủ workspace và quản trị viên). Nhóm đang bật có dòng **Báo tiến độ việc trong nhóm** dưới tên;
 - xem hoặc cập nhật thành viên;
 - xem mã QR của nhóm OA;
 - chọn chủ nhóm;

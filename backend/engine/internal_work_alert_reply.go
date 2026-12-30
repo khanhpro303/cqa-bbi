@@ -10,13 +10,15 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// AnswerInternalWorkAlert handles a private message that quotes a work alert:
-// it notes the message on the work, tells the staff member who gave the work,
-// and returns what to answer the sender. handled is false when the quoted
-// message is not an alert of this chat; the message then belongs to the usual
-// flow. So does the message of someone not in charge while the bot is listening
-// to them (botListening): they may well be asking the bot. The work stays open:
-// only a person changes its status.
+// AnswerInternalWorkAlert handles a private message that quotes what the bot
+// sent about a work (an alert, an assignment, a reminder) where no Đồng nghiệp
+// agent serves the sender (see ReadQuotedWork): it notes the message on the
+// work, tells the staff member who gave the work, and returns what to answer
+// the sender. handled is false when the quoted message is not about a work of
+// this chat; the message then belongs to the usual flow. So does the message
+// of someone not in charge while the bot is listening to them (botListening):
+// they may well be asking the bot. The work stays open: only a person changes
+// its status.
 func AnswerInternalWorkAlert(ctx context.Context, input casework.AlertReply, botListening bool) (reply string, handled bool, err error) {
 	input.Text = RedactPersonalZaloSecrets(input.Text)
 	out, err := casework.RecordAlertReply(ctx, input)
@@ -34,16 +36,23 @@ func AnswerInternalWorkAlert(ctx context.Context, input casework.AlertReply, bot
 		}
 		return "Mình chưa ghi chú tin này: " + ref + " chưa có người phụ trách. Bạn nhờ quản lý giao việc trước nhé.", true, nil
 	case casework.AlertReplyClosed:
-		return "Mình chưa ghi chú tin này: " + ref + " đã đóng. Nếu cần làm tiếp, bạn mở lại ở trang Việc nội bộ nhé.", true, nil
+		reopen := "bạn mở lại ở trang Việc nội bộ nhé."
+		if out.AssignerName != "" {
+			reopen = "bạn nhờ " + out.AssignerName + " mở lại nhé."
+		}
+		return "Mình chưa ghi chú tin này: " + ref + " đã đóng. Nếu cần làm tiếp, " + reopen, true, nil
 	}
-	giver, told, err := tellWorkGiver(ctx, out)
-	if err != nil {
-		// The note is saved and the sender must know it, whoever else does not.
-		log.Printf("[internal-work-alert] work %s: %v", out.Work.ID, err)
-		giver, told = "người giao việc", false
-	}
-	reply = "Đã ghi chú vào " + ref
+	giver, told := informWorkGiver(ctx, out)
+	return workNotedAnswer(out.Work, out.AssignerName, giver, told), true, nil
+}
+
+// workNotedAnswer tells the sender that their message is on the work: for the
+// one who assigned it to read there, or after its giver was told, or not.
+func workNotedAnswer(work models.CustomerCase, assigner, giver string, told bool) string {
+	reply := "Đã ghi chú vào việc #" + work.DisplayRef()
 	switch {
+	case assigner != "":
+		reply += " để " + assigner + " theo dõi."
 	case told:
 		reply += " và đã báo " + giver + "."
 	case giver != "":
@@ -51,7 +60,18 @@ func AnswerInternalWorkAlert(ctx context.Context, input casework.AlertReply, bot
 	default:
 		reply += "."
 	}
-	return reply + " Việc vẫn đang mở, xong thì bạn cập nhật trạng thái ở trang Việc nội bộ nhé.", true, nil
+	return reply + " Việc vẫn đang mở, xong thì bạn cập nhật trạng thái ở trang Việc nội bộ nhé."
+}
+
+// informWorkGiver is tellWorkGiver for a note that is already saved: the sender
+// must know that it is, whoever else could not be told.
+func informWorkGiver(ctx context.Context, noted casework.AlertReplyResult) (giver string, told bool) {
+	giver, told, err := tellWorkGiver(ctx, noted)
+	if err != nil {
+		log.Printf("[internal-work-alert] work %s: %v", noted.Work.ID, err)
+		return "người giao việc", false
+	}
+	return giver, told
 }
 
 // tellWorkGiver sends the note to the staff member whose message opened the
@@ -60,6 +80,9 @@ func AnswerInternalWorkAlert(ctx context.Context, input casework.AlertReply, bot
 // writer gave the work to themselves.
 func tellWorkGiver(ctx context.Context, noted casework.AlertReplyResult) (name string, told bool, err error) {
 	work := noted.Work
+	if work.WorkSource == casework.ManagedWorkSource {
+		return "", false, nil // the assigner has progress reports of their own
+	}
 	giver, err := casework.VerifiedMentionAssignee(db.DB.WithContext(ctx), work.TenantID, work.ChannelID, work.ZaloUserID, work.ReporterName)
 	if err != nil {
 		return "", false, fmt.Errorf("find who gave work %s: %w", work.ID, err)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -513,7 +514,13 @@ func appChatRefusalBody(tool string, err error) gin.H {
 	case agents.IsAssistantTool(tool), tool == agents.ToolGiveAgentWork:
 		return assistantToolError("", err)
 	case isDongNghiepMCPTool(tool):
-		return gin.H{"error": appChatWorkError(err)}
+		body := gin.H{}
+		var refusal dongNghiepToolError
+		if errors.As(err, &refusal) {
+			maps.Copy(body, refusal.details)
+		}
+		body["error"] = appChatWorkError(err)
+		return body
 	}
 	log.Printf("[app-chat] prepare %s: %v", tool, err)
 	return gin.H{"error": "tool_unavailable", "message": "Chưa soạn được thao tác này lúc này. Vui lòng thử lại sau."}

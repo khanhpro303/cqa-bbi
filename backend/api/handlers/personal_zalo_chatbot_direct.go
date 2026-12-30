@@ -268,7 +268,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if g.flowID == "" {
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
 	}
-	if !g.skipStockPick {
+	if !g.skipStockPick && len(req.quotedWorks) == 0 {
 		if reply := g.answerPersonalZaloStockPick(ctx, req); reply != "" {
 			return reply, personalZaloImageSelection{}, nil
 		}

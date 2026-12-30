@@ -216,3 +216,41 @@ func TestStickyAgentRedis(t *testing.T) {
 		t.Errorf("stuck to a removed agent: %+v", gone.Selection)
 	}
 }
+
+func TestTakeTurn(t *testing.T) {
+	agent := func(key string, tools ...string) Agent {
+		return Agent{ID: "a-" + key, Key: key, Audience: AudienceStaff, IsActive: true, Tools: tools}
+	}
+	for _, tc := range []struct {
+		name          string
+		holder        string // who has the chat
+		tool          string
+		disableSwitch bool
+		agent, reason string
+		taken         bool
+	}{
+		{name: "a new chat", tool: ToolInternalWorkCommit, agent: "dong-nghiep", reason: ReasonRouted, taken: true},
+		{name: "another agent's chat", holder: "ban-hang", tool: ToolInternalWorkCommit, agent: "dong-nghiep", reason: ReasonRouted, taken: true},
+		{name: "its own chat", holder: "dong-nghiep", tool: ToolInternalWorkCommit, agent: "dong-nghiep", reason: ReasonSticky, taken: true},
+		{name: "another agent's chat, no handing over", holder: "ban-hang", tool: ToolInternalWorkCommit, disableSwitch: true, agent: "dong-nghiep", reason: ReasonOneTurn, taken: true},
+		{name: "a tool nobody has", holder: "ban-hang", tool: "no_such_tool", agent: "ban-hang", reason: ReasonSticky},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			team := Team{ID: "team", DefaultAgentID: "a-ban-hang", Options: TeamOptions{DisableHandoff: tc.disableSwitch},
+				Members: []Agent{agent("ban-hang"), agent("dong-nghiep", ToolInternalWorkCommit)}}
+			selection, ok := team.Pick(AudienceStaff)
+			if !ok {
+				t.Fatal("no staff agent")
+			}
+			plan := Plan{Mode: ModeAgent, Selection: selection}
+			plan.StickTo(tc.holder)
+
+			if taken := plan.TakeTurn(tc.tool); taken != tc.taken {
+				t.Fatalf("taken = %v", taken)
+			}
+			if got := plan.Selection; got.Agent.Key != tc.agent || got.Reason != tc.reason {
+				t.Fatalf("the turn went to %q (%s), want %q (%s)", got.Agent.Key, got.Reason, tc.agent, tc.reason)
+			}
+		})
+	}
+}

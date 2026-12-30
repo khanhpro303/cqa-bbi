@@ -43,7 +43,7 @@ func TestDongNghiepOccurrenceKeyKeepsRetriesIdempotent(t *testing.T) {
 func TestDongNghiepAssignedBodyUsesReceiptLanguage(t *testing.T) {
 	work := models.CustomerCase{WorkRef: "IW-001", Title: "Gửi CTKM"}
 	body := dongNghiepReminderBody(context.Background(),
-		models.InternalWorkReminderSchedule{Kind: "assigned"}, work, models.ManagedInternalWork{})
+		models.InternalWorkReminderSchedule{Kind: "assigned"}, work, models.ManagedInternalWork{}, dongNghiepDestination{})
 	if !strings.Contains(body, "Bạn được giao việc") || !strings.Contains(body, "phản hồi khi đã nhận việc") ||
 		strings.Contains(body, "Bạn đã xong chưa?") {
 		t.Fatalf("assigned body:\n%s", body)

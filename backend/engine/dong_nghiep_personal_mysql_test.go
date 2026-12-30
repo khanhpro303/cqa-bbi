@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -17,8 +18,42 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
+// replyableOA is an OA sender that reports each message Zalo took: a text goes
+// out in two.
+type replyableOA struct {
+	fakeDongNghiepReminderSender
+	observer func(context.Context, channels.SentMessage)
+	private  *[]string // the IDs of what each person got
+}
+
+func (oa *replyableOA) SetSentObserver(fn func(context.Context, channels.SentMessage)) {
+	oa.observer = fn
+}
+
+func (oa *replyableOA) SendTextMessage(ctx context.Context, recipient, message string) error {
+	for range 2 {
+		id := pkg.NewUUID()
+		*oa.private = append(*oa.private, recipient+" "+id)
+		if oa.observer != nil {
+			oa.observer(ctx, channels.SentMessage{UserID: recipient, MessageID: id})
+		}
+	}
+	return oa.fakeDongNghiepReminderSender.SendTextMessage(ctx, recipient, message)
+}
+
+func (oa *replyableOA) SendInternalWorkMedia(_ context.Context, recipient string, group bool, _ string, _ []byte, _ func(context.Context) error) (string, error) {
+	id := pkg.NewUUID()
+	if !group {
+		*oa.private = append(*oa.private, recipient+" "+id)
+	}
+	return id, nil
+}
+
 func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 	tenant := connectAIUsageMySQL(t)
+	if err := db.DB.AutoMigrate(&models.InternalWorkAlertMessage{}); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	due, remind := at.Add(time.Hour), at.Add(20*time.Minute)
@@ -40,6 +75,13 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 	insert(&models.Tenant{ID: tenant, Name: "Routing test", Slug: "routing-" + tenant, Settings: "{}"})
 	insert(&personal)
 	insert(&oa)
+	listen := func(on bool) {
+		t.Helper()
+		if err := agentswitch.Set(db.DB, tenant, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listen(true)
 	linked := map[string]string{}
 	for _, staff := range []struct{ user, name, personalUID, oaUID, role string }{
 		{manager, "Quản lý", "1100002", "2100002", "owner"},
@@ -63,19 +105,21 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 	oaSender, personalSender, mediaLoader := dongNghiepReminderSenderFor, sendDongNghiepPersonal, loadDongNghiepMedia
 	t.Cleanup(func() {
 		dongNghiepReminderSenderFor, sendDongNghiepPersonal, loadDongNghiepMedia = oaSender, personalSender, mediaLoader
-		for _, model := range []any{&models.InternalWorkManagerReport{}, &models.CustomerCaseEvent{}, &models.InternalWorkReminderDelivery{},
+		for _, model := range []any{&models.InternalWorkAlertMessage{}, &models.InternalWorkManagerReport{}, &models.CustomerCaseEvent{}, &models.InternalWorkReminderDelivery{},
 			&models.InternalWorkReminderSchedule{}, &models.InternalWorkAttachment{}, &models.ManagedInternalWork{}, &models.InternalWorkBatch{},
-			&models.CustomerCase{}, &models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}} {
+			&models.CustomerCase{}, &models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}, &models.AppSetting{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(model)
 		}
 		db.DB.Where("id IN ?", []string{manager, chau}).Delete(&models.User{})
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
 	})
-	fakeOA := &fakeDongNghiepReminderSender{}
+	var private []string // "<recipient> <message ID>" of every message sent in private
+	fakeOA := &replyableOA{private: &private}
 	dongNghiepReminderSenderFor = func(ch models.Channel) (dongNghiepReminderSender, error) {
 		if ch.ID != oa.ID {
 			t.Fatalf("unexpected OA %s", ch.ID)
 		}
+		fakeOA.observer = nil
 		return fakeOA, nil
 	}
 	sendDongNghiepPersonal = func(_ context.Context, _ *config.Config, ch models.Channel, msg channels.PersonalZaloInternalWorkMessage) (string, error) {
@@ -83,7 +127,9 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 			t.Fatalf("unexpected personal delivery %+v on %s", msg, ch.ID)
 		}
 		sends = append(sends, send{ch.ID, msg.RecipientID, msg.Filename})
-		return "123456789", nil
+		id := pkg.NewUUID()
+		private = append(private, msg.RecipientID+" "+id)
+		return id, nil
 	}
 	loadDongNghiepMedia = func(context.Context, models.InternalWorkAttachment) ([]byte, error) {
 		return []byte("\x89PNG\r\n\x1a\n"), nil
@@ -104,7 +150,7 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		{"OA default", oa, "2100002", "", nil, []string{"2100003", "2100003", "2100002"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fakeOA.recipients, sends = nil, nil
+			fakeOA.recipients, fakeOA.messages, sends, private = nil, nil, nil, nil
 			batch, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
 				TenantID: tenant, CreatorUserID: manager, IdempotencyKey: tc.name,
 				SourceChannelID: tc.source.ID, SourceThreadType: "user", SourceThreadID: tc.managerThread,
@@ -135,6 +181,32 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 			scheduler.dispatchDongNghiepManagerReports(ctx, remind.Add(2*time.Minute))
 			if !slices.Equal(sends, tc.wantPersonal) || !slices.Equal(fakeOA.recipients, tc.wantOA) {
 				t.Fatalf("personal deliveries: %+v, OA recipients: %v", sends, fakeOA.recipients)
+			}
+			// Whatever Châu got about the work, text or file, can be quoted to
+			// answer it. The report to the manager is no message of theirs to it.
+			for _, message := range private {
+				recipient, id, _ := strings.Cut(message, " ")
+				ch, want := personal.ID, ""
+				if strings.HasPrefix(recipient, "21") {
+					ch = oa.ID
+				}
+				if recipient == "1100003" || recipient == "2100003" {
+					want = work.ID
+				}
+				if got, err := casework.AlertedWork(ctx, casework.AlertReply{TenantID: tenant, ChannelID: ch, SenderID: recipient, QuotedID: id}); err != nil || got != want {
+					t.Errorf("message %s is about work %q, want %q (%v)", message, got, want, err)
+				}
+			}
+			for _, text := range fakeOA.messages[:min(len(fakeOA.messages), 1)] {
+				if !strings.Contains(text, "trích dẫn") || strings.Contains(text, "nhắn riêng chatbot") || strings.Contains(text, "Nhắn riêng chatbot") {
+					t.Errorf("the message does not say how to answer it:\n%s", text)
+				}
+			}
+			// With the agents switched off, no one reads such an answer.
+			listen(false)
+			defer listen(true)
+			if (dongNghiepDestination{channel: tc.source}).takesReplies(ctx) {
+				t.Error("the message asks for a reply that no agent reads")
 			}
 		})
 	}
@@ -181,7 +253,9 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 				!maps.Equal(msg.BotChannels, map[string]string{sibling.ID: sibling.ExternalID}) {
 				t.Fatalf("work group lost binding: %+v", msg)
 			}
-			parts++
+			if parts++; msg.Text != "" && (strings.Contains(msg.Text, "trích dẫn") || !strings.Contains(msg.Text, "nhắn riêng chatbot")) {
+				t.Errorf("a group cannot answer by quoting:\n%s", msg.Text)
+			}
 			return "123456789", nil
 		}
 		groups, err := casework.ListManagedWorkDeliveryGroups(ctx, tenant, manager)
@@ -218,6 +292,50 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		if parts != 6 {
 			t.Fatalf("expected group text and media for the channel's own record, got %d", parts)
 		}
+		var linked []models.InternalWorkAlertMessage
+		if err := db.DB.Where("tenant_id = ? AND message_id = ?", tenant, "123456789").Find(&linked).Error; err != nil || len(linked) != 1 || linked[0].RecipientID != group.ZaloGroupID {
+			t.Fatalf("a message in a group belongs to the group, not to one person's chat: %+v, %v", linked, err)
+		}
+
+		// Where the group takes updates, the text asks for a reply right there.
+		asksForReply := func(name string, want bool) {
+			t.Helper()
+			var text, messageID string
+			sendDongNghiepPersonal = func(_ context.Context, _ *config.Config, _ models.Channel, msg channels.PersonalZaloInternalWorkMessage) (string, error) {
+				id := pkg.NewUUID()
+				if msg.Text != "" {
+					text, messageID = msg.Text, id
+				}
+				return id, nil
+			}
+			input.IdempotencyKey, input.Title = "personal-team-"+name, "Kiểm tra kho "+name
+			dispatch()
+			if strings.Contains(text, "trả lời (trích dẫn) ngay tin này") != want || strings.Contains(text, "nhắn riêng chatbot") == want {
+				t.Errorf("%s:\n%s", name, text)
+			}
+			var work models.CustomerCase
+			err := db.DB.Joins("JOIN internal_work_alert_messages told ON told.case_id = customer_cases.id").
+				Where("customer_cases.tenant_id = ? AND told.message_id = ? AND told.recipient_id = ?", tenant, messageID, group.ZaloGroupID).Take(&work).Error
+			if err != nil || work.Title != input.Title {
+				t.Errorf("%s: the message is linked to %q: %v", name, work.Title, err)
+			}
+		}
+		serve := func(metadata string, columns map[string]any) {
+			t.Helper()
+			if err := db.DB.Model(&models.Channel{}).Where("id = ?", personal.ID).Update("metadata", metadata).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.DB.Model(&models.CRMGroup{}).Where("id = ?", group.ID).Updates(columns).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		const answering = `{"personal_zalo_alert_confirmed_groups":["22001"],"personal_zalo_group_reply_enabled":true}`
+		serve(answering, map[string]any{"bot_internal": true, "bot_work_updates": true})
+		asksForReply("on", true)
+		serve(answering, map[string]any{"bot_work_updates": false})
+		asksForReply("off", false)
+		serve(`{"personal_zalo_alert_confirmed_groups":["22001"]}`, map[string]any{"bot_work_updates": true})
+		asksForReply("bot silent in groups", false)
 	})
 }
 

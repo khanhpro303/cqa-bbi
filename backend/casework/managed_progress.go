@@ -168,13 +168,18 @@ func managedWriteTarget(tx *gorm.DB, tenantID, userID, caseID string) (models.Cu
 		}
 		canManage = true
 	}
-	var actor models.User
-	err = tx.Select("id", "name", "email").Where("id = ?", userID).Take(&actor).Error
-	name := actor.Name
-	if name == "" {
-		name = actor.Email
-	}
+	name, err := managedActorName(tx, userID)
 	return work, managed, name, canManage, err
+}
+
+// managedActorName is how the history of a work names the person changing it.
+func managedActorName(tx *gorm.DB, userID string) (string, error) {
+	var actor models.User
+	err := tx.Select("id", "name", "email").Where("id = ?", userID).Take(&actor).Error
+	if actor.Name == "" {
+		return actor.Email, err
+	}
+	return actor.Name, err
 }
 
 func stopManagedSchedules(tx *gorm.DB, tenantID, caseID string, remindersOnly bool) error {

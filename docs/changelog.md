@@ -1,5 +1,27 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Báo tiến độ việc ngay trong nhóm nội bộ
+
+- Nhân viên trích dẫn tin việc của bot, hoặc gọi bot kèm mã việc, ngay trong nhóm nội bộ: bot [cập nhật đúng việc](/admin/dong-nghiep#trong-nhom) và nhắn lại trạng thái. Có trên Zalo OA và Zalo cá nhân.
+- **Mặc định tắt.** Chủ đơn vị hoặc quản trị viên bật từng nhóm ở **CRM → Sửa nhóm**, trên máy tính, điện thoại hoặc qua Hỏi CQA. Nhóm khách không bật được.
+- Chỉ người phụ trách, người giao, quản lý trực tiếp, chủ đơn vị và quản trị viên được ghi. Người khác báo hộ thì bot nói rõ ai phụ trách.
+- Trong nhóm bot chỉ thấy việc của nhóm đó. Giao việc mới, hủy, mở lại, đổi lịch nhắc vẫn làm ở chat riêng, app hoặc web.
+- Tin nhắc trong nhóm đã bật ghi «trả lời (trích dẫn) ngay tin này». Nhóm chưa bật và nhóm khách giữ nguyên như cũ.
+
+## 30/12/2026 · Trả lời tin giao việc, tin nhắc việc là bảng việc đổi ngay
+
+- Nhân viên trích dẫn (Trả lời) tin giao việc, tin nhắc hoặc tin báo việc trong chat riêng với bot rồi nhắn «xong rồi»: bot [cập nhật đúng việc đó](/admin/staff-alerts#tra-loi-tin-bao-viec) và nhắn lại trạng thái. Không cần từ khóa, không cần mã việc, kể cả khi có nhiều việc đang mở. Có trên Zalo cá nhân và Zalo OA.
+- Cần kênh có agent [Đồng nghiệp](/admin/dong-nghiep). Kênh không có thì nội dung vẫn được ghi chú vào việc như trước.
+- Tin giao việc và tin nhắc gửi riêng nay ghi «trả lời (trích dẫn) ngay tin này». Đơn vị đã tự sửa mẫu tin thì giữ mẫu của mình.
+- Chỉ áp dụng cho tin gửi từ khi cập nhật. Quyền trên việc và cách bot trả lời khách không đổi.
+
+## 30/12/2026 · Báo tiến độ việc bot tự ghi ngay trong chat
+
+- Hỏi bot «tôi có việc gì» thì thấy cả việc được giao lẫn [việc bot tự ghi từ chat](/usage/internal-work#viec-do-bot-ghi-nhan). Trước đây loại sau chỉ có trên web.
+- Báo đang làm, xong hoặc ghi chú cho việc bot tự ghi qua Zalo OA, Zalo cá nhân, Hỏi CQA và Telegram. Trạng thái ghi thẳng vào bảng Việc nội bộ.
+- Việc bot tự ghi không có hạn, giờ dự kiến và lịch nhắc. Bot nói rõ và ghi giờ hẹn vào ghi chú.
+- Quyền như trên web: người phụ trách, chủ đơn vị và quản trị viên. Người không liên quan không thấy việc.
+
 ## 30/12/2026 · Trình duyệt MCP: thêm Kitesurf của Cloudflare
 
 - Ngoài Steel, agent mở được website bằng [Kitesurf (Cloudflare)](/admin/browser-tasks#chon-nha-cung-cap-trinh-duyet). Kitesurf đang thử nghiệm và chưa tính phí, có hạn mức theo tài khoản Cloudflare.

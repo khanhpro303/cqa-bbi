@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -41,6 +42,25 @@ type dongNghiepDestination struct {
 
 func (destination dongNghiepDestination) isGroup() bool {
 	return destination.mentionUID != ""
+}
+
+// takesReplies reports whether the recipient can answer the message itself: the
+// bot reads what they write in private while it answers on that channel, and in
+// a group that takes work updates.
+func (destination dongNghiepDestination) takesReplies(ctx context.Context) bool {
+	if db.DB == nil || !destination.channel.AutoReplyEnabled && !destination.channel.PersonalZaloAutoReplyEnabled {
+		return false
+	}
+	if destination.isGroup() {
+		group, err := casework.OpenWorkGroup(db.DB.WithContext(ctx), destination.channel.TenantID, destination.channel.ID, destination.id, false)
+		if err != nil || group == nil {
+			return false
+		}
+		_, serving, err := CurrentZaloGroupChannel(ctx, destination.channel, destination.id)
+		return err == nil && serving
+	}
+	on, err := agentswitch.Enabled(db.DB.WithContext(ctx), destination.channel.TenantID)
+	return err == nil && on
 }
 
 var errDongNghiepDestinationChanged = errors.New("internal work destination is no longer authorized")
@@ -235,8 +255,9 @@ func sendDongNghiepMediaParts(ctx context.Context, sender dongNghiepReminderSend
 		return nil
 	}
 	var attachments []models.InternalWorkAttachment
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ? AND type IN ?",
-		work.TenantID, work.ID, []string{"file", "image"}).Order("created_at, id").Limit(12).Find(&attachments).Error; err != nil {
+	// What came with the assignment, not what the assignee has sent back since.
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ? AND type IN ? AND created_at <= ?",
+		work.TenantID, work.ID, []string{"file", "image"}, work.CreatedAt).Order("created_at, id").Limit(12).Find(&attachments).Error; err != nil {
 		return err
 	}
 	var retry error
@@ -339,6 +360,11 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSende
 		} else {
 			messageID, sendErr = sender.(dongNghiepMediaSender).SendInternalWorkMedia(ctx, destination.id, destination.isGroup(), attachment.Name, data, authorize)
 		}
+	}
+	// A file goes to a group once, for everyone who was given the work: it is
+	// not about one person's.
+	if readErr == nil && sendErr == nil && !destination.isGroup() {
+		linkDongNghiepMessage(ctx, work, destination, messageID)
 	}
 	status, reason := dongNghiepMediaOutcome(readErr, sendErr, messageID, attempt)
 	return saveDongNghiepMediaAttempt(ctx, previous.ID, attempt, status, reason, messageID)

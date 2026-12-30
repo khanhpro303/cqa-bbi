@@ -138,10 +138,12 @@ func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req persona
 	}
 	chatKey := personalZaloSessionKey(req)
 	plan.Stick(ctx, chatKey)
-	if tier == agents.TierPrivate { // no email waits for anyone else's yes
+	// A turn that only replies about works is for the agent that keeps them.
+	onlyWorks := req.onlyQuotesWorks() && plan.TakeTurn(agents.ToolInternalWorkCommit)
+	if tier == agents.TierPrivate && !onlyWorks { // no email waits for anyone else's yes
 		personalZaloCustomerEmails(req).Keep(ctx, &plan)
 	}
-	if text := strings.TrimSpace(req.Text); text != "" {
+	if text := strings.TrimSpace(req.Text); text != "" && !onlyWorks {
 		from := plan.Selection.Agent.Key
 		reason := plan.Route(ctx, req.TenantID, agentRouterAsk(cfg, req.TenantID), agents.RouterInput(text)+personalZaloQuotedContext(req))
 		log.Printf("[agents] personal Zalo channel %s: coordinator %s -> %s (%s) %s",
@@ -402,6 +404,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			plan.UsesRule(engine.PromptInternalWorkGuide) {
 			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
 				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
+			grant.replyGuide = engine.AppendQuotedWorkGuide(grant.replyGuide, req.TenantID, req.quotedWorks)
+		} else if len(req.quotedWorks) > 0 {
+			// The rest of the turn went to an agent without those tools.
+			notePersonalZaloQuotedWorks(ctx, channel, req)
 		}
 		// What this staff member taught the AI (long-term memory), and the
 		// assistants they run from this chat.

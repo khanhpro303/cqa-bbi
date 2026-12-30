@@ -242,6 +242,36 @@ func TestAppChatPressesButtonsMySQL(t *testing.T) {
 	}
 }
 
+// Work updates in a group are for an owner or admin to switch, and only on an
+// internal group.
+func TestAppChatSwitchesGroupWorkUpdatesMySQL(t *testing.T) {
+	f := newAppPagesFixture(t)
+	lan := f.member(t, "Lan", "member", `{"crm":"rw"}`)
+	if card, got := lan.prepare("group_edit", f.group, gin.H{"internal": true, "work_updates": true}); card != nil || !strings.Contains(got, "Chỉ chủ đơn vị") {
+		t.Errorf("a member prepared work updates: %v %s", card, got)
+	}
+	boss := f.member(t, "Mai", "admin", `{}`)
+	if card, got := boss.prepare("group_edit", f.group, gin.H{"work_updates": true}); card != nil || !strings.Contains(got, "Chỉ nhóm nội bộ") {
+		t.Errorf("work updates of a customer group: %v %s", card, got)
+	}
+	for _, link := range []any{&models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{}} {
+		db.DB.Where("group_id = ?", f.group).Delete(link)
+	}
+	db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.group).Updates(map[string]any{"bot_internal": true, "customer_code": ""})
+	for _, on := range []bool{true, false} {
+		card, got := boss.prepare("group_edit", f.group, gin.H{"work_updates": on})
+		if card == nil {
+			t.Fatalf("work_updates %v: %s", on, got)
+		}
+		status, result := boss.confirm(card)
+		var group models.CRMGroup
+		db.DB.Where("id = ?", f.group).Take(&group)
+		if status != "done" || group.BotWorkUpdates != on || !group.BotInternal {
+			t.Errorf("work_updates %v = %s %s, group %+v", on, status, result, group)
+		}
+	}
+}
+
 // Wrong fields and things of another workspace never make a card.
 func TestAppChatRefusesWrongFieldsMySQL(t *testing.T) {
 	f := newAppPagesFixture(t)
