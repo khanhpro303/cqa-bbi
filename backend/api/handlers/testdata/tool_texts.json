@@ -1077,7 +1077,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ và việc của cấp dưới. Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng.",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. maybe_more=true là có thể còn việc khác chưa liệt kê, thu hẹp bằng query, assignee, mine hoặc source.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1085,8 +1085,8 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ và việc của cấp dưới. Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng.",
-   "schema": "c0e4e17a604939d3",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. maybe_more=true là có thể còn việc khác chưa liệt kê, thu hẹp bằng query, assignee, mine hoặc source.",
+   "schema": "09493359cd526321",
    "read_by": [
     "in-app-chat",
     "internal-work"
@@ -1102,7 +1102,7 @@
   },
   {
    "name": "internal_work_guide",
-   "description": "sha256:5ec3faa2c8739e401159f635c028dec574bb552d76470cfc1c09d714dd8c77fd",
+   "description": "sha256:45075041d498fa9b0f45eebe8a5348ecdbcfbf4e1625982cacef1db97672fcbe",
    "read_by": [
     "prompt/ai-engine"
    ]
@@ -1149,7 +1149,7 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại.",
+   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1157,8 +1157,8 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại.",
-   "schema": "5cbf276501e2a6dd",
+   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú.",
+   "schema": "6fe95b690b8eeb2b",
    "read_by": [
     "in-app-chat",
     "internal-work"
@@ -1166,7 +1166,7 @@
   },
   {
    "name": "internal_work_reminder",
-   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
+   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn. Việc bot tự ghi từ chat (recorded_from_chat) không có lịch nhắc.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1174,7 +1174,7 @@
   },
   {
    "name": "internal_work_reminder",
-   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
+   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn. Việc bot tự ghi từ chat (recorded_from_chat) không có lịch nhắc.",
    "schema": "24d90dbfaeb7402a",
    "read_by": [
     "in-app-chat",

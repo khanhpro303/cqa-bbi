@@ -568,22 +568,41 @@ func FindManagedWork(ctx context.Context, scope ManagedWorkScope, text string) (
 	return SearchManagedWork(ctx, scope, ManagedWorkQuery{Text: text})
 }
 
+// The kinds of work a search can be narrowed to: assigned by a person, or
+// recorded by a bot from a chat.
+const (
+	WorkAssigned = "assigned"
+	WorkRecorded = "recorded"
+)
+
 // ManagedWorkQuery narrows a board search. Text matches a work code, batch,
-// title, detail or the assignee's name.
+// title, detail or the assignee's name. Without Source both kinds of work are
+// found.
 type ManagedWorkQuery struct {
 	Text         string
 	AssigneeName string
+	Source       string
 	ActiveOnly   bool
 	AssigneeID   string
 	CreatedBy    string
 	Limit        int
 }
 
+// SearchManagedWork finds work of the board as the person sees it there.
 func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter ManagedWorkQuery) ([]ManagedWorkView, error) {
 	tx := db.DB.WithContext(ctx)
-	query, actor, err := scopedManagedBoard(tx, scope, false)
+	query, actor, err := scopedManagedBoard(tx, scope, true)
 	if err != nil {
 		return nil, err
+	}
+	switch filter.Source {
+	case "":
+	case WorkAssigned:
+		query = query.Where("m.case_id IS NOT NULL")
+	case WorkRecorded:
+		query = query.Where("m.case_id IS NULL")
+	default:
+		return nil, ErrManagedInvalid
 	}
 	text := strings.TrimSpace(filter.Text)
 	if utf8.RuneCountInString(text) > 200 {
@@ -591,9 +610,9 @@ func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter Manag
 	}
 	if text != "" {
 		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text) + "%"
-		query = query.Where(`(customer_cases.id = ? OR customer_cases.receipt_code = ? OR m.batch_id = ?
+		query = query.Where(`(customer_cases.id = ? OR customer_cases.receipt_code = ? OR customer_cases.work_ref = ? OR m.batch_id = ?
 			OR customer_cases.title LIKE ? ESCAPE '!' OR customer_cases.detail LIKE ? ESCAPE '!'
-			OR customer_cases.assignee_name LIKE ? ESCAPE '!')`, text, text, text, pattern, pattern, pattern)
+			OR customer_cases.assignee_name LIKE ? ESCAPE '!')`, text, text, text, text, pattern, pattern, pattern)
 	}
 	if name := strings.TrimSpace(filter.AssigneeName); name != "" {
 		if utf8.RuneCountInString(name) > 120 {

@@ -220,8 +220,8 @@ func runAppChatWork(ctx context.Context, person workspacePerson, action models.A
 
 type appChatProgress struct {
 	Ref string `json:"ref"`
-	// Version is the work's when the card was made: like the page's form, the
-	// card does not go over a later change.
+	// Version is the work's Revision when the card was made: like the page's
+	// form, the card does not go over a later change.
 	Version uint64     `json:"version"`
 	Status  string     `json:"status,omitempty"`
 	ETA     *time.Time `json:"eta,omitempty"`
@@ -260,7 +260,10 @@ func prepareAppChatProgress(ctx context.Context, person workspacePerson, args ma
 	if err != nil {
 		return appChatDraft{}, err
 	}
-	progress.Ref, progress.Version = item.DisplayRef(), item.Version
+	if err := recordedWorkTakes(item, progress.ETA != nil, false); err != nil {
+		return appChatDraft{}, err
+	}
+	progress.Ref, progress.Version = item.DisplayRef(), item.Revision()
 	card := appChatCard{Subject: progress.Ref}
 	card.add("work", item.Title+" · "+progress.Ref)
 	card.add("assignees", item.AssigneeName)
@@ -278,13 +281,17 @@ func runAppChatProgress(ctx context.Context, person workspacePerson, action mode
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), progress.Ref)
 	if err == nil {
-		_, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{TenantID: person.tenantID, UserID: person.userID,
+		item, err = updateWorkProgress(ctx, item, casework.ManagedProgressInput{TenantID: person.tenantID, UserID: person.userID,
 			CaseID: item.ID, Status: progress.Status, Note: progress.Note, Version: progress.Version, ETA: progress.ETA, At: dongNghiepClock()})
 	}
 	if err != nil {
 		return appChatWorkFailed(err)
 	}
-	appChatCarryVersion(ctx, person, progress.Ref, progress.Version)
+	next := progress.Version + 1
+	if item.Recorded() {
+		next = item.Revision()
+	}
+	appChatCarryVersion(ctx, person, progress.Ref, progress.Version, next)
 	return appChatDone("Đã cập nhật việc " + progress.Ref + ".")
 }
 
@@ -330,6 +337,9 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), in.Ref)
 	if err != nil {
+		return appChatDraft{}, nil, err
+	}
+	if err := recordedWorkTakes(item, false, true); err != nil {
 		return appChatDraft{}, nil, err
 	}
 	reminder := appChatReminder{Ref: item.DisplayRef(), Version: item.Version, RemindAt: at, EveryMinutes: every, Now: now}
@@ -381,15 +391,15 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 	if err != nil {
 		return appChatWorkFailed(err)
 	}
-	appChatCarryVersion(ctx, person, reminder.Ref, reminder.Version)
+	appChatCarryVersion(ctx, person, reminder.Ref, reminder.Version, reminder.Version+1)
 	return appChatDone("Đã đổi lịch nhắc của việc " + reminder.Ref + ".")
 }
 
 // appChatCarryVersion: one request can make two cards about the same work, its
-// progress and its reminder. Confirming one, which counts the version up by one,
+// progress and its reminder. Confirming one, which moves the version on to next,
 // does not make the other out of date.
-func appChatCarryVersion(ctx context.Context, person workspacePerson, ref string, version uint64) {
-	if err := (appchat.Store{DB: db.DB}).CarryVersion(ctx, appChatOwner(person), ref, version, version+1); err != nil {
+func appChatCarryVersion(ctx context.Context, person workspacePerson, ref string, version, next uint64) {
+	if err := (appchat.Store{DB: db.DB}).CarryVersion(ctx, appChatOwner(person), ref, version, next); err != nil {
 		log.Printf("[app-chat] cards of %s: %v", ref, err) // refused then, and made again
 	}
 }

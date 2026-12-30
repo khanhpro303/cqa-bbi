@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
@@ -843,6 +844,34 @@ func findDongNghiepRef(ctx context.Context, caller dongNghiepCaller, ref string)
 	return casework.ManagedWorkView{}, gorm.ErrRecordNotFound
 }
 
+// updateWorkProgress writes the progress of work the way its kind keeps it:
+// change names the Revision of item.
+func updateWorkProgress(ctx context.Context, item casework.ManagedWorkView, change casework.ManagedProgressInput) (casework.ManagedWorkView, error) {
+	if !item.Recorded() {
+		return casework.UpdateManagedProgress(ctx, change)
+	}
+	if err := recordedWorkTakes(item, change.ETA != nil, false); err != nil {
+		return casework.ManagedWorkView{}, err
+	}
+	return customercases.UpdateRecordedWork(ctx, change)
+}
+
+// recordedWorkTakes refuses what work recorded by a bot cannot hold, and tells
+// the agent what to do instead.
+func recordedWorkTakes(item casework.ManagedWorkView, eta, reminder bool) error {
+	switch {
+	case !item.Recorded():
+		return nil
+	case eta:
+		return dongNghiepToolError{code: "recorded_work_has_no_eta", details: gin.H{
+			"message": "Việc bot tự ghi từ chat chỉ có trạng thái và ghi chú, không có giờ dự kiến xong. Chưa ghi gì. Gọi lại không kèm eta và ghi giờ hẹn vào note."}}
+	case reminder:
+		return dongNghiepToolError{code: "recorded_work_has_no_reminder", details: gin.H{
+			"message": "Việc bot tự ghi từ chat không có hạn và lịch nhắc. Muốn được nhắc thì soạn một việc giao mới có hạn và giờ nhắc."}}
+	}
+	return nil
+}
+
 // progressDongNghiepWork records a status, an expected time or a note. The
 // assigner hears about it from the report dispatcher.
 func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, status, eta, note string) (gin.H, error) {
@@ -885,9 +914,9 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 			updated = item
 			break
 		}
-		updated, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
+		updated, err = updateWorkProgress(ctx, item, casework.ManagedProgressInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Status: status, Note: note,
-			Version: item.Version, ETA: at, At: now,
+			Version: item.Revision(), ETA: at, At: now,
 			Confirm: func(tx *gorm.DB, _ string, _ *time.Time) error {
 				return confirmDongNghiepStaff(tx, req, caller.scope, caller.userID)
 			},
@@ -905,7 +934,7 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 	if err != nil {
 		return nil, err
 	}
-	result := gin.H{"updated": brief["items"], "assigner_notified": updated.CreatorUserID != caller.userID}
+	result := gin.H{"updated": brief["items"], "assigner_notified": !updated.Recorded() && updated.CreatorUserID != caller.userID}
 	if already {
 		result["already_updated"] = true
 	}
@@ -965,6 +994,9 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		if already {
 			updated = item
 			break
+		}
+		if err := recordedWorkTakes(item, false, true); err != nil {
+			return nil, err
 		}
 		updated, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Version: item.Version,

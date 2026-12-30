@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -124,16 +123,7 @@ func MoveInternalWorkBoardCard(c *gin.Context) {
 		ListID: strings.TrimSpace(request.ListID), BeforeID: strings.TrimSpace(request.BeforeID),
 		FromStatus: strings.TrimSpace(request.FromStatus), Version: request.Version,
 		LegacyStatus: func(tx *gorm.DB, work models.CustomerCase, status string, at time.Time) error {
-			// Same change and history line as the case editor's status field.
-			updates := map[string]any{"status": status, "resolved_at": nil, "updated_at": at}
-			if status == customercases.StatusResolved || status == customercases.StatusCancelled {
-				updates["resolved_at"] = at
-			}
-			if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND id = ?", work.TenantID, work.ID).Updates(updates).Error; err != nil {
-				return err
-			}
-			if err := customercases.AddEventTx(tx, work, "status", actor,
-				fmt.Sprintf("%s → %s", customercases.StatusLabel(work.Status), customercases.StatusLabel(status))); err != nil {
+			if err := customercases.ChangeWorkStatusTx(tx, work, status, actor, at); err != nil {
 				return err
 			}
 			return appendCustomerCaseAudit(tx, c, work.ID, work.Title, at)
