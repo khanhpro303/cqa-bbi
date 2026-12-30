@@ -29,13 +29,13 @@ Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Driv
 1. Trên Google Cloud, tạo một tài khoản dịch vụ (service account), bật
    **Google Drive API**, tải file khoá JSON.
 2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem** (cần
-   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lop-quyen-google) hoặc
-   [train bằng chat](#train-bang-chat)).
+   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lop-quyen-google), dùng
+   [train bằng chat](#train-bang-chat) hoặc để app [chép bảng tag](#chep-bang-tag)).
 3. Mở tab Google Drive, chọn file khoá và dán link thư mục.
 
 Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
 duyệt. Khi soát và nạp, app chỉ xin quyền đọc (`drive.readonly`). Quyền ghi (`drive`) chỉ được xin
-lúc lưu một ghi chú đã có người xác nhận, và lúc app kiểm tra thư mục có sửa được không (ở tab này, khi bot mở kho và khi soạn).
+lúc lưu một ghi chú đã có người xác nhận, lúc [chép bảng tag](#chep-bang-tag) sau khi quản trị viên đổi quyền, và lúc app kiểm tra thư mục có sửa được không (ở tab này, khi bot mở kho và khi soạn).
 
 ## File nào được đọc
 
@@ -70,6 +70,32 @@ như** cho xem trước danh sách file của từng nhóm người đọc, ho�
 Bấm các ô số trên danh sách để lọc file theo trạng thái. Cột **Sửa trên Drive** là tờ lịch
 nhỏ kèm giờ, hoặc kèm năm nếu file sửa từ năm khác; rê chuột để xem đủ ngày giờ.
 
+**Dùng cho** là ô ghi chú ngắn của mỗi tag, ví dụ "Quy trình kho, giao hàng". Bot đọc ô này để gợi ý đúng tag khi
+[train bằng chat](#train-bang-chat). Ô này không đổi ai được đọc.
+
+**Tag `cho-duyet`** dành cho ghi chú chưa chọn quyền, nên app không cho chia quyền tag này. Đã lỡ chia từ trước thì app
+cảnh báo và chỉ cho bỏ.
+
+### App tự chép bảng vào MEMORY.md {#chep-bang-tag}
+
+Mỗi lần thêm, sửa hoặc bỏ một tag, app chép lại bảng tag trong `MEMORY.md` ở thư mục gốc. Phần khác của file giữ nguyên,
+trừ ngày `updated` ở đầu file nếu có. Bảng phải có sẵn, đúng 3 cột theo thứ tự dưới đây, liền nhau không có dòng trống:
+
+```md
+| Tag trong ghi chú | Ai được đọc | Dùng cho |
+| --- | --- | --- |
+| `quyen/noi-bo` | Mọi nhân viên | Quy trình chung |
+```
+
+- **Chỉ một chiều, từ app sang file.** Sửa tay cột Ai được đọc trong file không đổi quyền thật, và bị ghi lại ở lần chép sau.
+- **Dùng cho** trong file được giữ và đưa vào app ở lần chép đầu, nếu ô này trong app chưa từng điền. Từ đó về sau sửa ở app.
+- Tag có trong bảng nhưng chưa khai trong app thì dòng vẫn còn, ghi rõ **Không ai (chưa khai trong app)**.
+- Bỏ một tag trong app thì dòng của nó cũng được bỏ, trừ `cho-duyet`. Tag ghi trong từng ghi chú không đổi.
+- Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục. Chưa chép được thì quyền trong app vẫn có hiệu lực ngay, và mục
+  này ghi rõ lý do. Lỗi tạm thời thì app tự thử lại; lỗi khác thì sửa xong bấm **Đồng bộ ngay**.
+- Vừa đổi sang thư mục khác, hoặc tag đã khai từ trước khi có tính năng này: bảng được chép ở lần lưu tag kế tiếp.
+- Lỡ mất chữ thì lấy lại trong **Lịch sử phiên bản** của Google Drive.
+
 ## Danh sách phòng ban {#danh-sach-phong-ban}
 
 Ô **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) lấy tên phòng từ file `MEMORY.md`
@@ -83,7 +109,8 @@ phong-ban:
 ---
 ```
 
-- App chỉ đọc `MEMORY.md`, kể cả khi [train bằng chat](#train-bang-chat). Muốn thêm phòng thì sửa file đó; app thấy ở lần
+- App không sửa danh sách này, kể cả khi [train bằng chat](#train-bang-chat). Trong `MEMORY.md`, app chỉ
+  [chép bảng tag](#chep-bang-tag). Muốn thêm phòng thì sửa file đó; app thấy ở lần
   soát kế tiếp (mỗi giờ) hoặc khi bấm **Đồng bộ ngay**.
 - Danh sách này **không mở quyền đọc** cho ai. Ai được đọc vẫn do bảng **Ai được đọc** quyết định,
   nên phòng mới còn phải được chọn cho tag của nó ở bảng đó. Bảng chỉ hiện những phòng đã có ít
@@ -220,7 +247,7 @@ Gửi file cho bot rồi nhắn “nạp vào tri thức”, “train file này�
 **Bot không làm**
 
 - Không xoá, đổi tên, chuyển thư mục hay đưa vào lưu trữ. Không sửa ghi chú đã lưu trữ.
-- Không sửa `AGENTS.md`, `MEMORY.md`. Nhờ việc cần đổi hai file này, như thêm phòng ban, thì bot chỉ [cách làm](#danh-sach-phong-ban) thay vì soạn. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
+- Không sửa `AGENTS.md`, `MEMORY.md`. Nhờ việc cần đổi hai file này, như thêm phòng ban, thì bot chỉ [cách làm](#danh-sach-phong-ban) thay vì soạn. Bảng tag trong `MEMORY.md` do app chép khi quản trị viên [đổi quyền](#chep-bang-tag). Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
 - Không ghi chồng: sát lúc ghi, app xem lại ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
   Google Drive không có lệnh ghi kèm điều kiện, nên chỗ người khác lưu đúng trong khoảnh khắc app đang ghi vẫn có thể
   bị đè. Khi đó lấy lại trong **Lịch sử phiên bản** của Google Drive.
@@ -308,6 +335,7 @@ chỉ làm việc với ghi chú mở cho mọi nhân viên.
   được gì.
 - `drive_knowledge_chunks`: các đoạn và embedding.
 - `knowledge_access_tags`: bảng quyền của tag.
+- `knowledge_rights_copies`: lần chép bảng tag vào `MEMORY.md` gần nhất, hoặc đang chờ.
 - `google_identities`: tài khoản Google mà mỗi người đã liên kết.
 - `drive_note_drafts`: bản ghi chờ xác nhận hoặc đang lưu. Nội dung bị xoá khi lưu xong hoặc bỏ.
 - `drive_note_authors`: tài khoản Google đứng tên ghi chú mới, mã truy cập đã mã hoá.
