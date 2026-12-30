@@ -398,7 +398,7 @@ export default {
   ag_tool_customer_purchase_history: 'Lịch sử nhập hàng',
   ag_tool_help_aria: 'Giải thích: {tool}',
   ag_tool_help_search_products: 'Bot tìm sản phẩm theo tên hoặc mã khách hỏi, rồi báo giá và gợi ý các mẫu có tên gần giống.',
-  ag_tool_help_internal_work_find: 'Tra việc người nhắn có quyền xem: việc mình được giao, việc mình đã giao, việc bot tự ghi từ chat mà mình phụ trách, hoặc theo mã việc, mã CTKM, tên việc. Chủ đơn vị và quản trị viên thấy mọi việc. Trả về người phụ trách, hạn, tiến độ và lỗi gửi tin nếu có.',
+  ag_tool_help_internal_work_find: 'Tra việc mình được giao, đã giao hoặc phụ trách, kể cả việc bot tự ghi từ chat, theo mã việc, mã CTKM hay tên việc. Chủ đơn vị và quản trị viên thấy mọi việc. Trả về người phụ trách, hạn, tiến độ, lỗi gửi tin nếu có.',
   ag_tool_help_internal_work_plan: 'Kiểm tra người nhận (tag Zalo hoặc tên), hạn, lịch nhắc, nhóm và file vừa gửi rồi lưu bản nháp 30 phút. Báo lại thiếu gì để AI hỏi tiếp người giao.',
   ag_tool_help_internal_work_commit: 'Tạo thẻ việc từ bản nháp khi người giao đồng ý ở một tin nhắn sau (không chạy được trong cùng lượt lập nháp). Kiểm tra lại quyền giao việc và không tạo trùng.',
   ag_tool_help_internal_work_progress: 'Người phụ trách báo xong, đang làm, giờ dự kiến hoặc ghi chú trên việc của mình. Người giao tự nhận tin báo tiến độ. Việc bot tự ghi từ chat chỉ có trạng thái và ghi chú.',
