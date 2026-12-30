@@ -21,6 +21,8 @@ Trong cùng một nhóm chat có thể có nhiều yêu cầu khác nhau. Đối
 3. Mở phiên, xem thời điểm, nội dung tóm tắt và vấn đề. So lại với tin gốc trước khi liên hệ khách.
 4. Mở **Hồ sơ khách**, lọc đúng kênh và loại chat để biết những lần trao đổi trước. Nếu cần một đồng nghiệp làm tiếp, tạo [việc nội bộ](/usage/internal-work) có người phụ trách và hạn rõ ràng.
 
+Chat riêng của nhân viên với bot, trên OA cũng như Zalo cá nhân, nằm ở **Bỏ qua** và không tạo hồ sơ khách.
+
 **Đang mở / chờ tóm tắt**, **Bỏ qua** và **Lỗi tóm tắt** là trạng thái xử lý phiên. Chúng không cho biết khiếu nại đã giải quyết hay chưa. Nếu chỉ thấy một vài tab, kiểm tra [quyền tại công ty](/admin/users).
 
 ::: warning Phạm vi xóa

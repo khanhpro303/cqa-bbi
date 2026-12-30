@@ -11,9 +11,13 @@ Trong nhóm khách, khiếu nại của bất kỳ ai không phải nhân viên 
 của nhóm, theo mã KH của nhóm, kể cả người chưa liên kết tài khoản Zalo.
 Internbot giả lập đúng như vậy trong bản nháp gửi nhóm giám sát.
 
+Trong chat riêng, nhân viên báo khiếu nại thay khách thì phải nói mã KH, trên OA
+cũng như Zalo cá nhân. Thiếu mã thì bot hỏi lại và chưa ghi, không ghi nhân viên
+thành khách.
+
 ## Luồng
 
-1. **Khách gửi ảnh**: Zalo gửi sự kiện `user_send_image` / `user_send_group_image`. Worker tải ảnh từ CDN của Zalo (chỉ host `*.zdn.vn`, `*.zadn.vn`, `*.zalo.me`...), model AI của tenant đọc ảnh bằng prompt **Đọc ảnh khách gửi** (AI Engine → Prompt cho các tác vụ AI → Chatbot). Bot chính nhận nội dung dưới dạng `[Ảnh khách gửi: ...]`. Ảnh và nội dung đọc được lưu vào tin nhắn (bảng `messages`, cột `attachments`).
+1. **Khách gửi ảnh**: Zalo gửi sự kiện `user_send_image` / `user_send_group_image`. Worker tải ảnh từ CDN của Zalo (chỉ host `*.zdn.vn`, `*.zadn.vn`, `*.zalo.me`...), model AI của tenant đọc ảnh bằng prompt **Đọc ảnh khách gửi** (AI Engine → Prompt cho các tác vụ AI → Chatbot). Bot chính nhận nội dung dưới dạng `[Ảnh khách gửi: ...]`, hoặc `[Ảnh nhân viên gửi: ...]` khi nhân viên gửi trong chat riêng của họ. Ảnh và nội dung đọc được lưu vào tin nhắn (bảng `messages`, cột `attachments`).
 2. **Phân loại**: tin khiếu nại vẫn được bộ phân loại gắn nhãn `HANDOVER`. Khi kênh bật **Ghi khiếu nại thành case** (mặc định **tắt**) và agent trả lời có system prompt cùng công cụ `complaint_record`, tin đó **đi tiếp vào bot** thay vì trả câu chuyển nhân viên soạn sẵn. Kênh chưa bật thì vẫn chạy như cũ.
 3. **Bot gọi công cụ MCP `complaint_record`** (title, detail, evidence, type, severity). Cách bot dùng công cụ và trả lời khách nằm ở prompt **Bot ghi nhận khiếu nại và trả lời khách** (nhóm Khiếu nại), được nối vào system prompt cùng danh sách vấn đề khách đang được theo dõi.
 4. **Decision model**: backend so vấn đề vừa báo với các case chưa xong (và case xử lý xong trong 14 ngày) của cùng cuộc chat hoặc cùng mã KH, bằng prompt **Quyết định: vấn đề cũ hay vấn đề mới**:

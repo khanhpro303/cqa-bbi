@@ -418,35 +418,12 @@ func HandleZaloWebhookTaskWithGroupWork(cfg *config.Config, langflowClient *engi
 	return handleZaloWebhookTask(cfg, langflowClient, nil, nil, handleGroupWork, promotionLookup...)
 }
 
-// exactZaloOAStaffUser is intentionally narrower than the legacy whitelist
-// lookup used by the generic staff chatbot. Security-sensitive OA inbox grants
-// require one current channel-bound identity that is still a tenant member.
+// exactZaloOAStaffUser is the member an OA sender is now, asked again where a
+// turn acts in their name. It is narrower than being staff: it takes a record of
+// this very OA that is linked to one current member (engine.ZaloStaff.UserID).
 func exactZaloOAStaffUser(ctx context.Context, channel models.Channel, zaloUserID string) (string, error) {
-	var staff []models.ZaloWhitelist
-	if err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("user_id").
-		Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
-			channel.TenantID, channel.ID, zaloUserID, "active").Find(&staff).Error; err != nil {
-		return "", err
-	}
-	userIDs := map[string]struct{}{}
-	for _, row := range staff {
-		if userID := strings.TrimSpace(row.UserID); userID != "" {
-			userIDs[userID] = struct{}{}
-		}
-	}
-	if len(userIDs) != 1 {
-		return "", nil
-	}
-	var userID string
-	for candidate := range userIDs {
-		userID = candidate
-	}
-	var member models.UserTenant
-	err := db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", channel.TenantID, userID).Take(&member).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", nil
-	}
-	return userID, err
+	staff, err := engine.ResolveZaloStaff(ctx, channel, zaloUserID)
+	return staff.UserID, err
 }
 
 type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permissionToken, text string,
@@ -721,7 +698,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					}
 
 					// Preserve the name and system-user mapping set by the admin.
-					if activated, err := activateZaloWhitelistInvite(ctx, whitelistRec, matchedChannel.ID, payload.Sender.ID, avatarURL); err == nil && activated {
+					if activated, err := activateZaloWhitelistInvite(ctx, whitelistRec, matchedChannel.ID, payload.Sender.ID, avatarURL); err != nil {
+						return fmt.Errorf("link the Zalo OA staff member: %w", err)
+					} else if activated {
 						// Let open admin screens flip "pending" to "linked" without a reload.
 						realtime.Publish(ctx, matchedChannel.TenantID, realtime.EventZaloWhitelistUpdated)
 						// Send success message back to Zalo
@@ -730,6 +709,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						log.Printf("[worker] successfully whitelisted Zalo user %s for tenant %s", payload.Sender.ID, matchedChannel.TenantID)
 						return nil
 					}
+				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+					// Unread is not wrong: the code is tried again, not refused.
+					return fmt.Errorf("read the Zalo OA staff invite: %w", err)
 				} else {
 					// Not found in whitelist staff. Try ZaloCustomer!
 					var customerRec models.ZaloCustomer
@@ -794,6 +776,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 							log.Printf("[worker] successfully processed customer verification (customer: %s, previous status: %s, current status: %s) for Zalo user %s", customerRec.ID, statusWas, customerRec.Status, payload.Sender.ID)
 							return nil
 						}
+					} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+						return fmt.Errorf("read the Zalo OA customer code: %w", err)
 					}
 
 					// Token invalid or expired
@@ -892,27 +876,26 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			EncryptionKey:  cfg.EncryptionKey,
 		})
 
-		// 2. Determine Whitelist / Staff / Customer Routing:
-		// Check if the current sender is active in the Zalo whitelist for this tenant and channel.
+		// 2. Who is writing: staff of this channel, a customer, or neither. In a
+		// group the shared group policy decides (below). In a 1:1 chat this one
+		// answer serves the whole turn, and records that cannot be read retry it:
+		// taking a staff member for a stranger would lose what they asked.
 		isWhitelisted := false
 		var whitelistRec models.ZaloWhitelist
-		if err := db.DB.Where("tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, "active").First(&whitelistRec).Error; err == nil {
-			isWhitelisted = true
-			if strings.TrimSpace(whitelistRec.Avatar) == "" {
-				if profile, profileErr := adapter.FetchUserProfile(ctx, payload.Sender.ID); profileErr == nil && strings.TrimSpace(profile.Avatar) != "" {
-					_ = db.DB.Model(&whitelistRec).UpdateColumn("avatar", profile.Avatar).Error
-					whitelistRec.Avatar = profile.Avatar
-				}
+		var staff engine.ZaloStaff
+		if !groupEvent {
+			var err error
+			if staff, err = engine.ResolveZaloStaff(ctx, *matchedChannel, payload.Sender.ID); err != nil {
+				return fmt.Errorf("recognise the Zalo OA sender: %w", err)
 			}
+		}
+		if staff.Known() {
+			isWhitelisted, whitelistRec = true, staff.Record
 		}
 		inboxSentAt, inboxMessageID, verifiedInbox := verifiedZaloOAInboxTurn(payload, *matchedChannel, zaloCreds)
 		verifiedInboxStaffUser := ""
-		if verifiedInbox && isWhitelisted {
-			var err error
-			verifiedInboxStaffUser, err = exactZaloOAStaffUser(ctx, *matchedChannel, payload.Sender.ID)
-			if err != nil {
-				return fmt.Errorf("verify Zalo OA inbox staff: %w", err)
-			}
+		if verifiedInbox {
+			verifiedInboxStaffUser = staff.UserID
 		}
 		dongNghiepStaffTurn := false
 		if handleDongNghiep != nil && verifiedInboxStaffUser != "" && resolvedGroup == nil {
@@ -945,6 +928,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				isCustomer = true
 				customerCode = customerRec.CustomerCode
 				customerCodes = db.GetZaloCustomerCodes(matchedChannel.TenantID, customerRec.ID, customerRec.CustomerCode)
+			} else if !isWhitelisted && !groupEvent && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("recognise the Zalo OA customer: %w", err)
 			}
 		}
 
@@ -992,6 +977,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				customerCode = customerCodes[0]
 			}
 			matchedGroup.CustomerCode = customerCode
+		}
+		if isWhitelisted && strings.TrimSpace(whitelistRec.Avatar) == "" {
+			if profile, profileErr := adapter.FetchUserProfile(ctx, payload.Sender.ID); profileErr == nil && strings.TrimSpace(profile.Avatar) != "" {
+				_ = db.DB.Model(&whitelistRec).UpdateColumn("avatar", profile.Avatar).Error
+				whitelistRec.Avatar = profile.Avatar
+			}
 		}
 		// The customer a turn speaks for: in a group, the group itself.
 		customerName := customerRec.Name
@@ -1590,7 +1581,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return fmt.Errorf("session lock not renewed after reading videos (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := videosText(videos); text != "" {
+			if text := videosText(videos, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -2044,7 +2035,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return fmt.Errorf("session lock not renewed after reading images (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := imagesText(images); text != "" {
+			if text := imagesText(images, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -2147,7 +2138,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				return chatmemory.RecentTurnsForSender(ctx, sessionID, msgID, input, payload.Sender.ID, 0)
 			}
-			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, 0)
+			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, isWhitelisted, 0)
 		})
 		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
 		if !stockQuantityFollowup && len(quotedWorks) == 0 {
@@ -2261,7 +2252,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			secondBrain = zaloOASecondBrain(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 			noteZaloOATold(ctx, payload, *matchedChannel, secondBrain)
 		}
-		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
+		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID, turnTier == agents.TierPrivate)
 		turnContext := outboundBatchContext + replyContext
 		if liveHandoverEligible && !explicitCustomerStaffRequest {
 			var workHistory strings.Builder
@@ -2327,10 +2318,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// LƯU and a code is for the agent, whatever else it reads like.
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else {
+			senderRule := agentPlan.StaffDriveIntentRule(matchedChannel.TenantID,
+				agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain))
+			if turnTier == agents.TierPrivate {
+				senderRule = engine.StaffSenderIntentRule(matchedChannel.TenantID, senderRule)
+			}
 			var err error
-			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
-				agentPlan.StaffDriveIntentRule(matchedChannel.TenantID,
-					agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain)), meta.UnansweredHandoverEnabled)
+			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext, senderRule, meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -2442,6 +2436,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				alert.StaffAction = joinHandoverEvidence(alert.StaffAction, outcome.StaffEvidence)
 				if liveHandoverEligible && len(rawNativeMentions) > 0 {
 					deliverTaggedCustomerHandover(bg, alert, "turn:"+turnID)
+					return
+				}
+				if turnTier == agents.TierPrivate && outcome.StaffEvidence == "" && !conversationturn.HumanRequested(userText) {
+					// Staff in their own chat are told there what is missing
+					// (staffComplaintNeedCode): no colleague has to step in.
 					return
 				}
 				engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
@@ -2866,11 +2865,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.ArrivalAttemptID = uuid.NewString()
 		}
 		// Đồng nghiệp: a verified staff member chatting with the agent that
-		// holds the internal work tools. A merged turn gets the guide only where
-		// Đồng nghiệp serves the sender.
-		if permCtx.VerifiedZaloOAInbox && (dongNghiepStaffTurn || !payload.CollectedTurn) && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
+		// holds the internal work tools. The guide comes with those tools, never
+		// without them: a member's turn that Đồng nghiệp serves (dongNghiepMCPScope).
+		if permCtx.VerifiedZaloOAInbox && dongNghiepStaffTurn && agentPlan.Allows(agents.ToolInternalWorkCommit) {
 			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
 			systemPromptToUse = engine.AppendQuotedWorkGuide(systemPromptToUse, matchedChannel.TenantID, quotedWorks)
+		} else if staff.Known() && staff.UserID == "" && agentPlan.UsesRule(engine.PromptInternalWorkGuide) &&
+			(verifiedInbox || verifiedCollectedZaloOAInbox(payload, *matchedChannel, zaloCreds, activeSessionID)) {
+			systemPromptToUse = engine.AppendInternalWorkUnlinked(systemPromptToUse, matchedChannel.TenantID)
 		}
 		// Sales missions: a customer the manager gave the agent a lot to sell
 		// to. Only a signed customer turn answered by an agent with the mission
@@ -2890,7 +2892,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			catalogimage.Configured(cfg, matchedChannel.TenantID) {
 			_, conversationID := memTurn.Subject()
 			recentImages := recentCatalogImageToolMessages(ctx, matchedChannel.TenantID, matchedChannel.ID,
-				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp))
+				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp), turnTier == agents.TierPrivate)
 			recentImages = append(recentImages, recentOAOutboundCatalogImages(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)...)
 			sort.SliceStable(recentImages, func(i, j int) bool { return recentImages[i].SentAt.After(recentImages[j].SentAt) })
 			var cleanup func()
@@ -2900,6 +2902,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if complaintCases {
 			systemPromptToUse = appendComplaintContext(ctx, matchedChannel.TenantID, matchedChannel.ID, caseSubjectType, caseSubjectID, customerCode, systemPromptToUse)
+			if turnTier == agents.TierPrivate {
+				systemPromptToUse += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptComplaintStaff)
+			}
 		}
 		// Resolve a bare-number reply ("1"/"2"/"3") against the most recently
 		// presented numbered menu (inventory ten_dong_bo_web options). On a valid
@@ -3742,7 +3747,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if matchedGroup.ZaloGroupID != "" {
 				historySender = payload.Sender.ID
 			}
-			agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender)
+			agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender, turnTier == agents.TierPrivate)
 			var runRes agents.RunResult
 			runRes, err = nativeRuntime.Run(agentCtx, agentInput)
 			lfRes = langflowResultFromRun(runRes)

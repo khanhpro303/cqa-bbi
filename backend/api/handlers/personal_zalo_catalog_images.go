@@ -6,10 +6,15 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 )
 
 func catalogImageMessages(req personalZaloChatbotRequest) []catalogimage.Message {
 	var messages []catalogimage.Message
+	sender := "khách"
+	if req.staffSender {
+		sender = chatmemory.SenderLabel(true)
+	}
 	add := func(id, sender string, sentAt time.Time, photos []personalZaloPhoto, current bool) {
 		if id == "" || sentAt.IsZero() || sentAt.After(req.SentAt) || sentAt.Before(req.SentAt.Add(-catalogimage.ImageLifetime)) {
 			return
@@ -24,10 +29,10 @@ func catalogImageMessages(req personalZaloChatbotRequest) []catalogimage.Message
 			messages = append(messages, catalogimage.Message{ID: id, Sender: sender, SentAt: sentAt, URLs: urls})
 		}
 	}
-	add(req.MessageID, "khách", req.SentAt, req.ImageAttachments, true)
+	add(req.MessageID, sender, req.SentAt, req.ImageAttachments, true)
 	for i := len(req.InternbotTurnMessages) - 1; i >= 0; i-- {
 		message := req.InternbotTurnMessages[i]
-		add(message.MessageID, "khách", message.SentAt, message.ImageAttachments, true)
+		add(message.MessageID, sender, message.SentAt, message.ImageAttachments, true)
 	}
 	for i := len(req.RecentMessages) - 1; i >= 0; i-- {
 		message := req.RecentMessages[i]
@@ -41,7 +46,7 @@ func catalogImageMessages(req personalZaloChatbotRequest) []catalogimage.Message
 		if message.FromAccount || (message.SenderID != "" && message.SenderID == req.AccountExternalID) {
 			add(message.MessageID, "nhân viên của tài khoản Zalo", message.SentAt, photos, false)
 		} else if req.SenderID != "" && message.SenderID == req.SenderID {
-			add(message.MessageID, "khách", message.SentAt, photos, false)
+			add(message.MessageID, sender, message.SentAt, photos, false)
 		}
 	}
 	return messages

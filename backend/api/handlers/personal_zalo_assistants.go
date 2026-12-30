@@ -96,8 +96,12 @@ func personalZaloAssistantsStill(ctx context.Context, req personalZaloChatbotReq
 // personalZaloSenderRule is what the 1:1 classifier reads about a sender who
 // runs personal assistants or trains the vault; "" for everyone else.
 func personalZaloSenderRule(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) string {
-	return agents.SecondBrainIntentRule(req.TenantID, agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity)),
+	rule := agents.SecondBrainIntentRule(req.TenantID, agenttask.AssistantsIntentRule(ctx, req.TenantID, personalZaloAssistants(ctx, req, identity)),
 		identity.SecondBrain)
+	if req.staffSender {
+		rule = engine.StaffSenderIntentRule(req.TenantID, rule)
+	}
+	return rule
 }
 
 // personalZaloAnswersNoteDraft reports whether the message answers a note draft

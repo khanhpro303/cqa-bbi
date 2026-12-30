@@ -279,12 +279,16 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		turnGuide = joinPersonalZaloPrompt(turnGuide, engine.KnowledgeGrounding(req.TenantID))
 	}
 	if req.Text == "" {
+		who := "Khách"
+		if req.staffSender {
+			who = "Nhân viên"
+		}
 		if personalZaloTurnHasPhoto(req) {
-			req.Text = "Khách gửi ảnh đính kèm."
+			req.Text = who + " gửi ảnh đính kèm."
 		} else if personalZaloHasVideo(personalZaloWorkAttachments(req)) {
-			req.Text = "Khách gửi video đính kèm."
+			req.Text = who + " gửi video đính kèm."
 		} else if slices.ContainsFunc(personalZaloWorkAttachments(req), personalZaloFileAttachment) {
-			req.Text = "Khách gửi tệp đính kèm."
+			req.Text = who + " gửi tệp đính kèm."
 		}
 	}
 	turnGuide = joinPersonalZaloPrompt(turnGuide, personalZaloChatFiles(flowCtx, ai.cfg, req))
@@ -402,8 +406,14 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		// that holds the internal work tools.
 		if !options.draft && options.identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser &&
 			plan.UsesRule(engine.PromptInternalWorkGuide) {
-			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
-				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
+			// The guide comes with the tools it is about, never without them.
+			switch served, linked := personalZaloInternalWorkServed(ctx, channel, req, plan); {
+			case served:
+				grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
+					dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
+			case !linked:
+				grant.replyGuide = engine.AppendInternalWorkUnlinked(grant.replyGuide, req.TenantID)
+			}
 			grant.replyGuide = engine.AppendQuotedWorkGuide(grant.replyGuide, req.TenantID, req.quotedWorks)
 		} else if len(req.quotedWorks) > 0 {
 			// The rest of the turn went to an agent without those tools.

@@ -58,10 +58,14 @@ func TestZaloOADirectBatchContextRequiresVerifiedStaffAndMatchingChat(t *testing
 	p.AppID, p.Recipient.ID, p.Timestamp = app, oa, strconv.FormatInt(base.UnixMilli(), 10)
 	p, _ = mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{p}})
 	creds := channels.ZaloOACredentials{AppID: app, OAId: oa}
-	got := zaloOABatchContext(ctx, p, creds, oa, "")
+	got := zaloOABatchContext(ctx, p, creds, oa, "", false)
 	if strings.Count(got, staff) != 1 || !strings.Contains(got, "Nhân viên qua OA Manager: "+staff) ||
 		!strings.Contains(got, "Khách trong lượt hiện tại: Em đổi địa chỉ") || strings.Index(got, "Em đổi địa chỉ") > strings.Index(got, staff) {
 		t.Fatalf("wrong direct batch context: %q", got)
+	}
+	if staffTurn := zaloOABatchContext(ctx, p, creds, oa, "", true); strings.Contains(strings.ToLower(staffTurn), "khách") ||
+		!strings.Contains(staffTurn, "Người nhắn (nhân viên) trong lượt hiện tại: Em đổi địa chỉ") {
+		t.Fatalf("staff turn is told of a customer: %q", staffTurn)
 	}
 	for _, invalid := range []string{"API echo", "unsigned staff", "other customer", "other OA", "other app", "old thread note", "future staff", "replayed staff"} {
 		if strings.Contains(got, invalid) {
@@ -72,7 +76,7 @@ func TestZaloOADirectBatchContextRequiresVerifiedStaffAndMatchingChat(t *testing
 		t.Fatal("outbound staff text can break the data boundary")
 	}
 	p.CollectedTurn = false
-	if got := zaloOABatchContext(ctx, p, creds, oa, ""); got != "" {
+	if got := zaloOABatchContext(ctx, p, creds, oa, "", false); got != "" {
 		t.Fatal("raw customer webhooks must not read pending batch context")
 	}
 }

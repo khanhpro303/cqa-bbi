@@ -104,7 +104,7 @@ func handleInternalGroupMCPTool(ctx context.Context, tenantID, agentType string,
 	}
 	caller, ok := internalGroupMCPCaller(ctx, tenantID, agentType, permission)
 	if !ok {
-		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
+		return staffToolRefusal(ctx, tenantID, agentType, permission)
 	}
 	if name != agents.ToolInternalGroups {
 		if refusal := caller.noticeRefusal(ctx, permission); refusal != "" {

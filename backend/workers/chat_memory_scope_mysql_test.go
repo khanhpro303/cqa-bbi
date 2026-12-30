@@ -88,6 +88,17 @@ func TestZaloOAChatMemoryScopeMySQL(t *testing.T) {
 	if got := appendChatMemoryContext(ctx, cfg, on, "base", turn); !strings.Contains(got, "chị Lan") {
 		t.Fatalf("the group did not read the earlier group's memory: %q", got)
 	}
+	// Staff in their own chat are nobody's customer, whatever an old profile says.
+	if err := testDB.Create(&models.ChatCustomerProfile{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channelID, SubjectType: "user", SubjectID: "zu-1",
+		Profile: "{}", Card: "Khách hay hỏi FF399", SessionsCount: 1, LastSessionAt: &now, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for staff, want := range map[bool]bool{false: true, true: false} {
+		own := chatMemoryTurn(tenant, channelID, pkg.NewUUID(), "zu-1", "", "", "", "", nil, staff)
+		if got := appendChatMemoryContext(ctx, cfg, on, "base", own); strings.Contains(got, "hay hỏi FF399") != want {
+			t.Fatalf("staff=%v reads %q", staff, got)
+		}
+	}
 }
 
 // An unverified 1:1 chat on the Zalo OA keeps a memory session, as a personal

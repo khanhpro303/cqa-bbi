@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -76,8 +77,9 @@ func recentOAOutboundCatalogImages(ctx context.Context, payload ZaloWebhookPaylo
 // recentCatalogImageToolMessages reads only image messages recorded from a
 // signed Zalo webhook in this exact OA conversation. Group conversations may
 // include both customer and staff photos because either may be the product
-// image the customer refers to later.
-func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, conversationExtID, senderID string, through time.Time) []catalogimage.Message {
+// image the customer refers to later. staffSender: senderID is staff in their
+// own chat, not a customer.
+func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, conversationExtID, senderID string, through time.Time, staffSender bool) []catalogimage.Message {
 	if db.DB == nil || tenantID == "" || channelID == "" || conversationExtID == "" || senderID == "" {
 		return nil
 	}
@@ -127,6 +129,9 @@ func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, co
 			messageID = "oa-image-" + hex.EncodeToString(digest[:8])
 		}
 		sender := "khách"
+		if staffSender {
+			sender = chatmemory.SenderLabel(true)
+		}
 		if row.SenderType == "agent" {
 			sender = "nhân viên"
 		}

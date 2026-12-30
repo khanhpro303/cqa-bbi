@@ -96,6 +96,14 @@ func TestComplaintToolRecordsForTheTokensChat(t *testing.T) {
 		t.Fatalf("notified report: %s", directOut)
 	}
 
+	// Staff in their own chat are not the customer: they say whose it is.
+	staff := engine.GroupPermissionContext{TenantID: "t1", AgentType: "private", ZaloUserID: "zu-staff", ChannelID: "ch-1", Complaints: true}
+	n := len(got)
+	if out, failed := body(handleComplaintTool(context.Background(), "t1", "private", sign(staff), args(map[string]any{"title": "Giao thiếu", "detail": "x"}))); !failed ||
+		!strings.Contains(out, "mã khách hàng") || len(got) != n {
+		t.Fatalf("staff report without a customer: %s", out)
+	}
+
 	// A token signed without complaint handling (switch off, or no system
 	// prompt for the guide) cannot write.
 	before := len(got)

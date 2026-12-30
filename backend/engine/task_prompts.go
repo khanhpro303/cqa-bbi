@@ -66,6 +66,9 @@ const (
 	PromptChatMemoryIssues  = "chat_memory_issues"
 	PromptChatMemoryContext = "chat_memory_bot_context"
 	PromptIntentClassifier  = "chatbot_intent_classifier"
+	// PromptStaffSenderIntent follows it when the sender is staff in their own
+	// chat (StaffSenderIntentRule): the classifier is written for customers.
+	PromptStaffSenderIntent = "staff_sender_intent"
 	PromptAgentRouter       = "agent_router"
 	// PromptAgentGuideToolMapper picks, for each guide topic an agent reads
 	// on demand, the MCP tools whose first call delivers the topic.
@@ -84,6 +87,7 @@ const (
 	PromptKnowledgeTool     = "chatbot_knowledge_tool"
 	PromptImageReader       = "chatbot_image_reader"
 	PromptComplaintBot      = "complaint_bot_guide"
+	PromptComplaintStaff    = "complaint_staff_guide"
 	PromptComplaintMatch    = "complaint_case_match"
 	// PromptZaloProductDefect separates a product defect report from other
 	// requests on a Zalo turn (the code only reads its label).
@@ -224,6 +228,17 @@ Nếu chưa rõ, chọn IN_SCOPE: để bot trả lời có đủ lịch sử ch
   "reason": "Giải thích ngắn gọn lý do phân loại"
 }
 CHỈ trả về JSON, không thêm bất kỳ văn bản nào khác.`,
+	},
+	{
+		Key:         PromptStaffSenderIntent,
+		Group:       "chatbot",
+		Title:       "Phân loại tin nhắn: người nhắn là nhân viên",
+		Description: "Nối vào sau \"Phân loại tin nhắn của khách\" khi người nhắn riêng là nhân viên đã liên kết trên kênh Zalo đó (Zalo OA và Zalo cá nhân), để việc nội bộ không bị coi là câu hỏi ngoài lề của khách. Không dùng cho khách và không dùng trong nhóm.",
+		Instructions: `Người gửi là nhân viên của công ty đang nhắn riêng với bot nội bộ, không phải khách hàng. Trong <tin_gan_day>, dòng "Người nhắn (nhân viên)" là tin trước của chính họ.
+- Việc của công ty là IN_SCOPE, kể cả khi không nhắc tới sản phẩm hay đơn hàng: giao việc, nhận việc, hỏi hay báo tiến độ, nhắc việc, nhóm nội bộ, báo cáo, số liệu, quy trình, và mọi việc tra cứu hay soạn thảo làm thay cho khách.
+- Báo khiếu nại, hàng lỗi, giao sai hay thiếu thay cho khách, hoặc nhờ chuyển người khác hỗ trợ: vẫn là HANDOVER.
+- Việc rõ ràng không liên quan tới công việc vẫn là OUT_OF_SCOPE.
+- Các nhãn khác giữ như trên.`,
 	},
 	{
 		Key:         PromptAgentRouter,
@@ -496,6 +511,13 @@ Luôn viết tự nhiên như nhân viên chăm sóc khách hàng. TUYỆT ĐỐ
 <van_de_dang_theo_doi>
 {{cases}}
 </van_de_dang_theo_doi>`,
+	},
+	{
+		Key:          PromptComplaintStaff,
+		Group:        "complaints",
+		Title:        "Nhân viên báo khiếu nại thay khách trên Zalo OA",
+		Description:  "Nối vào sau \"Bot ghi nhận khiếu nại và trả lời khách\" khi người nhắn riêng với OA là nhân viên. Zalo cá nhân có lời dặn riêng trong mục Zalo cá nhân.",
+		Instructions: `Người đang nhắn là nhân viên báo thay khách, không phải khách hàng. Chỉ gọi complaint_record khi đã biết mã khách hàng, và truyền mã đó vào customer_code. Chưa có mã thì hỏi nhân viên mã khách trước, nói rõ là chưa ghi nhận. Ảnh và video họ gửi nằm trong tin nhắn dạng [Ảnh nhân viên gửi: ...] và [Video nhân viên gửi: ...]: đưa những gì đọc được vào detail như với ảnh khách gửi. Chỉ ảnh được tự động gắn vào hồ sơ.`,
 	},
 	{
 		Key:         PromptComplaintMatch,

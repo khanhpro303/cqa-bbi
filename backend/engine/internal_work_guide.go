@@ -46,3 +46,13 @@ func AppendInternalWorkGuide(prompt, tenantID, sender string, now time.Time) str
 	}
 	return strings.TrimSpace(prompt) + "\n\n" + guide
 }
+
+// AppendInternalWorkUnlinked tells a staff agent with the internal work tools
+// why this turn has none of them: the sender's Zalo names no CQA account.
+func AppendInternalWorkUnlinked(prompt, tenantID string) string {
+	return strings.TrimSpace(strings.TrimSpace(prompt) + "\n\n" + TaskPromptText(tenantID, PromptInternalWorkUnlinked))
+}
+
+// StaffAccountUnlinked is a tool's answer to staff whose Zalo names no CQA
+// account, where the tool acts in the name of one.
+const StaffAccountUnlinked = "Zalo của nhân viên này chưa gắn với đúng một tài khoản CQA đang dùng nên chưa dùng được công cụ này. Chủ đơn vị hoặc quản trị viên gắn ở trang Người dùng, tab Whitelist nhân viên Zalo OA, cột Người dùng hệ thống."

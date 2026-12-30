@@ -124,7 +124,7 @@ func TestRecentCatalogImageToolMessagesIncludesSignedStaffAndCustomerPhotos(t *t
 		t.Fatal(err)
 	}
 
-	messages := recentCatalogImageToolMessages(t.Context(), "tenant", "channel", "group", "customer-id", time.Now())
+	messages := recentCatalogImageToolMessages(t.Context(), "tenant", "channel", "group", "customer-id", time.Now(), false)
 	if len(messages) != 2 || messages[0].ID != "staff-photo" || messages[0].Sender != "nhân viên" ||
 		messages[1].ID != "customer-photo" || messages[1].Sender != "khách" || messages[1].URLs[0] != "https://photo.zdn.vn/customer.jpg" {
 		t.Fatalf("messages = %+v", messages)

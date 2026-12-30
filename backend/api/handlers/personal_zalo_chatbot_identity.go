@@ -91,18 +91,16 @@ func resolvePersonalZaloERPIdentity(ctx context.Context, channel models.Channel,
 		return personalZaloERPIdentity{}, nil
 	}
 	database := db.DB.WithContext(ctx)
-	var staff models.ZaloWhitelist
-	err := database.Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
-		channel.TenantID, channel.ID, req.SenderID, "active").Take(&staff).Error
-	if err == nil {
-		return personalZaloERPIdentity{AgentType: "private", ID: staff.ID, StaffUserID: strings.TrimSpace(staff.UserID)}, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	staff, err := engine.ResolveZaloStaff(ctx, channel, req.SenderID)
+	if err != nil {
 		return personalZaloERPIdentity{}, err
 	}
+	if staff.Known() {
+		return personalZaloERPIdentity{AgentType: "private", ID: staff.Record.ID, StaffUserID: strings.TrimSpace(staff.Record.UserID)}, nil
+	}
 	var links []models.PersonalZaloIdentityLink
-	err = personalZaloIdentityLinks(database, channel).Where("sender_id = ? AND verified_at IS NOT NULL", req.SenderID).
-		Order("CASE WHEN kind = 'staff' THEN 0 ELSE 1 END").Find(&links).Error
+	err = personalZaloIdentityLinks(database, channel).Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL", personalZaloCustomerIdentity, req.SenderID).
+		Find(&links).Error
 	if err != nil {
 		return personalZaloERPIdentity{}, err
 	}

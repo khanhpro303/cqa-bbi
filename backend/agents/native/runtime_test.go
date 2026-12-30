@@ -278,7 +278,7 @@ func TestConversation(t *testing.T) {
 		{Speaker: "Bot", Text: "Dạ chiều nay"},
 		{Speaker: "Nhân viên", Text: "Em xác nhận"},
 		{Speaker: "Khách", Text: "  "},
-	}, "cảm ơn")
+	}, "cảm ơn", chatmemory.SenderLabel(false))
 	want := []ai.ToolChatMessage{
 		{Role: ai.RoleUser, Text: "Bot: Đơn DH1 đang giao\nNhân viên: Em gửi ảnh nhé\nKhách: ok\nkhi nào tới"},
 		{Role: ai.RoleAssistant, Text: "Dạ chiều nay\nNhân viên: Em xác nhận"},
@@ -293,9 +293,24 @@ func TestConversation(t *testing.T) {
 		}
 	}
 
-	only := conversation([]chatmemory.RecentTurn{{Speaker: "Bot", Text: "Anh cần màu nào?"}}, "đỏ")
+	only := conversation([]chatmemory.RecentTurn{{Speaker: "Bot", Text: "Anh cần màu nào?"}}, "đỏ", chatmemory.SenderLabel(false))
 	if len(only) != 1 || only[0].Role != ai.RoleUser || only[0].Text != "Bot: Anh cần màu nào?\nKhách: đỏ" {
 		t.Errorf("bot question then answer = %+v", only)
+	}
+}
+
+// A staff member's own lines stay the user's: they are not the staff who
+// answer from our side, and never called a customer.
+func TestConversationOfStaff(t *testing.T) {
+	sender := chatmemory.SenderLabel(true)
+	got := conversation([]chatmemory.RecentTurn{
+		{Speaker: "Bot", Text: "Anh giao việc cho ai?"},
+		{Speaker: sender, Text: "cho Mia"},
+		{Speaker: "Bot", Text: "Dạ, hạn khi nào ạ?"},
+	}, "15h", sender)
+	if len(got) != 3 || got[0].Role != ai.RoleUser || got[0].Text != "Bot: Anh giao việc cho ai?\nNgười nhắn (nhân viên): cho Mia" ||
+		got[1].Role != ai.RoleAssistant || got[2].Role != ai.RoleUser || got[2].Text != "15h" {
+		t.Fatalf("got %+v", got)
 	}
 }
 

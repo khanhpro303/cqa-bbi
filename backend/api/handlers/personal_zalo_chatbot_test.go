@@ -185,15 +185,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			if customerERP.Load() {
 				*row = append(*row, models.AppSetting{SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-erp"})
 			}
-		case *models.ZaloWhitelist:
-			if !slices.Contains(q.Statement.Vars, any(channel.ID)) {
-				t.Error("staff lookup must pin the personal channel")
+		case *[]models.ZaloWhitelist:
+			if staffVerified.Load() && slices.Contains(q.Statement.Vars, any("staff")) {
+				*row = []models.ZaloWhitelist{{ID: "staff", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloUserID: "456", Status: "active"}}
 			}
-			if !staffVerified.Load() {
-				q.AddError(gorm.ErrRecordNotFound)
-				return
-			}
-			*row = models.ZaloWhitelist{ID: "staff", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloUserID: "456", Status: "active"}
 		case *[]models.PersonalZaloIdentityLink:
 			if !customerVerified.Load() {
 				return
@@ -204,8 +199,13 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			switch {
 			case oaLinkedGroup && strings.Contains(q.Statement.SQL.String(), "crm_groups.zalo_group_id"):
 				*row = []string{"oa-linked-group"}
-			case table == "peer" && staffVerified.Load() && slices.Contains(q.Statement.Vars, any("789")):
-				*row = []string{"staff"}
+			case table == "peer":
+				if !slices.Contains(q.Statement.Vars, any(channel.ID)) {
+					t.Error("staff lookup must pin the personal channel")
+				}
+				if staffVerified.Load() && (slices.Contains(q.Statement.Vars, any("789")) || slices.Contains(q.Statement.Vars, any("456"))) {
+					*row = []string{"staff"}
+				}
 			case table == "zalo_customers" && customerVerified.Load() && slices.Contains(q.Statement.Vars, any("customer")):
 				*row = []string{"customer"}
 			case (table == "zalo_customer_codes" || table == "crm_group_customer_codes") && customerVerified.Load():

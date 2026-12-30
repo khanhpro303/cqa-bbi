@@ -460,7 +460,7 @@ Nếu lượt làm thay đổi yêu cầu, thêm dữ kiện, tăng mức ưu ti
 		Group:        "personal_zalo",
 		Title:        "Nhân viên báo thay khách: đã có mã khách",
 		Description:  "Zalo cá nhân, nhân viên báo khiếu nại thay khách và hệ thống đã xác thực mã khách. Mã khách được hệ thống ghi ở phần cố định.",
-		Instructions: `Nhân viên đang báo thay khách. Nếu tin nhắn yêu cầu ghi nhận khiếu nại, hệ thống đã xác thực mã khách ghi bên dưới. Gọi complaint_record với mã này.`,
+		Instructions: `Nhân viên đang báo thay khách. Nếu tin nhắn yêu cầu ghi nhận khiếu nại, hệ thống đã xác thực mã khách ghi bên dưới. Gọi complaint_record với mã này. Ảnh nhân viên gửi nằm trong tin nhắn dạng [Ảnh nhân viên gửi: ...]: đưa những gì đọc được vào detail như với ảnh khách gửi.`,
 		Format:       `Mã khách đã xác thực: {{customer_code}}`,
 	},
 	{

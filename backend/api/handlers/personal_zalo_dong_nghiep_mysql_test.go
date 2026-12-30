@@ -120,6 +120,37 @@ func TestPersonalZaloDongNghiepAgentToolsMySQL(t *testing.T) {
 	}
 	permission.GroupChat = false
 
+	// A staff record with no CQA account is still staff: the agent is told why
+	// it has no internal work tools, and a call to one says the same.
+	const unlinkedZalo = "99114"
+	create(&models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: channelID, ZaloUserID: unlinkedZalo, Name: "Chưa gắn", Status: "active"})
+	must(db.DB.Take(&channel, "id = ?", channelID).Error)
+	turnPlan, err := agents.PlanTurn(ctx, tenant, channelID, agents.TierPrivate)
+	must(err)
+	for _, tc := range []struct {
+		zalo           string
+		served, linked bool
+	}{{managerZalo, true, true}, {unlinkedZalo, false, false}} {
+		if served, linked := personalZaloInternalWorkServed(ctx, channel, personalZaloChatbotRequest{SenderID: tc.zalo}, turnPlan); served != tc.served || linked != tc.linked {
+			t.Fatalf("%s: served=%v linked=%v", tc.zalo, served, linked)
+		}
+		// One recognition: the 1:1 turn and the transactional recheck agree.
+		staff, err := engine.ResolveZaloStaff(ctx, channel, tc.zalo)
+		must(err)
+		again, err := dongNghiepStaffUser(db.DB, channel, tc.zalo, false)
+		must(err)
+		if !staff.Known() || staff.UserID != again {
+			t.Fatalf("%s: turn says %q, recheck %q", tc.zalo, staff.UserID, again)
+		}
+	}
+	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: signed(unlinkedZalo)}); len(got) != 0 {
+		t.Fatalf("unlinked staff discovery = %+v", got)
+	}
+	if body, refused := callDongNghiepTool(t, ctx, tenant, signed(unlinkedZalo), agents.ToolInternalWorkFind, nil); !refused ||
+		body["error"] != "forbidden_token" || body["message"] != engine.StaffAccountUnlinked {
+		t.Fatalf("unlinked staff call = %v", body)
+	}
+
 	// The manager sends the three PDFs, then the message the agent reads.
 	turn := func(sender, text string) personalZaloChatbotRequest {
 		now = now.Add(time.Second)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -254,7 +255,7 @@ func internbotConversationLines(ctx context.Context, channel models.Channel, req
 				speaker = "Nhân viên"
 			}
 		default:
-			speaker = "Khách"
+			speaker = chatmemory.SenderLabel(req.staffSender)
 		}
 		if name != "" {
 			speaker += " " + name

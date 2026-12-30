@@ -62,6 +62,13 @@ func TestPersonalZaloImageContextKeepsTurnScope(t *testing.T) {
 			t.Fatalf("photo evidence missing or not sanitized: %q", prompt)
 		}
 	}
+	// The same photos from staff in their own chat are not a customer's.
+	staff := req
+	staff.staffSender = true
+	if got := personalZaloImageContext(t.Context(), &config.Config{}, &staff); !strings.Contains(req.ImageContext, "[Ảnh khách gửi: ") ||
+		strings.Contains(got, "khách gửi") || !strings.Contains(got, "[Ảnh nhân viên gửi: ") {
+		t.Fatalf("customer photos %q, staff photos %q", req.ImageContext, got)
+	}
 	if req.Text != "Kiểm tra giúp em" {
 		t.Fatalf("photo evidence replaced the actual message: %q", req.Text)
 	}
