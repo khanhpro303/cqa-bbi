@@ -12,6 +12,7 @@ const IN_TEXT: Array<[RegExp, string]> = [
   [/\b(?:Messenger|Fanpages?|Facebook Page)\b/i, '/assets/brand/messenger-logo.svg'],
   [/\bInstagram\b/, '/assets/brand/instagram-logo.webp'],
   [/\bShopee\b/, '/assets/brand/shopee-logo.svg'],
+  [/\bPancake\b/, '/assets/brand/pancake-mark.svg'],
   [/\bClaude\b/, '/assets/brand/claude-logo.svg'],
   [/\bChatGPT\b/, '/assets/brand/openai-logo.svg'],
 ]

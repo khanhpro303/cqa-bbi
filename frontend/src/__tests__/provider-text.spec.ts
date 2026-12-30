@@ -27,8 +27,10 @@ describe('a sentence that names outside systems', () => {
   })
 
   it('shows files the app has', () => {
-    for (const { logo } of providerParts('SePay Google Drive Telegram Zalo Messenger Instagram Shopee Claude ChatGPT')) {
-      if (logo) expect(existsSync(`public${logo}`), logo).toBe(true)
+    const logos = providerParts('SePay Google Drive Telegram Zalo Messenger Instagram Shopee Pancake Claude ChatGPT').flatMap(({ logo }) => logo ?? [])
+    expect(logos).toHaveLength(10)
+    for (const logo of logos) {
+      expect(existsSync(`public${logo}`), logo).toBe(true)
     }
   })
 })
