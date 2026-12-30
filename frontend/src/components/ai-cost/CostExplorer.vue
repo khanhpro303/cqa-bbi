@@ -2,11 +2,13 @@
      largest parts. A part or a column opens in place, however many parts there are:
      the chart never draws more than five and the rest. The parent keeps the slice. -->
 <template>
-  <div ref="root" class="cost-explorer" :class="{ 'is-full': full }" :aria-busy="busy">
+  <div ref="root" class="cost-explorer" :class="{ 'is-full': full }" :aria-busy="busy" v-on="carousel ? holds : {}">
     <div class="dashboard-chart__heading">
       <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-chart-bar-stacked</v-icon></span>
       <h2>{{ title }}</h2>
       <slot name="action" />
+      <v-btn v-if="carousel && turnable" class="cost-playback" data-carousel-toggle :icon="playing ? 'mdi-pause' : 'mdi-play'" size="32" variant="text"
+        :aria-label="$t(playing ? 'aic_pause' : 'aic_play')" :title="$t(playing ? 'aic_pause' : 'aic_play')" @click="playing = !playing" />
     </div>
 
     <div v-if="failed" class="dashboard-chart__state" role="status">
@@ -25,7 +27,7 @@
         <div v-if="chips.length" class="cost-chips">
           <button v-for="chip in chips" :key="chip.id" type="button" class="cost-chip" :title="chip.label" :aria-label="$t('aic_close', { name: chip.label })" @click="chip.close">
             <v-icon v-if="chip.id === 'days'" size="16" aria-hidden="true">mdi-calendar-range</v-icon>
-            <CostPartIcon v-else :by="chip.id" :part-key="chip.key" :label="chip.label" :hint="chip.hint" :size="18" />
+            <CostPartIcon v-else :by="chip.id" :part-key="chip.key" :label="chip.label" :hint="chip.hint" :avatar="chip.avatar" :size="18" />
             <span>{{ chip.label }}</span>
             <v-icon size="14" aria-hidden="true">mdi-close</v-icon>
           </button>
@@ -35,7 +37,7 @@
         <template v-if="splits.length > 1">
           <ViewModeToggle v-if="width >= 900" class="cost-splits" :model-value="report.group_by" :label="$t('aic_split')"
             :options="splits.map(split => ({ value: split, label: $t(`aic_${split}`) }))" @update:model-value="cutBy" />
-          <v-menu v-else location="bottom end">
+          <v-menu v-else v-model="choosing" location="bottom end">
             <template #activator="{ props: menu }">
               <v-btn v-bind="menu" class="cost-splits text-none" size="small" variant="outlined" append-icon="mdi-chevron-down">{{ $t('aic_split_by', { name: $t(`aic_${report.group_by}`).toLocaleLowerCase('vi') }) }}</v-btn>
             </template>
@@ -48,11 +50,11 @@
         </template>
       </div>
 
-      <div class="cost-view" :class="{ 'is-stale': busy }">
+      <div ref="view" class="cost-view" :class="{ 'is-stale': busy }">
         <CostTrendChart v-if="plotted" class="cost-view__chart" :label="title" :span="span" :points="report.points" :layers="layers"
           :rate="report.exchange_rate" :picked="column" :lit="lit" @pick="pickColumn" />
         <p v-if="!shown.total.call_count" class="cost-none">{{ $t('aic_empty') }}</p>
-        <div v-else-if="listed" class="cost-parts">
+        <div v-else-if="listed" class="cost-parts" :style="turnable && tallest ? { minHeight: `${tallest}px` } : undefined">
           <v-text-field v-if="all && (search || shown.rows.length > 12)" v-model="search" class="cost-find" :placeholder="$t('aic_find', { count: shown.rows.length })"
             :aria-label="$t('aic_find', { count: shown.rows.length })" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable />
           <ul ref="list" tabindex="-1" :aria-label="$t(`aic_${shown.group_by}`)" @mouseleave="lit = undefined">
@@ -61,7 +63,7 @@
                 :aria-label="canOpen ? `${$t('aic_open', { name: row.label })}, ${money(row.total_cost)}, ${share(row)}` : undefined"
                 @click="canOpen && open(row)" @mouseenter="light(row.key)" @focus="light(row.key)" @blur="lit = undefined">
                 <i :style="{ background: colorOf(row.key) }" />
-                <CostPartIcon :by="shown.group_by" :part-key="row.key" :label="row.label" :hint="row.hint" />
+                <CostPartIcon :by="shown.group_by" :part-key="row.key" :label="row.label" :hint="row.hint" :avatar="row.avatar" />
                 <span class="cost-part__name">{{ row.label }}</span>
                 <span class="cost-part__bar" aria-hidden="true"><i :style="{ width: barOf(row), background: colorOf(row.key) }" /></span>
                 <strong>{{ money(row.total_cost) }}</strong>
@@ -88,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { useTheme } from 'vuetify'
@@ -101,6 +103,7 @@ import DashboardChartSkeleton from '../dashboard/DashboardChartSkeleton.vue'
 import ViewModeToggle from '../ViewModeToggle.vue'
 import CostPartIcon from './CostPartIcon.vue'
 import CostTrendChart from './CostTrendChart.vue'
+import { useCarousel } from './useCarousel'
 import { SPLITS, closed, daysWithin, keepSlots, opened, sliceFilters, vnd, type CostPart, type CostReport, type CostSlice, type CostSum, type Split } from './slice'
 
 const props = defineProps<{
@@ -112,6 +115,8 @@ const props = defineProps<{
   full?: boolean
   /** Where the small parts are listed, on a card that has no room for them. */
   restTo?: RouteLocationRaw
+  /** The card turns to the next way to cut the spend by itself. */
+  carousel?: boolean
 }>()
 const slice = defineModel<CostSlice>('slice', { required: true })
 const all = defineModel<boolean>('all', { default: false })
@@ -141,13 +146,36 @@ const params = computed(() => ({
 const wanted = computed(() => JSON.stringify([props.tenantId, params.value, reload.value]))
 let loaded = ''
 let slots = new Map<string, number>()
-const names = new Map<string, { label: string; hint?: string }>()
+const names = new Map<string, { label: string; hint?: string; avatar?: string }>()
+
+/** What the carousel turns back to is not read again for a while. */
+const KEEP_MS = 5 * 60 * 1000
+const kept = new Map<string, { at: number; report: Promise<CostReport> }>()
+async function fetchReport(query: object, signal?: AbortSignal) {
+  return (await api.get<CostReport>(`/tenants/${props.tenantId}/analytics/ai-cost`, { params: query, signal })).data
+}
+function read(query: Record<string, unknown> & { group_by?: Split }, signal?: AbortSignal): Promise<CostReport> {
+  if (!props.carousel) return fetchReport(query, signal)
+  const keyOf = (by?: Split) => JSON.stringify([props.tenantId, { ...query, group_by: by }])
+  const key = keyOf(query.group_by)
+  const known = kept.get(key)
+  if (known && Date.now() - known.at < KEEP_MS) return known.report
+  // Two may wait for one answer, so neither takes it from the other by leaving.
+  const entry = { at: Date.now(), report: fetchReport(query) }
+  if (kept.size > 60) kept.clear()
+  kept.set(key, entry)
+  entry.report.then(
+    // The cut the server picked is the one the carousel comes back to by name.
+    report => { kept.set(keyOf(report.group_by), entry) },
+    () => { if (kept.get(key) === entry) kept.delete(key) },
+  )
+  return entry.report
+}
 
 watch(() => JSON.stringify([wanted.value, days.value]), async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  const get = async (query: object) =>
-    (await api.get<CostReport>(`/tenants/${props.tenantId}/analytics/ai-cost`, { params: query, signal: controller.signal })).data
+  const get = (query: Record<string, unknown> & { group_by?: Split }) => read(query, controller.signal)
   busy.value = true
   failed.value = false
   try {
@@ -243,11 +271,11 @@ const splits = computed(() => SPLITS.filter(split => split === report.value?.gro
 const chips = computed(() => {
   void report.value // brings the names
   const path = slice.value.path.map(({ by, key }) => {
-    const { label = '…', hint } = names.get(by + key) ?? {}
-    return { id: by, key, label, hint, close: () => { slice.value = closed(slice.value, by) } }
+    const { label = '…', hint, avatar } = names.get(by + key) ?? {}
+    return { id: by, key, label, hint, avatar, close: () => { slice.value = closed(slice.value, by) } }
   })
   return days.value
-    ? [...path, { id: 'days' as const, key: '', label: formatCashflowPeriod({ date: days.value.from, end_date: days.value.to }, true), hint: '', close: () => pickColumn(-1) }]
+    ? [...path, { id: 'days' as const, key: '', label: formatCashflowPeriod({ date: days.value.from, end_date: days.value.to }, true), hint: '', avatar: '', close: () => pickColumn(-1) }]
     : path
 })
 
@@ -271,6 +299,51 @@ function pickColumn(index: number) {
   const point = report.value?.points[index]
   slice.value = { ...slice.value, days: point ? { from: point.date, to: point.end_date } : null }
 }
+
+// ---- Turning by itself
+const view = ref<HTMLElement>()
+const choosing = ref(false)
+/** Only the whole spend turns: what a person opened stays. */
+const turnable = computed(() => !!props.carousel && !slice.value.path.length && !slice.value.days && splits.value.length > 1)
+const nextSplit = () => splits.value[(splits.value.indexOf(report.value!.group_by) + 1) % splits.value.length]!
+/** After a failed reading the card stays as it is, and is left alone for a while. */
+const REST_MS = 30_000
+let restUntil = 0
+async function readNext(): Promise<Split | undefined> {
+  if (Date.now() < restUntil) return
+  const by = nextSplit()
+  try {
+    await read({ ...params.value, group_by: by })
+    return by
+  } catch { restUntil = Date.now() + REST_MS }
+}
+const { playing, turning, holds } = useCarousel({
+  ready: () => turnable.value && !busy.value && !failed.value && !choosing.value,
+  slide: () => report.value?.group_by ?? '',
+  next: async () => {
+    const asked = report.value, by = await readNext()
+    // Someone may have come to the card while it was read.
+    if (by && turning.value && report.value === asked) cutBy(by)
+  },
+})
+/** Room for the longest list: a shorter one must not pull up the page below the card. */
+const tallest = ref(0)
+const linesOf = (count: number) => Math.min(count, TOP + 1)
+watch([width, () => props.range, () => props.filters], () => { tallest.value = 0 })
+watch(report, async (now, before) => {
+  if (!props.carousel || !now) return
+  await nextTick()
+  const lines = list.value?.children.length
+  if (lines && turnable.value) {
+    const line = list.value!.offsetHeight / lines
+    tallest.value = Math.max(tallest.value, Math.ceil(line * Math.max(lines, ...splits.value.map(by => linesOf(report.value?.splits[by] ?? 0)))))
+  }
+  if (before && before.group_by !== now.group_by && turnable.value && playing.value) view.value?.animate?.([{ opacity: 0, transform: 'translateX(16px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' })
+})
+// The next one is there when its turn comes.
+watch([report, playing, turnable], () => {
+  if (playing.value && turnable.value && report.value && !busy.value) void readNext()
+})
 </script>
 
 <style scoped>
@@ -284,6 +357,7 @@ function pickColumn(index: number) {
 
 .cost-cut { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 36px; margin: 10px 0 12px; }
 .cost-cut > p { flex: 1 1 0; min-width: 9rem; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
+.cost-playback.v-btn { flex: none; margin-inline: -8px -6px; color: var(--cqa-muted); }
 .cost-splits { margin-inline-start: auto; }
 .cost-splits.v-btn { height: 32px; border-color: rgba(var(--v-theme-on-surface), 0.16); border-radius: 9px; letter-spacing: normal; }
 .cost-count { margin-inline-start: 20px; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }

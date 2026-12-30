@@ -495,6 +495,7 @@
                       :tone="qualityViolationColor(violation.severity)"
                       v-bind="evidenceChannel(selectedRow.channel_id, { channelType: 'facebook', channelName: selectedRow.channel_name })"
                       :customer-name="selectedRow.customer_name"
+                      :customer-photo="customerPhotoOf(selectedRow.conversation_id)"
                     />
                     <p v-if="violation.explanation" v-ascii-reveal="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
                     <p v-if="violation.suggestion" v-ascii-reveal="violation.suggestion" class="text-body-2 cqa-state is-success mb-0">
@@ -621,6 +622,7 @@ import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import { useEvidenceChannels } from '../composables/useEvidenceChannels'
+import { useConversationPhotos } from '../components/messages/useConversationPhotos'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -816,6 +818,11 @@ function validRange({ from, to }: { from: string; to: string }) {
 }
 const dateRangeValid = computed(() => validRange(draftScope.value))
 const canViewMessages = computed(() => authStore.canView('messages'))
+/** A Page's chat has one customer, so the photo of the conversation is theirs. */
+const customerPhotoOf = useConversationPhotos(() => tenantId.value, () => {
+  const row = canViewMessages.value ? selectedRow.value : null
+  return row?.quality_analysis?.violations?.some(violation => violation.evidence) ? [row.conversation_id] : []
+})
 const canResolve = computed(() => authStore.canEdit('service_quality'))
 const canEditPolicy = computed(() => authStore.canEdit('settings'))
 const channelOptions = computed(() => [

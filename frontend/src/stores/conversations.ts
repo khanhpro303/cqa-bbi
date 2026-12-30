@@ -40,6 +40,8 @@ export interface Message {
   sender_type: string
   sender_name: string
   sender_avatar_url?: string
+  /** Tells the senders apart; only there when their channel can give a photo (see useSenderPhotos). */
+  sender_key?: string
   content: string
   content_type: string
   attachments: string

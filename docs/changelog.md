@@ -1,5 +1,22 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Tin nhắn: lọc theo từng fanpage, “Chờ trả lời” đếm đúng hơn
+
+- **[Lọc theo từng Page](/usage/messages#tim-va-loc)**: rê chuột vào **Messenger** (hoặc nguồn nào có nhiều tài khoản) để chọn đúng một Page, kèm ảnh đại diện. Trên điện thoại thì chạm vào nút.
+- Hàng nguồn nằm trên một dòng, cuộn ngang được. Có thêm **Instagram** và **Shopee** (chưa kết nối thì bấm để sang Kênh chat), **TikTok** ghi **Sắp có**.
+- **[Chờ trả lời](/usage/messages#cho-tra-loi)** không còn đếm hội thoại khách chỉ gửi sticker, “ok”, “cảm ơn” ngay sau câu trả lời, hội thoại đã đánh dấu xử lý và chat nội bộ. Số này có thể giảm ngay khi cập nhật. Agent và Hỏi CQA lọc theo cùng cách.
+- Nút **Tất cả / Chưa đọc / Chờ trả lời** đang chọn có màu đỏ, không còn bị lệch khi số đếm dài.
+- Áp dụng cả máy tính lẫn điện thoại. Quyền và chatbot trả lời khách không đổi.
+
+## 30/12/2026 · Ảnh đại diện thật trong tin nhắn và biểu đồ chi phí
+
+- **[Tin nhắn](/usage/messages#anh-dai-dien)**: mỗi tin hiện ảnh của người nhắn, kể cả khách và người lạ trong nhóm, trên Messenger, Zalo OA và Zalo cá nhân. Trước đây chỉ nhân viên đã gắn Zalo có ảnh. Instagram và Shopee chưa cho CQA lấy ảnh nên vẫn hiện chữ cái đầu của tên.
+- Ảnh này cũng hiện ở các chỗ xem lại tin nhắn: Đánh giá, Bộ nhớ chat, Chất lượng dịch vụ, kết quả tác vụ.
+- **Biểu đồ chi phí AI** ở Trang chủ và [Nhật ký chi phí](/usage/cost-logs) hiện ảnh của người dùng và ảnh của kênh.
+- Kênh chưa có ảnh hiện **logo thật** của Zalo, Messenger, Instagram, Shopee thay cho biểu tượng chung, ở mọi trang.
+- Biểu đồ ở Trang chủ [tự chuyển cách chia sau mỗi 3 giây](/usage/dashboard#bieu-do-va-chi-phi), có nút dừng. Đang rê chuột, chạm hay xem sâu một khoản thì biểu đồ đứng yên.
+- Áp dụng cả máy tính lẫn điện thoại. Quyền và chatbot không đổi.
+
 ## 29/12/2026 · Giao việc cho AI trên mọi kênh
 
 - Agent công ty, trợ lý riêng và agent được chia việc con [đọc được hội thoại và file của mọi kênh](/admin/agent-tasks#hoi-thoai-moi-kenh): Zalo OA, Zalo cá nhân, Messenger, Instagram, Shopee. Lọc được khách đang chờ trả lời.

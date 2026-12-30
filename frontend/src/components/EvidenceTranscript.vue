@@ -7,7 +7,7 @@
     :aria-label="heading || t('evidence_chat_title')"
   >
     <div class="evidence-chat__head">
-      <v-icon size="13">{{ platformIcon }}</v-icon>
+      <img :src="platformLogo" alt="" width="14" height="14" />
       <span>{{ heading || t('evidence_chat_title') }}</span>
     </div>
     <template v-for="row in rows" :key="row.key">
@@ -32,7 +32,7 @@
               variant="badge"
               :title="row.displayName"
             />
-            <IdentityAvatar v-else :name="row.displayName" size="28" :title="row.displayName" />
+            <IdentityAvatar v-else :name="row.displayName" :src="photoOf(row)" size="28" :title="row.displayName" />
           </template>
         </div>
         <div class="evidence-chat__stack">
@@ -61,7 +61,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { channelTypeIcon, pancakePagePrefix } from '../utils/channel'
+import { channelLogoUrl } from '../utils/channel'
 import ChannelAvatar from './channels/ChannelAvatar.vue'
 import IdentityAvatar from './channels/IdentityAvatar.vue'
 import ChatAttachmentLink from './ChatAttachmentLink.vue'
@@ -81,6 +81,10 @@ const props = withDefaults(defineProps<{
   channelAvatarUrl?: string | null
   channelName?: string
   customerName?: string
+  /** Photos by the name of who wrote. */
+  photos?: Readonly<Record<string, string>>
+  /** The photo of the customer, where the chat has only one. */
+  customerPhoto?: string
   tone?: 'error' | 'warning' | 'neutral'
 }>(), {
   evidence: '',
@@ -89,6 +93,8 @@ const props = withDefaults(defineProps<{
   channelAvatarUrl: '',
   channelName: '',
   customerName: '',
+  photos: () => ({}),
+  customerPhoto: '',
   tone: 'neutral',
 })
 
@@ -99,7 +105,7 @@ const platform = computed(() => {
   return 'messenger'
 })
 
-const platformIcon = computed(() => (platform.value === 'zalo' ? 'mdi-chat-processing-outline' : pancakePagePrefix(props.channelType) ? channelTypeIcon(props.channelType) : 'mdi-facebook-messenger'))
+const platformLogo = computed(() => channelLogoUrl(props.channelType) || channelLogoUrl('facebook'))
 
 const messages = computed(() => {
   if (props.transcript?.length) return props.transcript
@@ -124,6 +130,9 @@ function displayNameOf(message: EvidenceMessage): string {
   if (message.role === 'customer') return props.customerName
   return ''
 }
+
+const photoOf = ({ message, displayName }: Row): string =>
+  message.avatarUrl || props.photos[displayName] || (message.role === 'customer' ? props.customerPhoto : '')
 
 const BURST_GAP_MS = 10 * 60 * 1000
 

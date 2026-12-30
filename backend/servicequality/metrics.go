@@ -118,6 +118,9 @@ type Timeline struct {
 	InvalidTimestamps int
 }
 
+// closingWindow is how long after a reply a thank-you asks for no answer.
+const closingWindow = 30 * time.Minute
+
 func IsClosing(m models.Message) bool {
 	if m.ContentType == "sticker" {
 		return true
@@ -231,7 +234,7 @@ func (b *timelineBuilder) message(m *models.Message) {
 	case "customer":
 		if b.out.Pending == nil {
 			first := b.out.Status == "no_request"
-			afterReply := b.out.Status == "answered" && !b.lastReply.IsZero() && m.SentAt.Sub(b.lastReply) <= 30*time.Minute
+			afterReply := b.out.Status == "answered" && !b.lastReply.IsZero() && m.SentAt.Sub(b.lastReply) <= closingWindow
 			if (afterReply || (first && m.ContentType == "sticker")) && IsClosing(*m) {
 				return
 			}

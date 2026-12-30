@@ -28,7 +28,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/inbox"
+	"github.com/vietbui/chat-quality-agent/mcp"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/servicequality"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
@@ -94,6 +96,27 @@ func (v inboxView) narrow(query *gorm.DB, name string) *gorm.DB {
 		return db.WaitingConversations(query)
 	}
 	return query
+}
+
+// inboxAnswered lists those of the waiting conversations in which nobody waits
+// for the company: what the customer wrote last asks for no answer, or, with
+// `colleagues`, it is a chat among staff.
+func inboxAnswered(ctx context.Context, tenantID string, waiting *gorm.DB, colleagues bool) ([]string, error) {
+	var ids []string
+	if err := waiting.Pluck("conversations.id", &ids).Error; err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	settled, err := servicequality.Settled(db.DB.WithContext(ctx), tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	internal := map[string]bool{}
+	if colleagues {
+		if internal, err = mcp.InternalConversations(ctx, tenantID, ids); err != nil {
+			return nil, err
+		}
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return !settled[id] && !internal[id] }), nil
 }
 
 func later(a, b time.Time) time.Time {

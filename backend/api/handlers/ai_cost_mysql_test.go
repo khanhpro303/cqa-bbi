@@ -175,6 +175,63 @@ func TestAICostDrillDownMySQL(t *testing.T) {
 	f.same("another company", len(other.ask(url.Values{})["rows"].([]any)), 0)
 }
 
+// People wear the photo CQA has of them, as everywhere else in the app.
+func TestAICostPeopleHavePhotosMySQL(t *testing.T) {
+	f := aiCostFixture{t, connectAgentsConsoleMySQL(t)}
+	now, other := time.Now(), pkg.NewUUID()
+	id := func(name string) string { return "face-" + name + "-" + f.tenant[:8] }
+	t.Cleanup(func() {
+		for _, tenant := range []string{f.tenant, other} {
+			db.DB.Where("group_id = ?", id("group")).Delete(&models.CRMGroupZaloMember{})
+			db.DB.Unscoped().Where("id = ?", id("group")).Delete(&models.CRMGroup{})
+			for _, m := range []any{&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.Channel{}, &models.UserTenant{}} {
+				db.DB.Where("tenant_id = ?", tenant).Delete(m)
+			}
+		}
+		db.DB.Where("id LIKE ?", "face-%-"+f.tenant[:8]).Delete(&models.User{})
+		db.DB.Where("id = ?", other).Delete(&models.Tenant{})
+	})
+	create := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			if err := db.DB.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	photo := func(name string) string { return "https://img.example/" + name + ".jpg" }
+	person := func(name, avatar string) *models.User {
+		return &models.User{ID: id(name), Email: id(name) + "@example.test", Name: name, Avatar: avatar, CreatedAt: now, UpdatedAt: now}
+	}
+	channel := models.Channel{ID: pkg.NewUUID(), TenantID: f.tenant, Name: "Zalo", ChannelType: "personal_zalo_import", ExternalID: "900", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now}
+	staff := func(tenant, zalo, user, avatar, status string) *models.ZaloWhitelist {
+		return &models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: zalo, Name: zalo, Avatar: avatar, Status: status, CreatedAt: now, UpdatedAt: now}
+	}
+	create(&models.Tenant{ID: other, Name: "Other", Slug: "face-" + other[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now}, &channel,
+		person("own", "mascot:robot"), person("linked", ""), person("stranger", "mascot:robot"),
+		&models.UserTenant{UserID: id("own"), TenantID: f.tenant, Role: "member"}, &models.UserTenant{UserID: id("linked"), TenantID: f.tenant, Role: "member"},
+		&models.UserTenant{UserID: id("stranger"), TenantID: other, Role: "member"},
+		staff(f.tenant, "501", id("own"), photo("own"), "active"), staff(f.tenant, "502", id("linked"), photo("linked"), "active"),
+		staff(f.tenant, "503", "", photo("staff"), "active"), staff(f.tenant, "504", "", "http://img.example/plain.jpg", "active"),
+		staff(other, "505", "", photo("elsewhere"), "active"),
+		&models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: f.tenant, ZaloUserID: "506", Name: "Khách", Avatar: photo("customer"), CreatedAt: now, UpdatedAt: now},
+		&models.CRMGroup{ID: id("group"), TenantID: f.tenant, ChannelID: channel.ID, ZaloGroupID: "777", Name: "Nhóm", CreatedAt: now, UpdatedAt: now},
+		&models.CRMGroupZaloMember{GroupID: id("group"), SenderID: "507", ZaloGroupID: "777", AccountExternalID: "900", ChannelID: channel.ID, Name: "Trong nhóm", Avatar: photo("member")})
+
+	want := map[string]any{id("own"): "mascot:robot", id("linked"): photo("linked"), id("stranger"): nil, "": nil,
+		"503": photo("staff"), "504": nil, "505": nil, "506": photo("customer"), "507": photo("member")}
+	for key := range want {
+		f.log(now, models.AIUsageLog{Source: "job", SenderExternalID: key, CostUSD: 1})
+	}
+	got := map[string]any{}
+	for _, part := range f.ask(url.Values{"group_by": {"employee"}, "limit": {"100"}})["rows"].([]any) {
+		row := part.(map[string]any)
+		got[row["key"].(string)] = row["avatar"]
+	}
+	f.same("photos", got, want)
+	f.same("the photo in the path", f.ask(url.Values{"employee": {"506"}})["filters"].([]any)[0].(map[string]any)["avatar"], photo("customer"))
+}
+
 // Hundreds of parts stay five and one: the rest are one sum, over time too.
 // Days are the company's days, and the period is held against the one before.
 func TestAICostTrendMySQL(t *testing.T) {

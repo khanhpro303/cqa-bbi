@@ -1,22 +1,7 @@
 <template>
-  <!-- Zalo OA always displays the official Zalo brand mark as its placeholder -->
+  <!-- A linked account renders its photo. Zalo OA always displays the Zalo logo. -->
   <v-avatar
-    v-if="isZaloOa"
-    :size="size"
-    :rounded="numericSize < 28 ? true : 'lg'"
-    v-bind="$attrs"
-  >
-    <v-img
-      :src="ZALO_LOGO_URL"
-      :alt="altText"
-      cover
-      eager
-    />
-  </v-avatar>
-
-  <!-- Linked accounts render their avatar when valid, falling back to the channel icon -->
-  <v-avatar
-    v-else-if="canRenderChannelAvatar"
+    v-if="canRenderChannelAvatar"
     :size="size"
     v-bind="$attrs"
   >
@@ -29,30 +14,44 @@
       @error="markAvatarFailed"
     >
       <template #placeholder>
-        <v-icon :color="channelTypeBareColor(type)" :size="placeholderIconSize">
-          {{ channelTypeIcon(type) }}
-        </v-icon>
+        <img v-if="logoUrl" class="channel-logo" :src="logoUrl" alt="" />
       </template>
     </v-img>
   </v-avatar>
 
+  <!-- Without a photo, the logo of the app -->
+  <v-avatar
+    v-else-if="logoUrl"
+    :size="size"
+    :rounded="numericSize < 28 ? true : 'lg'"
+    v-bind="$attrs"
+  >
+    <v-img
+      :src="logoUrl"
+      :alt="altText"
+      cover
+      eager
+    />
+  </v-avatar>
+
+  <!-- A type we do not know, such as that of a deleted channel -->
   <v-icon
     v-else-if="variant === 'bare'"
-    :color="channelTypeBareColor(type)"
+    color="medium-emphasis"
     :size="size"
     v-bind="$attrs"
   >
-    {{ channelTypeIcon(type) }}
+    mdi-chat
   </v-icon>
 
   <v-avatar
     v-else
-    :color="channelTypeColor(type)"
+    color="green"
     :size="size"
     v-bind="$attrs"
   >
     <v-icon color="white" :size="badgeIconSize">
-      {{ channelTypeIcon(type) }}
+      mdi-chat
     </v-icon>
   </v-avatar>
 </template>
@@ -60,11 +59,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  ZALO_LOGO_URL,
   avatarFailureKey,
-  channelTypeBareColor,
-  channelTypeColor,
-  channelTypeIcon,
+  channelLogoUrl,
   isSupportedAvatarUrl,
   isZaloOaChannel,
   normalizeAvatarUrl,
@@ -93,11 +89,12 @@ const failedAvatarKeys = ref<Record<string, boolean>>({})
 
 const type = computed(() => normalizeChannelType(props.channelType))
 const isZaloOa = computed(() => isZaloOaChannel(type.value))
+const logoUrl = computed(() => channelLogoUrl(type.value))
 const resolvedAvatarUrl = computed(() => normalizeAvatarUrl(props.avatarUrl))
 const failureKey = computed(() => avatarFailureKey(props.channelId, resolvedAvatarUrl.value))
 
 const canRenderChannelAvatar = computed(() => {
-  if (!resolvedAvatarUrl.value || !isSupportedAvatarUrl(resolvedAvatarUrl.value)) return false
+  if (isZaloOa.value || !resolvedAvatarUrl.value || !isSupportedAvatarUrl(resolvedAvatarUrl.value)) return false
   return !failedAvatarKeys.value[failureKey.value]
 })
 
@@ -120,5 +117,8 @@ const numericSize = computed(() => {
 })
 
 const badgeIconSize = computed(() => (numericSize.value < 28 ? Math.round(numericSize.value * 0.62) : Math.round(numericSize.value / 2)))
-const placeholderIconSize = computed(() => (props.variant === 'bare' ? props.size : badgeIconSize.value))
 </script>
+
+<style scoped>
+.channel-logo { display: block; width: 100%; height: 100%; }
+</style>

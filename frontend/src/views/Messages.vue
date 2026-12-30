@@ -24,7 +24,7 @@
         v-model:filters="filters"
         :open-id="openId"
         :extra="extra"
-        :kinds="kinds"
+        :sources="sources"
         :channels="channelOptions"
         :evaluated="evaluated"
         :avatar-of="row => avatarOf(row.channel_id, row.channel_type)"
@@ -35,11 +35,12 @@
         :offline="offline"
         :folded="room.folded"
         :can-export="auth.canEdit('messages')"
-        :channels-page="auth.canView('channels') ? `/${tenantId}/channels` : ''"
+        :channels-page="channelsPage"
         @open="openFromList"
         @more="loadMore"
         @reload="loadList"
         @export="exporting = true"
+        @connect="connect"
       />
 
       <ConversationPane
@@ -51,6 +52,7 @@
         :conversation-id="openId"
         :customer="customer"
         :photo="photoOf(openId)"
+        :sender-photo="senderPhoto"
         :group="shownConversation?.thread_type === 'group'"
         :channel="channel"
         :platform="platform"
@@ -83,7 +85,7 @@
       <!-- Nothing open yet -->
       <div v-else-if="!phone" class="messages-blank">
         <div class="messages-blank__scene" aria-hidden="true">
-          <span v-for="kind in channelTypes" :key="kind.value" class="messages-blank__bubble" :class="`is-${kind.value}`">
+          <span v-for="kind in channelTypes.slice(0, 3)" :key="kind.value" class="messages-blank__bubble" :class="`is-${kind.value}`">
             <ChannelAvatar :channel-type="kind.value" size="30" />
             <span class="messages-blank__line" /><span class="messages-blank__line" />
           </span>
@@ -111,6 +113,8 @@
           :can-reply="!!store.send?.allowed"
           :customer="customer"
           :channel="channel"
+          :photos="evidencePhotos"
+          :customer-photo="shownConversation?.thread_type === 'group' ? '' : photoOf(openId)"
           :evaluating="evaluating"
           :timeline="timeline"
           :groups="classified"
@@ -146,12 +150,13 @@ import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import { useElementWidth } from '../composables/useElementWidth'
 import { useKeyboardRoom } from '../composables/usePhoneScreen'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
-import { PANCAKE_TYPES, channelTypeLabel, isZaloOaChannel } from '../utils/channel'
+import { PANCAKE_TYPES, UPCOMING_TYPES, channelTypeLabel, isZaloOaChannel } from '../utils/channel'
 import { buildQcTimeline, type QcEvaluationGroup } from '../utils/qc-evaluation'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import ConversationPane from '../components/messages/ConversationPane.vue'
 import ExportDialog from '../components/messages/ExportDialog.vue'
 import InboxPane, { type InboxFilters } from '../components/messages/InboxPane.vue'
+import type { Source } from '../components/messages/SourceBar.vue'
 import RedThread from '../components/messages/RedThread.vue'
 import WorkLane from '../components/messages/WorkLane.vue'
 import { carry, still } from '../components/messages/motion'
@@ -160,6 +165,7 @@ import { saveText } from '../components/messages/saveText'
 import { messageWords } from '../components/messages/sendWords'
 import { useAuthImages } from '../components/messages/useAuthImages'
 import { useConversationPhotos } from '../components/messages/useConversationPhotos'
+import { photosByName, useSenderPhotos } from '../components/messages/useSenderPhotos'
 import { NEW_THREAD, useWorkThread } from '../components/messages/useWorkThread'
 import type { LaneTab } from '../components/messages/lane'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
@@ -216,8 +222,20 @@ function avatarOf(id?: string, type?: string): string {
   return type === 'personal_zalo_import' ? refreshedAvatar(id, listed) : listed
 }
 const channelTypes = computed(() => ['facebook', 'zalo_oa', 'personal_zalo_import', ...PANCAKE_TYPES.filter(type => channels.channels.some(item => item.channel_type === type))].map(type => ({ title: channelTypeLabel(type, t), value: type, channel_type: type })))
-/** The same types as a filter: a fanpage goes by the name of its chat app. */
-const kinds = computed(() => channelTypes.value.map(({ title, value }) => ({ title: value === 'facebook' ? 'Messenger' : title, value })))
+/** Who may not see the channels cannot be told what is connected: they can filter by all of them. */
+const channelsKnown = ref(false)
+const channelsPage = computed(() => (auth.canView('channels') ? `/${tenantId.value}/channels` : ''))
+/** The same types as a filter: a fanpage goes by the name of its chat app. What is not connected yet stands at the end. */
+const sources = computed<Source[]>(() => {
+  const known = channelTypes.value.map(item => item.value)
+  const rest = channelsKnown.value || !channelsPage.value ? PANCAKE_TYPES.filter(type => !known.includes(type)) : []
+  const source = (type: string, state: Source['state']): Source => ({
+    title: type === 'facebook' ? 'Messenger' : channelTypeLabel(type, t), value: type, state,
+    pages: channels.channels.filter(item => item.channel_type === type).map(item => ({ title: item.name, value: item.id, avatar_url: avatarOf(item.id, type) })),
+  })
+  return [...known.map(type => source(type, 'on')), ...rest.map(type => source(type, channelsPage.value ? 'off' : 'on')), ...UPCOMING_TYPES.map(type => source(type, 'soon'))]
+})
+function connect() { if (channelsPage.value) void router.push(channelsPage.value) }
 const channelOptions = computed(() => channels.channels
   .filter(item => (filters.value.kind ? item.channel_type === filters.value.kind : !filters.value.group || isZaloOaChannel(item.channel_type) || item.channel_type === 'personal_zalo_import'))
   .map(item => ({ title: item.name, value: item.id, channel_type: item.channel_type, avatar_url: avatarOf(item.id, item.channel_type) })))
@@ -278,6 +296,9 @@ const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger'
 const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search || filters.value.group ? undefined : row.value))
 const photoOf = useConversationPhotos(() => tenantId.value, () => [...store.conversations.map(item => item.id), ...(openId.value && !listed.value ? [openId.value] : [])])
 const findRow = () => (openId.value && !listed.value ? store.fetchLinked(tenantId.value, openId.value).catch(() => { /* Its header does without the channel. */ }) : undefined)
+const senderPhoto = useSenderPhotos(() => tenantId.value, () => (openId.value ? [{ conversationId: openId.value, messages: store.messages }] : []))
+/** In a group, two people may have one name: only the whole conversation tells. */
+const evidencePhotos = computed(() => (shownConversation.value?.thread_type === 'group' && (store.hasBefore || store.hasAfter) ? {} : photosByName(store.messages, senderPhoto)))
 const images = useAuthImages(() => store.messages)
 
 const loadingMessages = ref(false)
@@ -556,7 +577,7 @@ onMounted(async () => {
   store.reset(tenantId.value)
   work.chat.enter(tenantId.value, auth.user?.id ?? '', false)
   // Staff who read messages may not see the channel list: it only names and fills a filter.
-  if (auth.canView('channels')) void channels.fetchChannels(tenantId.value).catch(() => {})
+  if (auth.canView('channels')) void channels.fetchChannels(tenantId.value).then(() => { channelsKnown.value = true }).catch(() => {})
   void loadVerdicts()
   // A linked conversation does not wait for the list.
   ready = true

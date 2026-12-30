@@ -7,7 +7,7 @@
   </div>
   <RunTimeline v-else :label="t('msg_qc_history')" :runs="runs">
     <template #default="{ index }">
-      <QcSnapshotCard :snapshot="timeline[index]!" :latest="index === 0" :channel="channel" :customer-name="customer" :format-time="formatTime" />
+      <QcSnapshotCard :snapshot="timeline[index]!" :latest="index === 0" :channel="channel" :customer-name="customer" :photos="photos" :customer-photo="customerPhoto" :format-time="formatTime" />
     </template>
   </RunTimeline>
 </template>
@@ -21,7 +21,7 @@ import { qcVerdictTone } from './qcLabels'
 import QcSnapshotCard from './QcSnapshotCard.vue'
 import RunTimeline from './RunTimeline.vue'
 
-const props = defineProps<{ loading: boolean; timeline: QcSnapshot[]; channel: { id: string; type: string; name: string; avatarUrl: string }; customer: string }>()
+const props = defineProps<{ loading: boolean; timeline: QcSnapshot[]; channel: { id: string; type: string; name: string; avatarUrl: string }; customer: string; photos?: Readonly<Record<string, string>>; customerPhoto?: string }>()
 const { t, locale } = useI18n()
 const runs = computed(() => props.timeline.map(({ jobRunId, evaluatedAt, verdict }) => ({ id: jobRunId, at: evaluatedAt, tone: qcVerdictTone(verdict) })))
 const formatTime = (value: string | null | undefined) => exactTime(value, locale.value)

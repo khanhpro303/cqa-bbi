@@ -174,7 +174,7 @@ describe('Channels avatar rendering', () => {
     wrapper.unmount()
   })
 
-  it('renders personal Zalo avatar inside v-avatar with placeholder fallback icon', async () => {
+  it('renders personal Zalo avatar inside v-avatar with the Zalo logo as placeholder', async () => {
     const avatarUrl = 'https://s120-ava-talk.zadn.vn/avatar.jpg'
     const wrapper = mountChannels([makeChannel({ avatar_url: ` ${avatarUrl} ` })])
     await flushPromises()
@@ -187,7 +187,7 @@ describe('Channels avatar rendering', () => {
     const img = avatar.getComponent(VImgStub)
     expect(img.props('src')).toBe(avatarUrl)
     expect(img.props('alt')).toBe('Test Khải')
-    expect(img.get('.v-img-placeholder-stub .v-icon-stub').text().trim()).toBe('mdi-cellphone-link')
+    expect(img.get('.v-img-placeholder-stub img').attributes('src')).toBe('/assets/brand/zalo-logo.svg')
 
     // Bare fallback icon is not rendered outside v-avatar while the image is active
     const directIcons = card.findAll('.v-icon-stub').filter((icon) => !avatar.element.contains(icon.element))
@@ -209,11 +209,8 @@ describe('Channels avatar rendering', () => {
       card.getComponent(VImgStub).vm.$emit('error', brokenUrl)
       await nextTick()
 
-      expect(card.findComponent(VAvatarStub).exists()).toBe(false)
-      const fallbackIcon = card.getComponent(VIconStub)
-      expect(fallbackIcon.text().trim()).toBe('mdi-cellphone-link')
-      expect(fallbackIcon.props('color')).toBe('teal')
-      expect(fallbackIcon.props('size')).toBe('32')
+      expect(card.getComponent(VAvatarStub).props('size')).toBe('32')
+      expect(card.getComponent(VImgStub).props('src')).toBe('/assets/brand/zalo-logo.svg')
 
       mocks.get.mockResolvedValueOnce({ data: [makeChannel({ avatar_url: fixedUrl })] })
       await vi.advanceTimersByTimeAsync(channelAvatarRefreshIntervalMs)
@@ -228,7 +225,7 @@ describe('Channels avatar rendering', () => {
     }
   })
 
-  it('renders a Messenger fanpage avatar with Messenger placeholder fallback', async () => {
+  it('renders a Messenger fanpage avatar with the Messenger logo as placeholder', async () => {
     const avatarUrl = 'https://platform-lookaside.fbsbx.com/platform/profilepic/avatar.jpg'
     const wrapper = mountChannels([
       makeChannel({ id: 'ch-fb', channel_type: 'facebook', name: 'BBI Fanpage', avatar_url: ` ${avatarUrl} ` }),
@@ -242,14 +239,12 @@ describe('Channels avatar rendering', () => {
     const img = avatar.getComponent(VImgStub)
     expect(img.props('src')).toBe(avatarUrl)
     expect(img.props('alt')).toBe('BBI Fanpage')
-    const placeholder = img.get('.v-img-placeholder-stub .v-icon-stub')
-    expect(placeholder.text().trim()).toBe('mdi-facebook-messenger')
-    expect(placeholder.attributes('data-color')).toBe('indigo')
+    expect(img.get('.v-img-placeholder-stub img').attributes('src')).toBe('/assets/brand/messenger-logo.svg')
 
     wrapper.unmount()
   })
 
-  it('falls back to the Messenger icon when the fanpage avatar fails to load', async () => {
+  it('falls back to the Messenger logo when the fanpage avatar fails to load', async () => {
     const wrapper = mountChannels([
       makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'https://cdn.example.com/broken-fb.jpg' }),
     ])
@@ -259,29 +254,25 @@ describe('Channels avatar rendering', () => {
     card.getComponent(VImgStub).vm.$emit('error')
     await nextTick()
 
-    expect(card.findComponent(VAvatarStub).exists()).toBe(false)
-    const fallbackIcon = card.getComponent(VIconStub)
-    expect(fallbackIcon.text().trim()).toBe('mdi-facebook-messenger')
-    expect(fallbackIcon.props('color')).toBe('indigo')
-    expect(fallbackIcon.props('size')).toBe('32')
+    expect(card.getComponent(VAvatarStub).props('size')).toBe('32')
+    expect(card.getComponent(VImgStub).props('src')).toBe('/assets/brand/messenger-logo.svg')
 
     wrapper.unmount()
   })
 
   it.each([
-    { label: 'missing avatar_url', channel: makeChannel({ avatar_url: undefined }), icon: 'mdi-cellphone-link', color: 'teal' },
-    { label: 'unsafe avatar_url scheme', channel: makeChannel({ avatar_url: 'javascript:alert(1)' }), icon: 'mdi-cellphone-link', color: 'teal' },
-    { label: 'facebook missing avatar_url', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: undefined }), icon: 'mdi-facebook-messenger', color: 'indigo' },
-    { label: 'facebook unsafe avatar_url scheme', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'javascript:alert(1)' }), icon: 'mdi-facebook-messenger', color: 'indigo' },
-  ])('renders fallback icon for $label', async ({ channel, icon, color }) => {
+    { label: 'missing avatar_url', channel: makeChannel({ avatar_url: undefined }), logo: '/assets/brand/zalo-logo.svg' },
+    { label: 'unsafe avatar_url scheme', channel: makeChannel({ avatar_url: 'javascript:alert(1)' }), logo: '/assets/brand/zalo-logo.svg' },
+    { label: 'facebook missing avatar_url', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: undefined }), logo: '/assets/brand/messenger-logo.svg' },
+    { label: 'facebook unsafe avatar_url scheme', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'javascript:alert(1)' }), logo: '/assets/brand/messenger-logo.svg' },
+    { label: 'an Instagram channel', channel: makeChannel({ id: 'ch-ig', channel_type: 'instagram', avatar_url: undefined }), logo: '/assets/brand/instagram-logo.webp' },
+    { label: 'a Shopee channel', channel: makeChannel({ id: 'ch-sp', channel_type: 'shopee', avatar_url: undefined }), logo: '/assets/brand/shopee-logo.svg' },
+  ])('renders the logo of the app for $label', async ({ channel, logo }) => {
     const wrapper = mountChannels([channel])
     await flushPromises()
 
     const card = wrapper.get('article.v-card-stub')
-    expect(card.findComponent(VAvatarStub).exists()).toBe(false)
-    const renderedIcon = card.getComponent(VIconStub)
-    expect(renderedIcon.text().trim()).toBe(icon)
-    expect(renderedIcon.props('color')).toBe(color)
+    expect(card.getComponent(VImgStub).props('src')).toBe(logo)
 
     wrapper.unmount()
   })
