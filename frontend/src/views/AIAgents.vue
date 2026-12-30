@@ -48,7 +48,7 @@
       </v-tab>
     </v-tabs>
 
-    <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-2" />
+    <v-progress-linear v-if="loading && (loaded || tab !== 'teams')" indeterminate color="primary" class="mb-2" />
 
     <!-- Task models: also used by the AI Engine bot, so it works with agents off -->
     <TaskModelsPanel
@@ -108,98 +108,25 @@
     </v-card>
 
     <!-- Teams -->
-    <div v-if="tab === 'teams' && canViewAgents" data-testid="panel-teams">
-      <div class="d-flex align-center flex-wrap ga-2 mb-3">
-        <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 240px">{{ $t('ag_teams_intro') }}</div>
-        <v-btn v-if="canEdit" color="primary" prepend-icon="mdi-plus" :disabled="agents.length === 0" data-testid="team-create" @click="openTeam(null)">{{ $t('ag_create_team') }}</v-btn>
-      </div>
-      <v-card v-if="loaded && teams.length === 0" class="pa-8 text-center text-medium-emphasis">{{ $t('ag_teams_empty') }}</v-card>
-      <v-row>
-        <v-col v-for="team in teams" :key="team.id" cols="12" md="6">
-          <v-card class="pa-4 h-100" :data-testid="`team-card-${team.id}`">
-            <div class="d-flex align-center flex-wrap ga-1 mb-1">
-              <div class="text-subtitle-1 font-weight-bold mr-1">{{ team.name }}</div>
-              <v-chip v-if="team.is_default" size="x-small" color="primary" variant="tonal">{{ $t('ag_team_default_badge') }}</v-chip>
-              <v-chip v-if="team.kind === 'sales'" size="x-small" color="deep-orange" variant="tonal" :data-testid="`team-sales-${team.id}`">{{ $t('ag_team_sales_badge') }}</v-chip>
-              <v-chip v-if="!team.is_active" size="x-small" color="grey" variant="tonal">{{ $t('ag_inactive') }}</v-chip>
-              <v-spacer />
-              <div class="d-flex align-center ga-2">
-                <v-btn v-if="team.kind === 'sales' && canTestSales && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline"
-                  :data-testid="`team-sales-test-${team.id}`" @click="testChat.open('sales')">{{ $t('ag_test_open') }}</v-btn>
-                <v-btn v-if="team.kind !== 'sales' && canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="testChat.open('team', team.id)">{{ $t('ag_test_open') }}</v-btn>
-                <v-btn size="small" variant="outlined" :prepend-icon="canEditTeam(team) ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEditTeam(team) ? $t('edit') : $t('ag_view') }}</v-btn>
-              </div>
-            </div>
-            <div class="text-caption text-medium-emphasis persona-preview mb-3">
-              {{ team.persona_prompt ? team.persona_prompt : $t('ag_team_no_persona') }}
-            </div>
-
-            <div class="text-caption text-medium-emphasis mb-1">{{ $t('ag_team_members') }}</div>
-            <div class="d-flex flex-wrap ga-1 mb-3">
-              <v-chip
-                v-for="(m, i) in orderedMembers(team)"
-                :key="m.agent.id"
-                size="small"
-                :variant="m.on ? 'tonal' : 'outlined'"
-                :color="m.on ? audienceColor(m.agent.audience) : 'grey'"
-                :prepend-icon="team.default_agent_id === m.agent.id ? 'mdi-star' : undefined"
-              >{{ i + 1 }}. {{ m.agent.name }}</v-chip>
-              <span v-if="team.members.length === 0" class="text-caption text-warning">{{ $t('ag_team_no_members') }}</span>
-            </div>
-
-            <v-table v-if="team.kind !== 'sales'" density="compact" class="mb-2 who-table flex-shrink-0">
-              <tbody>
-                <tr v-for="aud in (['customer', 'staff'] as const)" :key="aud">
-                  <td class="text-medium-emphasis">{{ $t(`ag_sender_${aud}`) }}</td>
-                  <td>
-                    <span v-if="pickFor(team, aud)" class="font-weight-medium">{{ pickFor(team, aud)!.name }}</span>
-                    <v-chip v-else size="x-small" color="warning" variant="tonal" prepend-icon="mdi-volume-off">{{ $t('ag_silent') }}</v-chip>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-
-            <v-alert
-              v-if="team.silent.length && team.channels.length"
-              type="warning"
-              variant="tonal"
-              density="compact"
-              class="mb-2 flex-shrink-0"
-              :data-testid="`team-silent-alert-${team.id}`"
-            >
-              {{ $t('ag_team_silent_on_channels', { audiences: team.silent.map(a => $t(`ag_audience_${a}`).toLowerCase()).join(', '), n: team.channels.length }) }}
-            </v-alert>
-
-            <div v-if="team.kind === 'sales'" class="text-caption text-medium-emphasis mt-1">
-              <v-icon size="x-small" class="mr-1">mdi-handshake-outline</v-icon>
-              {{ $t('ag_team_sales_note') }}
-            </div>
-            <div v-else-if="team.channels.length" class="d-flex flex-wrap ga-1 mt-1">
-              <v-chip v-for="ch in team.channels" :key="ch.id" size="small" variant="outlined">
-                <ChannelAvatar :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="channelAvatarUrl(ch)" size="18" variant="bare" class="mr-1" aria-hidden="true" />
-                {{ ch.name }}
-              </v-chip>
-            </div>
-            <div v-else class="text-caption text-medium-emphasis mt-1">
-              <v-icon size="x-small" class="mr-1">mdi-connection</v-icon>
-              {{ $t('ag_team_no_channels') }}
-            </div>
-            <div v-if="canEdit && team.kind !== 'sales' && !team.is_default && team.is_active" class="mt-2">
-              <v-btn
-                size="small"
-                variant="text"
-                color="primary"
-                prepend-icon="mdi-star-outline"
-                :loading="settingDefault === team.id"
-                :disabled="!!settingDefault && settingDefault !== team.id"
-                :data-testid="`team-make-default-${team.id}`"
-                @click="makeDefaultTeam(team)"
-              >{{ $t('ag_team_make_default') }}</v-btn>
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-    </div>
+    <TeamBoard
+      v-if="tab === 'teams' && canViewAgents"
+      data-testid="panel-teams"
+      :teams="teams"
+      :loading="loading"
+      :loaded="loaded"
+      :agents-off="canViewAgentsCore && loaded && !settings.enabled"
+      :has-agents="agents.length > 0"
+      :can-create="canEdit"
+      :can-edit="canEditTeam"
+      :can-test="canTestTeam"
+      :members-of="memberStates"
+      :channel-avatar-url="channelAvatarUrl"
+      :setting-default="settingDefault"
+      @create="openTeam(null)"
+      @open="openTeam"
+      @test="testTeam"
+      @make-default="makeDefaultTeam"
+    />
 
     <!-- Channels -->
     <v-card v-if="tab === 'channels' && canViewAgentsCore" class="pa-4" data-testid="panel-channels">
@@ -305,6 +232,7 @@ import { useTestChatStore } from '../stores/testChat'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentDirectory from '../components/ai-agents/AgentDirectory.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
+import TeamBoard from '../components/ai-agents/TeamBoard.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import type { Agent, AgentKind, AgentSettings, BuiltinGuide, KnowledgeTag, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
@@ -347,6 +275,13 @@ function canEditAgent(id: string): boolean {
 }
 function canEditTeam(team: Team): boolean {
   return team.kind === 'sales' ? canEditSales.value : canEdit.value
+}
+function canTestTeam(team: Team): boolean {
+  return team.members.length > 0 && (team.kind === 'sales' ? canTestSales.value : canEdit.value)
+}
+function testTeam(team: Team) {
+  if (team.kind === 'sales') testChat.open('sales')
+  else testChat.open('team', team.id)
 }
 
 type Tab = 'agents' | 'teams' | 'channels' | 'tasks' | 'sessions' | 'models' | 'missions'
@@ -393,10 +328,6 @@ function showSnack(text: string, color = 'success') {
   snackText.value = text
   snackColor.value = color
   snackbar.value = true
-}
-
-function audienceColor(a: string): string {
-  return a === 'staff' ? 'indigo' : a === 'all' ? 'teal' : 'primary'
 }
 
 const defaultTeam = computed(() => teams.value.find(team => team.is_default && team.is_active) || null)
@@ -635,18 +566,3 @@ watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll,
 
 defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, openAgent, openTeam, reloadData, agentChanged, browserGrantSaved, browserTasksVersion, tab })
 </script>
-
-<style scoped>
-.persona-preview {
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 1.5em;
-}
-.who-table :deep(td) {
-  height: 32px !important;
-}
-</style>

@@ -86,8 +86,8 @@ function routeGet(overrides: Record<string, unknown> = {}) {
   }
 }
 
-// The agent list is its own component; render it so rows are visible.
-const stubs = { global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true, stubs: { AgentDirectory: false } } }
+// The agent list and the team cards are their own components; render them so rows are visible.
+const stubs = { global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true, stubs: { AgentDirectory: false, TeamBoard: false } } }
 
 function setRole(role: string) {
   setActivePinia(createPinia())
