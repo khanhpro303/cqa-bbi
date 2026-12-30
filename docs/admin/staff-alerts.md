@@ -43,3 +43,15 @@ Mỗi kênh cấu hình tối đa 12 luồng. Mỗi luồng chọn một nhân v
 - *Báo cả việc bot chuyển cho nhân viên*: việc sinh ra khi bot chuyển khách cho nhân viên đã được báo vào nhóm bàn giao, nên mặc định không báo lại ở đây.
 
 Mỗi việc chỉ báo một lần (ghi vào `last_alert_at` của việc). Nếu chắc chắn gửi thất bại, hệ thống bỏ đánh dấu để có thể thử lại. Nếu Zalo chưa xác nhận kết quả, hệ thống giữ đánh dấu để tránh báo trùng hoặc chuyển nhầm sang người khác. Tin không bao giờ gửi ngược vào chính nhóm chat sinh ra việc. Mọi lần gửi được ghi vào nhật ký thông báo với nguồn `internal_work`.
+
+### Trả lời tin báo việc trên Zalo {#tra-loi-tin-bao-viec}
+
+Người phụ trách **trích dẫn (Trả lời)** tin báo việc trong chat riêng với bot, trên Zalo cá nhân hoặc OA, rồi nhắn nội dung. Không cần gọi từ khóa mở phiên.
+
+1. Bot ghi nội dung và tệp đính kèm vào đúng việc, hiện trong lịch sử của thẻ.
+2. Bot báo cho nhân viên đã giao việc. Việc do khách nhờ thì bot không nhắn cho khách.
+3. Bot xác nhận lại với người nhắn. Việc vẫn mở cho tới khi có người đổi trạng thái ở trang **Việc nội bộ**.
+
+Điều kiện: kênh đang bật bot, Zalo đã xác minh, **đã gắn với tài khoản CQA** và là người phụ trách việc. Chưa đủ thì bot nói lý do và không ghi. Người không phụ trách mà đang nói chuyện với bot thì bot trả lời như bình thường. Chỉ áp dụng cho tin *Báo việc nội bộ mới* và tin cập nhật việc gửi từ khi có tính năng này, chưa áp dụng cho tin giao việc từ web và tin nhắc hạn.
+
+**Trong nhóm**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.

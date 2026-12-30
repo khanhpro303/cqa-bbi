@@ -350,23 +350,15 @@ func personalZaloInternalWorkTurnID(req personalZaloChatbotRequest) string {
 	return req.MessageID
 }
 
-// personalZaloRecordQuotedWork follows the native reply relationship directly
-// to a durable internal-work event. The database lookup is scoped to the exact
-// channel and conversation, so an old reply can update its original open work
-// after the short-lived handover matcher has expired.
-func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, []casework.Result, error) {
-	if req == nil {
-		return false, nil, nil
-	}
-	type quotedTurn struct {
-		req      personalZaloChatbotRequest
-		original string
-	}
-	turns := make([]quotedTurn, 0, len(req.InternbotTurnMessages)+1)
-	sourceMessages := 1
-	if len(req.InternbotTurnMessages) > 0 {
-		sourceMessages = len(req.InternbotTurnMessages)
-	}
+type personalZaloQuotedTurn struct {
+	req      personalZaloChatbotRequest
+	original string
+}
+
+// personalZaloQuotedTurns returns each message of the turn that natively quotes
+// another one, with only its own text, tags and attachments.
+func personalZaloQuotedTurns(req personalZaloChatbotRequest) []personalZaloQuotedTurn {
+	turns := make([]personalZaloQuotedTurn, 0, len(req.InternbotTurnMessages)+1)
 	seen := make(map[string]struct{}, len(req.InternbotTurnMessages)+1)
 	appendTurn := func(turnReq personalZaloChatbotRequest, quote *engine.ZaloReply) {
 		if quote == nil || !engine.ValidZaloReplyID(quote.MessageID) || turnReq.MessageID == "" {
@@ -377,10 +369,10 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 			return
 		}
 		seen[key] = struct{}{}
-		turns = append(turns, quotedTurn{req: turnReq, original: quote.MessageID})
+		turns = append(turns, personalZaloQuotedTurn{req: turnReq, original: quote.MessageID})
 	}
 	for _, message := range req.InternbotTurnMessages {
-		member := *req
+		member := req
 		member.MessageID, member.Text, member.SentAt = message.MessageID, message.Text, message.SentAt
 		member.SenderID, member.SenderName = message.SenderID, message.SenderName
 		member.ZaloReply = message.ZaloReply
@@ -403,7 +395,31 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 		}
 		appendTurn(member, member.ZaloReply)
 	}
-	appendTurn(*req, req.ZaloReply)
+	appendTurn(req, req.ZaloReply)
+	return turns
+}
+
+// personalZaloRecordQuotedWork follows the native reply relationship directly
+// to a durable internal-work event. The database lookup is scoped to the exact
+// channel and conversation, so an old reply can update its original open work
+// after the short-lived handover matcher has expired.
+func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, []casework.Result, error) {
+	return personalZaloRecordQuotes(ctx, channel, req, source, false)
+}
+
+// personalZaloRecordStaffQuotedWork is personalZaloRecordQuotedWork for staff
+// talking in a group: a quote that says nothing about the work is not matched,
+// so it stays in the turn as the ordinary message it is.
+func personalZaloRecordStaffQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, []casework.Result, error) {
+	return personalZaloRecordQuotes(ctx, channel, req, source, true)
+}
+
+func personalZaloRecordQuotes(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string, recordedOnly bool) (bool, []casework.Result, error) {
+	if req == nil {
+		return false, nil, nil
+	}
+	turns := personalZaloQuotedTurns(*req)
+	sourceMessages := max(len(req.InternbotTurnMessages), 1)
 
 	matchedMessages := make(map[string]bool, len(turns))
 	var outcomes []casework.Result
@@ -428,7 +444,7 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 		if err != nil {
 			return false, outcomes, err
 		}
-		if out.Matched {
+		if out.Matched && (out.Event.ID != "" || !recordedOnly) {
 			matchedMessages[quoted.req.MessageID] = true
 		}
 		if out.Event.ID != "" {
@@ -457,7 +473,8 @@ func dropPersonalZaloTurnMessages(req *personalZaloChatbotRequest, done map[stri
 			continue
 		}
 		remaining = append(remaining, message)
-		if text := strings.TrimSpace(message.Text); text != "" {
+		// The turn's text had its pairing codes hidden; the messages have not.
+		if text := strings.TrimSpace(redactPersonalZaloPairingCodes(message.Text)); text != "" {
 			parts = append(parts, text)
 		}
 	}

@@ -2513,7 +2513,7 @@ export default {
   iw_alert_tab: "Việc nội bộ",
   iw_alert_desc: "Chọn nhân viên hoặc nhóm nội bộ nhận thông báo khi bot ghi nhận việc mới. Bạn có thể dùng chung nhóm với Khiếu nại. Trên kênh Zalo cá nhân, bạn có thể chọn nhóm đã duyệt của tài khoản này hoặc nhóm nội bộ qua Zalo OA.",
   iw_alert_enabled: "Báo việc nội bộ mới",
-  iw_alert_enabled_hint: "Mỗi việc mới chỉ báo một lần. Khi có thông tin bổ sung, bot có thể gửi tin cập nhật riêng.",
+  iw_alert_enabled_hint: "Mỗi việc mới chỉ báo một lần. Khi có thông tin bổ sung, bot có thể gửi tin cập nhật riêng. Người phụ trách có tài khoản CQA trích dẫn tin báo trong chat riêng để ghi chú vào việc, không cần từ khóa.",
   iw_alert_notify_assignee: "Nhắn riêng người phụ trách",
   iw_alert_notify_assignee_hint: "Khi tin nhắn tag và giao việc cho một nhân viên, người đó nhận tin riêng. Nhân viên phải liên kết với Zalo OA hoặc tài khoản Zalo cá nhân của kênh. Không nhắn được thì báo theo luồng bên dưới.",
   iw_alert_default_title: "Khi việc không thuộc luồng nào",

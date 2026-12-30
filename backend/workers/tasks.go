@@ -1719,7 +1719,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// has expired. Interactive replies and explicit bot/session commands keep
 		// their specialized handling below. Collected turns retain their session
 		// fence above, so a delayed flush cannot update work from a stale session.
-		durableReply := liveHandoverEligible && !explicitCustomerStaffRequest && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
+		//
+		// Staff talking in the group rather than to the bot are recorded too,
+		// but in silence: a note a colleague wrote in the open raises no alert.
+		staffGroupReply := groupMember && zaloOAStaffTalksToGroup(ctx, payload, meta, sessionKey, matchedGroup.ZaloGroupID, userText,
+			isWhitelisted, botAccountMentioned, activeSessionID != "" || groupAssistant, staffGated)
+		durableReply := (liveHandoverEligible || staffGroupReply) && !explicitCustomerStaffRequest && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if durableReply {
@@ -1735,17 +1740,21 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
 				payload, nativeMentions, workAttachments)
 			for _, outcome := range outcomes {
+				if staffGroupReply && outcome.Event.Kind == "followup" {
+					continue
+				}
 				notifyWorkEvent(outcome)
 			}
 			if err != nil {
 				return err
 			}
-			if matched {
+			// A quote that said nothing about the work stays an ordinary line.
+			if matched && (!staffGroupReply || len(outcomes) > 0) {
 				// Real source bubbles in a collected turn were archived before
 				// collection. Keep an immediate reply in the same transcript path
 				// it would have taken without the durable-work shortcut.
 				if !payload.CollectedTurn {
-					if activeSessionID != "" {
+					if activeSessionID != "" && !staffGroupReply {
 						startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 							payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 							isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
@@ -1754,6 +1763,37 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 							matchedGroup.Name, messageText, memSenderName, isWhitelisted)
 					}
 				}
+				return nil
+			}
+		}
+		// Staff replying to a private work alert, session or not.
+		if isWhitelisted && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified && !payload.CollectedTurn && payload.Message.QuoteMsgID != "" &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			messageID := firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID)
+			reply, handled, err := engine.AnswerInternalWorkAlert(ctx, casework.AlertReply{
+				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID,
+				QuotedID: payload.Message.QuoteMsgID, TurnID: messageID,
+				Text: payload.Message.Text, Attachments: workAttachments, At: webhookTime(payload.Timestamp),
+			}, activeSessionID != "")
+			if err != nil {
+				return err
+			}
+			if handled {
+				if activeSessionID == "" {
+					archiveClosedTurn()
+				} else {
+					memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+						payload.Sender.ID, "", "", memSenderName, memCode, memCodes, true)
+					payload.Message.MsgID = messageID
+					ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName)
+				}
+				engine.DeliverOAInternalWorkAlertAnswer(ctx, *matchedChannel, payload.Sender.ID, messageID, func() error {
+					if err := adapter.SendMessage(ctx, payload.Sender.ID, reply); err != nil {
+						log.Printf("[internal-work-alert] ack to %s not confirmed: %v", payload.Sender.ID, err)
+						return err
+					}
+					return nil
+				})
 				return nil
 			}
 		}

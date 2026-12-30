@@ -348,6 +348,19 @@ func zaloOALiveWorkEligible(signed, isCustomer, isWhitelisted bool, groupID stri
 	return signed && isCustomer && !isWhitelisted && (strings.TrimSpace(groupID) == "" || groupMember)
 }
 
+// zaloOAStaffTalksToGroup reports whether a signed staff message in a group is
+// for the people there: it does not call the bot, which is not listening to the
+// group (botListening) or listens to staff only when they call it (staffGated),
+// and the sender is not in the middle of a conversation with it.
+func zaloOAStaffTalksToGroup(ctx context.Context, payload ZaloWebhookPayload, meta ChannelMetadata, sessionKey, groupID, text string,
+	isWhitelisted, botMentioned, botListening, staffGated bool) bool {
+	if !payload.SignatureVerified || !isWhitelisted || strings.TrimSpace(groupID) == "" || botMentioned ||
+		callsGroupBot(text, groupBotNames(meta), meta.SessionKeyword) {
+		return false
+	}
+	return !botListening || (staffGated && !staffEngaged(ctx, sessionKey, payload.Sender.ID))
+}
+
 func zaloOAStaffHandoverEligible(signed, isWhitelisted bool, groupID string, addressed bool) bool {
 	return signed && isWhitelisted && strings.TrimSpace(groupID) != "" && addressed
 }

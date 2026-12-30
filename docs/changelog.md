@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Trả lời tin báo việc ngay trên Zalo
+
+- Người phụ trách trích dẫn tin báo việc trong chat riêng với bot rồi nhắn: bot [ghi vào đúng việc](/admin/staff-alerts#tra-loi-tin-bao-viec), báo người giao và xác nhận lại. Không cần từ khóa. Có trên Zalo cá nhân và Zalo OA.
+- Cần tài khoản CQA đã gắn Zalo và là người phụ trách việc. Chưa đủ thì bot nói rõ lý do.
+- Trong nhóm, nhân viên trích dẫn tin của một việc để báo tiến độ thì hệ thống ghi vào việc đó, bot không nhắn gì.
+- Chỉ áp dụng cho tin báo gửi từ khi cập nhật. Cách bot trả lời khách không đổi.
+
 ## 30/12/2026 · Tin nhắn: lọc theo từng fanpage, “Chờ trả lời” đếm đúng hơn
 
 - **[Lọc theo từng Page](/usage/messages#tim-va-loc)**: rê chuột vào **Messenger** (hoặc nguồn nào có nhiều tài khoản) để chọn đúng một Page, kèm ảnh đại diện. Trên điện thoại thì chạm vào nút.
