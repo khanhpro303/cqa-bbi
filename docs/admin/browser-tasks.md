@@ -4,18 +4,31 @@ Agent có thể mở trang web, đọc thông tin và đề xuất thao tác tr�
 
 ## Chuẩn bị và theo dõi
 
-1. Vào **AI Engines → Trình duyệt MCP (Steel)**. Trang xếp theo thứ tự cần làm và ghi rõ bước nào còn thiếu: **API key Steel**, **Website agent được mở**, **Bật Trình duyệt MCP**, **Cấp quyền cho agent**. Một nút **Lưu** ở cuối trang lưu cả key lẫn cấu hình.
+1. Vào **AI Engines → Trình duyệt MCP**. Trang xếp theo thứ tự cần làm và ghi rõ bước nào còn thiếu: **Nhà cung cấp trình duyệt**, **Website agent được mở**, **Bật Trình duyệt MCP**, **Cấp quyền cho agent**. Một nút **Lưu** ở cuối trang lưu cả key lẫn cấu hình.
 2. Vào **Agents AI**, sửa agent, mở **Trình duyệt MCP** và bật **Cho agent này dùng trình duyệt**. Quyền này lưu cùng nút **Lưu** của agent. Nếu chỉ tra cứu, để trống **Được làm gì trên trang**.
 3. **Kiểm tra kết nối** mở website và có gọi model. Hãy tính đến chi phí của nhà cung cấp.
 4. Vào **Agents AI → Phiên agent → Giao việc trình duyệt**. Chọn agent, trang đích và mô tả mục tiêu, ví dụ “Đọc bảng thời gian giao hàng và tóm tắt theo từng vùng”.
 5. Theo dõi từng bước trong [Phiên agent](./agent-sessions.md). Trước khi duyệt, kiểm tra đúng website, tài khoản và nội dung thao tác. Khi cho phép mở một website mới, quyền áp dụng trên cả website cho tác vụ đó. Nếu trạng thái yêu cầu kiểm tra, đối chiếu kết quả thực tế trước khi quyết định tiếp tục.
+
+## Chọn nhà cung cấp trình duyệt
+
+Trình duyệt chạy trên máy chủ của nhà cung cấp. Cần key của ít nhất một nhà cung cấp, trừ khi máy chủ có runner riêng kèm Chromium. Dùng được cả hai cùng lúc.
+
+| | Steel | Kitesurf (Cloudflare) |
+| --- | --- | --- |
+| Website công khai | Có | Có |
+| Website cần đăng nhập | Có | Không |
+| Chi phí | Tính theo thời gian mở trình duyệt, kể cả lúc chờ duyệt | Đang thử nghiệm, Cloudflare chưa tính phí, có hạn mức theo tài khoản |
+| Website chống bot, nhiều video hoặc đồ họa | Có thể bị chặn | Dễ không chạy hơn Steel |
+
+Có key của cả hai thì chọn **Website không cần đăng nhập mở ở** Steel hay Kitesurf. Ai có quyền sửa **AI Engines** đều chọn được. Tác vụ dùng đăng nhập đã lưu luôn chạy ở Steel. Quyền của agent, danh sách website và bước duyệt giống nhau ở cả hai.
 
 ## Chạy trình duyệt ở Steel
 
 [Steel](https://steel.dev) cho thuê trình duyệt trên máy chủ của họ, nên trang web không chạy trên máy chủ CQA. Máy chủ chỉ tốn thêm khoảng 200 MB RAM khi có tác vụ và trả lại sau khoảng 10 phút không dùng.
 
 1. Tạo tài khoản tại [app.steel.dev](https://app.steel.dev) và lấy API key.
-2. Vào **AI Engines → Trình duyệt MCP (Steel)**, dán key vào bước **API key Steel**. Chỉ **Owner** thêm, đổi hoặc gỡ được key, vì mọi đăng nhập nằm trong tài khoản Steel của key đó.
+2. Vào **AI Engines → Trình duyệt MCP**, dán key vào ô Steel ở bước **Nhà cung cấp trình duyệt**. Chỉ **Owner** thêm, đổi hoặc gỡ được key, vì mọi đăng nhập nằm trong tài khoản Steel của key đó.
 3. Chọn website agent được mở, bật công tắc ở bước **Bật Trình duyệt MCP**, rồi bấm **Lưu** một lần. Steel kiểm tra key trước. Key sai thì phần còn lại chưa lưu và vẫn nằm trên trang.
 
 ### Website cần đăng nhập
@@ -40,6 +53,24 @@ CQA dùng đăng nhập có website trùng với trang bắt đầu của tác v
 
 Đổi hoặc gỡ API key thì CQA đóng các trình duyệt đang mở bằng key cũ. Key của tài khoản Steel khác thì phải đăng nhập lại các website.
 
+## Chạy trình duyệt ở Kitesurf (Cloudflare)
+
+[Kitesurf](https://developers.cloudflare.com/browser-run/kitesurf/) là trình duyệt của Cloudflare dành cho agent, chạy trong dịch vụ Browser Run và đang ở giai đoạn thử nghiệm.
+
+1. Trong Cloudflare, chép **Account ID** (32 ký tự) và [tạo API token](https://dash.cloudflare.com/profile/api-tokens) có quyền **Browser Run - Edit**. Nên tạo token riêng, chỉ có quyền này.
+2. Vào **AI Engines → Trình duyệt MCP**, nhập cả hai vào ô Kitesurf ở bước **Nhà cung cấp trình duyệt** rồi bấm **Lưu**. Chỉ **Owner** làm được. CQA mở thử một trình duyệt để kiểm tra trước khi lưu.
+3. Nếu đã có key Steel, chọn **Website không cần đăng nhập mở ở** Kitesurf.
+
+::: warning Trước khi dùng
+- Kitesurf không giữ đăng nhập. Tác vụ cần đăng nhập đã lưu mà chưa có key Steel thì dừng và báo cần key Steel.
+- Hết thời lượng trong ngày của tài khoản Cloudflare thì tác vụ dừng và ghi rõ lý do. Khi có quá nhiều trình duyệt mở cùng lúc, tác vụ xếp hàng rồi tự chạy lại.
+- Trang đang chờ duyệt được giữ tối đa 1 giờ. Quá giờ, hoặc runner trình duyệt khởi động lại (bản gộp: khi CQA khởi động lại), thì agent mở lại trang, mất phần đã nhập dở và có thể xin duyệt lại.
+- Duyệt cho agent sang website mới thì trình duyệt mở lại ở website đó, phần nhập dở và cookie của website trước không còn.
+- Nội dung trang đi qua máy chủ của Cloudflare.
+:::
+
+Đổi hoặc gỡ key không đóng trình duyệt Kitesurf đang mở: tác vụ đang chạy dùng nốt, tối đa 1 giờ. Token bị lộ thì thu hồi trong Cloudflare, gỡ trong CQA thôi chưa đủ. Gỡ key Kitesurf mà còn key Steel thì tác vụ mới, và tác vụ được duyệt sau đó, chạy ở Steel.
+
 ## Ghi chú kỹ thuật cho người vận hành
 
 Phần dưới dùng tên cấu hình và trạng thái tiếng Anh như trong dịch vụ trình duyệt.
@@ -57,14 +88,15 @@ new tasks are refused. They continue when the switch is on again.
 
 Browser Tasks needs `REDIS_URL` and one of two runners:
 
-- **Embedded, Steel only.** The app image contains `browser-mcp-runner` without
+- **Embedded, rented browsers only.** The app image contains `browser-mcp-runner` without
   Chromium and sets `BROWSER_MCP_EMBEDDED_DIR`. CQA starts it as the
-  unprivileged `node` user on loopback when the first Steel browser opens and
-  stops it after 10 quiet minutes. It holds 2 active and 4 parked browsers. A
-  workspace needs a Steel API key. No other setting is needed.
+  unprivileged `node` user on loopback when the first rented browser opens and
+  stops it after 10 minutes without any browser. It holds 2 active and 4 parked
+  browsers. A workspace needs a Steel or Kitesurf key. No other setting is needed.
 - **Separate, with its own Chromium.** Set `BROWSER_TASK_RUNNER_URL`, which takes
-  precedence. Workspaces without a Steel key use this Chromium. Workspaces with
-  a key open their browsers at Steel through the same runner.
+  precedence. Workspaces without a vendor key use this Chromium. Workspaces with
+  a key open their browsers at that vendor through the same runner. Kitesurf
+  needs a runner that reports `remote_auth` in its health check.
 
 The optional `docker-compose.browser-tasks.yml` overlay provides the separate
 runner and an HTTPS CONNECT proxy. CQA workers need MySQL and `REDIS_URL`. Chromium runs
@@ -111,11 +143,42 @@ person must change the setup: `steel_not_configured`, `steel_key_invalid`,
 The network must allow HTTPS and WebSocket connections from CQA, or from the
 separate runner, to Steel's hosts under `steel.dev`.
 
+### How Kitesurf browsers work
+
+The runner connects Playwright MCP to
+`wss://api.cloudflare.com/client/v4/accounts/{account_id}/browser-run/devtools/browser?browser=kitesurf`
+and sends the token in the `Authorization` header, never in the address. That
+connection is the browser: Cloudflare offers no session ID to return to, no
+saved profile and no live view, and closing the connection ends the browser.
+CQA names each one `ks-…` in `browser_tasks.remote_session`. Cloudflare ends a
+browser that gets no command for a minute, so the runner sends a harmless one
+every 20 seconds, also while the task waits for approval. If the runner
+restarts, the task opens a new browser and loads its page again. The runner also
+connects anew for a newly approved website, which starts a new browser there.
+
+The same block on other websites runs inside the browser as at Steel, because
+Cloudflare's own guardrails do not support Kitesurf. Kitesurf lets a request
+through when the runner does not decide within 5 seconds. CQA checks the
+website of the page again before the model sees a snapshot.
+
+The account ID and token are encrypted together in `app_settings`. A key change
+leaves open browsers alone: they end with their task or after an hour. The policy's `vendor` holds the choice for tasks
+without a saved sign-in. While it is empty, CQA uses Steel when there is a Steel
+key. A parked task keeps the browser it already has when the choice changes.
+HTTP 429 from Cloudflare keeps a task queued with `runner_busy`, unless the
+time for the day is used up. A task ends at once with `browser_not_configured`,
+`kitesurf_key_invalid`, `kitesurf_limit` or `browser_runner_outdated` when a
+person must change the setup, and with `steel_not_configured` when it needs a
+saved sign-in without a Steel key.
+
+The network must allow WebSocket connections from CQA, and from a separate
+runner, to `api.cloudflare.com`.
+
 ## Configure a workspace
 
-1. Open **AI Engines → Trình duyệt MCP (Steel)**. These settings apply to every
+1. Open **AI Engines → Trình duyệt MCP**. These settings apply to every
    agent. The page lists the steps in order and names the ones still missing.
-   One **Lưu** button saves the Steel key first, then the other settings.
+   One **Lưu** button saves the vendor keys first, then the other settings.
    Sign-ins are saved as they are added. Check the active and parked counts.
    Add safe HTTPS entry URLs and optional action pages. Choose the tools on each
    page and set 1,000–40,000 tokens and 30–600 seconds per new task. Turn on
@@ -255,8 +318,9 @@ or write permission. Without a runner these routes are unavailable.
 
 | Method and path | Request or response |
 | --- | --- |
-| `GET /settings`, `PUT /settings` | Version, enabled, sites, max_tokens and max_seconds. The response includes runner health and `steel` with `has_key` and `required` |
-| `PUT /settings/steel` | Owner only. `api_key`, checked with Steel before it is saved, or `clear_key`. Never returns the key |
+| `GET /settings`, `PUT /settings` | Version, enabled, sites, max_tokens, max_seconds and `vendor` (`steel` or `kitesurf`, kept when omitted). The response includes runner health, `steel` with `has_key` and `required`, `kitesurf` with `has_key`, and the `vendor` in use |
+| `PUT /settings/steel` | Owner only. `api_key`, checked with Steel before it is saved, or `clear_key`. Returns `has_key` and the `vendor` in use, never the key |
+| `PUT /settings/kitesurf` | Owner only. `account_id` and `api_token`, checked with Cloudflare before they are saved, or `clear_key`. Returns `has_key` and the `vendor` in use, never the key |
 | `GET /settings/logins`, `POST /settings/logins` | Saved sign-ins with their state. Create with `name`, `login_url` and optional `site_url` |
 | `DELETE /settings/logins/{loginId}` | Deletes the sign-in and its Steel profile. Returns `409` while it is in use |
 | `POST /settings/logins/{loginId}/session` | Opens the sign-in browser for 15 minutes. Returns `view_url`, which gives full control of it, only to the person who opened it. Others get `409` |

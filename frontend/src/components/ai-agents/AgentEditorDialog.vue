@@ -817,7 +817,7 @@ const visibleGroups = computed(() => {
   }).filter(g => g.tools.length > 0)
 })
 const browserMatches = computed(() => canViewBrowserSettings.value &&
-  foldText('Trình duyệt MCP Browser MCP Steel Playwright website').includes(foldText(toolQuery.value || '')))
+  foldText('Trình duyệt MCP Browser MCP Steel Kitesurf Cloudflare Playwright website').includes(foldText(toolQuery.value || '')))
 const panelKeys = computed(() => [
   ...visibleGroups.value.map(g => g.group),
   ...(browserMatches.value ? ['browser_mcp'] : []),

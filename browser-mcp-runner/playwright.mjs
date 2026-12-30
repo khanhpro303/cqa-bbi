@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const cli = join(dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js')
+const keepAliveMs = 20000
 const remoteGuard = fileURLToPath(new URL('./remote-guard.cjs', import.meta.url))
 
 export class BrowserCleanupError extends Error {}
@@ -28,6 +29,18 @@ function localBrowser(config, profile) {
     args.push('--executable-path', config.testExecutable)
   }
   return args
+}
+
+// The address grants control of the browser, and so does the key, so keep both
+// out of the process list. The egress proxy can't see this browser:
+// remote-guard.cjs applies the same websites inside it.
+export function remoteEnv({ origins, remote }) {
+  return {
+    PLAYWRIGHT_MCP_CDP_ENDPOINT: remote.endpoint,
+    BROWSER_MCP_REMOTE_ORIGINS: JSON.stringify(origins),
+    ...(remote.authorization ? { PLAYWRIGHT_MCP_CDP_HEADERS: 'Authorization: ' + remote.authorization } : {}),
+    ...(remote.keepAlive ? { BROWSER_MCP_REMOTE_KEEP_ALIVE_MS: String(keepAliveMs) } : {}),
+  }
 }
 
 export async function launchPlaywright(config, { profile, output }) {
@@ -58,13 +71,7 @@ export async function launchPlaywright(config, { profile, output }) {
     ),
   )
   env.HOME = profile
-  if (config.remote) {
-    // The address grants control of the browser, so keep it out of the
-    // process list. The egress proxy can't see this browser: remote-guard.cjs
-    // applies the same websites inside it.
-    env.PLAYWRIGHT_MCP_CDP_ENDPOINT = config.remote.endpoint
-    env.BROWSER_MCP_REMOTE_ORIGINS = JSON.stringify(config.origins)
-  }
+  if (config.remote) Object.assign(env, remoteEnv(config))
   const child = spawn(process.execPath, args, {
     cwd: output,
     detached: true,

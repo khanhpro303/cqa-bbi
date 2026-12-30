@@ -53,14 +53,12 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 		return
 	}
 	status, healthErr := a.Client.Health(ctx)
-	steelKey := false
+	var keys browseragent.Keys
 	if a.Browsers != nil {
-		key, err := a.Browsers.Logins.Key(ctx, tenant)
-		if err != nil {
+		if keys, err = a.Browsers.Keys(ctx, tenant); err != nil {
 			browserTaskError(c, err)
 			return
 		}
-		steelKey = key != ""
 	}
 	if c.Request.Method == http.MethodPut {
 		var next browseragent.Policy
@@ -73,13 +71,20 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 			configError(c, 503, "Dịch vụ trình duyệt trên máy chủ chưa phản hồi. Thử lại sau, hoặc tắt Trình duyệt MCP rồi lưu.")
 			return
 		}
-		if next.Enabled && status.RemoteOnly && !steelKey {
-			configError(c, 400, "Hãy lưu API key Steel trước khi bật Trình duyệt MCP.")
+		if next.Enabled && status.RemoteOnly && !keys.Any() {
+			configError(c, 400, "Hãy lưu key Steel hoặc Kitesurf trước khi bật Trình duyệt MCP.")
+			return
+		}
+		if next.Vendor == "" {
+			next.Vendor = policy.Vendor // a page loaded before this choice existed
+		}
+		if next.Enabled && !status.RemoteAuth && keys.Vendor(next.Vendor) == browseragent.VendorKitesurf {
+			configError(c, 400, runnerWithoutKitesurf)
 			return
 		}
 		origins := status.Origins
-		if steelKey {
-			// Steel opens the websites of each task. The runner's own list
+		if keys.Any() {
+			// A vendor opens the websites of each task. The runner's own list
 			// applies only to its own Chromium.
 			origins = next.Origins()
 		}
@@ -107,12 +112,13 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 	if healthErr == nil {
 		health = gin.H{"active": status.Active, "parked": status.Parked, "capacity": status.Capacity, "parked_capacity": status.ParkedCapacity, "task_origins": status.TaskOrigins}
 	}
-	var steel any
+	var steel, kitesurf any
 	if a.Browsers != nil {
-		steel = gin.H{"has_key": steelKey, "required": healthErr == nil && status.RemoteOnly}
+		steel = gin.H{"has_key": keys.Steel != "", "required": healthErr == nil && status.RemoteOnly}
+		kitesurf = gin.H{"has_key": keys.Kitesurf.Set()}
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "open_sites": policy.OpenSites, "sites": policy.Sites, "health": health, "steel": steel})
+	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "open_sites": policy.OpenSites, "sites": policy.Sites, "health": health, "steel": steel, "kitesurf": kitesurf, "vendor": keys.Vendor(policy.Vendor)})
 }
 
 func (a BrowserTaskAPI) grant(c *gin.Context) {

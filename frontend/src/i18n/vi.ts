@@ -1200,7 +1200,7 @@ export default {
   engine_operations: 'Vận hành AI',
   engine_langflow: 'Chatbot & Langflow',
   engine_prompts: 'Prompt tác vụ',
-  engine_browser: 'Trình duyệt MCP (Steel)',
+  engine_browser: 'Trình duyệt MCP',
   engine_data: 'Dữ liệu & tri thức',
   engine_memory: 'Bộ nhớ Astra DB',
   engine_parser: 'Đọc tài liệu',

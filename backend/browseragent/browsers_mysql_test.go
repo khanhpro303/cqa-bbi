@@ -1,13 +1,16 @@
 package browseragent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +33,12 @@ type remoteRunner struct {
 	leases []playwright.Lease
 	busy   bool
 	page   string
+	// A runner from before Kitesurf, how its next connection fails, and the
+	// tasks it was told to end, as "task/lease". It takes no such lease again.
+	outdated bool
+	refusal  string
+	silent   bool // it opens sessions but answers no tool call
+	released []string
 }
 
 func (r *remoteRunner) last() playwright.Lease {
@@ -43,6 +52,12 @@ func newRemoteRunner(t *testing.T) (*remoteRunner, *playwright.Client) {
 	state := &remoteRunner{}
 	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "browser_snapshot"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		state.mu.Lock()
+		refusal := state.refusal
+		state.mu.Unlock()
+		if refusal != "" {
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: refusal}}}, nil, nil
+		}
 		text := "### Page\n- Page URL: " + state.page + "\n### Snapshot\n```yaml\n- heading \"Private\"\n```"
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
@@ -56,15 +71,31 @@ func newRemoteRunner(t *testing.T) (*remoteRunner, *playwright.Client) {
 			if state.busy {
 				active = 1
 			}
-			_ = json.NewEncoder(w).Encode(playwright.Health{Active: active, Capacity: 1, TaskOrigins: true, RemoteBrowsers: true})
+			_ = json.NewEncoder(w).Encode(playwright.Health{Active: active, Capacity: 1, TaskOrigins: true, RemoteBrowsers: true, RemoteAuth: !state.outdated})
 		case r.URL.Path == "/sessions":
 			var lease playwright.Lease
 			_ = json.NewDecoder(r.Body).Decode(&lease)
 			state.leases = append(state.leases, lease)
+			if slices.Contains(state.released, lease.TaskID+"/"+lease.LeaseID) {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"session_id": uuid.NewString(), "remote": lease.Remote != nil})
 		case strings.HasSuffix(r.URL.Path, "/mcp"):
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if state.silent && bytes.Contains(body, []byte(`"tools/call"`)) {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			state.mu.Unlock() // a tool of this server reads the state
 			tools.ServeHTTP(w, r)
+			state.mu.Lock()
+		case strings.HasPrefix(r.URL.Path, "/tasks/"):
+			_, task, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/tasks/"), "/")
+			state.released = append(state.released, task)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -495,7 +526,7 @@ func TestTaskEndsWhenSetupIsMissingMySQL(t *testing.T) {
 	}
 }
 
-// CQA's own runner has no Chromium, so a company without a Steel key can't
+// CQA's own runner has no Chromium, so a company without a vendor key can't
 // start a task on it.
 func TestEmbeddedRunnerNeedsSteelKeyMySQL(t *testing.T) {
 	store := mysqlFixture(t)
@@ -509,10 +540,10 @@ func TestEmbeddedRunnerNeedsSteelKeyMySQL(t *testing.T) {
 	}
 	browsers := Browsers{Runner: client, Policies: &Policies{DB: store.DB}, Logins: Logins{DB: store.DB, EncryptionKey: testEncryptionKey}}
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), EntryURL: "https://erp.example.com/"}
-	if err := browsers.Ready(t.Context(), task); !errors.Is(err, steelMissing) {
+	if err := browsers.Ready(t.Context(), task); !errors.Is(err, vendorMissing) {
 		t.Fatal(err)
 	}
-	if _, err := browsers.Open(t.Context(), task, playwright.Lease{}); !errors.Is(err, steelMissing) {
+	if _, err := browsers.Open(t.Context(), task, playwright.Lease{}); !errors.Is(err, vendorMissing) {
 		t.Fatal(err)
 	}
 }

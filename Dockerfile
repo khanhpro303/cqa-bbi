@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --ignore-scripts
 COPY backend/cloudifyorders/vietqr-node/generate.mjs ./
 
-# The browser runner connects only to Steel browsers here, so the image needs no
+# The browser runner connects only to rented browsers here, so the image needs no
 # Chromium. browser-mcp-runner/Dockerfile builds the runner that has its own.
 FROM node:22-alpine AS browser-runner-builder
 WORKDIR /app/browser-mcp-runner
@@ -84,7 +84,7 @@ COPY --chmod=0755 scripts/start_cqa_app.sh /app/start-cqa-app
 
 RUN mkdir -p /var/lib/cqa/files && \
     install -d -o node -g node /var/lib/cqa-browser-mcp
-# The server starts this runner itself when a company uses Steel browsers.
+# The server starts this runner itself when a company uses rented browsers.
 ENV BROWSER_MCP_EMBEDDED_DIR=/app/browser-mcp-runner
 
 EXPOSE 8080

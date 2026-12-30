@@ -96,7 +96,7 @@ func (c *Client) idle() bool {
 }
 
 func (e *embedded) health() Health {
-	return Health{Capacity: embeddedSessions, ParkedCapacity: embeddedParked, TaskOrigins: true, RemoteBrowsers: true, RemoteOnly: true}
+	return Health{Capacity: embeddedSessions, ParkedCapacity: embeddedParked, TaskOrigins: true, RemoteBrowsers: true, RemoteAuth: true, RemoteOnly: true}
 }
 
 func (e *embedded) alive() bool {

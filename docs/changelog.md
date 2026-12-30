@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Trình duyệt MCP: thêm Kitesurf của Cloudflare
+
+- Ngoài Steel, agent mở được website bằng [Kitesurf (Cloudflare)](/admin/browser-tasks#chon-nha-cung-cap-trinh-duyet). Kitesurf đang thử nghiệm và chưa tính phí, có hạn mức theo tài khoản Cloudflare.
+- **AI Engines → Trình duyệt MCP** có bước **Nhà cung cấp trình duyệt**: Owner thêm key, người có quyền sửa AI Engines chọn nơi mở website không cần đăng nhập. Có cả trên điện thoại.
+- Website có đăng nhập đã lưu vẫn luôn chạy ở Steel. Công ty đang dùng Steel không cần làm gì, mọi thứ chạy như cũ.
+- Quyền của agent, danh sách website, bước duyệt và chatbot trả lời khách không đổi.
+
 ## 30/12/2026 · Second brain: nhờ thêm phòng ban được chỉ đúng cách
 
 - Bot không sửa được `AGENTS.md` và `MEMORY.md`. Nay bot biết điều này ngay từ đầu: nhờ [thêm phòng ban](/admin/drive-knowledge#danh-sach-phong-ban) thì bot chỉ các bước làm, không hỏi quyền đọc rồi mới báo không sửa được. Có ở Hỏi CQA, Telegram và Zalo.

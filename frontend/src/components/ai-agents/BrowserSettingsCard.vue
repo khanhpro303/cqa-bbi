@@ -1,4 +1,4 @@
-<!-- The company's browser for agents, in the order it is set up: Steel key,
+<!-- The company's browser for agents, in the order it is set up: vendor keys,
      websites, the switch, then access per agent. One button saves it all. -->
 <template>
   <v-card ref="card" class="browser-settings" data-testid="browser-settings">
@@ -32,32 +32,24 @@
               <span class="cqa-pill" :class="step.tone" :data-testid="`browser-step-${step.key}-state`">{{ step.state }}</span>
             </div>
 
-            <!-- Steel key -->
-            <template v-if="step.key === 'key'">
-              <p class="step-text">{{ t(settings.steel?.required || !settings.health ? 'bw_steel_desc' : 'bw_steel_desc_optional') }}</p>
-              <div v-if="canSetKey" class="key-row">
-                <v-text-field
-                  v-model="apiKey"
-                  :label="t(hasKey ? 'bw_steel_key_new' : 'bw_steel_key')"
-                  :placeholder="hasKey ? '••••••••' : ''"
-                  :persistent-placeholder="hasKey"
-                  type="password"
-                  autocomplete="new-password"
-                  density="compact"
-                  :hint="hasKey ? t(apiKey.trim() ? 'bw_steel_replace' : 'bw_steel_keep') : undefined"
-                  persistent-hint
-                  hide-details="auto"
-                  :error-messages="fieldErrors.key"
-                  data-field
-                  data-testid="steel-key"
-                  @update:model-value="fixed('key')"
-                  @keydown.enter.prevent="save"
-                />
-                <v-btn v-if="hasKey" variant="text" color="error" data-testid="steel-clear" @click="removingKey = true">{{ t('bw_remove') }}</v-btn>
-              </div>
-              <p v-else class="text-body-2" data-testid="steel-owner-only">{{ t('bw_key_owner') }}</p>
-              <a v-if="canSetKey" href="https://app.steel.dev" target="_blank" rel="noopener noreferrer" class="text-body-2 d-inline-block mt-2">{{ t('bw_steel_get_key') }}</a>
-            </template>
+            <!-- Browser vendors and their keys -->
+            <BrowserVendors
+              v-if="step.key === 'key'"
+              v-model:steel-key="apiKey"
+              v-model:account-id="accountId"
+              v-model:api-token="apiToken"
+              v-model:preferred="settings.vendor"
+              :steel="settings.steel"
+              :kitesurf="settings.kitesurf"
+              :optional="!!settings.health && !settings.steel?.required"
+              :choice="choice"
+              :can-set-key="canSetKey"
+              :readonly="readonly"
+              :errors="fieldErrors"
+              @fixed="fixed"
+              @remove="removing = $event"
+              @submit="save"
+            />
 
             <!-- Websites and their sign-ins -->
             <template v-else-if="step.key === 'sites'">
@@ -103,7 +95,7 @@
                 </details>
               </div>
               <v-btn v-if="!readonly" size="small" variant="tonal" prepend-icon="mdi-plus" data-testid="browser-site-add" @click="addSite">{{ t(settings.open_sites ? 'bw_site_add_shortcut' : 'bw_site_add') }}</v-btn>
-              <p v-if="!settings.steel?.required && !hasKey" class="step-text mt-2">{{ t('bw_sites_own_browser') }}</p>
+              <p v-if="!settings.steel?.required && !anyKey" class="step-text mt-2">{{ t('bw_sites_own_browser') }}</p>
 
               <template v-if="settings.steel">
                 <v-divider class="my-4" />
@@ -159,14 +151,14 @@
       </footer>
     </template>
 
-    <v-dialog v-model="removingKey" max-width="440" @after-leave="keyFocusBack">
-      <v-card data-testid="steel-confirm">
-        <v-card-title class="text-wrap">{{ t('bw_key_delete') }}</v-card-title>
-        <v-card-text>{{ t('bw_key_delete_body') }}</v-card-text>
+    <v-dialog :model-value="!!removing" max-width="440" @update:model-value="removing = null" @after-leave="keyFocusBack">
+      <v-card v-if="removing" data-testid="key-confirm">
+        <v-card-title class="d-flex align-center ga-2 text-wrap"><img :src="BROWSER_VENDORS[removing].logo" alt="" width="20" height="20" class="flex-shrink-0">{{ t('bw_key_delete', { vendor: BROWSER_VENDORS[removing].name }) }}</v-card-title>
+        <v-card-text>{{ t(`bw_${removing}_delete_body`) }}</v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="removingKey = false">{{ t('cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" data-testid="steel-confirm-remove" @click="clearKey">{{ t('bw_remove') }}</v-btn>
+          <v-btn variant="text" @click="removing = null">{{ t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" data-testid="key-confirm-remove" @click="clearKey(removing)">{{ t('bw_remove') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -180,9 +172,10 @@ import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { useFocusBack } from '../../utils/focusBack'
 import BrowserLogins from './BrowserLogins.vue'
+import BrowserVendors from './BrowserVendors.vue'
 import {
-  BROWSER_ACTIONS, browserError, browserMissing, isExactHTTPSURL,
-  type BrowserHealth, type BrowserTenantSettings,
+  BROWSER_ACTIONS, BROWSER_VENDORS, browserError, browserMissing, isExactHTTPSURL,
+  type BrowserHealth, type BrowserTenantSettings, type BrowserVendor,
 } from './browserTypes'
 
 interface ActionPageDraft { key: number; url: string; tools: string[] }
@@ -196,6 +189,8 @@ interface TenantDraft {
   sites: SiteDraft[]
   health: BrowserHealth | null
   steel: BrowserTenantSettings['steel']
+  kitesurf: BrowserTenantSettings['kitesurf']
+  vendor: BrowserVendor | ''
 }
 interface Step { key: 'key' | 'sites' | 'service' | 'agents'; done: boolean; state: string; tone: string }
 
@@ -217,9 +212,11 @@ const error = ref('')
 const fieldErrors = ref<Record<string, string>>({})
 // Somebody else changed the settings on screen: only a reload gets further.
 const conflict = ref(false)
-const removingKey = ref(false)
-const keyFocusBack = useFocusBack(() => removingKey.value)
+const removing = ref<BrowserVendor | null>(null)
+const keyFocusBack = useFocusBack(() => !!removing.value)
 const apiKey = ref('')
+const accountId = ref('')
+const apiToken = ref('')
 const card = ref<ComponentPublicInstance | null>(null)
 // Inside v-for a plain ref would hold a list.
 let loginList: InstanceType<typeof BrowserLogins> | null = null
@@ -234,9 +231,11 @@ const corrected = reactive(new Set<number>())
 let nextKey = 1
 
 const settings = ref<TenantDraft>({
-  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, open_sites: false, sites: [], health: null, steel: null,
+  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, open_sites: false, sites: [], health: null, steel: null, kitesurf: null, vendor: '',
 })
+// Sign-ins need the Steel key. For everything else either vendor will do.
 const hasKey = computed(() => !!settings.value.steel?.has_key)
+const anyKey = computed(() => hasKey.value || !!settings.value.kitesurf?.has_key)
 
 // What is saved, by step. Version and health change without any edit.
 interface Fingerprint { sites: string; service: string }
@@ -245,14 +244,20 @@ const fingerprint = (from: BrowserTenantSettings): Fingerprint => ({
     Object.entries(site.actions || {}).map(([url, tools]) => [url, [...new Set(tools)]])])]),
   service: JSON.stringify([!!from.enabled, from.max_tokens, from.max_seconds]),
 })
-const saved = ref<Fingerprint & { enabled: boolean; hasSites: boolean } | null>(null)
+const saved = ref<Fingerprint & { enabled: boolean; hasSites: boolean; vendor: BrowserVendor | '' } | null>(null)
 const current = computed(() => fingerprint(toAPI()))
 // The API form drops a page listed twice, but on screen it is an edit to correct.
 const pageTwice = computed(() => settings.value.sites.some(site => new Set(site.pages.map(page => page.url.trim())).size < site.pages.length))
 const sitesDirty = computed(() => !!saved.value && (saved.value.sites !== current.value.sites || pageTwice.value))
 const serviceDirty = computed(() => !!saved.value && saved.value.service !== current.value.service)
-const keyDirty = computed(() => canSetKey.value && !!settings.value.steel && !!apiKey.value.trim())
-const dirty = computed(() => keyDirty.value || sitesDirty.value || serviceDirty.value)
+const steelDirty = computed(() => canSetKey.value && !!settings.value.steel && !!apiKey.value.trim())
+const kitesurfDirty = computed(() => canSetKey.value && !!settings.value.kitesurf && !!(accountId.value.trim() || apiToken.value.trim()))
+// With one vendor there is nothing to choose.
+const choice = computed(() => (hasKey.value || steelDirty.value) && (!!settings.value.kitesurf?.has_key || kitesurfDirty.value))
+const vendorDirty = computed(() => !!saved.value && choice.value && settings.value.vendor !== saved.value.vendor)
+const keyDirty = computed(() => steelDirty.value || kitesurfDirty.value || vendorDirty.value)
+const policyDirty = computed(() => vendorDirty.value || sitesDirty.value || serviceDirty.value)
+const dirty = computed(() => keyDirty.value || policyDirty.value)
 const unsaved = computed(() => [
   ...(keyDirty.value ? [t('bw_step_key')] : []),
   ...(sitesDirty.value ? [t('bw_step_sites')] : []),
@@ -263,7 +268,7 @@ const ready = computed(() => !loading.value && !loadFailed.value)
 // An offline service cannot say whether it needs the key, so assume it does.
 const keyNeeded = computed(() => {
   const { steel, health } = settings.value
-  return !!steel && !steel.has_key && (steel.required || !health)
+  return !!steel && !anyKey.value && (steel.required || !health)
 })
 const steps = computed<Step[]>(() => {
   const { steel, open_sites, sites, enabled } = settings.value
@@ -271,9 +276,9 @@ const steps = computed<Step[]>(() => {
   const list: Step[] = []
   if (steel) {
     list.push({
-      key: 'key', done: steel.has_key && !keyDirty.value,
-      state: t(keyDirty.value ? 'bw_unsaved_short' : steel.has_key ? 'bw_key_ready' : needsKey ? 'bw_steel_off' : 'bw_optional'),
-      tone: keyDirty.value ? 'is-info' : steel.has_key ? 'is-success' : needsKey ? 'is-warning' : 'is-quiet',
+      key: 'key', done: anyKey.value && !keyDirty.value,
+      state: t(keyDirty.value ? 'bw_unsaved_short' : anyKey.value ? 'bw_key_ready' : needsKey ? 'bw_key_none' : 'bw_optional'),
+      tone: keyDirty.value ? 'is-info' : anyKey.value ? 'is-success' : needsKey ? 'is-warning' : 'is-quiet',
     })
   }
   const hasSites = open_sites || sites.length > 0
@@ -324,16 +329,18 @@ function apply(data: BrowserTenantSettings) {
     open_sites: !!data.open_sites,
     health: data.health || null,
     steel: data.steel ? { ...data.steel } : null,
+    kitesurf: data.kitesurf ? { ...data.kitesurf } : null,
+    vendor: data.vendor || '',
     sites: (data.sites || []).map(site => ({
       key: rows.get(site.entry_url) ?? nextKey++,
       entry_url: site.entry_url,
       pages: Object.entries(site.actions || {}).map(([url, tools]) => ({ key: nextKey++, url, tools: [...tools] })),
     })),
   }
-  const { enabled, open_sites, sites } = settings.value
+  const { enabled, open_sites, sites, vendor } = settings.value
   corrected.clear()
   if (enabled !== saved.value?.enabled) grantedAgents.value = undefined
-  saved.value = { ...fingerprint(data), enabled, hasSites: open_sites || sites.length > 0 }
+  saved.value = { ...fingerprint(data), enabled, hasSites: open_sites || sites.length > 0, vendor }
 }
 
 function toAPI(): BrowserTenantSettings {
@@ -343,6 +350,9 @@ function toAPI(): BrowserTenantSettings {
     max_tokens: Number(settings.value.max_tokens),
     max_seconds: Number(settings.value.max_seconds),
     open_sites: settings.value.open_sites,
+    // Left out, the server keeps the stored choice. The one on screen is only
+    // the vendor in use, which changes with the keys.
+    vendor: (vendorDirty.value && settings.value.vendor) || undefined,
     sites: settings.value.sites.map(site => ({
       entry_url: site.entry_url.trim(),
       actions: Object.fromEntries(site.pages.map(page => [page.url.trim(), [...new Set(page.tools)]])),
@@ -364,6 +374,8 @@ const pageError = (site: SiteDraft) => site.pages.some(page => fieldErrors.value
 // A corrected field is no longer red.
 function fixed(name: string) {
   delete fieldErrors.value[name]
+  // A key for either vendor will do.
+  if (name.startsWith('kitesurf_') && !steelDirty.value) delete fieldErrors.value.key
 }
 
 function fold(key: number | 'limits', event: Event) {
@@ -406,7 +418,11 @@ function validate(): boolean {
     })
   })
   if (enabled && !sites.length && !open_sites) errors.sites = t('bw_need_site')
-  if (enabled && steel?.required && !steel.has_key && !keyDirty.value) errors[canSetKey.value ? 'key' : 'enabled'] = t(canSetKey.value ? 'bw_need_key' : 'bw_need_key_owner')
+  if (kitesurfDirty.value) {
+    if (!/^[0-9a-f]{32}$/i.test(accountId.value.trim())) errors.kitesurf_account = t('bw_kitesurf_account_invalid')
+    if (!apiToken.value.trim()) errors.kitesurf_token = t('bw_kitesurf_token_missing')
+  }
+  if (enabled && steel?.required && !anyKey.value && !keyDirty.value) errors[canSetKey.value ? 'key' : 'enabled'] = t(canSetKey.value ? 'bw_need_key' : 'bw_need_key_owner')
   fieldErrors.value = errors
   return Object.keys(errors).length === 0
 }
@@ -438,7 +454,7 @@ async function load() {
   conflict.value = false
   error.value = ''
   fieldErrors.value = {}
-  apiKey.value = ''
+  apiKey.value = accountId.value = apiToken.value = ''
   grantedAgents.value = undefined
   try {
     const { data } = await api.get(`/tenants/${tenant}/browser-tasks/settings`)
@@ -469,14 +485,19 @@ async function catchUp(): Promise<boolean> {
   const before = saved.value
   const same = !!before && server.service === before.service && server.sites === before.sites
   const mine = current.value
+  const vendor = data.vendor || ''
+  const chosen = vendorDirty.value ? settings.value.vendor : vendor
   if (same) {
     settings.value.version = data.version
     settings.value.health = data.health || null
     settings.value.steel = data.steel ? { ...data.steel } : null
+    settings.value.kitesurf = data.kitesurf ? { ...data.kitesurf } : null
+    before.vendor = vendor
   } else if ((sitesDirty.value || serviceDirty.value) && (server.sites !== mine.sites || server.service !== mine.service)) {
     conflict.value = true
     return false
   } else apply(data)
+  settings.value.vendor = chosen
   void loadGranted()
   return true
 }
@@ -494,13 +515,22 @@ async function refresh() {
   }
 }
 
-async function putKey(body: { api_key: string } | { clear_key: true }) {
+async function putKey(vendor: BrowserVendor, body: object) {
   changes++
-  const { data } = await api.put(`/tenants/${props.tenantId}/browser-tasks/settings/steel`, body)
-  apiKey.value = ''
-  if (settings.value.steel) settings.value.steel.has_key = !!data.has_key
+  const { data } = await api.put(`/tenants/${props.tenantId}/browser-tasks/settings/${vendor}`, body)
+  const shown = choice.value ? settings.value.vendor : ''
+  if (vendor === 'steel') apiKey.value = ''
+  else accountId.value = apiToken.value = ''
+  const state = settings.value[vendor]
+  if (state) state.has_key = !!data.has_key
+  // A key added or removed can move the websites without a sign-in. The default
+  // on screen stays, and is saved with the settings if the server has another.
+  if (saved.value && data.vendor !== undefined) {
+    saved.value.vendor = data.vendor
+    settings.value.vendor = (choice.value && shown) || data.vendor
+  }
   // Sign-in windows opened with the old key are closed now.
-  void loginList?.loadLogins?.()
+  if (vendor === 'steel') void loginList?.loadLogins?.()
 }
 
 async function putPolicy() {
@@ -512,12 +542,12 @@ async function putPolicy() {
     // An agent got access since the page was read. Its version is enough.
     if (cause?.response?.status !== 409 || !await catchUp()) throw cause
     // Somebody may have saved exactly these edits, or an earlier try did.
-    return sitesDirty.value || serviceDirty.value ? (await put()).data : null
+    return policyDirty.value ? (await put()).data : null
   }
 }
 
-// The key goes first: turning the service on can depend on it. Only what
-// changed is sent, so a key alone never touches the policy of the agents.
+// Keys go first: turning the service on can depend on them. Only what changed
+// is sent, so a key alone never touches the policy of the agents.
 async function save() {
   if (props.readonly || saving.value || !ready.value || !dirty.value || conflict.value) return
   error.value = ''
@@ -527,61 +557,71 @@ async function save() {
     return
   }
   saving.value = true
-  let keySaved = false
+  const keysSaved: string[] = []
+  const report = (reason: string | false) => {
+    error.value = [...keysSaved.map(vendor => t('bw_key_saved', { vendor })), reason].filter(Boolean).join(' ')
+  }
+  const pasted: Array<[BrowserVendor, object]> = [
+    ...(steelDirty.value ? [['steel', { api_key: apiKey.value.trim() }] as [BrowserVendor, object]] : []),
+    ...(kitesurfDirty.value ? [['kitesurf', { account_id: accountId.value.trim(), api_token: apiToken.value.trim() }] as [BrowserVendor, object]] : []),
+  ]
   try {
-    if (keyDirty.value) {
+    for (const [vendor, body] of pasted) {
+      const { name } = BROWSER_VENDORS[vendor]
       try {
-        await putKey({ api_key: apiKey.value.trim() })
-        keySaved = true
+        await putKey(vendor, body)
+        keysSaved.push(name)
       } catch (cause: any) {
-        // Only a 400 is about the key itself. Otherwise Steel did not answer.
+        // Only a 400 is about the key itself. Otherwise the vendor did not answer.
         const refused = cause?.response?.status === 400
-        const reason = browserError(cause, t('bw_key_failed'))
+        const reason = browserError(cause, t('bw_key_failed', { vendor: name }))
         if (refused) {
-          fieldErrors.value = { key: reason }
+          fieldErrors.value = { [vendor === 'steel' ? 'key' : 'kitesurf_token']: reason }
           void showErrors()
         }
-        error.value = refused ? t('bw_fix_errors') : reason
+        report(refused ? t('bw_fix_errors') : reason)
         return
       }
     }
-    if (sitesDirty.value || serviceDirty.value) {
+    if (policyDirty.value) {
       const data = await putPolicy()
       if (data) apply(data)
       void loadGranted()
     }
     emit('notify', t('bw_saved'), 'success')
   } catch (cause) {
-    error.value = [keySaved && t('bw_key_saved'), !conflict.value && browserError(cause, t('bw_save_failed'))].filter(Boolean).join(' ')
+    report(!conflict.value && browserError(cause, t('bw_save_failed')))
   } finally {
     changes++
     saving.value = false
   }
 }
 
-async function clearKey() {
-  removingKey.value = false
+async function clearKey(vendor: BrowserVendor) {
+  removing.value = null
   if (saving.value || !canSetKey.value) return
   saving.value = true
   error.value = ''
   try {
-    await putKey({ clear_key: true })
-    emit('notify', t('bw_key_removed'), 'success')
+    await putKey(vendor, { clear_key: true })
+    emit('notify', t('bw_key_removed', { vendor: BROWSER_VENDORS[vendor].name }), 'success')
   } catch (cause) {
-    error.value = browserError(cause, t('bw_key_failed'))
+    error.value = browserError(cause, t('bw_key_failed', { vendor: BROWSER_VENDORS[vendor].name }))
   } finally {
     changes++
     saving.value = false
     // The button that opened the question may be gone.
     await nextTick()
-    card.value?.$el?.querySelector?.('[data-testid="steel-key"] input')?.focus?.()
+    card.value?.$el?.querySelector?.(`[data-testid="vendor-${vendor}"] input`)?.focus?.()
   }
 }
 
 watch(() => props.tenantId, load, { immediate: true })
+// Two new keys: show what the server would do without a choice.
+watch(choice, on => { if (on && !settings.value.vendor) settings.value.vendor = 'steel' })
 onMounted(() => window.addEventListener('focus', refresh))
 onUnmounted(() => window.removeEventListener('focus', refresh))
-defineExpose({ dirty, unsaved, steps, missing, overall, loading, saving, settings, apiKey, load, refresh, save, clearKey, validate, addSite, addPage, fieldErrors, error, conflict, unavailable, loadFailed })
+defineExpose({ dirty, unsaved, steps, missing, overall, loading, saving, settings, apiKey, accountId, apiToken, choice, load, refresh, save, clearKey, validate, addSite, addPage, fieldErrors, error, conflict, unavailable, loadFailed })
 </script>
 
 <style scoped>
@@ -611,8 +651,6 @@ defineExpose({ dirty, unsaved, steps, missing, overall, loading, saving, setting
 .step-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-height: 28px; margin-bottom: 6px; }
 .step-head h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .step-text { margin: 0 0 12px; }
-.key-row { display: flex; align-items: flex-start; gap: 8px; }
-.key-row > :first-child { flex: 1 1 auto; min-width: 0; max-width: 520px; }
 .site { padding: 12px; margin-bottom: 12px; }
 .site-actions { margin-top: 8px; }
 .site-actions > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; cursor: pointer; font-size: 0.875rem; list-style: none; border-radius: 6px; }
@@ -632,8 +670,6 @@ defineExpose({ dirty, unsaved, steps, missing, overall, loading, saving, setting
   .step { position: relative; display: block; }
   .step-mark { position: absolute; top: 16px; left: 0; }
   .step-head { padding-left: 40px; }
-  .key-row { flex-wrap: wrap; }
-  .key-row > :first-child { flex-basis: 100%; }
   .read-only { padding: 12px 16px; }
   .action-row, .limits { grid-template-columns: minmax(0, 1fr); }
   .browser-foot { padding: 8px 16px; }
