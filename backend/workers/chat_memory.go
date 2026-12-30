@@ -117,6 +117,9 @@ func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMet
 	if cfg == nil || !cfg.ChatMemory.Enabled || strings.TrimSpace(systemPrompt) == "" {
 		return systemPrompt
 	}
+	if turn.AgentType == "private" {
+		return systemPrompt // staff in their own chat are nobody's customer
+	}
 	if !chatmemory.ChannelSettingsFrom(channelMetadata).ProfileInPrompt {
 		return systemPrompt
 	}

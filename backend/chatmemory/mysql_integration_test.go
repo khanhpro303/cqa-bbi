@@ -260,7 +260,7 @@ func TestZaloOAGuestReadsOnlyGuestSessionsMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		var sess models.ChatSession
-		if err := db.DB.First(&sess, "id = ?", turn.SessionID).Error; err != nil || sess.Status != "summarized" {
+		if err := db.DB.First(&sess, "id = ?", turn.SessionID).Error; err != nil || sess.Status != map[bool]string{true: "skipped", false: "summarized"}[agentType == "private"] {
 			t.Fatalf("session %q: %s %v", summary, sess.Status, err)
 		}
 	}
@@ -279,6 +279,13 @@ func TestZaloOAGuestReadsOnlyGuestSessionsMySQL(t *testing.T) {
 		}
 		if got := OAGuestPromptContext(ctx, tenantID, channelID, user); !strings.Contains(got, "Hỏi đổi size.") || strings.Contains(got, "45 triệu") || strings.Contains(got, "Thẻ") {
 			t.Errorf("%s reads %q", name, got)
+		}
+		if access.agentType == "private" {
+			// Staff are nobody's customer: their chats leave no profile.
+			if got := PromptContext(ctx, tenantID, channelID, "user", user, ""); strings.Contains(got, "Thẻ cũ") || strings.Contains(got, "45 triệu") {
+				t.Errorf("%s left a customer profile: %q", name, got)
+			}
+			continue
 		}
 		// Verified again: what was known is still there.
 		if got := PromptContext(ctx, tenantID, channelID, "user", user, access.code); !strings.Contains(got, "Thẻ cũ có công nợ.") {
@@ -422,7 +429,7 @@ func TestRecentTurnsMySQL(t *testing.T) {
 		RecordInbound(ctx, turn, Inbound{MessageID: "later-" + string(rune('a'+i)), Text: "sau", SentAt: start.Add(12 * time.Second)})
 	}
 
-	got := RecentTurns(context.Background(), turn.SessionID, "in-2", "đúng rồi", 6)
+	got := RecentTurns(context.Background(), turn.SessionID, "in-2", "đúng rồi", false, 6)
 	want := []RecentTurn{
 		{"Khách", "FF399 còn không"},
 		{"Bot", "Anh/chị đang hỏi tồn kho của mẫu FF399 đúng không?"},
@@ -446,7 +453,7 @@ func TestRecentTurnsMySQL(t *testing.T) {
 	if res.Error != nil || res.RowsAffected != 1 {
 		t.Fatalf("set timestamp tie: err=%v rows=%d", res.Error, res.RowsAffected)
 	}
-	got = RecentTurns(context.Background(), turn.SessionID, "in-2", "đúng rồi", 6)
+	got = RecentTurns(context.Background(), turn.SessionID, "in-2", "đúng rồi", false, 6)
 	if len(got) != 2 || got[1].Speaker != "Bot" {
 		t.Fatalf("same-millisecond bot question lost: %+v", got)
 	}

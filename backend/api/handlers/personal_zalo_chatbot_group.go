@@ -124,7 +124,7 @@ func personalZaloGroupClassifierInput(mode string, req personalZaloChatbotReques
 }
 
 func personalZaloCurrentSpeaker(req personalZaloChatbotRequest, staff bool) string {
-	speaker := personalZaloGroupSpeaker(req, staff)
+	speaker := personalZaloGroupSpeaker(req, staff || req.staffSender)
 	if name := personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.SenderName)); name != "" {
 		speaker += " " + name
 	}

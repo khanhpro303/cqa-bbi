@@ -108,6 +108,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
+	req.staffSender = staff && req.ThreadType == personalZaloThreadUser
 	if staff {
 		// Staff replying to a private work alert are noted and acknowledged
 		// here too.

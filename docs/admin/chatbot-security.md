@@ -16,6 +16,10 @@ khách không điều khiển được bot vượt quyền.
 2. Worker tra Zalo ID người gửi ra nhân viên (whitelist) hoặc khách đã duyệt.
    Với tin nhóm, bot kiểm tra thêm phân loại nhóm, thành viên và phạm vi mã KH.
    Tin nhóm OA phải có chữ ký hợp lệ. Mã xác thực chỉ dùng trong chat riêng.
+   Trong chat riêng, OA và Zalo cá nhân nhận nhân viên bằng cùng một bước, từ
+   whitelist của đúng kênh, rồi cả lượt dùng kết quả đó: quyền, công cụ, và lời
+   cho AI biết người nhắn là nhân viên hay khách. Đọc whitelist bị lỗi thì tin
+   được thử lại, không coi người nhắn là khách.
 3. Mã xác thực (`verify <mã>`): 6 ký tự từ `crypto/rand`; mỗi mã chỉ liên kết
    được một tài khoản Zalo, đổi ngay sau khi dùng; sai 5 lần thì khoá 1 giờ.
    Khách đổi tài khoản Zalo: xoá rồi tạo lại khách để có mã mới.

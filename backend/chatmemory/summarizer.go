@@ -244,11 +244,12 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		})
 		return err
 	}
+	if sess.AgentType == "private" {
+		// Staff in their own chat with the bot are nobody's customer: their
+		// turns delimit customer sessions without creating a profile.
+		return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
+	}
 	if IsPersonal(sess) {
-		if sess.AgentType == "private" {
-			// Staff turns delimit customer sessions without creating a profile.
-			return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
-		}
 		if sess.SubjectType == "group" {
 			matches, err := personalSessionGroupScopeMatches(ctx, sess)
 			if err != nil && !errors.Is(err, errAmbiguousPersonalGroupCustomer) {
@@ -844,9 +845,6 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 		}
 	} else {
 		b.WriteString("chat riêng 1-1")
-	}
-	if sess.AgentType == "private" {
-		b.WriteString(" (bot nội bộ cho nhân viên)")
 	}
 	switch sess.Source {
 	case models.ChatSessionSourcePersonalZalo:

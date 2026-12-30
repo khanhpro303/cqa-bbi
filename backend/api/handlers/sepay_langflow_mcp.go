@@ -43,7 +43,7 @@ func visibleSePayLangflowTools(ctx context.Context, p *engine.GroupPermissionCon
 func handleSePayLangflowTool(ctx context.Context, p *engine.GroupPermissionContext, name string, args map[string]json.RawMessage) gin.H {
 	client, key, allowed := authorizedSePayLangflow(ctx, p)
 	if !allowed {
-		return erpMCPResult([]byte("Chỉ nhân viên đã xác minh trong cuộc trò chuyện nội bộ 1:1 mới được tra cứu SePay."), true)
+		return erpMCPResult([]byte("Chỉ nhân viên có Zalo đã gắn tài khoản CQA, trong cuộc trò chuyện nội bộ 1:1, mới được tra cứu SePay."), true)
 	}
 	if args == nil {
 		args = map[string]json.RawMessage{}

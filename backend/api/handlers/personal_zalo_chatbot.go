@@ -96,6 +96,10 @@ type personalZaloChatbotRequest struct {
 
 	taggedHandoverEligible bool
 	groupAccess            *engine.ZaloGroupAccess // Server-resolved scope, never supplied by the gateway.
+	// staffSender: the sender of this 1:1 chat is staff of the channel. Set once,
+	// where the turn recognises them (personalZaloOrderIdentity); every text that
+	// says who is writing reads it.
+	staffSender bool
 	// quotedWorks are the works that messages of this 1:1 staff turn reply to,
 	// for the Đồng nghiệp agent; quotedWorkMessages are those messages' IDs.
 	quotedWorks        []engine.QuotedWork
@@ -402,6 +406,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
 				return
 			}
+			req.staffSender = identity.AgentType == agents.TierPrivate
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}

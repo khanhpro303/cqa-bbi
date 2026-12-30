@@ -34,6 +34,8 @@ Tin giao việc gửi trực tiếp PDF tối đa 5 MB và ảnh JPG/PNG tối �
 
 Các công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo cá nhân đã duyệt, hoặc OA có chữ ký webhook hợp lệ) của nhân viên đã liên kết. Riêng tra việc và cập nhật tiến độ còn chạy trong [nhóm nội bộ đã bật](#trong-nhom). Quyền giao việc, quyền xem và quyền cập nhật được kiểm tra lại trong từng công cụ, không dựa vào lời AI.
 
+Nhân viên có trong whitelist nhưng chưa gắn tài khoản CQA thì bot vẫn nhận là nhân viên, nhưng lượt đó không có công cụ việc nội bộ. Bot nói rõ lý do và nhờ chủ đơn vị hoặc quản trị viên gắn ở **Người dùng → Whitelist nhân viên Zalo OA**, cột **Người dùng hệ thống**. Lời dặn này sửa ở prompt **Việc nội bộ: Zalo của nhân viên chưa gắn tài khoản CQA**.
+
 ## Báo tiến độ trong nhóm nội bộ {#trong-nhom}
 
 Chủ đơn vị hoặc quản trị viên bật cho từng nhóm: **CRM → Nhóm CRM → Sửa nhóm → Báo tiến độ việc ngay trong nhóm**, hoặc nhờ [Hỏi CQA](./app-chat.md). Mặc định tắt. Chỉ nhóm đánh dấu **Nhóm nội bộ** mới bật được; nhóm có mã khách hay khách hàng thì không bao giờ. Bỏ đánh dấu nội bộ thì công tắc tự tắt.

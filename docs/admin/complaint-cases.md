@@ -11,6 +11,10 @@ Trong nhóm khách, khiếu nại của bất kỳ ai không phải nhân viên 
 của nhóm, theo mã KH của nhóm, kể cả người chưa liên kết tài khoản Zalo.
 Internbot giả lập đúng như vậy trong bản nháp gửi nhóm giám sát.
 
+Trong chat riêng, nhân viên báo khiếu nại thay khách thì phải nói mã KH, trên OA
+cũng như Zalo cá nhân. Thiếu mã thì bot hỏi lại và chưa ghi, không ghi nhân viên
+thành khách.
+
 ## Luồng
 
 1. **Khách gửi ảnh**: Zalo gửi sự kiện `user_send_image` / `user_send_group_image`. Worker tải ảnh từ CDN của Zalo (chỉ host `*.zdn.vn`, `*.zadn.vn`, `*.zalo.me`...), model AI của tenant đọc ảnh bằng prompt **Đọc ảnh khách gửi** (AI Engine → Prompt cho các tác vụ AI → Chatbot). Bot chính nhận nội dung dưới dạng `[Ảnh khách gửi: ...]`. Ảnh và nội dung đọc được lưu vào tin nhắn (bảng `messages`, cột `attachments`).

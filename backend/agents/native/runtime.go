@@ -180,7 +180,7 @@ func (r *Runtime) run(ctx context.Context, in agents.RunInput, rec *agentsession
 		defer cancelTools()
 	}
 
-	messages := conversation(in.History, in.Input)
+	messages := conversation(in.History, in.Input, chatmemory.SenderLabel(in.Tier == agents.TierPrivate))
 	usage := agents.Usage{Provider: model.Provider, Model: model.Model}
 	allCosts := true
 	var called []string
@@ -351,13 +351,13 @@ func (r *Runtime) agentTools(ctx context.Context, in agents.RunInput) ([]ai.Tool
 }
 
 // conversation turns the chat-memory excerpt and the user's message into
-// model messages: customer turns are the user, bot and staff turns the
-// assistant (staff replies keep their label, so the model does not take
+// model messages: the turns of sender (a customer, or staff in their own chat)
+// are the user, bot and staff turns the assistant (staff replies keep their label, so the model does not take
 // them for its own). Turns of one role are merged. Bot or staff turns before
 // the first customer turn are folded into it, each with its speaker label,
 // because some providers refuse a conversation that opens with the
 // assistant.
-func conversation(history []chatmemory.RecentTurn, input string) []ai.ToolChatMessage {
+func conversation(history []chatmemory.RecentTurn, input, sender string) []ai.ToolChatMessage {
 	var out []ai.ToolChatMessage
 	var lead []string
 	add := func(role, speaker, text string) {
@@ -391,18 +391,17 @@ func conversation(history []chatmemory.RecentTurn, input string) []ai.ToolChatMe
 		case speakerBot, speakerStaff:
 			add(ai.RoleAssistant, turn.Speaker, turn.Text)
 		default:
-			add(ai.RoleUser, speakerCustomer, turn.Text)
+			add(ai.RoleUser, sender, turn.Text)
 		}
 	}
-	add(ai.RoleUser, speakerCustomer, input)
+	add(ai.RoleUser, sender, input)
 	return out
 }
 
 // Speakers of chatmemory.RecentTurn.
 const (
-	speakerCustomer = "Khách"
-	speakerBot      = "Bot"
-	speakerStaff    = "Nhân viên"
+	speakerBot   = "Bot"
+	speakerStaff = "Nhân viên"
 )
 
 func addUsage(u *agents.Usage, allCosts *bool, resp ai.AIResponse) {

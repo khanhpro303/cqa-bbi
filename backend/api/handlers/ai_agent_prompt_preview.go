@@ -28,9 +28,11 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptSalesMissionGuide, "Khi khách có nhiệm vụ bán hàng đang chạy (kèm thông tin lô hàng, không có giá sàn)."},
 	{engine.PromptSalesCustomerContext, "Khi khách có nhiệm vụ bán hàng và Bộ điều phối bán hàng bật Nạp sẵn hồ sơ khách: kèm kết quả các công cụ chỉ đọc agent có, trong phạm vi quyền ERP của cuộc chat."},
 	{engine.PromptComplaintBot, "Khi kênh bật Khiếu nại (kèm các khiếu nại đang mở của khách)."},
+	{engine.PromptComplaintStaff, "Khi kênh Zalo OA bật Khiếu nại và người nhắn riêng là nhân viên."},
 	{engine.PromptUnansweredHandover, "Khi kênh bật chuyển nhân viên câu bot chưa trả lời được."},
 	{engine.PromptReconciliationSkill, "Khi kênh bật đối soát và khách hỏi đối soát."},
 	{engine.PromptInternalWorkGuide, "Khi nhân viên đã xác thực chat riêng với kênh bật Đồng nghiệp và agent có công cụ việc nội bộ (kèm thời điểm hiện tại và tên người nhắn)."},
+	{engine.PromptInternalWorkUnlinked, "Thay cho hướng dẫn Đồng nghiệp khi Zalo của nhân viên chưa gắn tài khoản CQA: lượt đó không có công cụ việc nội bộ."},
 	{engine.PromptInternalWorkQuoted, "Khi tin nhắn riêng đó trích dẫn tin bot đã gửi về một việc (kèm mã, tên và trạng thái của việc)."},
 	{engine.PromptInternalWorkGroup, "Khi nhân viên trích dẫn tin việc hoặc gọi bot kèm mã việc trong nhóm nội bộ đã bật Báo tiến độ việc ngay trong nhóm. Lượt đó chỉ có công cụ tra việc và cập nhật tiến độ."},
 }

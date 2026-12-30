@@ -318,12 +318,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				{SettingKey: "erp_integration_active", ValuePlain: "true"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: stockERPToken},
 			}
-		case *models.ZaloWhitelist:
-			if !staff && !slices.Contains(q.Statement.Vars, any(shopStaffID)) {
-				q.AddError(gorm.ErrRecordNotFound)
-				return
+		case *[]models.ZaloWhitelist:
+			if slices.Contains(q.Statement.Vars, any("staff")) {
+				*row = []models.ZaloWhitelist{{ID: "staff", Status: "active"}}
 			}
-			*row = models.ZaloWhitelist{ID: "staff", Status: "active"}
 		case *[]models.PersonalZaloIdentityLink:
 			var target, sender string
 			switch {

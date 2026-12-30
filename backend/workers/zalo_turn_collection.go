@@ -111,7 +111,7 @@ func zaloOACollectionWait(ctx context.Context, tenantID, sessionID, groupID stri
 	message := payload.Message
 	var recent []chatmemory.RecentTurn
 	if groupID == "" {
-		recent = chatmemory.RecentTurns(ctx, sessionID, message.MsgID, message.Text, 0)
+		recent = chatmemory.RecentTurns(ctx, sessionID, message.MsgID, message.Text, false, 0) // asked of customer chats alone
 	} else {
 		recent = chatmemory.RecentTurnsForSender(ctx, sessionID, message.MsgID, message.Text, payload.Sender.ID, 0)
 	}

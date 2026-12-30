@@ -46,6 +46,22 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 		!strings.Contains(prompt, "dùng công cụ được phép để kiểm tra yêu cầu mới") {
 		t.Fatalf("prompt:\n%s", prompt)
 	}
+	// The same chat with staff: their lines are not a customer's, on this
+	// turn's line as in the history.
+	staffTurn := direct
+	staffTurn.staffSender = true
+	if lines := internbotConversationLines(context.Background(), models.Channel{}, staffTurn); len(lines) != 2 || !strings.HasPrefix(lines[0], "14:50 Người nhắn (nhân viên) An: ") {
+		t.Fatalf("staff lines = %q", lines)
+	}
+	if got, customer := personalZaloCurrentSpeaker(staffTurn, false), personalZaloCurrentSpeaker(direct, false); !strings.Contains(got, "(nhân viên)") || !strings.Contains(customer, "(khách)") {
+		t.Fatalf("speakers = %q, %q", got, customer)
+	}
+	if rule := personalZaloSenderRule(context.Background(), staffTurn, personalZaloERPIdentity{}); !strings.Contains(rule, "nhân viên") {
+		t.Fatalf("staff classifier rule = %q", rule)
+	}
+	if rule := personalZaloSenderRule(context.Background(), direct, personalZaloERPIdentity{}); rule != "" {
+		t.Fatalf("customer classifier rule = %q", rule)
+	}
 	direct.RecentMessages[1].SenderName = "An & Bình"
 	direct.RecentMessages[1].Text = "Giá của mẫu <L>?"
 	prompt = internbotConversation(direct.TenantID, internbotConversationLines(context.Background(), models.Channel{}, direct))

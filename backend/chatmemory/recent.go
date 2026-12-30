@@ -30,8 +30,18 @@ const (
 
 // RecentTurn is one message of the running session, labelled by speaker.
 type RecentTurn struct {
-	Speaker string // "Khách", "Bot" or "Nhân viên"
+	Speaker string // SenderLabel, "Bot" or "Nhân viên" (staff writing from our side)
 	Text    string
+}
+
+// SenderLabel is what a transcript calls the person who writes to the bot. Staff
+// in their own chat are not called "Nhân viên" alone: that is who answers from
+// our side, and a model is given those lines as its own (agents/native).
+func SenderLabel(staff bool) string {
+	if staff {
+		return "Người nhắn (nhân viên)"
+	}
+	return "Khách"
 }
 
 // recentRow is the projection RecentTurns reads: no raw webhook payloads.
@@ -55,16 +65,18 @@ type recentRow struct {
 // after it; without an id the cursor is now and
 // the current message is dropped by its text. It returns nil when chat memory
 // is off or nothing is found; callers then classify without context.
-func RecentTurns(ctx context.Context, sessionID, currentMsgID, currentText string, limit int) []RecentTurn {
-	return recentTurns(ctx, sessionID, currentMsgID, currentText, "", classifierLimits(limit))
+//
+// staff: the 1:1 chat is of staff with the bot (SenderLabel).
+func RecentTurns(ctx context.Context, sessionID, currentMsgID, currentText string, staff bool, limit int) []RecentTurn {
+	return recentTurns(ctx, sessionID, currentMsgID, currentText, "", SenderLabel(staff), classifierLimits(limit))
 }
 
 // ConversationTurns is RecentTurns sized for a model that answers the chat
 // itself (the native agent runtime keeps no memory of its own): more and
 // longer turns than the classifier excerpt. A non-empty senderID limits a
 // shared group session as RecentTurnsForSender does.
-func ConversationTurns(ctx context.Context, sessionID, currentMsgID, currentText, senderID string) []RecentTurn {
-	return recentTurns(ctx, sessionID, currentMsgID, currentText, senderID,
+func ConversationTurns(ctx context.Context, sessionID, currentMsgID, currentText, senderID string, staff bool) []RecentTurn {
+	return recentTurns(ctx, sessionID, currentMsgID, currentText, senderID, SenderLabel(staff),
 		turnLimits{count: conversationTurns, perTurn: conversationTurnChars, total: conversationTurnsMaxChars})
 }
 
@@ -88,10 +100,10 @@ func RecentTurnsForSender(ctx context.Context, sessionID, currentMsgID, currentT
 	if senderID == "" {
 		return nil
 	}
-	return recentTurns(ctx, sessionID, currentMsgID, currentText, senderID, classifierLimits(limit))
+	return recentTurns(ctx, sessionID, currentMsgID, currentText, senderID, SenderLabel(false), classifierLimits(limit))
 }
 
-func recentTurns(ctx context.Context, sessionID, currentMsgID, currentText, senderID string, lim turnLimits) []RecentTurn {
+func recentTurns(ctx context.Context, sessionID, currentMsgID, currentText, senderID, sender string, lim turnLimits) []RecentTurn {
 	if !Enabled() || db.DB == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
@@ -137,16 +149,16 @@ func recentTurns(ctx context.Context, sessionID, currentMsgID, currentText, send
 		log.Printf("[chat-memory] recent turns: session %s: %v", sessionID, err)
 		return nil
 	}
-	return turnsFrom(rows, currentMsgID, currentText, lim)
+	return turnsFrom(rows, currentMsgID, currentText, sender, lim)
 }
 
 // recentTurnsFrom turns newest-first rows into an oldest-first classifier
 // excerpt, without the message being classified and within the size limits.
 func recentTurnsFrom(newestFirst []recentRow, currentMsgID, currentText string, limit int) []RecentTurn {
-	return turnsFrom(newestFirst, currentMsgID, currentText, classifierLimits(limit))
+	return turnsFrom(newestFirst, currentMsgID, currentText, SenderLabel(false), classifierLimits(limit))
 }
 
-func turnsFrom(newestFirst []recentRow, currentMsgID, currentText string, lim turnLimits) []RecentTurn {
+func turnsFrom(newestFirst []recentRow, currentMsgID, currentText, sender string, lim turnLimits) []RecentTurn {
 	limit := lim.count
 	rows := make([]recentRow, 0, len(newestFirst))
 	droppedCurrent := false
@@ -178,7 +190,7 @@ func turnsFrom(newestFirst []recentRow, currentMsgID, currentText string, lim tu
 			break
 		}
 		total += len(text)
-		speaker := "Khách"
+		speaker := sender
 		if r.SenderType != "customer" {
 			speaker = "Nhân viên"
 			if r.Source == "chatbot" {

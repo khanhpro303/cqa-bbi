@@ -29,6 +29,22 @@ func TestRecentTurnsFrom(t *testing.T) {
 	}
 }
 
+// Staff in their own chat are not the customer, nor the "Nhân viên" who
+// answers from our side (agents/native gives those lines to the model as its own).
+func TestTurnsFromNamesStaffWhoWrite(t *testing.T) {
+	rows := []recentRow{
+		{ExternalMessageID: "m2", SenderType: "agent", Content: "Em nhắn từ OA Manager"},
+		{ExternalMessageID: "m1", SenderType: "customer", Content: "giao việc cho Mia"},
+	}
+	got := turnsFrom(rows, "m9", "", SenderLabel(true), classifierLimits(6))
+	if len(got) != 2 || got[0].Speaker != "Người nhắn (nhân viên)" || got[1].Speaker != "Nhân viên" {
+		t.Fatalf("staff turns = %+v", got)
+	}
+	if got := recentTurnsFrom(rows, "m9", "", 6); got[0].Speaker != "Khách" {
+		t.Fatalf("customer turns = %+v", got)
+	}
+}
+
 func TestRecentTurnsFromExcludesCurrentByID(t *testing.T) {
 	// The current message sorts below an earlier identical reply (same
 	// second): the id, not the position or text, decides what is dropped.
@@ -78,7 +94,7 @@ func TestConversationTurnLimits(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		rows = append(rows, recentRow{ExternalMessageID: string(rune('A' + i)), SenderType: "customer", Content: long})
 	}
-	got := turnsFrom(rows, "x", "x", turnLimits{count: conversationTurns, perTurn: conversationTurnChars, total: conversationTurnsMaxChars})
+	got := turnsFrom(rows, "x", "x", SenderLabel(false), turnLimits{count: conversationTurns, perTurn: conversationTurnChars, total: conversationTurnsMaxChars})
 	total := 0
 	for _, turn := range got {
 		if turn.Text != long {

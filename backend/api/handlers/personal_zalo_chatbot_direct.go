@@ -297,7 +297,11 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	}
 	if g.draftGuide != "" {
 		if prompt == "" {
-			input = g.draftGuide + "\n\nTin nhắn của khách:\n" + input
+			who := "khách"
+			if req.staffSender {
+				who = "nhân viên"
+			}
+			input = g.draftGuide + "\n\nTin nhắn của " + who + ":\n" + input
 		} else {
 			prompt += "\n\n" + g.draftGuide
 		}

@@ -54,6 +54,9 @@ func complaintMCPTool() erpMCPTool {
 	})
 }
 
+// staffComplaintNeedCode answers staff who report a problem without saying whose.
+const staffComplaintNeedCode = "Chưa ghi nhận: người nhắn là nhân viên, không phải khách hàng. Hỏi mã khách hàng cần ghi nhận rồi gọi lại với customer_code."
+
 type complaintArgs struct {
 	Type         string `json:"type"`
 	Severity     string `json:"severity"`
@@ -179,6 +182,11 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 	}
 	if personalDirectStaff && (p.ComplaintCustomerCode == "" || p.ComplaintStaffID == "" || db.DB == nil) {
 		return customercases.Report{}, personalZaloComplaintNeedCode, nil
+	}
+	if p.ZaloGroupID == "" && p.AgentType == "private" && !personalDirectStaff && strings.TrimSpace(args.CustomerCode) == "" {
+		// The case is a customer's: staff who report it in their own chat say
+		// whose, on the OA as on personal Zalo. They are never that customer.
+		return customercases.Report{}, staffComplaintNeedCode, nil
 	}
 	// A group's cases belong to the group, whoever reports them in it.
 	if p.ZaloGroupID != "" {

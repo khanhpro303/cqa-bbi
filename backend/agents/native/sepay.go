@@ -44,7 +44,7 @@ func (r *Runtime) sepayAuthorized(ctx context.Context, in agents.RunInput) bool 
 func (r *Runtime) callTool(ctx context.Context, in agents.RunInput, call ai.ToolCall) (ToolResult, error) {
 	if sepay.IsTool(call.Name) {
 		if !r.sepayAuthorized(ctx, in) {
-			return refusal("tool_not_allowed", "Chỉ nhân viên đã xác minh trong cuộc trò chuyện nội bộ 1:1 mới được tra cứu SePay."), nil
+			return refusal("tool_not_allowed", "Chỉ nhân viên có Zalo đã gắn tài khoản CQA, trong cuộc trò chuyện nội bộ 1:1, mới được tra cứu SePay."), nil
 		}
 		result, err := r.sepay.Call(ctx, in.Agent.TenantID, call.Name, call.Arguments)
 		return ToolResult{Text: result.Text, IsError: result.IsError}, err

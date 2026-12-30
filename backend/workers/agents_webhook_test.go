@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,6 +72,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	staff.ID, staff.TenantID = "agent-noi-bo", group.TenantID
 	members := []models.AIAgent{stock, staff}
 	agentsEnabled := true
+	var staffReadErr error
 
 	err = database.Callback().Query().After("gorm:query").Register("test:agents", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
@@ -84,6 +86,12 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			*row = []models.CRMGroup{group}
 		case *models.ZaloWhitelist:
 			*row = models.ZaloWhitelist{ID: "whitelist", Name: "Fixture Staff"}
+		case *[]models.ZaloWhitelist:
+			if staffReadErr != nil {
+				_ = tx.AddError(staffReadErr)
+				return
+			}
+			*row = []models.ZaloWhitelist{{ID: "whitelist", Name: "Fixture Staff"}}
 		case *[]string:
 			if tx.Statement.Table == "zalo_whitelist" {
 				*row = []string{"whitelist"}
@@ -378,6 +386,17 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		t.Fatalf("turn while AI Agents is off: replies %v, flow calls %d, runs %d, error %v", replies, flowCalls, len(runtime.inputs), err)
 	}
 	agentsEnabled = true
+
+	// Staff records that cannot be read make a 1:1 turn try again: nobody is
+	// answered as a stranger on a guess.
+	t.Run("staff records unread in a private chat", func(t *testing.T) {
+		direct, staffReadErr, replies = true, errors.New("fixture: connection lost"), nil
+		t.Cleanup(func() { direct, staffReadErr = false, nil })
+		runs := len(runtime.inputs)
+		if err := send(); !errors.Is(err, staffReadErr) || len(replies) != 0 || len(runtime.inputs) != runs {
+			t.Fatalf("replies %v, runs %d, error %v", replies, len(runtime.inputs)-runs, err)
+		}
+	})
 
 	t.Run("turned off while a private chat is answered", func(t *testing.T) {
 		addr := os.Getenv("TEST_REDIS_ADDR")

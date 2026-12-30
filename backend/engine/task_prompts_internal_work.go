@@ -9,6 +9,9 @@ const (
 	// and report work with the internal_work_* tools. It joins the agent's
 	// prompt on a verified staff chat when the agent has those tools.
 	PromptInternalWorkGuide = "internal_work_guide"
+	// PromptInternalWorkUnlinked stands in for it when the staff record has no
+	// CQA account: the turn then has none of those tools (AppendInternalWorkUnlinked).
+	PromptInternalWorkUnlinked = "internal_work_unlinked"
 	// PromptInternalWorkQuoted follows it when the message replies to what the
 	// bot sent about a work: which work, and what to do (AppendQuotedWorkGuide).
 	PromptInternalWorkQuoted = "internal_work_quoted_guide"
@@ -102,6 +105,15 @@ Thời điểm: {gio}`,
 			{Name: "kenh", Description: "Tên kênh Zalo", Example: "Zalo OA BBI"},
 			{Name: "gio", Description: "Thời điểm gửi (giờ của tenant)", Example: "15:20 05/12/2026"},
 		},
+	},
+	{
+		Key:   PromptInternalWorkUnlinked,
+		Group: "internal_work",
+		Title: "Việc nội bộ: Zalo của nhân viên chưa gắn tài khoản CQA",
+		Description: "Nối vào prompt của agent nhân viên có công cụ việc nội bộ khi người nhắn riêng đã là nhân viên trên kênh nhưng chưa gắn người dùng hệ thống. " +
+			"Lượt đó không có công cụ giao việc và báo tiến độ, nên bot nói rõ lý do thay cho hướng dẫn Đồng nghiệp.",
+		Instructions: `Người đang nhắn là nhân viên, nhưng Zalo của họ trên kênh này chưa gắn với đúng một tài khoản CQA đang dùng, nên lượt này không có công cụ giao việc, tra việc, báo tiến độ và nhắc việc.
+Khi họ cần những việc đó, nói rõ lý do này và nhờ chủ đơn vị hoặc quản trị viên gắn tài khoản: trang Người dùng, tab Whitelist nhân viên Zalo OA, cột Người dùng hệ thống. Không nói họ là khách hàng, không nói họ thiếu quyền, và không nói đã ghi nhận hay đã giao việc. Việc khác thì trả lời bình thường.`,
 	},
 	{
 		Key:   PromptInternalWorkGuide,

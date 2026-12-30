@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"strconv"
 	"strings"
@@ -145,6 +146,51 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 		retry: permission.Retry}, true
 }
 
+// personalZaloInternalWorkServed reports whether a staff member's own chat has
+// the internal work tools with the agent of plan, by the checks that list them
+// (dongNghiepMCPScope), and whether their Zalo names a CQA account.
+func personalZaloInternalWorkServed(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, plan agents.Plan) (served, linked bool) {
+	if !dongNghiepChannelEnabled(channel) {
+		return false, true
+	}
+	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, req.SenderID, false)
+	if err != nil {
+		log.Printf("[dong-nghiep] channel %s: read the staff account: %v", channel.ID, err)
+		return false, true
+	}
+	if userID == "" {
+		return false, false
+	}
+	scope, enabled, err := dongNghiepScopeForChannel(ctx, channel)
+	return err == nil && enabled && scope.agent.Key == plan.AgentKey(), true
+}
+
+// staffToolRefusal is why a tool of a staff member's own chat does not serve a
+// turn. Unread records are not called a missing account.
+func staffToolRefusal(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) gin.H {
+	message := "Lượt chat này không dùng được công cụ này."
+	if staffAccountUnlinked(ctx, tenantID, agentType, permission) {
+		message = engine.StaffAccountUnlinked
+	}
+	body, _ := json.Marshal(gin.H{"error": "forbidden_token", "message": message})
+	return erpMCPResult(body, true)
+}
+
+// staffAccountUnlinked reports whether a turn is of recognised staff in their
+// own chat whose Zalo names no CQA account.
+func staffAccountUnlinked(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext) bool {
+	if p == nil || p.TenantID != tenantID || agentType != agents.TierPrivate || p.AgentType != agents.TierPrivate ||
+		p.GroupChat || p.ZaloGroupID != "" || p.ChannelID == "" || p.ZaloUserID == "" || db.DB == nil {
+		return false
+	}
+	var channel models.Channel
+	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", p.ChannelID, tenantID).Take(&channel).Error != nil {
+		return false
+	}
+	staff, err := engine.ResolveZaloStaff(ctx, channel, p.ZaloUserID)
+	return err == nil && staff.Known() && staff.UserID == ""
+}
+
 func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
 	if turn.permissions != nil && turn.permissions.GroupWorkID != "" {
 		return visibleGroupWorkMCPTools(ctx, tenantID, agentType, turn)
@@ -162,7 +208,7 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	}
 	caller, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {
-		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
+		return staffToolRefusal(ctx, tenantID, agentType, permission)
 	}
 	return dongNghiepMCPResult(runDongNghiepMCPTool(ctx, caller, name, raw))
 }

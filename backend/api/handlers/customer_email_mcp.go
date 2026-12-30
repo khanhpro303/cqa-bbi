@@ -229,6 +229,9 @@ func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p 
 		return erpMCPResult(data, failed)
 	}
 	caller, ok, err := customerEmailMCPCaller(ctx, tenantID, agentType, p)
+	if err == nil && !ok && staffAccountUnlinked(ctx, tenantID, agentType, p) {
+		return result(gin.H{"error": "forbidden_scope", "message": engine.StaffAccountUnlinked}, true)
+	}
 	if err == nil && !ok {
 		return result(gin.H{"error": "forbidden_scope", "message": "Chỉ nhân viên có quyền CRM: sửa, được bot nội bộ cho tra khách hàng, nhờ gửi mail trong chat riêng với bot được."}, true)
 	}
