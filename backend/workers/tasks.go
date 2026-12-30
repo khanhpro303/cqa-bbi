@@ -3721,7 +3721,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			Input: langflowInput, SystemPrompt: systemPromptToUse,
 			PermissionToken: permissionToken, AgentToken: erpAgentToken, CustomerCode: customerCode,
 		}
-		if agentInput.AgentToken == "" && nativeTurn && (secondBrain != nil || (permCtx.StaffID != "" && agentPlan.Allows(agents.ToolSearchDrive))) {
+		if agentInput.AgentToken == "" && vaultTurnNeedsCredential(&permCtx, agentPlan, nativeTurn, kiotVietRuntime) {
 			// The vault is not in the ERP. As on personal Zalo, a company
 			// without an ERP code for staff still has the tools that check the
 			// signed turn themselves; ERP reads stay shut.

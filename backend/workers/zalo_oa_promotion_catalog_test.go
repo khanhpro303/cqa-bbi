@@ -3,8 +3,10 @@ package workers
 import (
 	"testing"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestZaloOAPromotionCatalogStaffID(t *testing.T) {
@@ -55,5 +57,34 @@ func TestZaloOAPromotionCatalogStaffID(t *testing.T) {
 				t.Fatalf("catalog staff ID = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// Without an ERP code for staff, only a turn that uses the vault gets a
+// credential: never a customer's, nor one whose message nobody checked.
+func TestVaultTurnNeedsCredential(t *testing.T) {
+	plan := func(tools ...string) agents.Plan {
+		return agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agents.Agent{Key: "noi-bo", Tools: tools}}}
+	}
+	staff := engine.GroupPermissionContext{StaffID: "lan", WebDealerPromotionOAStaffID: "lan"}
+	trains := engine.GroupPermissionContext{StaffID: "lan", SecondBrain: &engine.SecondBrainGrant{UserID: "u"}}
+	for name, c := range map[string]struct {
+		grant          engine.GroupPermissionContext
+		plan           agents.Plan
+		native, tenant bool
+		want           bool
+	}{
+		"staff who may search":          {staff, plan(agents.ToolSearchDrive), true, true, true},
+		"on the company's own Langflow": {staff, plan(agents.ToolSearchDrive), false, true, true},
+		"on a shared Langflow":          {staff, plan(agents.ToolSearchDrive), false, false, false},
+		"without the tool":              {staff, plan(agents.ToolLookupOrder), true, true, false},
+		"a customer":                    {engine.GroupPermissionContext{}, plan(agents.ToolSearchDrive), true, true, false},
+		"a message nobody checked":      {engine.GroupPermissionContext{StaffID: "lan"}, plan(agents.ToolSearchDrive), true, true, false},
+		"who trains the vault":          {trains, plan(), true, true, true},
+		"who trains it, on Langflow":    {trains, plan(), false, true, false},
+	} {
+		if got := vaultTurnNeedsCredential(&c.grant, c.plan, c.native, c.tenant); got != c.want {
+			t.Errorf("%s = %t", name, got)
+		}
 	}
 }

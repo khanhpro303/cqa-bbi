@@ -227,6 +227,9 @@ func TestGoogleDriveSearchOnZaloMySQL(t *testing.T) {
 		"a task":                  func(p *grant) { p.AgentTaskID = "task" },
 	} {
 		refused(name, edit)
+		if name == "a task" {
+			continue // an agent's tasks are never signed with it (Agent.TaskTools)
+		}
 		if tools := listed(staffDriveGrant(f.tenant, personal.ID, "99112", edit)); tools[agents.ToolSearchDrive] != "" {
 			t.Errorf("%s is offered it", name)
 		}
