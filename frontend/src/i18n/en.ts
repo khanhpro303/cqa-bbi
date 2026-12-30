@@ -2513,7 +2513,7 @@ export default {
   iw_alert_tab: "Internal work",
   iw_alert_desc: "Choose an employee or internal group to notify when the bot records new work. You can share a group with Complaints. On a personal Zalo channel, you can choose an approved group on this account or an internal Zalo OA group.",
   iw_alert_enabled: "Alert new internal work",
-  iw_alert_enabled_hint: "Each new item is announced once. The bot may send separate updates when new details arrive.",
+  iw_alert_enabled_hint: "Each new item is announced once. The bot may send separate updates when new details arrive. An assignee with a CQA account can quote the alert in the direct chat to add a note to the work, no keyword needed.",
   iw_alert_notify_assignee: "Message the assignee",
   iw_alert_notify_assignee_hint: "When a message tags and assigns an employee, that person gets a direct message. They must be available through the channel's Zalo OA or personal Zalo account. If they cannot be reached, the stream below is used.",
   iw_alert_default_title: "When work fits no stream",

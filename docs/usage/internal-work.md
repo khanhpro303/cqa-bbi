@@ -50,6 +50,8 @@ Khi việc chuyển sang **Đã xong** hoặc **Đã hủy**, các lịch nhắc
 
 Bot có thể tạo việc từ chat Zalo OA, Zalo cá nhân hoặc Internbot khi kênh đã bật và có người nhận hợp lệ. Việc từ chat vẫn xuất hiện trong cùng tab, kèm nguồn hội thoại, bằng chứng và tệp nếu có.
 
+Nhận tin báo việc qua chat riêng, người phụ trách có thể trích dẫn tin đó và nhắn luôn để ghi chú vào việc, không cần từ khóa. Cần có tài khoản CQA đã gắn Zalo. Xem [Trả lời tin báo việc trên Zalo](../admin/staff-alerts.md#tra-loi-tin-bao-viec).
+
 Quy tắc gửi cảnh báo, luồng và fallback được mô tả tại [Tin báo nhân viên](../admin/staff-alerts.md). Cấu hình Đồng nghiệp và cách bot hỏi lại trước khi giao nằm tại [Đồng nghiệp](../admin/dong-nghiep.md).
 
 ## Ví dụ

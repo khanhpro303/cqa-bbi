@@ -326,10 +326,15 @@ func InternalWorkNotice(result casework.Result) string {
 		heading = "Cập nhật việc #" + ref
 	}
 	detail := strings.Join(strings.Fields(RedactPersonalZaloSecrets(result.Event.Text)), " ")
-	if detail != "" {
-		heading += " — " + clipRunes(detail, 550)
+	if detail == "" {
+		return heading
 	}
-	return heading
+	heading += " — "
+	// A colleague's note is worth little without knowing who wrote it.
+	if result.Event.Actor == "staff" && result.Event.ActorName != "" {
+		heading += result.Event.ActorName + ": "
+	}
+	return heading + clipRunes(detail, 550)
 }
 
 // DeliverInternalWorkNotice records confirmed delivery against the event.
@@ -413,6 +418,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				oa, setupErr := aiFailureSenderFor(target)
 				err := setupErr
 				if setupErr == nil {
+					observeWorkAlertMessages(oa, work, target.ID, recipient)
 					err = oa.SendTextMessage(ctx, recipient, body)
 				}
 				recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
@@ -428,8 +434,16 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				}
 				target, recipient = bot, uid
 			}
-			err := sendInternalWorkAlert(ctx, target, recipient, isGroup, deliveryKey, body)
+			if isGroup {
+				err := sendInternalWorkAlert(ctx, target, recipient, true, deliveryKey, body)
+				recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
+				return err
+			}
+			messageID, err := sendPersonalInternalWorkDM(ctx, target, recipient, deliveryKey, body)
 			recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
+			if err == nil {
+				linkWorkAlertMessage(ctx, work, target.ID, recipient, messageID)
+			}
 			return err
 		}
 		if len(updates) == 0 {
@@ -618,17 +632,25 @@ func sendInternalWorkAlert(ctx context.Context, target models.Channel, recipient
 	if target.ChannelType == "zalo_oa" {
 		return sendAIFailureZalo(ctx, target, recipient, isGroup, body)
 	}
+	if !isGroup {
+		_, err := sendPersonalInternalWorkDM(ctx, target, recipient, deliveryKey, body)
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	if isGroup {
-		return personalzaloalerts.SendGroupNotice(ctx, cfg, target, recipient, deliveryKey, body)
+	return personalzaloalerts.SendGroupNotice(ctx, cfg, target, recipient, deliveryKey, body)
+}
+
+func sendPersonalInternalWorkDM(ctx context.Context, target models.Channel, recipient, deliveryKey, body string) (messageID string, err error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
 	}
-	_, err = channels.SendPersonalZaloInternalWork(ctx, cfg, target, channels.PersonalZaloInternalWorkMessage{
+	return channels.SendPersonalZaloInternalWork(ctx, cfg, target, channels.PersonalZaloInternalWorkMessage{
 		RecipientID: recipient, DeliveryID: "work-" + zaloWorkDigest(deliveryKey, target.ID, recipient), Text: body,
 	})
-	return err
 }
 
 // A personal whitelist ID is scoped to its own sending account. Preserve
