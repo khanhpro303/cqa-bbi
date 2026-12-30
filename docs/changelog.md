@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Hướng dẫn cho người dùng mới khớp với app hiện tại
+
+- [Hướng dẫn lần đầu đăng nhập](/usage/new-user-guide) có phần cho mọi trang trên menu, thêm AI Engines, Gợi ý sản phẩm, Nhật ký hệ thống, Lịch sử thông báo và Kết nối MCP. Người mới vẫn chỉ xem tối đa năm phần chính.
+- Mỗi bước chỉ nói điều người xem làm được: gõ **@** để giao agent, bật **Agents AI**, tab Google Drive theo đúng quyền.
+- Thêm Instagram, Shopee, Nhật ký thu chi, trả lời tin việc trên Zalo, Hỏi CQA qua Telegram và train second brain. Tên nhà cung cấp trong hướng dẫn có logo đi kèm.
+- Dải **[Thiết lập công ty](/guide/initial-setup)** mở đúng trang của từng bước, chỉ hiện bước mình làm được và có bản tiếng Anh. Bước **Lưu khóa AI** có dấu tích cả khi khóa đầu tiên là Claude.
+- Quyền, chatbot và dữ liệu không đổi. Ai đã xem hướng dẫn thì không bị mở lại.
+
 ## 30/12/2026 · Bảng tag quyền tự chép sang second brain
 
 - Thêm, sửa hoặc bỏ tag ở **Ai được đọc** thì app [tự chép bảng tag vào `MEMORY.md`](/admin/drive-knowledge#chep-bang-tag), không phải sửa hai nơi. Phần khác của file giữ nguyên.

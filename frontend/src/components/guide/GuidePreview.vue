@@ -4,10 +4,12 @@
     <div class="preview__app">
       <div class="preview__top"><i /><i /><i /></div>
       <div class="preview__menu">
-        <span class="preview__marker" :style="{ transform: `translateY(${activeIndex * ROW}px)` }" />
-        <span v-for="page in pages" :key="page.key" class="preview__item" :class="{ 'is-active': page.key === active }">
-          <v-icon size="15">{{ page.icon }}</v-icon>
-        </span>
+        <div class="preview__pages" :style="{ transform: `translateY(${-Math.max(0, activeIndex - LAST_ROW) * ROW}px)` }">
+          <span class="preview__marker" :style="{ transform: `translateY(${activeIndex * ROW}px)` }" />
+          <span v-for="page in pages" :key="page.key" class="preview__item" :class="{ 'is-active': page.key === active }">
+            <v-icon size="15">{{ page.icon }}</v-icon>
+          </span>
+        </div>
       </div>
       <Transition name="preview-page" mode="out-in">
         <div :key="active" class="preview__page" :class="`preview__page--${kind}`">
@@ -45,6 +47,8 @@ const props = defineProps<{
 
 /** Height of one menu row, with its gap; the marker moves in these steps. */
 const ROW = 30
+/** The last row in sight; the menu slides up for the ones after it. */
+const LAST_ROW = 9
 const activeIndex = computed(() => Math.max(0, props.pages.findIndex(page => page.key === props.active)))
 </script>
 
@@ -65,7 +69,8 @@ const activeIndex = computed(() => Math.max(0, props.pages.findIndex(page => pag
 .preview__top { display: flex; grid-column: 1 / -1; align-items: center; gap: 4px; padding-left: 10px; border-bottom: 1px solid var(--cqa-line); }
 .preview__top i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
 
-.preview__menu { position: relative; padding: 8px 9px; overflow: hidden; border-right: 1px solid var(--cqa-line); }
+.preview__menu { overflow: hidden; border-right: 1px solid var(--cqa-line); }
+.preview__pages { position: relative; padding: 8px 9px; transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
 .preview__item { position: relative; display: grid; place-items: center; height: 26px; margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), 0.42); transition: color 200ms ease-out; }
 .preview__item.is-active { color: rgb(var(--v-theme-primary)); }
 .preview__marker {
@@ -112,7 +117,7 @@ const activeIndex = computed(() => Math.max(0, props.pages.findIndex(page => pag
 .preview-page-leave-to { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .preview__marker, .preview-page-leave-active { transition: none; }
+  .preview__marker, .preview__pages, .preview-page-leave-active { transition: none; }
   .preview__page span { animation: none; }
 }
 </style>

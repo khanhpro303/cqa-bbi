@@ -26,7 +26,7 @@
               <span class="guide-home__icon"><v-icon size="20" aria-hidden="true">{{ chapter.icon }}</v-icon></span>
               <span class="guide-home__names">
                 <strong>{{ chapter.title }}</strong>
-                <small>{{ chapter.about }}</small>
+                <small><ProviderText :text="chapter.about" /></small>
               </span>
               <v-icon v-if="chapter.done" size="18" color="success" :aria-label="t('guide_seen')" role="img">mdi-check-circle</v-icon>
               <v-icon v-else size="18" class="guide-home__go" aria-hidden="true">mdi-chevron-right</v-icon>
@@ -66,6 +66,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ProviderText from '../ProviderText.vue'
 import GuidePreview from './GuidePreview.vue'
 import type { GuidePreviewKind } from './chapters'
 import { focusQuietly } from './geometry'
