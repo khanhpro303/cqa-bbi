@@ -146,18 +146,19 @@ func recordAlertReply(tx *gorm.DB, input AlertReply) (AlertReplyResult, error) {
 	if err != nil || link.CaseID == "" {
 		return AlertReplyResult{}, err
 	}
-	if err := input.Group.confirm(tx, input.TenantID); err != nil {
-		if errors.Is(err, ErrWorkGroupClosed) {
-			err = nil
-		}
-		return AlertReplyResult{}, err
-	}
-	// The channel row is locked before the work row, as in RecordReply.
+	// The channel row is locked before the group and work rows, as in
+	// RecordReply and the roster sync.
 	sender, err := linkedAssignee(tx, Input{TenantID: input.TenantID, ChannelID: input.ChannelID, AssigneeZaloID: input.SenderID})
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && sender.empty() {
 		return AlertReplyResult{}, nil // no longer staff on this account
 	}
 	if err != nil {
+		return AlertReplyResult{}, err
+	}
+	if err := input.Group.confirm(tx, input.TenantID); err != nil {
+		if errors.Is(err, ErrWorkGroupClosed) {
+			err = nil
+		}
 		return AlertReplyResult{}, err
 	}
 	var work models.CustomerCase

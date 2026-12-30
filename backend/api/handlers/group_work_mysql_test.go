@@ -175,6 +175,23 @@ func (chat *groupWorkChat) post(t *testing.T, req personalZaloChatbotRequest) st
 	return answer.Reply
 }
 
+// line archives a message of the group, as the channel does with what is said
+// there.
+func (chat *groupWorkChat) line(t *testing.T, id, senderType, sender, text string) {
+	t.Helper()
+	conversation := models.Conversation{TenantID: chat.tenant, ChannelID: chat.channel.ID, ExternalConversationID: groupWorkFixtureGroup}
+	if chat.channel.ChannelType == "personal_zalo_import" {
+		conversation.ExternalConversationID = composeImportConversationID(personalZaloThreadGroup, groupWorkFixtureGroup)
+	}
+	if err := db.DB.Where(&conversation).Attrs(models.Conversation{ID: uuid.NewString(), Metadata: "{}"}).FirstOrCreate(&conversation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Create(&models.Message{ID: uuid.NewString(), TenantID: chat.tenant, ConversationID: conversation.ID, ExternalMessageID: id,
+		SenderType: senderType, SenderName: sender, Content: text, ContentType: "text", Attachments: "[]", RawData: "{}", SentAt: time.Now().Add(-time.Minute)}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // give has the manager assign Mia a work sent to the group as messageID.
 func (chat *groupWorkChat) give(t *testing.T, title, messageID string) models.CustomerCase {
 	t.Helper()
@@ -308,14 +325,18 @@ func TestGroupWorkSeesOnlyItsGroupMySQL(t *testing.T) {
 		recorded := recordedWork(t, chat.tenant, chat.channel.ID, chat.mia, "Bbi Mia Mỹ Anh", "Soạn 2 áo FF399")
 		announced := recordedWork(t, chat.tenant, chat.channel.ID, chat.mia, "Bbi Mia Mỹ Anh", "Giao 3 thùng cho kho")
 		chat.told(t, announced, "823")
+		if err := db.DB.Model(&models.CustomerCase{}).Where("id = ?", shared.ID).UpdateColumn("detail", "Lý do chỉ quản lý biết").Error; err != nil {
+			t.Fatal(err)
+		}
 
 		if reply := chat.write(t, dongNghiepFixtureMia, "921", "", "bot ơi "+private.DisplayRef()+" xong rồi", true); !strings.Contains(reply, "không thấy việc #"+private.DisplayRef()+" trong nhóm này") || len(chat.agents) != 0 {
 			t.Fatalf("reply=%q agents=%v", reply, chat.agents)
 		}
-		var found map[string]any
+		var found, inside map[string]any
 		var refused []string
 		chat.answer = func(call func(string, map[string]any) (map[string]any, bool), _ string) string {
 			found, _ = call(agents.ToolInternalWorkFind, map[string]any{"scope": "all", "mine": "assigned_to_me", "source": "assigned"})
+			inside, _ = call(agents.ToolInternalWorkFind, map[string]any{"scope": "all", "query": "chỉ quản lý biết"})
 			for _, work := range []models.CustomerCase{private, recorded} {
 				body, _ := call(agents.ToolInternalWorkProgress, map[string]any{"ref": work.DisplayRef(), "status": "resolved"})
 				refused = append(refused, fmt.Sprint(body["error"]))
@@ -331,6 +352,9 @@ func TestGroupWorkSeesOnlyItsGroupMySQL(t *testing.T) {
 		chat.write(t, dongNghiepFixtureMia, "922", "821", "nhóm mình còn việc gì", false)
 
 		var refs []string
+		if inside["count"] != float64(0) {
+			t.Errorf("a word that is only in the instructions finds %v", inside)
+		}
 		items, _ := found["items"].([]any)
 		for _, item := range items {
 			fields := item.(map[string]any)
@@ -374,6 +398,35 @@ func TestGroupWorkStaysOffMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		quiet("customer")
+
+		// The same group, linked to a customer through another account of the
+		// company, which knows it by another number.
+		if err := db.DB.Model(&models.CRMGroup{}).Where("id = ?", chat.group.ID).
+			UpdateColumns(map[string]any{"bot_internal": true, "customer_code": "", "zalo_global_id": "g-" + chat.group.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		elsewhere := chat.channel
+		elsewhere.ID, elsewhere.ExternalID = uuid.NewString(), "700555"
+		if err := db.DB.Create(&elsewhere).Error; err != nil {
+			t.Fatal(err)
+		}
+		theirs := models.CRMGroup{ID: uuid.NewString(), TenantID: chat.tenant, ChannelID: elsewhere.ID, Name: "Nhóm khách",
+			ZaloGroupID: "700999", ZaloGlobalID: "g-" + chat.group.ID, CustomerCode: "KH001"}
+		if err := db.DB.Create(&theirs).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Unscoped().Delete(&theirs) })
+		quiet("customer elsewhere")
+
+		if err := db.DB.Model(&theirs).UpdateColumn("customer_code", "").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.DB.Model(&theirs).UpdateColumn("bot_internal", true).Error; err != nil {
+			t.Fatal(err)
+		}
+		if reply := chat.write(t, dongNghiepFixtureMia, "939", "831", "xong rồi", false); chat.status(t, work) != "resolved" {
+			t.Fatalf("internal through both accounts: reply=%q status=%s", reply, chat.status(t, work))
+		}
 	})
 }
 
@@ -477,23 +530,8 @@ func TestGroupWorkAgentFailsOrStaysQuietMySQL(t *testing.T) {
 func TestGroupWorkReplyToWhatTheBotSaidMySQL(t *testing.T) {
 	eachZaloGroupChannel(t, func(t *testing.T, chat *groupWorkChat) {
 		work := chat.give(t, "Kiểm kho nón LS2", "881")
-		conversation := models.Conversation{ID: uuid.NewString(), TenantID: chat.tenant, ChannelID: chat.channel.ID,
-			ExternalConversationID: groupWorkFixtureGroup, Metadata: "{}"}
-		if chat.channel.ChannelType == "personal_zalo_import" {
-			conversation.ExternalConversationID = composeImportConversationID(personalZaloThreadGroup, groupWorkFixtureGroup)
-		}
-		if err := db.DB.Create(&conversation).Error; err != nil {
-			t.Fatal(err)
-		}
-		line := func(id, senderType, sender, text string) {
-			t.Helper()
-			if err := db.DB.Create(&models.Message{ID: uuid.NewString(), TenantID: chat.tenant, ConversationID: conversation.ID, ExternalMessageID: id,
-				SenderType: senderType, SenderName: sender, Content: text, ContentType: "text", Attachments: "[]", RawData: "{}", SentAt: time.Now().Add(-time.Minute)}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		line("bot-1", "agent", chatmemory.BotSenderName, "Đã ghi việc "+work.DisplayRef()+": đang làm.")
-		line("chau-1", "customer", "Bbi Châu", "Mia ơi "+work.DisplayRef()+" tới đâu rồi")
+		chat.line(t, "bot-1", "agent", chatmemory.BotSenderName, "Đã ghi việc "+work.DisplayRef()+": đang làm.")
+		chat.line(t, "chau-1", "customer", "Bbi Châu", "Mia ơi "+work.DisplayRef()+" tới đâu rồi")
 		chat.reports("resolved")
 
 		if reply := chat.write(t, dongNghiepFixtureMia, "981", "chau-1", "xong rồi chị", false); reply != "" || len(chat.agents) != 0 {
@@ -501,6 +539,40 @@ func TestGroupWorkReplyToWhatTheBotSaidMySQL(t *testing.T) {
 		}
 		if reply := chat.write(t, dongNghiepFixtureMia, "982", "bot-1", "xong rồi", false); reply != "Đã cập nhật "+work.DisplayRef() || chat.status(t, work) != "resolved" {
 			t.Fatalf("reply=%q status=%s", reply, chat.status(t, work))
+		}
+	})
+}
+
+// A message updates only the works it is about: under a list of the bot's, the
+// one the sender names. Files sent under a list are on none of its works.
+func TestGroupWorkUpdatesOnlyWhatTheMessageIsAboutMySQL(t *testing.T) {
+	eachZaloGroupChannel(t, func(t *testing.T, chat *groupWorkChat) {
+		first, second, other := chat.give(t, "Báo khách 3 CTKM", "801"), chat.give(t, "Kiểm kho nón LS2", "802"), chat.give(t, "Dán tem kệ A", "803")
+		chat.line(t, "bot-2", "agent", chatmemory.BotSenderName, "Nhóm còn "+first.DisplayRef()+" và "+second.DisplayRef()+".")
+		chat.reports("resolved")
+		if reply := chat.write(t, dongNghiepFixtureMia, "983", "bot-2", first.DisplayRef()+" xong rồi", false); reply != "Đã cập nhật "+first.DisplayRef() || chat.status(t, second) != "open" {
+			t.Fatalf("reply=%q second=%s", reply, chat.status(t, second))
+		}
+
+		var refused map[string]any
+		chat.answer = func(call func(string, map[string]any) (map[string]any, bool), _ string) string {
+			refused, _ = call(agents.ToolInternalWorkProgress, map[string]any{"ref": other.DisplayRef(), "status": "resolved"})
+			return "Bạn nói việc nào ạ?"
+		}
+		if chat.channel.ChannelType == "zalo_oa" {
+			chat.write(t, dongNghiepFixtureMia, "984", "bot-2", "xong rồi", false)
+		} else {
+			photo := quotedWorkMessage("984", "bot-2", "xong rồi")
+			req := chat.request(dongNghiepFixtureMia, photo)
+			req.SourceAttachments = []models.WorkAttachmentSource{{MessageID: "984", Type: "image", URL: "https://photo.zdn.vn/kho.jpg"}}
+			chat.post(t, req)
+			if strings.Count(chat.prompt, "tệp gửi kèm chưa được lưu vào việc |")+strings.Count(chat.prompt, "tệp gửi kèm chưa được lưu vào việc\n") != 2 ||
+				chat.count(t, &models.InternalWorkAttachment{}, "case_id IN ?", []string{first.ID, second.ID}) != 0 {
+				t.Fatalf("whose photo it is was guessed:\n%s", chat.prompt)
+			}
+		}
+		if refused["error"] != "not_in_message" || chat.status(t, other) != "open" || !strings.Contains(chat.prompt, first.DisplayRef()) || !strings.Contains(chat.prompt, second.DisplayRef()) {
+			t.Fatalf("refused=%v other=%s prompt:\n%s", refused, chat.status(t, other), chat.prompt)
 		}
 	})
 }
@@ -547,5 +619,30 @@ func TestGroupWorkInACollectedTurnMySQL(t *testing.T) {
 	if chat.count(t, &models.InternalWorkAttachment{}, "case_id = ?", first.ID) != 0 || chat.count(t, &models.InternalWorkAttachment{}, "case_id = ?", second.ID) != 1 ||
 		!strings.Contains(chat.prompt, "đã lưu 1 tệp gửi kèm vào việc") {
 		t.Fatalf("the photo is not on the work it was sent for:\n%s", chat.prompt)
+	}
+}
+
+// What else the sender asked the bot in a collected turn is not dropped without
+// a word where no agent reads it.
+func TestGroupWorkSaysWhatItLeftOutMySQL(t *testing.T) {
+	chat := newGroupWorkChat(t, "personal_zalo_import")
+	work := chat.give(t, "Kiểm kho nón LS2", "801")
+	if err := db.DB.Model(&models.AIAgent{}).Where("id = ?", chat.agent.ID).Update("tools", `["find_customer"]`).Error; err != nil {
+		t.Fatal(err)
+	}
+	turn := func(id string, called bool) string {
+		t.Helper()
+		asked, last := quotedWorkMessage(id+"1", "", "chính sách đổi trả thế nào"), quotedWorkMessage(id+"2", "801", "chiều em xong")
+		asked.SenderID, last.SenderID = dongNghiepFixtureMia, dongNghiepFixtureMia
+		req := chat.request(dongNghiepFixtureMia, last)
+		req.SupportsTurnCollection, req.TurnCollectionMode, req.BotMentioned = true, "chatbot", called
+		req.TurnMessages = []personalZaloRecentMessage{asked, last}
+		return chat.post(t, req)
+	}
+	for _, called := range []bool{true, false} {
+		reply := turn(map[bool]string{true: "91", false: "92"}[called], called)
+		if !strings.Contains(reply, "Đã ghi chú vào việc #"+work.DisplayRef()) || strings.Contains(reply, groupWorkRestReply) != called {
+			t.Errorf("called=%v: reply=%q", called, reply)
+		}
 	}
 }

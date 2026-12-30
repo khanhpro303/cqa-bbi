@@ -618,9 +618,11 @@ func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter Manag
 	}
 	if text != "" {
 		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text) + "%"
+		// A group is not shown the instructions of its work, so a word that is
+		// only in them finds nothing there.
 		query = query.Where(`(customer_cases.id = ? OR customer_cases.receipt_code = ? OR customer_cases.work_ref = ? OR m.batch_id = ?
-			OR customer_cases.title LIKE ? ESCAPE '!' OR customer_cases.detail LIKE ? ESCAPE '!'
-			OR customer_cases.assignee_name LIKE ? ESCAPE '!')`, text, text, text, text, pattern, pattern, pattern)
+			OR customer_cases.title LIKE ? ESCAPE '!' OR (? AND customer_cases.detail LIKE ? ESCAPE '!')
+			OR customer_cases.assignee_name LIKE ? ESCAPE '!')`, text, text, text, text, pattern, scope.Group == nil, pattern, pattern)
 	}
 	if name := strings.TrimSpace(filter.AssigneeName); name != "" {
 		if utf8.RuneCountInString(name) > 120 {

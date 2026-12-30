@@ -20,6 +20,8 @@ type QuotedWork struct {
 	Text string // the message
 	// Files counts the files of the message that are now on the work.
 	Files int
+	// Unkept: the message has files that are not on the work.
+	Unkept bool
 	// Noted: the message is already in the history of the work, and Giver,
 	// when someone else gave it, was Told.
 	Noted bool
@@ -97,7 +99,7 @@ func ReadNamedWork(ctx context.Context, reply casework.AlertReply, userID, code 
 	for _, work := range found {
 		if strings.EqualFold(work.DisplayRef(), code) {
 			if work.Recorded() {
-				return &QuotedWork{Work: work, Text: reply.Text}, nil
+				return &QuotedWork{Work: work, Text: reply.Text, Unkept: len(casework.NormalizeAttachments(reply.Attachments)) > 0}, nil
 			}
 			return answerAssignedWork(ctx, reply, userID, work)
 		}
@@ -162,6 +164,9 @@ func (q QuotedWork) line(tenantID string) string {
 	}
 	if q.Files > 0 {
 		parts = append(parts, fmt.Sprintf("đã lưu %d tệp gửi kèm vào việc", q.Files))
+	}
+	if q.Unkept {
+		parts = append(parts, "tệp gửi kèm chưa được lưu vào việc")
 	}
 	if q.Noted {
 		note := "đã ghi chú tin này vào việc"

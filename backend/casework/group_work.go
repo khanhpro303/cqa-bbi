@@ -24,12 +24,14 @@ type WorkGroup struct {
 
 // OpenWorkGroup returns the Zalo group of a channel when it takes work updates,
 // else nil. A group that any CRM row links to a customer never does, whatever
-// the switch says. With lock the CRM row stays as it is until tx ends.
+// the switch says, also when that row is of another personal Zalo account,
+// which knows the group by another number. With lock the CRM row stays as it is
+// until tx ends.
 func OpenWorkGroup(tx *gorm.DB, tenantID, channelID, zaloGroupID string, lock bool) (*WorkGroup, error) {
 	if tx == nil || tenantID == "" || channelID == "" || zaloGroupID == "" {
 		return nil, nil
 	}
-	query := tx.Select("id", "bot_internal", "bot_work_updates").
+	query := tx.Select("id", "zalo_global_id", "bot_internal", "bot_work_updates").
 		Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", tenantID, channelID, zaloGroupID)
 	if lock {
 		query = query.Clauses(clause.Locking{Strength: "SHARE"})
@@ -40,6 +42,14 @@ func OpenWorkGroup(tx *gorm.DB, tenantID, channelID, zaloGroupID string, lock bo
 	}
 	if len(groups) != 1 || !groups[0].BotInternal || !groups[0].BotWorkUpdates {
 		return nil, nil
+	}
+	if groups[0].ZaloGlobalID != "" {
+		var outside int64
+		if err := tx.Unscoped().Model(&models.CRMGroup{}).
+			Where("tenant_id = ? AND zalo_global_id = ? AND id <> ?", tenantID, groups[0].ZaloGlobalID, groups[0].ID).
+			Where("bot_internal = ? OR archived_at IS NOT NULL", false).Count(&outside).Error; err != nil || outside > 0 {
+			return nil, err
+		}
 	}
 	err := db.CheckInternalZaloGroup(tx, tenantID, zaloGroupID)
 	if errors.Is(err, db.ErrZaloGroupNotInternal) {

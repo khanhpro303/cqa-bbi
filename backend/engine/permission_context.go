@@ -97,6 +97,9 @@ type GroupPermissionContext struct {
 	// internal_work_progress alone (casework.WorkGroup). Each call checks the
 	// group, its switch and the sender again. Every other group turn omits it.
 	GroupWorkID string `json:"group_work_id,omitempty"`
+	// GroupWorkRefs are the codes of the works that the message of that turn is
+	// about: the only ones it may update.
+	GroupWorkRefs []string `json:"group_work_refs,omitempty"`
 	// StaffMessage names the staff member and the message an Internbot answers
 	// them for in their own chat, for the tools that wait for a yes in a later
 	// message there (email_customer). It is signed only for an agent with such
