@@ -195,10 +195,16 @@ export interface MemberPick<A> {
   enabled: boolean
 }
 
+// answering lists the members that may answer an audience, in team order: on
+// in the team, active and serving it (Selection.Candidates).
+export function answering<A>(members: MemberPick<A>[], audience: 'customer' | 'staff') {
+  return members.filter(m => m.enabled && m.agent.is_active && serves(m.agent, audience)).map(m => m.agent)
+}
+
 // pickAgent mirrors Team.Pick: the only candidate, else the team default
 // when it serves the audience, else the first candidate. null = silent.
 export function pickAgent<A>(members: MemberPick<A>[], defaultAgentId: string, audience: 'customer' | 'staff'): (A & Pick<Agent, 'id' | 'audience' | 'is_active'>) | null {
-  const candidates = members.filter(m => m.enabled && m.agent.is_active && serves(m.agent, audience)).map(m => m.agent)
+  const candidates = answering(members, audience)
   if (candidates.length === 0) return null
   if (candidates.length === 1) return candidates[0]
   return candidates.find(a => a.id === defaultAgentId) || candidates[0]

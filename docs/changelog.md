@@ -14,6 +14,14 @@
 - Giao việc cạnh một hội thoại cho agent có **Tìm trên web** thì Hỏi CQA chỉ gắn hội thoại khi việc cần, như với trợ lý riêng, vì việc gắn hội thoại khách không ra web được.
 - Agent đang có không tự nhận thêm công cụ phải chọn. Chatbot trả lời khách và nhân viên trên Zalo không đổi.
 
+## 30/12/2026 · Giao diện mới cho Bộ điều phối
+
+- Thẻ ở [Agents AI → Bộ điều phối](/admin/agents) vẽ đường nối từ người nhắn tới agent trả lời. Nhiều agent cùng phục vụ một người nhắn thì thẻ ghi rõ bộ chọn theo nội dung tin và ai trả lời khi tin chưa rõ. Chỗ bot im lặng hiện màu hổ phách.
+- Cửa sổ sửa chia thành **Chung**, **Agent** và **Cách chọn agent** thay cho một trang cuộn dài. Bộ bán hàng có **Người phụ trách** và **Hồ sơ khách**.
+- Kéo bằng chuột để đổi thứ tự agent; nút mũi tên vẫn còn.
+- Cạnh nút **Lưu** ghi phần nào chưa lưu. Lỗi khi lưu mở đúng phần cần sửa.
+- Áp dụng cả máy tính lẫn điện thoại, nền sáng và nền tối. Cách bot chọn agent, dữ liệu đã lưu và quyền không đổi.
+
 ## 30/12/2026 · Bot nội bộ trên Zalo tra được second brain
 
 - Agent nội bộ có thêm công cụ **Tìm trong kho Google Drive**. Tick một lần ở [Agents AI](/admin/drive-knowledge#hoi-tren-zalo), nhân viên nhắn riêng cho bot trên Zalo OA, Zalo cá nhân hoặc Internbot là hỏi được kho ghi chú như ở Hỏi CQA.

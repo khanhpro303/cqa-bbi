@@ -1,25 +1,25 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="980" scrollable persistent @update:model-value="v => !v && requestClose()">
-    <v-card data-testid="team-editor">
-      <v-card-title class="editor-header d-flex align-center">
-        <div class="header-icon mr-3">
-          <v-icon color="primary" size="20">mdi-account-group-outline</v-icon>
+  <v-dialog :model-value="modelValue" max-width="1040" content-class="team-editor-panel" persistent aria-labelledby="team-editor-title" @update:model-value="v => !v && requestClose()" @after-leave="giveFocusBack">
+    <v-card class="cqa-dialog team-editor" data-testid="team-editor">
+      <v-card-title>
+        <v-icon aria-hidden="true">{{ isSales ? 'mdi-handshake-outline' : 'mdi-account-group-outline' }}</v-icon>
+        <div class="heading">
+          <h2 id="team-editor-title">{{ isNew ? $t('ag_new_team') : (draft.name || $t('ag_team')) }}</h2>
+          <span v-if="team?.is_default" class="cqa-pill is-default">{{ $t('ag_team_default_badge') }}</span>
+          <span v-if="isSales" class="cqa-pill is-selling">{{ $t('ag_team_sales_badge') }}</span>
+          <span v-if="!draft.is_active" class="cqa-pill is-quiet">{{ $t('ag_inactive') }}</span>
         </div>
-        <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
-          <span class="editor-title text-truncate">{{ isNew ? $t('ag_new_team') : (draft.name || $t('ag_team')) }}</span>
-          <v-chip v-if="team?.is_default" size="x-small" color="primary" variant="tonal">{{ $t('ag_team_default_badge') }}</v-chip>
-          <v-chip v-if="isSales" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_team_sales_badge') }}</v-chip>
-        </div>
-        <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" class="ml-2 flex-shrink-0" :aria-label="$t('cancel')" @click="requestClose" />
+        <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t(readonly ? 'ag_close' : 'cancel')" @click="requestClose" />
       </v-card-title>
-      <v-divider />
 
-      <v-card-text class="editor-body">
+      <DialogSections ref="body" v-model="section" :label="$t('ag_team_sections')" :sections="sections">
         <v-alert v-if="readonly" type="info" variant="tonal" density="compact" class="mb-4">{{ $t('ag_readonly_hint') }}</v-alert>
-        <v-alert v-if="isSales" type="info" variant="tonal" density="compact" class="mb-4" icon="mdi-handshake-outline">{{ $t('ag_team_sales_note') }}</v-alert>
 
-        <div class="team-top-row mb-3">
-          <div class="team-name-col">
+        <!-- Name, on or off, shared voice, channels -->
+        <section v-show="section === 'general'" aria-labelledby="team-part-general">
+          <h3 id="team-part-general">{{ $t('ag_team_part_general') }}</h3>
+          <p class="lead">{{ $t(isSales ? 'ag_team_sales_note' : 'ag_team_part_general_hint') }}</p>
+          <div class="identity">
             <v-text-field
               v-model="draft.name"
               :label="$t('ag_team_name')"
@@ -28,250 +28,203 @@
               counter="120"
               density="comfortable"
               variant="outlined"
+              class="identity-name"
               data-testid="team-name"
             />
-          </div>
-          <div class="team-status-col">
-            <div class="status-pill" :class="{ 'status-pill--active': draft.is_active }">
-              <v-switch
-                v-model="draft.is_active"
-                :label="draft.is_active ? $t('ag_active') : $t('ag_inactive')"
-                :disabled="readonly || !!team?.is_default"
-                density="compact"
-                hide-details
-                inset
-                color="primary"
-              />
-            </div>
-            <div v-if="team?.is_default" class="field-hint mt-1">{{ $t('ag_team_default_always_on') }}</div>
-            <div v-if="errors.is_active" class="text-caption text-error mt-1">{{ errors.is_active }}</div>
-          </div>
-        </div>
-
-        <div v-if="isSales && !readonly && personaTemplates.length" class="d-flex justify-end mb-1">
-          <v-menu>
-            <template #activator="{ props: menu }">
-              <v-btn v-bind="menu" size="small" variant="text" prepend-icon="mdi-text-box-outline" data-testid="team-persona-template">{{ $t('ag_use_template') }}</v-btn>
-            </template>
-            <v-list density="compact">
-              <v-list-item v-for="tpl in personaTemplates" :key="tpl.key" :title="tpl.title" @click="draft.persona_prompt = tpl.text" />
-            </v-list>
-          </v-menu>
-        </div>
-        <v-textarea
-          v-model="draft.persona_prompt"
-          :label="$t('ag_team_persona')"
-          :hint="$t('ag_team_persona_hint')"
-          :placeholder="$t('ag_team_persona_placeholder')"
-          persistent-hint
-          :error-messages="errors.persona_prompt"
-          :readonly="readonly"
-          rows="4"
-          auto-grow
-          variant="outlined"
-          class="prompt-field mb-2"
-          data-testid="team-persona"
-        />
-
-        <!-- Members -->
-        <div class="section-title mt-4">
-          <v-icon size="small" class="mr-2">mdi-format-list-numbered</v-icon>
-          {{ $t('ag_team_members') }}
-        </div>
-        <div class="text-caption text-medium-emphasis mb-2">{{ $t('ag_team_members_hint') }}</div>
-        <v-alert v-if="errors.members || errors.default_agent_id" type="error" variant="tonal" density="compact" class="mb-2">
-          {{ errors.members || errors.default_agent_id }}
-        </v-alert>
-
-        <v-card variant="outlined" class="mb-2">
-          <div v-if="members.length === 0" class="text-center text-medium-emphasis pa-6">{{ $t('ag_team_no_members') }}</div>
-          <div
-            v-for="(m, idx) in members"
-            :key="m.agent_id"
-            class="member-row"
-            :class="{ 'member-off': !m.enabled || !agentOf(m.agent_id)?.is_active }"
-            :data-testid="`member-${agentOf(m.agent_id)?.key || m.agent_id}`"
-          >
-            <div class="member-pos tabular">{{ idx + 1 }}</div>
-            <div class="member-main">
-              <div class="d-flex align-center flex-wrap ga-1">
-                <span class="font-weight-medium">{{ agentOf(m.agent_id)?.name || m.agent_id }}</span>
-                <code class="text-caption text-medium-emphasis">{{ agentOf(m.agent_id)?.key }}</code>
-                <v-chip v-if="agentOf(m.agent_id)" size="x-small" variant="tonal" :color="audienceColor(agentOf(m.agent_id)!.audience)">
-                  {{ $t(`ag_audience_${agentOf(m.agent_id)!.audience}`) }}
-                </v-chip>
-                <v-chip v-if="agentOf(m.agent_id) && !agentOf(m.agent_id)!.is_active" size="x-small" color="grey" variant="tonal">{{ $t('ag_agent_off') }}</v-chip>
-                <v-chip v-if="draft.default_agent_id === m.agent_id" size="x-small" color="primary" variant="flat" prepend-icon="mdi-star">{{ $t('ag_team_default_agent') }}</v-chip>
+            <div class="identity-state">
+              <div class="state" :class="{ 'is-on': draft.is_active }">
+                <v-switch
+                  v-model="draft.is_active"
+                  :label="draft.is_active ? $t('ag_active') : $t('ag_inactive')"
+                  :disabled="readonly || !!team?.is_default"
+                  density="compact"
+                  hide-details
+                  inset
+                  color="primary"
+                />
               </div>
-            </div>
-            <div class="member-actions">
-              <v-switch
-                v-model="m.enabled"
-                :disabled="readonly"
-                density="compact"
-                hide-details
-                color="primary"
-                :aria-label="$t('ag_team_member_enabled')"
-                class="mr-1"
-              />
-              <v-btn
-                :icon="draft.default_agent_id === m.agent_id ? 'mdi-star' : 'mdi-star-outline'"
-                size="small"
-                variant="text"
-                :color="draft.default_agent_id === m.agent_id ? 'primary' : undefined"
-                :disabled="readonly"
-                :aria-label="$t('ag_team_set_default')"
-                :title="$t('ag_team_set_default')"
-                @click="draft.default_agent_id = draft.default_agent_id === m.agent_id ? '' : m.agent_id"
-              />
-              <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="readonly || idx === 0" :aria-label="$t('ag_move_up')" @click="move(idx, idx - 1)" />
-              <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="readonly || idx === members.length - 1" :aria-label="$t('ag_move_down')" @click="move(idx, idx + 1)" />
-              <v-btn icon="mdi-close" size="small" variant="text" :disabled="readonly" :aria-label="$t('ag_team_remove_member')" @click="removeMember(idx)" />
+              <p v-if="team?.is_default" class="note">{{ $t('ag_team_default_always_on') }}</p>
+              <p v-if="errors.is_active" class="note text-error">{{ errors.is_active }}</p>
             </div>
           </div>
-        </v-card>
 
-        <v-autocomplete
-          v-if="!readonly"
-          v-model="addAgentId"
-          :items="addableAgents"
-          item-title="name"
-          item-value="id"
-          :label="$t('ag_team_add_member')"
-          :no-data-text="$t('ag_team_no_more_agents')"
-          prepend-inner-icon="mdi-plus"
-          density="comfortable"
-          clearable
-          data-testid="team-add-member"
-          @update:model-value="addMember"
-        >
-          <template #item="{ props: itemProps, item }">
-            <v-list-item v-bind="itemProps" :subtitle="`${item.key} · ${$t(`ag_audience_${item.audience}`)}`" />
-          </template>
-        </v-autocomplete>
-
-        <!-- Who answers (the sales coordinator only serves customers with a mission) -->
-        <template v-if="!isSales">
-        <div class="section-title mt-4">
-          <v-icon size="small" class="mr-2">mdi-account-question-outline</v-icon>
-          {{ $t('ag_team_who_answers') }}
-        </div>
-        <v-table density="compact" class="mb-2" data-testid="team-who-answers">
-          <tbody>
-            <tr v-for="aud in (['customer', 'staff'] as const)" :key="aud">
-              <td class="text-medium-emphasis" style="width: 45%">{{ $t(`ag_sender_${aud}`) }}</td>
-              <td>
-                <span v-if="picks[aud]" class="font-weight-medium">{{ picks[aud]!.name }}</span>
-                <v-chip v-else size="small" color="warning" variant="tonal" prepend-icon="mdi-volume-off">{{ $t('ag_silent') }}</v-chip>
-              </td>
-            </tr>
-          </tbody>
-        </v-table>
-        <v-alert v-for="aud in silent" :key="aud" type="warning" variant="tonal" density="compact" class="mb-2" :data-testid="`team-silent-${aud}`">
-          {{ $t(`ag_silent_warning_${aud}`) }}
-        </v-alert>
-        </template>
-
-        <div v-if="team && team.channels.length" class="mt-4">
-          <div class="text-subtitle-2 mb-1">{{ $t('ag_team_channels') }}</div>
-          <div class="d-flex flex-wrap ga-1">
-            <v-chip v-for="ch in team.channels" :key="ch.id" size="small" variant="outlined">
-              <ChannelLabel :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="ch.avatar_url" :name="ch.name" />
-            </v-chip>
-          </div>
-          <div class="text-caption text-medium-emphasis mt-1">{{ $t('ag_team_channels_hint') }}</div>
-        </div>
-
-        <!-- Sales coordinator: working with the person in charge of a mission -->
-        <v-card v-if="isSales" variant="outlined" class="pa-4 mt-4" data-testid="team-sales-settings">
-          <div class="section-title mb-1">
-            <v-icon size="small" class="mr-2">mdi-account-tie-outline</v-icon>
-            {{ $t('ag_sales_settings_title') }}
-          </div>
-          <div class="text-caption text-medium-emphasis mb-3">{{ $t('ag_sales_settings_hint') }}</div>
-          <v-switch v-model="askManager" :label="$t('ag_sales_ask_on')" color="primary" inset density="compact" :disabled="readonly"
-            :hint="$t('ag_sales_ask_hint')" persistent-hint data-testid="team-sales-ask" />
-          <v-row dense class="mt-2">
-            <v-col cols="12" md="4">
-              <v-text-field v-model.number="sales.question_hours" type="number" min="1" max="72" :label="$t('ag_sales_hours')" :hint="$t('ag_sales_hours_hint')"
-                persistent-hint :disabled="!askManager" :readonly="readonly" :error-messages="errors['options.sales.question_hours']" density="comfortable" variant="outlined"
-                data-testid="team-sales-hours" />
-            </v-col>
-            <v-col cols="12" md="8">
-              <ChannelSelect v-model="sales.contact_channel_id" :items="contactItems" :label="$t('ag_sales_contact')" :hint="$t('ag_sales_contact_hint')" persistent-hint
-                :readonly="readonly" :error-messages="errors['options.sales.contact_channel_id']" density="comfortable" variant="outlined" data-testid="team-sales-contact" />
-            </v-col>
-            <v-col cols="12">
-              <v-radio-group v-model="sales.report" :label="$t('ag_sales_report')" density="compact" hide-details :disabled="readonly" data-testid="team-sales-report">
-                <v-radio value="key" :label="$t('ag_sales_report_key')" />
-                <v-radio value="all" :label="$t('ag_sales_report_all')" />
-                <v-radio value="none" :label="$t('ag_sales_report_none')" />
-              </v-radio-group>
-            </v-col>
-          </v-row>
-          <!-- What the sales agent reads about the customer before it answers -->
-          <v-divider class="my-4" />
-          <v-switch v-model="contextOn" :label="$t('ag_sales_context_on')" color="primary" inset density="compact" :disabled="readonly"
-            :hint="$t('ag_sales_context_hint')" persistent-hint data-testid="team-sales-context" />
-          <div v-if="contextOn" class="mt-2 ml-1" data-testid="team-sales-context-tools">
-            <v-checkbox v-for="tool in contextToolNames" :key="tool" v-model="sales.context_tools" :value="tool" density="compact" hide-details
-              :disabled="readonly" :data-testid="`team-sales-context-${tool}`">
-              <template #label>
-                <div>
-                  <div class="text-body-2">{{ $t(`ag_sales_context_tool_${tool}`) }}</div>
-                  <div class="text-caption text-medium-emphasis">{{ $t(`ag_sales_context_tool_${tool}_hint`) }}</div>
-                </div>
+          <div v-if="isSales && !readonly && personaTemplates.length" class="d-flex justify-end mb-1">
+            <v-menu>
+              <template #activator="{ props: menu }">
+                <v-btn v-bind="menu" size="small" variant="text" color="primary" prepend-icon="mdi-text-box-outline" data-testid="team-persona-template">{{ $t('ag_use_template') }}</v-btn>
               </template>
-            </v-checkbox>
-            <div class="text-caption text-medium-emphasis mt-2">{{ $t('ag_sales_context_note') }}</div>
+              <v-list density="compact">
+                <v-list-item v-for="tpl in personaTemplates" :key="tpl.key" :title="tpl.title" @click="draft.persona_prompt = tpl.text" />
+              </v-list>
+            </v-menu>
           </div>
-        </v-card>
+          <v-textarea
+            v-model="draft.persona_prompt"
+            :label="$t('ag_team_persona')"
+            :hint="$t('ag_team_persona_hint')"
+            :placeholder="$t('ag_team_persona_placeholder')"
+            persistent-hint
+            :error-messages="errors.persona_prompt"
+            :readonly="readonly"
+            rows="5"
+            auto-grow
+            variant="outlined"
+            class="prompt"
+            data-testid="team-persona"
+          />
+
+          <template v-if="team && !isSales">
+            <h4>{{ $t('ag_team_channels') }}</h4>
+            <div class="channels">
+              <span v-for="ch in team.channels" :key="ch.id" class="channel">
+                <ChannelLabel :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="ch.avatar_url" :name="ch.name" />
+              </span>
+              <span v-if="!team.channels.length" class="note">{{ $t('ag_team_no_channels') }}</span>
+            </div>
+            <p class="note mt-2">{{ $t('ag_team_channels_hint') }}</p>
+          </template>
+          <p v-if="!readonly && deleteBlockedReason" class="note mt-2" data-testid="team-delete-reason">{{ deleteBlockedReason }}</p>
+        </section>
+
+        <!-- Members, and who answers with them -->
+        <section v-show="section === 'members'" aria-labelledby="team-part-members">
+          <h3 id="team-part-members">{{ $t('ag_team_members') }}</h3>
+          <p class="lead">{{ $t(isSales ? 'ag_team_sales_members_hint' : 'ag_team_members_hint') }}</p>
+          <v-alert v-if="errors.members || errors.default_agent_id" type="error" variant="tonal" density="compact" class="mb-3">
+            {{ errors.members || errors.default_agent_id }}
+          </v-alert>
+
+          <!-- The sales coordinator only serves customers with a mission -->
+          <template v-if="!isSales">
+            <div class="answers">
+              <h4>{{ $t('ag_team_who_answers') }}</h4>
+              <TeamRoutes :members="memberStates" :default-agent-id="draft.default_agent_id" :off="!draft.is_active" data-testid="team-who-answers" />
+            </div>
+            <v-alert v-if="!draft.is_active" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_channel_team_inactive') }}</v-alert>
+            <template v-else>
+              <v-alert v-for="aud in silent" :key="aud" type="warning" variant="tonal" density="compact" class="mb-3" :data-testid="`team-silent-${aud}`">
+                {{ $t(`ag_silent_warning_${aud}`) }}
+              </v-alert>
+            </template>
+          </template>
+
+          <TeamMembers
+            :members="members"
+            :agent-of="agentOf"
+            :default-agent-id="draft.default_agent_id"
+            :readonly="readonly"
+            :sales="isSales"
+            @move="move"
+            @remove="removeMember"
+            @toggle="(idx, on) => { members[idx]!.enabled = on }"
+            @default="id => { draft.default_agent_id = id }"
+          />
+          <v-autocomplete
+            v-if="!readonly"
+            v-model="addAgentId"
+            :items="addableAgents"
+            item-title="name"
+            item-value="id"
+            :label="$t('ag_team_add_member')"
+            :no-data-text="$t('ag_team_no_more_agents')"
+            prepend-inner-icon="mdi-plus"
+            density="comfortable"
+            clearable
+            hide-details
+            class="mt-3"
+            data-testid="team-add-member"
+            @update:model-value="addMember"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :subtitle="`${item.key} · ${$t(`ag_audience_${item.audience}`)}`">
+                <template #prepend><AgentTile :name="item.name" :size="32" :status="item.is_active ? '' : 'off'" class="mr-3" /></template>
+              </v-list-item>
+            </template>
+          </v-autocomplete>
+        </section>
 
         <!-- How the coordinator picks among the team's agents -->
-        <v-expansion-panels v-if="!isSales" class="mt-4" variant="accordion">
-          <v-expansion-panel>
-            <v-expansion-panel-title>
-              <v-icon size="small" class="mr-2">mdi-routes</v-icon>
-              {{ $t('ag_team_routing') }}
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <v-alert type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_team_routing_note') }}</v-alert>
-              <v-textarea
-                v-model="draft.router_prompt"
-                :label="$t('ag_team_router_prompt')"
-                :hint="$t('ag_team_router_prompt_hint')"
-                persistent-hint
-                :readonly="readonly"
-                rows="4"
-                auto-grow
-                variant="outlined"
-                class="prompt-field mb-3"
-              />
-              <v-row dense>
-                <v-col cols="12" md="6">
-                  <v-text-field
-                    v-model.number="draft.options.sticky_minutes"
-                    type="number"
-                    min="0"
-                    max="1440"
-                    :label="$t('ag_team_sticky')"
-                    :hint="$t('ag_team_sticky_hint')"
-                    persistent-hint
-                    :error-messages="errors['options.sticky_minutes']"
-                    :readonly="readonly"
-                  />
-                </v-col>
-                <v-col cols="12" md="6">
-                  <v-switch v-model="draft.options.disable_handoff" :label="$t('ag_team_disable_handoff')" color="primary" :disabled="readonly" hide-details />
-                </v-col>
-              </v-row>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-        </v-expansion-panels>
-      </v-card-text>
+        <section v-if="!isSales" v-show="section === 'routing'" aria-labelledby="team-part-routing">
+          <h3 id="team-part-routing">{{ $t('ag_team_routing') }}</h3>
+          <p class="lead">{{ $t('ag_team_routing_note') }}</p>
+          <v-textarea
+            v-model="draft.router_prompt"
+            :label="$t('ag_team_router_prompt')"
+            :hint="$t('ag_team_router_prompt_hint')"
+            persistent-hint
+            :error-messages="errors.router_prompt"
+            :readonly="readonly"
+            rows="6"
+            auto-grow
+            variant="outlined"
+            class="prompt mb-4"
+            data-testid="team-router-prompt"
+          />
+          <v-text-field
+            v-model.number="draft.options.sticky_minutes"
+            type="number"
+            min="0"
+            max="1440"
+            :label="$t('ag_team_sticky')"
+            :hint="$t('ag_team_sticky_hint')"
+            persistent-hint
+            :error-messages="errors['options.sticky_minutes']"
+            :readonly="readonly"
+            class="short mb-3"
+            data-testid="team-sticky"
+          />
+          <v-switch v-model="draft.options.disable_handoff" :label="$t('ag_team_disable_handoff')" color="primary" :disabled="readonly" hide-details data-testid="team-handoff" />
+        </section>
 
-      <v-divider />
-      <v-card-actions class="editor-footer ga-3 flex-wrap">
+        <template v-if="isSales">
+          <!-- Working with the person in charge of a mission -->
+          <section v-show="section === 'manager'" aria-labelledby="team-part-manager" data-testid="team-sales-settings">
+            <h3 id="team-part-manager">{{ $t('ag_sales_settings_title') }}</h3>
+            <p class="lead">{{ $t('ag_sales_settings_hint') }}</p>
+            <v-switch v-model="askManager" :label="$t('ag_sales_ask_on')" color="primary" inset density="compact" :disabled="readonly"
+              :hint="$t('ag_sales_ask_hint')" persistent-hint data-testid="team-sales-ask" />
+            <v-row dense class="mt-4">
+              <v-col cols="12" md="4">
+                <v-text-field v-model.number="sales.question_hours" type="number" min="1" max="72" :label="$t('ag_sales_hours')" :hint="$t('ag_sales_hours_hint')"
+                  persistent-hint :disabled="!askManager" :readonly="readonly" :error-messages="errors['options.sales.question_hours']" density="comfortable" variant="outlined"
+                  data-testid="team-sales-hours" />
+              </v-col>
+              <v-col cols="12" md="8">
+                <ChannelSelect v-model="sales.contact_channel_id" :items="contactItems" :label="$t('ag_sales_contact')" :hint="$t('ag_sales_contact_hint')" persistent-hint
+                  :readonly="readonly" :error-messages="errors['options.sales.contact_channel_id']" density="comfortable" variant="outlined" data-testid="team-sales-contact" />
+              </v-col>
+              <v-col cols="12">
+                <v-radio-group v-model="sales.report" :label="$t('ag_sales_report')" density="compact" hide-details :disabled="readonly" data-testid="team-sales-report">
+                  <v-radio value="key" :label="$t('ag_sales_report_key')" />
+                  <v-radio value="all" :label="$t('ag_sales_report_all')" />
+                  <v-radio value="none" :label="$t('ag_sales_report_none')" />
+                </v-radio-group>
+              </v-col>
+            </v-row>
+          </section>
+
+          <!-- What the sales agent reads about the customer before it answers -->
+          <section v-show="section === 'context'" aria-labelledby="team-part-context">
+            <h3 id="team-part-context">{{ $t('ag_team_part_context') }}</h3>
+            <v-switch v-model="contextOn" :label="$t('ag_sales_context_on')" color="primary" inset density="compact" :disabled="readonly"
+              :hint="$t('ag_sales_context_hint')" persistent-hint data-testid="team-sales-context" />
+            <div v-if="contextOn" class="mt-3" data-testid="team-sales-context-tools">
+              <v-checkbox v-for="tool in contextToolNames" :key="tool" v-model="sales.context_tools" :value="tool" density="compact" hide-details
+                :disabled="readonly" :data-testid="`team-sales-context-${tool}`">
+                <template #label>
+                  <div>
+                    <div class="text-body-2">{{ $t(`ag_sales_context_tool_${tool}`) }}</div>
+                    <div class="note">{{ $t(`ag_sales_context_tool_${tool}_hint`) }}</div>
+                  </div>
+                </template>
+              </v-checkbox>
+              <p class="note mt-2">{{ $t('ag_sales_context_note') }}</p>
+            </div>
+          </section>
+        </template>
+      </DialogSections>
+
+      <v-card-actions class="foot">
         <v-tooltip v-if="!isNew && !readonly" :disabled="!deleteBlockedReason" location="top">
           <template #activator="{ props: tip }">
             <span v-bind="tip">
@@ -280,17 +233,20 @@
           </template>
           {{ deleteBlockedReason }}
         </v-tooltip>
-        <v-spacer />
-        <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
-        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" data-testid="team-save" @click="save">{{ $t('save') }}</v-btn>
+        <p class="foot-note" aria-live="polite">
+          <span v-if="strayError" class="text-error" data-testid="team-error">{{ strayError }}</span>
+          <span v-else-if="unsavedText" data-testid="team-unsaved">{{ unsavedText }}</span>
+        </p>
+        <v-btn variant="outlined" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
+        <v-btn v-if="!readonly" color="primary" variant="flat" :loading="saving" data-testid="team-save" @click="save">{{ $t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
 
     <v-dialog v-model="confirmDelete" max-width="460">
-      <v-card>
-        <v-card-title class="text-h6">{{ $t('ag_team_delete_title') }}</v-card-title>
+      <v-card class="cqa-dialog">
+        <v-card-title>{{ $t('ag_team_delete_title') }}</v-card-title>
         <v-card-text>{{ $t('ag_team_delete_body', { name: draft.name }) }}</v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-actions class="justify-end">
           <v-btn variant="outlined" @click="confirmDelete = false">{{ $t('cancel') }}</v-btn>
           <v-btn color="error" variant="flat" :loading="deleting" data-testid="team-delete-confirm" @click="remove">{{ $t('delete') }}</v-btn>
         </v-card-actions>
@@ -298,10 +254,10 @@
     </v-dialog>
 
     <v-dialog v-model="confirmDiscard" max-width="420">
-      <v-card>
-        <v-card-title class="text-h6">{{ $t('ag_discard_title') }}</v-card-title>
+      <v-card class="cqa-dialog">
+        <v-card-title>{{ $t('ag_discard_title') }}</v-card-title>
         <v-card-text>{{ $t('ag_discard_body') }}</v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-actions class="justify-end">
           <v-btn variant="outlined" @click="confirmDiscard = false">{{ $t('ag_keep_editing') }}</v-btn>
           <v-btn color="error" variant="flat" @click="close">{{ $t('ag_discard') }}</v-btn>
         </v-card-actions>
@@ -311,14 +267,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
+import AgentTile from '../agent-tasks/AgentTile.vue'
+import DialogSections, { type DialogSection } from '../DialogSections.vue'
+import TeamMembers from './TeamMembers.vue'
+import TeamRoutes from './TeamRoutes.vue'
+import { useFocusBack } from '../../utils/focusBack'
 import type { Agent, MemberInput, SalesOptions, Team, TeamInput } from './types'
 import { errorCodeOf, fieldErrorOf } from './types'
-import { moveItem, pickAgent, silentAudiences } from './agentRules'
+import { MAX_PROMPT_CHARS, moveItem, pickAgent, silentAudiences } from './agentRules'
 
 const props = defineProps<{
   modelValue: boolean
@@ -417,16 +378,81 @@ const deleteBlockedReason = computed(() => {
   return own.length ? t('ag_team_delete_has_channels', { channels: own.map(ch => ch.name).join(', ') }) : ''
 })
 
-function serialize(): string {
-  return JSON.stringify({ ...draft.value, members: members.value, sales: isSales.value ? sales.value : null })
+// What each section edits, in the form it is saved: a draft is a section that
+// differs from the snapshot, so closing and the marks always agree.
+function parts(): Record<string, unknown> {
+  const d = draft.value, so = sales.value
+  const sticky = d.options.sticky_minutes as number | string | null | undefined
+  return {
+    general: [d.name, d.is_active, d.persona_prompt],
+    members: [members.value.map(m => [m.agent_id, m.enabled]), d.default_agent_id],
+    routing: [d.router_prompt, sticky === '' ? null : sticky ?? null, !!d.options.disable_handoff],
+    ...(isSales.value ? {
+      manager: [so.no_manager_questions, so.question_hours, so.report, so.contact_channel_id],
+      context: [so.context_off, contextToolNames.filter(x => so.context_tools.includes(x))],
+    } : {}),
+  }
 }
+const serialize = () => JSON.stringify(parts())
+const unsaved = computed(() => {
+  if (!snapshot.value || props.readonly) return []
+  const saved = JSON.parse(snapshot.value) as Record<string, unknown>
+  return Object.entries(parts()).filter(([key, part]) => JSON.stringify(part) !== JSON.stringify(saved[key])).map(([key]) => key)
+})
 const dirty = computed(() => snapshot.value !== '' && serialize() !== snapshot.value)
 
-function audienceColor(a: string): string {
-  return a === 'staff' ? 'indigo' : a === 'all' ? 'teal' : 'primary'
+const section = ref('general')
+const body = useTemplateRef('body')
+// Which section shows the error of a field the server refused.
+const errorSections: Record<string, string> = {
+  name: 'general', is_active: 'general', persona_prompt: 'general',
+  members: 'members', default_agent_id: 'members',
+  router_prompt: 'routing', 'options.sticky_minutes': 'routing',
+  'options.sales.question_hours': 'manager', 'options.sales.contact_channel_id': 'manager',
 }
+const sections = computed(() => {
+  const list: DialogSection[] = [
+    { key: 'general', title: t('ag_team_part_general'), icon: 'mdi-card-account-details-outline' },
+    { key: 'members', title: t('ag_team_part_members'), icon: 'mdi-robot-outline', note: String(members.value.length) },
+    ...(isSales.value ? [
+      { key: 'manager', title: t('ag_team_part_manager'), icon: 'mdi-account-tie-outline' },
+      { key: 'context', title: t('ag_team_part_context'), icon: 'mdi-card-search-outline' },
+    ] : [{ key: 'routing', title: t('ag_team_part_routing'), icon: 'mdi-routes' }]),
+  ]
+  const failed = new Set(Object.keys(errors.value).map(field => errorSections[field]))
+  return list.map(item => {
+    const marks: DialogSection['marks'] = []
+    if (failed.has(item.key)) marks.push({ tone: 'error', label: t('ag_team_mark_error') })
+    else if (item.key === 'members' && !isSales.value && draft.value.is_active && silent.value.length) {
+      marks.push({ tone: 'warning', label: `${t('ag_silent')}: ${silent.value.map(a => t(`ag_sender_${a}`)).join(', ')}` })
+    }
+    if (unsaved.value.includes(item.key)) marks.push({ tone: 'draft', label: t('ag_team_mark_draft') })
+    return { ...item, marks }
+  })
+})
+const unsavedText = computed(() => {
+  const titles = sections.value.filter(item => unsaved.value.includes(item.key)).map(item => item.title)
+  return titles.length ? t('ag_team_unsaved', { sections: titles.join(', ') }) : ''
+})
+// An error about a field no section shows.
+const strayError = computed(() => Object.entries(errors.value).find(([field]) => !errorSections[field])?.[1] || '')
+
+/** Shows a refused field where it is edited. */
+async function showError(field: string, message: string) {
+  // The server names persona_prompt for either prompt that is too long.
+  const long = (text: string) => [...text].length > MAX_PROMPT_CHARS
+  if (field === 'persona_prompt' && !long(draft.value.persona_prompt) && long(draft.value.router_prompt)) field = 'router_prompt'
+  errors.value = { [field]: message }
+  if (errorSections[field]) section.value = errorSections[field]
+  await nextTick()
+  body.value?.focusError?.()
+}
+const giveFocusBack = useFocusBack(() => props.modelValue)
+
 function load() {
   errors.value = {}
+  section.value = 'general'
+  body.value?.toTop?.()
   addAgentId.value = null
   const team = props.team
   if (!team) {
@@ -502,7 +528,7 @@ function payload(): TeamInput {
 async function save() {
   errors.value = {}
   if (!draft.value.name.trim()) {
-    errors.value = { name: t('ag_err_name') }
+    void showError('name', t('ag_err_name'))
     return
   }
   saving.value = true
@@ -517,7 +543,7 @@ async function save() {
     close()
   } catch (err) {
     const fe = fieldErrorOf(err)
-    if (fe) errors.value = { [fe.field]: fe.message }
+    if (fe) void showError(fe.field, fe.message)
     else emit('notify', t('ag_save_failed'), 'error')
   } finally {
     saving.value = false
@@ -557,153 +583,53 @@ watch(() => [props.modelValue, props.team?.id] as const, ([open]) => {
   if (open) load()
 }, { immediate: true })
 
-defineExpose({ draft, members, errors, silent, picks, save, move, addMember, removeMember, dirty, deleteBlockedReason })
+defineExpose({ draft, members, errors, section, sections, silent, picks, save, move, addMember, removeMember, dirty, deleteBlockedReason })
 </script>
 
 <style scoped>
-.editor-header {
-  padding: 16px 24px;
-}
-.header-icon {
+.team-editor {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: rgba(var(--v-theme-primary), 0.1);
-  flex-shrink: 0;
+  /* Vuetify sizes the card of a dialog by its flex basis; let the height count. */
+  flex: 0 1 auto;
+  flex-direction: column;
+  height: min(720px, calc(100dvh - 48px));
 }
-.editor-title {
-  font-size: 1.125rem;
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
+.team-editor > .v-card-title { flex: none; flex-wrap: nowrap; }
+.heading { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.heading h2 { margin: 0; font: inherit; overflow-wrap: anywhere; }
+.cqa-pill.is-default { --tone: var(--v-theme-primary); }
+.cqa-pill.is-selling { --tone: 216, 67, 21; }
+
+.team-editor h3 { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.5; letter-spacing: normal; }
+.team-editor h4 { margin: 20px 0 8px; font-size: 0.8125rem; font-weight: 650; line-height: 1.4; letter-spacing: normal; color: var(--cqa-muted); }
+.lead { margin: 2px 0 16px; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.55; }
+.note { margin: 0; color: var(--cqa-muted); font-size: 0.75rem; line-height: 1.5; }
+
+.identity { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; }
+.identity-name { flex: 1 1 300px; min-width: 0; }
+.identity-state { flex: 0 1 auto; }
+.identity-state .note { margin-top: 4px; }
+.state { display: inline-flex; align-items: center; min-height: 48px; padding: 0 16px; border: 1px solid var(--cqa-line); border-radius: 10px; background: var(--cqa-tint); transition: border-color 0.25s ease, background-color 0.25s ease; }
+.state.is-on { border-color: rgba(var(--v-theme-primary), 0.3); background: rgba(var(--v-theme-primary), 0.05); }
+.state :deep(.v-label) { font-size: 0.875rem; font-weight: 550; opacity: 1; }
+.prompt :deep(textarea) { font-size: 0.875rem; line-height: 1.6; }
+.short { max-width: 360px; }
+
+.channels { display: flex; flex-wrap: wrap; gap: 6px; }
+.channel { display: inline-flex; max-width: 100%; min-height: 32px; align-items: center; padding: 4px 12px 4px 8px; border: 1px solid var(--cqa-line); border-radius: 16px; font-size: 0.8125rem; }
+
+.answers { margin-bottom: 12px; padding: 12px 16px 16px; border-radius: var(--cqa-radius-inner); background: rgba(var(--v-theme-on-surface), 0.035); }
+.answers h4 { margin-top: 0; }
+
+.foot { flex: none; }
+.foot-note { flex: 1; min-width: 0; margin: 0; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; text-align: end; }
+@media (max-width: 599.98px) {
+  :global(.v-dialog > .team-editor-panel) { max-height: calc(100% - 16px); }
+  .team-editor { height: calc(100dvh - 16px); }
+  .team-editor > .v-card-title { padding: 12px 12px 12px 16px !important; }
+  .foot-note { order: -1; flex-basis: 100%; text-align: start; }
+  .foot-note:not(:has(*)) { height: 0; margin-block-end: -8px; }
+  .foot > :deep(.v-btn:last-of-type) { flex: 1; }
 }
-.editor-body {
-  padding: 20px 24px 24px;
-}
-.editor-body :deep(.v-field__input) {
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-.editor-body :deep(.v-label) {
-  font-size: 0.875rem;
-}
-.editor-body :deep(.v-input__details) {
-  padding-top: 5px;
-}
-.editor-body :deep(.v-messages__message) {
-  font-size: 0.75rem;
-  line-height: 1.45;
-}
-.field-hint {
-  font-size: 0.75rem;
-  line-height: 1.45;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-}
-.team-top-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.team-name-col {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-.team-status-col {
-  flex: 0 0 auto;
-  min-width: 170px;
-}
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 48px;
-  padding: 0 14px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.025);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-.status-pill--active {
-  border-color: rgba(var(--v-theme-primary), 0.28);
-  background: rgba(var(--v-theme-primary), 0.04);
-}
-.status-pill :deep(.v-label) {
-  font-size: 0.875rem;
-  font-weight: 500;
-  opacity: 1;
-}
-.section-title {
-  display: flex;
-  align-items: center;
-  font-weight: 600;
-  font-size: 0.9375rem;
-  line-height: 1.4;
-  margin-bottom: 4px;
-}
-.prompt-field :deep(textarea) {
-  font-size: 0.875rem;
-  line-height: 1.6;
-}
-.member-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.member-row:last-child {
-  border-bottom: none;
-}
-.member-off .member-main {
-  opacity: 0.55;
-}
-.member-pos {
-  width: 20px;
-  text-align: right;
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  flex-shrink: 0;
-}
-.member-main {
-  flex: 1;
-  min-width: 0;
-}
-.member-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.editor-footer {
-  padding: 14px 24px;
-}
-.footer-btn {
-  min-width: 92px;
-}
-.tabular {
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 600px) {
-  .editor-header {
-    padding: 14px 16px;
-  }
-  .editor-body {
-    padding: 16px;
-  }
-  .editor-footer {
-    padding: 12px 16px;
-  }
-  .team-status-col {
-    width: 100%;
-  }
-  .member-row {
-    flex-wrap: wrap;
-  }
-  .member-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
+@media (prefers-reduced-motion: reduce) { .state { transition: none; } }
 </style>
