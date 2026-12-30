@@ -2083,7 +2083,7 @@
   {
    "name": "second_brain_draft",
    "description": "Soạn một ghi chú mới hoặc một lần sửa trong second brain, theo skill và rules của second_brain_read đã gọi trong lượt này. Công cụ chỉ soạn, chưa ghi gì vào kho. Người dùng xem trên thẻ rồi mới bấm lưu. Chưa rõ ai được đọc mà rules bắt phải hỏi thì hỏi trước. Từ hai ghi chú trở lên thì gửi một bảng để người dùng chốt trước, rồi gọi mỗi lần một ghi chú. Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi: bản soạn sau của cùng ghi chú thay bản trước. Ghi chú mới: folder, name, content, index. Sửa ghi chú: note_id, edits. Sửa bản đang soạn: draft_id và phần cần đổi. Luôn có rules_version, và work ở lần soạn đầu.",
-   "schema": "e22144855b91828b",
+   "schema": "9a6541c00a21a1cd",
    "read_by": [
     "in-app-chat",
     "second-brain/app"
@@ -2092,7 +2092,7 @@
   {
    "name": "second_brain_draft",
    "description": "Soạn một ghi chú mới hoặc một lần sửa trong second brain, theo skill và rules của second_brain_read đã gọi trong lượt này. Công cụ chỉ soạn, chưa ghi gì vào kho. App tự gửi nguyên văn bản soạn kèm mã ngay dưới câu trả lời của bạn, người dùng nhắn mã đó để lưu. Bản dài, bản cho khách hàng đọc hoặc đổi quyền đọc thì app gửi liên kết để họ xem và bấm Lưu trên trình duyệt; công ty chưa đặt URL ứng dụng thì công cụ từ chối và nói mời họ sang Hỏi CQA. Chưa rõ ai được đọc mà rules bắt phải hỏi thì hỏi trước. Từ hai ghi chú trở lên thì gửi một bảng để người dùng chốt trước, rồi gọi mỗi lần một ghi chú. Mọi chỗ sửa trong cùng một ghi chú gộp vào một lần gọi: bản soạn sau của cùng ghi chú thay bản trước. Ghi chú mới: folder, name, content, index. Sửa ghi chú: note_id, edits. Sửa bản đang soạn: draft_id và phần cần đổi. Luôn có rules_version, và work ở lần soạn đầu.",
-   "schema": "e22144855b91828b",
+   "schema": "9a6541c00a21a1cd",
    "read_by": [
     "second-brain/zalo"
    ]
@@ -2100,7 +2100,7 @@
   {
    "name": "second_brain_read",
    "description": "Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN và không tham số. Người dùng nhờ \"ghi nhớ\", \"nhớ giúp\", \"lưu lại\" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. \"Nạp vào tri thức\", \"nạp tài liệu\", \"train file này\" cũng vậy, kể cả khi tin chỉ có mấy chữ đó kèm một file: đừng chỉ tóm tắt file rồi dừng. Họ gửi file mà không nhờ gì thì hỏi họ cần làm gì. Họ nói rõ là Tài liệu chatbot, hoặc muốn chatbot trả lời khách bằng nội dung đó, thì đó là kho khác: nói rõ, không ghi vào đây. remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. Người dùng nhờ ghi nội dung một file họ gửi thì đọc hết phần cần ghi bằng read_file trước khi soạn. Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa. Người dùng chỉ hỏi để biết, không nhờ ghi, thì dùng search_drive.",
-   "schema": "78c3999965734286",
+   "schema": "b3b44cade9848fa6",
    "read_by": [
     "in-app-chat",
     "second-brain/app"
@@ -2109,7 +2109,7 @@
   {
    "name": "second_brain_read",
    "description": "Mở second brain: kho ghi chú Markdown (vault Obsidian) của công ty trên Google Drive. Người dùng nhờ ghi, bổ sung, sửa hay tổng hợp điều gì vào second brain, kho ghi chú, vault, Obsidian thì gọi công cụ này TRƯỚC TIÊN và không tham số. Người dùng nhờ \"ghi nhớ\", \"nhớ giúp\", \"lưu lại\" một quy định, quy trình hay thông tin chung của công ty mà không nói lưu ở đâu thì cũng là ghi vào second brain, không gọi remember. \"Nạp vào tri thức\", \"nạp tài liệu\", \"train file này\" cũng vậy, kể cả khi tin chỉ có mấy chữ đó kèm một file: đừng chỉ tóm tắt file rồi dừng. Họ gửi file mà không nhờ gì thì hỏi họ cần làm gì. Họ nói rõ là Tài liệu chatbot, hoặc muốn chatbot trả lời khách bằng nội dung đó, thì đó là kho khác: nói rõ, không ghi vào đây. remember dành cho cách làm việc riêng của người này, điều cần nhớ về một khách hàng, giới hạn việc hệ thống tự gửi tin, nhắc nợ hay chào hàng, và khi họ nói rõ muốn bot nhớ hoặc làm theo cho cả công ty. Kết quả có đủ những gì cần để làm việc: kỹ năng với file md (skill), nguyên tắc của kho (rules là AGENTS.md, memory là MEMORY.md), mục lục INDEX.md, các thư mục, thẻ quyền và bản đang soạn. Chỉ làm theo những gì nhận được, không theo cách ghi chú nào khác. Người dùng trả lời tiếp một việc đã nhắn trước đó thì nội dung họ gửi có đủ trong recent_messages, dù trong cuộc chat bạn chỉ thấy phần đầu. File họ gửi vào chat này nằm trong sent_files: nhờ ghi nội dung file nào thì đọc hết phần cần ghi bằng file_id trước khi soạn, vì phần có sẵn trong cuộc chat có thể chỉ là phần đầu hoặc bản tóm tắt. Sau đó dùng note_id để đọc nguyên văn một ghi chú trước khi sửa. Người dùng chỉ hỏi để biết, không nhờ ghi, thì gọi thẳng với query.",
-   "schema": "64c4ba3afaeaaff7",
+   "schema": "9e109c3c9797d201",
    "read_by": [
     "second-brain/zalo"
    ]

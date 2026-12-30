@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Second brain: nhờ thêm phòng ban được chỉ đúng cách
+
+- Bot không sửa được `AGENTS.md` và `MEMORY.md`. Nay bot biết điều này ngay từ đầu: nhờ [thêm phòng ban](/admin/drive-knowledge#danh-sach-phong-ban) thì bot chỉ các bước làm, không hỏi quyền đọc rồi mới báo không sửa được. Có ở Hỏi CQA, Telegram và Zalo.
+- Bot mở nhầm file nguyên tắc hoặc mục lục như ghi chú thường thì được chỉ cách đọc đúng, thay vì báo là không có ghi chú.
+- Bước báo **không được** ở Hỏi CQA nay để lại tên công cụ và mã lỗi trong log của app, không kèm nội dung chat.
+- Quyền đọc, quyền ghi và chatbot trả lời khách không đổi.
+
 ## 30/12/2026 · Trả lời tin báo việc ngay trên Zalo
 
 - Người phụ trách trích dẫn tin báo việc trong chat riêng với bot rồi nhắn: bot [ghi vào đúng việc](/admin/staff-alerts#tra-loi-tin-bao-viec), báo người giao và xác nhận lại. Không cần từ khóa. Có trên Zalo cá nhân và Zalo OA.

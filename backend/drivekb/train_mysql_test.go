@@ -325,11 +325,12 @@ func TestDraftKeepsTheVaultRulesMySQL(t *testing.T) {
 		"a key in the line":  {with(func(r *DraftRequest) { r.Index.Line += " AKIA" + strings.Repeat("A", 16) }), "secret"},
 		"already in INDEX": {DraftRequest{Trainer: who, NoteID: "nhaphang000001", Work: "x", Edits: []Edit{{"Ký biên bản.", "Ký."}},
 			Index: &VaultLine{"Kho", "- [[Nhập hàng]] — cách khác"}}, "already_listed"},
-		"no work":         {with(func(r *DraftRequest) { r.Work = "" }), "work_invalid"},
-		"hidden note":     {DraftRequest{Trainer: who, NoteID: "luong000000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
-		"rule file":       {DraftRequest{Trainer: who, NoteID: "agents00000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
-		"two departments": {tags("quyen/ke-toan, quyen/kho-van"), ""},
-		"right to decide": {tags("quyen/cho-duyet"), ""},
+		"no work":          {with(func(r *DraftRequest) { r.Work = "" }), "work_invalid"},
+		"hidden note":      {DraftRequest{Trainer: who, NoteID: "luong000000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "not_found"},
+		"rule file, named": {DraftRequest{Trainer: who, NoteID: "MEMORY", Work: "x", Edits: []Edit{{"a", "b"}}}, "rule_file"},
+		"rule file":        {DraftRequest{Trainer: who, NoteID: "agents00000001", Work: "x", Edits: []Edit{{"a", "b"}}}, "rule_file"},
+		"two departments":  {tags("quyen/ke-toan, quyen/kho-van"), ""},
+		"right to decide":  {tags("quyen/cho-duyet"), ""},
 	} {
 		if d, code := h.draft(c.req); code != c.want {
 			t.Errorf("%s: got %q, want %q", name, code, c.want)
@@ -871,5 +872,31 @@ func TestDraftOnPageMySQL(t *testing.T) {
 		t.Fatal(code)
 	} else if _, err := h.svc.DraftOnPage(ctx, h.tenant, inApp, d.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("a draft of the app: %v", err)
+	}
+}
+
+// The vault's own files have no rights and open as no note. The bot is told how
+// to read them instead of that there is no such note.
+func TestRuleFilesAreNoNotesMySQL(t *testing.T) {
+	h := newVault(t)
+	h.drive.note("memory00000002", "folderkho00001", "MEMORY.md", "# Khác")
+	h.syncNow()
+	zalo := h.anyone()
+	zalo.InZalo = true
+	for _, who := range []Trainer{h.anyone(), zalo} {
+		for id, want := range map[string]string{"memory00000001": "file=MEMORY", "MEMORY": "file=MEMORY", " agents.md ": "file=AGENTS", "index000000001": "file=INDEX",
+			"https://drive.google.com/file/d/moc00000000001/view": "file=MOC", "LOG.md": "App tự ghi"} {
+			_, err := h.svc.ReadLive(context.Background(), h.tenant, who, id)
+			var refusal *Refusal
+			if !errors.As(err, &refusal) || refusal.Code != "rule_file" || !strings.Contains(refusal.Message, want) {
+				t.Errorf("on Zalo %t, %q: %v, %+v", who.InZalo, id, err, refusal)
+			}
+		}
+		// One of that name elsewhere is a note like any other.
+		for _, id := range []string{"memory00000002", "luong000000001", "Lương"} {
+			if _, err := h.svc.ReadLive(context.Background(), h.tenant, who, id); !errors.Is(err, ErrNoNote) {
+				t.Errorf("on Zalo %t, %q: %v", who.InZalo, id, err)
+			}
+		}
 	}
 }

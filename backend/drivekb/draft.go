@@ -408,8 +408,8 @@ func (s *Service) draftEdit(ctx context.Context, client *driveClient, v vaultVie
 	if err != nil {
 		return "", err
 	}
-	if note.File.ParentID == v.src.FolderID && isRuleName(note.File.Name) {
-		return "", refuseNote("rule_file", "%s là file nguyên tắc của kho: bot chỉ tự thêm dòng vào INDEX, MOC và LOG khi lưu. Sửa file này trong Obsidian.", note.File.Name)
+	if v.isRuleFile(note.File) {
+		return "", refuseRuleFile(note.File.Name)
 	}
 	if note.Archived {
 		return "", refuseNote("archived", "Ghi chú này đã lưu trữ (archived) nên không sửa.")

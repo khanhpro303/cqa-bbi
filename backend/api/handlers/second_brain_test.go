@@ -57,6 +57,9 @@ func (v *vaultStub) VaultContents(_ context.Context, _ string, _ drivekb.Trainer
 
 func (v *vaultStub) ReadLive(_ context.Context, _ string, who drivekb.Trainer, id string) (drivekb.LiveNote, error) {
 	v.who = append(v.who, who)
+	if id == "MEMORY" { // as drivekb does
+		return drivekb.LiveNote{}, &drivekb.Refusal{Code: "rule_file", Message: "file=MEMORY"}
+	}
 	note, ok := v.notes[id]
 	if !ok || (who.InZalo && !note.Open) {
 		return drivekb.LiveNote{}, drivekb.ErrNoNote
@@ -129,6 +132,11 @@ func TestSecondBrainOpensWithAllItNeeds(t *testing.T) {
 	}
 	if len(out.Drafts) != 1 || out.Drafts[0]["status"] != noteWaiting || !strings.Contains(out.Next, "2 dòng") || strings.Contains(out.Next, "chưa tạo được ghi chú mới") {
 		t.Errorf("drafts = %v, next = %q", out.Drafts, out.Next)
+	}
+	for _, want := range []string{"không cho bạn sửa AGENTS.md và MEMORY.md", "đừng hỏi quyền đọc", "phong-ban", "Đồng bộ ngay"} {
+		if !strings.Contains(out.Note, want) {
+			t.Errorf("note does not say %q: %s", want, out.Note)
+		}
 	}
 	if text := vaultJSON(out); strings.Contains(text, `\u003e`) || !json.Valid([]byte(text)) {
 		t.Errorf("answer = %s", text)
