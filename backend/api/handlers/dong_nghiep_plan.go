@@ -825,9 +825,14 @@ func dongNghiepCommitResult(created casework.ManagedBatchResult, plan dongNghiep
 	return result
 }
 
+// workCode is a work code without the # the bot's messages write before it.
+func workCode(text string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "#"))
+}
+
 // findDongNghiepRef returns the one card with this ref the caller may see.
 func findDongNghiepRef(ctx context.Context, caller dongNghiepCaller, ref string) (casework.ManagedWorkView, error) {
-	ref = strings.TrimSpace(ref)
+	ref = workCode(ref)
 	if ref == "" {
 		return casework.ManagedWorkView{}, casework.ErrManagedInvalid
 	}
@@ -867,7 +872,7 @@ func recordedWorkTakes(item casework.ManagedWorkView, eta, reminder bool) error 
 			"message": "Việc bot tự ghi từ chat chỉ có trạng thái và ghi chú, không có giờ dự kiến xong. Chưa ghi gì. Gọi lại không kèm eta và ghi giờ hẹn vào note."}}
 	case reminder:
 		return dongNghiepToolError{code: "recorded_work_has_no_reminder", details: gin.H{
-			"message": "Việc bot tự ghi từ chat không có hạn và lịch nhắc. Muốn được nhắc thì soạn một việc giao mới có hạn và giờ nhắc."}}
+			"message": "Việc bot tự ghi từ chat không có hạn và lịch nhắc nên không đặt nhắc được: nói rõ như vậy. Người nhắn có quyền giao việc và muốn được nhắc thì soạn một việc giao mới có giờ nhắc."}}
 	}
 	return nil
 }
@@ -901,11 +906,17 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 	var updated casework.ManagedWorkView
 	var receipt string
 	var already bool
+	var seen string
 	for attempt := 0; attempt < 2; attempt++ {
 		item, err := findDongNghiepRef(ctx, caller, ref)
 		if err != nil {
 			return nil, err
 		}
+		if attempt > 0 && item.Recorded() && item.Status != seen {
+			// Someone just moved it; assigned work refuses by who did.
+			return nil, casework.ErrManagedConflict
+		}
+		seen = item.Status
 		receipt = caller.writeReceipt(agents.ToolInternalWorkProgress, item.ID, status, at, strings.TrimSpace(note))
 		if already, err = caller.wrote(ctx, receipt); err != nil {
 			return nil, err

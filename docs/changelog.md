@@ -3,7 +3,7 @@
 ## 30/12/2026 · Báo tiến độ việc bot tự ghi ngay trong chat
 
 - Hỏi bot «tôi có việc gì» thì thấy cả việc được giao lẫn [việc bot tự ghi từ chat](/usage/internal-work#viec-do-bot-ghi-nhan). Trước đây loại sau chỉ có trên web.
-- Báo đang làm, xong hoặc ghi chú cho việc bot tự ghi qua Zalo OA, Zalo cá nhân, Hỏi CQA và Telegram. Bảng Việc nội bộ đổi ngay.
+- Báo đang làm, xong hoặc ghi chú cho việc bot tự ghi qua Zalo OA, Zalo cá nhân, Hỏi CQA và Telegram. Trạng thái ghi thẳng vào bảng Việc nội bộ.
 - Việc bot tự ghi không có hạn, giờ dự kiến và lịch nhắc. Bot nói rõ và ghi giờ hẹn vào ghi chú.
 - Quyền như trên web: người phụ trách, chủ đơn vị và quản trị viên. Người không liên quan không thấy việc.
 

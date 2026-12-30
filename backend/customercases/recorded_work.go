@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // ChangeWorkStatusTx changes the status of internal work that has no managed
@@ -39,8 +40,14 @@ func UpdateRecordedWork(ctx context.Context, change casework.ManagedProgressInpu
 		return casework.ManagedWorkView{}, casework.ErrManagedInvalid
 	}
 	scope := casework.ManagedWorkScope{TenantID: change.TenantID, UserID: change.UserID}
+	var written time.Time
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		work, actor, err := casework.LockRecordedWork(tx, scope, change.CaseID)
+		work, actor, err := casework.LockRecordedWork(tx, scope, change.CaseID, func(tx *gorm.DB) error {
+			if change.Confirm == nil {
+				return nil
+			}
+			return change.Confirm(tx, change.Status, nil)
+		})
 		if err != nil {
 			return err
 		}
@@ -57,12 +64,12 @@ func UpdateRecordedWork(ctx context.Context, change casework.ManagedProgressInpu
 		if !at.After(work.UpdatedAt) {
 			at = work.UpdatedAt.Add(time.Millisecond)
 		}
-		status := work.Status
+		written = work.UpdatedAt
 		if change.Status != "" && change.Status != work.Status {
-			status = change.Status
-			if err := ChangeWorkStatusTx(tx, work, status, actor, at); err != nil {
+			if err := ChangeWorkStatusTx(tx, work, change.Status, actor, at); err != nil {
 				return err
 			}
+			written = at
 		}
 		if note != "" {
 			if err := AddEventTx(tx, work, "note", actor, note); err != nil {
@@ -72,14 +79,26 @@ func UpdateRecordedWork(ctx context.Context, change casework.ManagedProgressInpu
 				Update("updated_at", at).Error; err != nil {
 				return err
 			}
+			written = at
 		}
-		if change.Confirm == nil {
+		if written.Equal(work.UpdatedAt) {
 			return nil
 		}
-		return change.Confirm(tx, status, nil)
+		var user models.User
+		if err := tx.Select("id", "email").Where("id = ?", change.UserID).Take(&user).Error; err != nil {
+			return err
+		}
+		// The activity log line of the web's case editor, which has an address.
+		return tx.Create(&models.ActivityLog{ID: pkg.NewUUID(), TenantID: work.TenantID, UserID: user.ID, UserEmail: user.Email,
+			Action: "customer_case.updated", ResourceType: "customer_case", ResourceID: work.ID, Detail: work.Title, CreatedAt: at}).Error
 	})
 	if err != nil {
 		return casework.ManagedWorkView{}, err
 	}
-	return casework.GetBoardWork(ctx, scope, change.CaseID)
+	view, err := casework.GetBoardWork(ctx, scope, change.CaseID)
+	if err == nil {
+		// The Revision this change made, also when someone changed the work since.
+		view.UpdatedAt = written
+	}
+	return view, err
 }

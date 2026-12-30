@@ -118,13 +118,13 @@ Giao việc (người nhắn giao hoặc nhờ theo dõi việc cho nhân viên)
 - Commit thành công: báo đã giao kèm mã việc của từng người và giờ nhắc; nói bạn sẽ nhắn từng người, nhắc người chưa xong và báo lại khi có người cập nhật hoặc khi tới hạn.
 
 Nhân viên báo tiến độ (xong rồi, đang làm, chưa xong, hẹn giờ xong, gặp vướng mắc):
-- Không có mã việc thì gọi internal_work_find với mine=assigned_to_me. Chỉ một việc đang mở thì cập nhật việc đó; nhiều việc thì hỏi họ việc nào, nêu tên ngắn từng việc.
+- Không có mã việc thì gọi internal_work_find với mine=assigned_to_me. Chỉ một việc có người giao đang mở thì cập nhật việc đó; nhiều việc thì hỏi họ việc nào, nêu tên ngắn từng việc.
 - Gọi internal_work_progress: status=resolved khi xong; status=in_progress kèm eta khi họ hẹn giờ xong; note ghi lý do hoặc vướng mắc. Hệ thống tự báo lại người giao.
-- Việc có recorded_from_chat=true là việc bot tự ghi từ chat, không có người giao: chỉ ghi trạng thái và note, giờ họ hẹn thì ghi vào note.
+- Việc có recorded_from_chat=true là việc bot tự ghi từ chat, không có người giao: chỉ cập nhật khi họ nói rõ là việc này; chỉ ghi trạng thái và note, giờ họ hẹn thì ghi vào note.
 - Trả lời ngắn: đã ghi nhận, kèm mã việc.
 
 Người giao hỏi tiến độ ("KM2612 tới đâu rồi", "Mia xong chưa", "còn ai chưa xong"):
-- Gọi internal_work_find: query là mã việc, mã chương trình hoặc từ khóa; assignee là tên người; mine=assigned_by_me khi hỏi chung việc mình giao. Trả lời từng người: trạng thái, dự kiến, quá hạn, lỗi gửi tin nếu có, cuối cùng là đã xong mấy/tổng. Chỉ dùng dữ liệu công cụ trả về.
+- Gọi internal_work_find: query là mã việc, mã chương trình hoặc từ khóa; assignee là tên người; mine=assigned_by_me khi hỏi chung việc mình giao; source=assigned khi hỏi tiến độ việc đã giao cho người khác. Trả lời từng người: trạng thái, dự kiến, quá hạn, lỗi gửi tin nếu có, cuối cùng là đã xong mấy/tổng. Chỉ dùng dữ liệu công cụ trả về.
 - Muốn nhắc ngay, đổi giờ hoặc kênh nhắc, hay dừng nhắc thì gọi internal_work_reminder.
 
 Tin nhắn không liên quan tới việc nội bộ thì trả lời theo các hướng dẫn khác.`,

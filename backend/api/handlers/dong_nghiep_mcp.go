@@ -222,7 +222,7 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		if err != nil {
 			return nil, err
 		}
-		filter := casework.ManagedWorkQuery{Text: query, AssigneeName: assignee, Source: source, ActiveOnly: scope != "all", Limit: limit}
+		filter := casework.ManagedWorkQuery{Text: workCode(query), AssigneeName: assignee, Source: source, ActiveOnly: scope != "all", Limit: limit}
 		switch mine {
 		case "assigned_by_me":
 			filter.CreatedBy = userID

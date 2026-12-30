@@ -32,11 +32,12 @@ func GetBoardWork(ctx context.Context, scope ManagedWorkScope, caseID string) (M
 	return getScopedWork(ctx, scope, caseID, true)
 }
 
-// LockRecordedWork locks recorded work for a change by the person, in the
-// order managedWriteTarget takes its locks, and returns it with their name.
-// The assignee, the owner and admins may change it, as on the web; to anyone
-// else it does not exist.
-func LockRecordedWork(tx *gorm.DB, scope ManagedWorkScope, caseID string) (models.CustomerCase, string, error) {
+// LockRecordedWork locks recorded work for a change by the person and returns
+// it with their name. The assignee, the owner and admins may change it, as on
+// the web; to anyone else it does not exist. Recorded work belongs to a
+// channel, whose row is locked before work rows (see RecordReply): confirm,
+// when set, checks the person's chat before the work is locked.
+func LockRecordedWork(tx *gorm.DB, scope ManagedWorkScope, caseID string, confirm func(*gorm.DB) error) (models.CustomerCase, string, error) {
 	var work models.CustomerCase
 	var tenant models.Tenant
 	if err := tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", scope.TenantID).Take(&tenant).Error; err != nil {
@@ -45,6 +46,11 @@ func LockRecordedWork(tx *gorm.DB, scope ManagedWorkScope, caseID string) (model
 	member, err := managedMember(tx, scope.TenantID, scope.UserID, true)
 	if err != nil {
 		return work, "", err
+	}
+	if confirm != nil {
+		if err := confirm(tx); err != nil {
+			return work, "", err
+		}
 	}
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ? AND case_kind = ? AND work_source <> ?",
 		scope.TenantID, caseID, Kind, ManagedWorkSource).Take(&work).Error; err != nil {

@@ -588,7 +588,8 @@ type ManagedWorkQuery struct {
 	Limit        int
 }
 
-// SearchManagedWork finds work of the board as the person sees it there.
+// SearchManagedWork finds work of the board as the person sees it there,
+// assigned work first.
 func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter ManagedWorkQuery) ([]ManagedWorkView, error) {
 	tx := db.DB.WithContext(ctx)
 	query, actor, err := scopedManagedBoard(tx, scope, true)
@@ -635,7 +636,9 @@ func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter Manag
 		limit = 20
 	}
 	rows := []ManagedWorkView{}
-	if err := query.Order("customer_cases.updated_at DESC, customer_cases.id").Limit(limit).Scan(&rows).Error; err != nil {
+	// Every message of a customer moves recorded work up; it must not push what
+	// a person assigned out of a short list.
+	if err := query.Order("m.case_id IS NULL, customer_cases.updated_at DESC, customer_cases.id").Limit(limit).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, managedWorkFlags(tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}), actor, rows)

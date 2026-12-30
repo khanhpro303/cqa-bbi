@@ -128,7 +128,7 @@ var workToolPrompts = []TaskPrompt{
 	toolText(PromptToolWorkFind, "internal_work_find", "Tra việc nội bộ",
 		"Tra việc nội bộ của người nhắn.",
 		`Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). {ket_qua}`,
-		fixedText("ket_qua", "Các trường trong kết quả", "Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. maybe_more=true là có thể còn việc khác chưa liệt kê, thu hẹp bằng query, assignee, mine hoặc source."),
+		fixedText("ket_qua", "Các trường trong kết quả", "Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn."),
 	),
 	toolText(PromptToolWorkPlan, "internal_work_plan", "Lập bản nháp giao việc (Zalo)",
 		"Soạn việc giao cho nhân viên trong chat Zalo.",

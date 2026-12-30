@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
@@ -25,6 +26,10 @@ import (
 // charge.
 func recordedWork(t *testing.T, tenant, channelID, assigneeID, assigneeName, title string) models.CustomerCase {
 	t.Helper()
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.InternalWorkMessageLink{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.ActivityLog{})
+	})
 	work, err := casework.Save(t.Context(), casework.Input{TenantID: tenant, ChannelID: channelID, ThreadType: "group", ThreadID: "g-" + uuid.NewString()[:8],
 		SenderID: "khach-1", ReporterName: "Anh Tuấn", TurnID: uuid.NewString(), Source: "zalo_oa", Title: title, Detail: "Khách hẹn lấy lúc 16h",
 		At: time.Now().UTC().Add(-time.Hour)})
@@ -132,6 +137,18 @@ func TestDongNghiepRecordedWorkMySQL(t *testing.T) {
 				t.Fatalf("a whole list = %v", body)
 			}
 
+			// Newer recorded work does not push assigned work out of a short list,
+			// and the code is found as the bot's messages write it.
+			for _, sender := range []string{dongNghiepFixtureMia, dongNghiepFixtureManager} {
+				body, _ := call(f.message(sender), agents.ToolInternalWorkFind, map[string]any{"limit": 1})
+				if first := body["items"].([]any)[0].(map[string]any); first["ref"] != given {
+					t.Fatalf("a short list = %v, want %s", body, given)
+				}
+			}
+			if found := find(dongNghiepFixtureMia, map[string]any{"query": "#" + mine.DisplayRef()}); len(found) != 1 {
+				t.Fatalf("found by #code = %v", found)
+			}
+
 			// What it cannot hold is refused with the way out, and nothing is written.
 			later := time.Now().Add(26 * time.Hour).Format("2006-01-02 15:04")
 			body := refuse(dongNghiepFixtureMia, agents.ToolInternalWorkProgress, "recorded_work_has_no_eta",
@@ -147,7 +164,7 @@ func TestDongNghiepRecordedWorkMySQL(t *testing.T) {
 			}
 
 			done := f.message(dongNghiepFixtureMia)
-			report := map[string]any{"ref": mine.DisplayRef(), "status": "resolved", "note": "Đã gửi kho"}
+			report := map[string]any{"ref": "#" + mine.DisplayRef(), "status": "resolved", "note": "Đã gửi kho"}
 			body, refused = call(done, agents.ToolInternalWorkProgress, report)
 			if refused || body["assigner_notified"] != false || body["updated"].([]any)[0].(map[string]any)["status"] != "Đã xong" {
 				t.Fatalf("progress = %v", body)
@@ -169,6 +186,9 @@ func TestDongNghiepRecordedWorkMySQL(t *testing.T) {
 			}
 			if n := f.count(t, &models.InternalWorkManagerReport{}, "1 = 1"); n != 0 {
 				t.Fatalf("%d reports to an assigner there is none of", n)
+			}
+			if n := f.count(t, &models.ActivityLog{}, "resource_id = ? AND user_id = ? AND action = ?", mine.ID, f.mia, "customer_case.updated"); n != 1 {
+				t.Fatalf("%d lines in the activity log", n)
 			}
 			// The queue runs the message again: written once.
 			again := *done
@@ -216,6 +236,20 @@ func TestUpdateRecordedWorkMySQL(t *testing.T) {
 	if events := caseEvents(t, work.ID); len(events) != 1 {
 		t.Fatalf("history = %+v", events)
 	}
+	// The check of the chat locks its channel, so it runs before the work is
+	// locked: another connection can still lock the work meanwhile.
+	free := change
+	free.Status, free.Note, free.Version = "", "Khách hẹn chiều", moved.Revision()
+	free.Confirm = func(*gorm.DB, string, *time.Time) error {
+		return db.DB.Transaction(func(other *gorm.DB) error {
+			return other.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).Take(&models.CustomerCase{}, "id = ?", work.ID).Error
+		})
+	}
+	noted, err := customercases.UpdateRecordedWork(t.Context(), free)
+	if err != nil || noted.Status != "in_progress" || noted.Revision() <= moved.Revision() {
+		t.Fatalf("noted = %+v, %v", noted, err)
+	}
+	moved = noted
 	eta, position := time.Now().Add(time.Hour), int64(1)
 	for name, wrong := range map[string]func(*casework.ManagedProgressInput){
 		"no change": func(in *casework.ManagedProgressInput) { in.Status = "" },

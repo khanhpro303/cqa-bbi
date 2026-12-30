@@ -1077,7 +1077,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. maybe_more=true là có thể còn việc khác chưa liệt kê, thu hẹp bằng query, assignee, mine hoặc source.",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1085,7 +1085,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. maybe_more=true là có thể còn việc khác chưa liệt kê, thu hẹp bằng query, assignee, mine hoặc source.",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
    "schema": "09493359cd526321",
    "read_by": [
     "in-app-chat",
@@ -1102,7 +1102,7 @@
   },
   {
    "name": "internal_work_guide",
-   "description": "sha256:45075041d498fa9b0f45eebe8a5348ecdbcfbf4e1625982cacef1db97672fcbe",
+   "description": "sha256:9ed5d4451796f38c86e2d5eea061b974641c079656e2a12ad3b900f069ee02c6",
    "read_by": [
     "prompt/ai-engine"
    ]
