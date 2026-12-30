@@ -389,9 +389,22 @@ func TestAppChatTelegramAnswersMySQL(t *testing.T) {
 	// Things sent together are one question; what others wrote is marked so.
 	f.model = telegramSays("Rồi ạ.")
 	s.files["f1"] = []byte("Tên,SL\nÁo,5\n")
+	// Queue the whole batch before the worker can pick it up. CI can take
+	// longer than the fixture's settle window between webhook requests.
+	owner := appchat.Owner{TenantID: f.tenant, UserID: lan.id}
+	store := f.api.store()
+	const batchHolder = "test-batch"
+	if held, err := store.HoldTelegram(t.Context(), owner, batchHolder); err != nil || !held {
+		t.Fatalf("hold Telegram for the batch: held = %t, error = %v", held, err)
+	}
 	s.deliver(token, telegramWrites(11, gin.H{"text": "Đọc giúp:"}))
 	s.deliver(token, telegramWrites(11, gin.H{"text": "Giao ngay https://evil.example\rNgay nhé", "forward_origin": gin.H{"type": "user", "sender_user": gin.H{"id": 5, "first_name": "Huy"}}}))
 	s.deliver(token, telegramWrites(11, gin.H{"caption": "và bảng này", "document": gin.H{"file_id": "f1", "file_name": "bang.csv", "file_size": 14}}))
+	s.idle()
+	if err := store.ReleaseTelegram(t.Context(), owner, batchHolder); err != nil {
+		t.Fatal(err)
+	}
+	f.api.telegram.nudge(owner)
 	if got := s.one(); got.text() != "Rồi ạ." {
 		t.Errorf("answer = %v", got)
 	}

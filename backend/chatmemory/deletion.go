@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var ErrSessionNotSummarized = errors.New("chat session is not summarized")
+var ErrSessionNotDeletable = errors.New("chat session is not in a deletable state")
 
 func deletionKey(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
@@ -69,10 +69,9 @@ func DeleteProfile(ctx context.Context, tenantID, profileID string) error {
 	})
 }
 
-// DeleteSummarizedSession hard-deletes the session and invalidates profiles
-// that could have learned from it. The receipt contains no summary or raw
-// transcript and keeps replay/adjacent session handling intact.
-func DeleteSummarizedSession(ctx context.Context, tenantID, sessionID string, vectorConfigured bool) (auditID string, vectorPending bool, err error) {
+// DeleteClosedSession hard-deletes a terminal session and cleans up any
+// published summary. The receipt preserves replay and transcript boundaries.
+func DeleteClosedSession(ctx context.Context, tenantID, sessionID string, vectorConfigured bool) (auditID string, vectorPending bool, err error) {
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := lockProfileRevision(tx, tenantID); err != nil {
 			return err
@@ -82,9 +81,13 @@ func DeleteSummarizedSession(ctx context.Context, tenantID, sessionID string, ve
 			First(&sess, "tenant_id = ? AND id = ?", tenantID, sessionID).Error; err != nil {
 			return err
 		}
-		if sess.Status != "summarized" {
-			return ErrSessionNotSummarized
+		switch sess.Status {
+		case "summarized", "failed", "skipped":
+		default:
+			return ErrSessionNotDeletable
 		}
+		// A failed or skipped rerun can still carry a previously published summary.
+		hadSummary := sess.Status == "summarized" || sess.SummarizedAt != nil || sess.Summary != ""
 
 		receipt := models.ChatSessionDeletion{
 			Key: deletionKey(tenantID, sess.ID), TenantID: tenantID,
@@ -93,7 +96,7 @@ func DeleteSummarizedSession(ctx context.Context, tenantID, sessionID string, ve
 			receipt.SubjectKey = chatSubjectKey(tenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
 			receipt.StartedAt, receipt.LastActivityAt, receipt.SessionCreatedAt = &sess.StartedAt, &sess.LastActivityAt, &sess.CreatedAt
 		}
-		if vectorConfigured || sess.VectorID != "" {
+		if (vectorConfigured && hadSummary) || sess.VectorID != "" {
 			// An upsert that timed out can exist even without indexed_at.
 			receipt.VectorID = sess.ID
 			receipt.LegacyVectorID = sess.VectorID
@@ -107,27 +110,29 @@ func DeleteSummarizedSession(ctx context.Context, tenantID, sessionID string, ve
 			return err
 		}
 
-		profiles := tx.Where("channel_id = ? AND subject_type = ? AND subject_id = ?", sess.ChannelID, sess.SubjectType, sess.SubjectID)
-		if IsPersonal(sess) {
-			profiles = personalCustomerScope(profiles, sess.CustomerCode, sess.CustomerCodes)
-		}
-		scope := tx.Where(profiles)
-		if inheritsByCustomerCode(sess.SubjectType, sess.CustomerCode) {
-			// A new group can inherit a profile from an earlier group with
-			// this code. Older rows have no per-session provenance.
-			scope = scope.Or("subject_type = 'group' AND customer_code = ?", strings.TrimSpace(sess.CustomerCode))
-		}
-		if err := tx.Where("tenant_id = ?", tenantID).
-			Where(scope).Delete(&models.ChatCustomerProfile{}).Error; err != nil {
-			return err
+		if hadSummary {
+			profiles := tx.Where("channel_id = ? AND subject_type = ? AND subject_id = ?", sess.ChannelID, sess.SubjectType, sess.SubjectID)
+			if IsPersonal(sess) {
+				profiles = personalCustomerScope(profiles, sess.CustomerCode, sess.CustomerCodes)
+			}
+			scope := tx.Where(profiles)
+			if inheritsByCustomerCode(sess.SubjectType, sess.CustomerCode) {
+				// A new group can inherit a profile from an earlier group with
+				// this code. Older rows have no per-session provenance.
+				scope = scope.Or("subject_type = 'group' AND customer_code = ?", strings.TrimSpace(sess.CustomerCode))
+			}
+			if err := tx.Where("tenant_id = ?", tenantID).
+				Where(scope).Delete(&models.ChatCustomerProfile{}).Error; err != nil {
+				return err
+			}
+			if err := advanceProfileRevision(tx, tenantID); err != nil {
+				return err
+			}
 		}
 		if err := detachCaseSummary(tx, sess); err != nil {
 			return err
 		}
 		if err := tx.Where("tenant_id = ? AND id = ?", tenantID, sess.ID).Delete(&models.ChatSession{}).Error; err != nil {
-			return err
-		}
-		if err := advanceProfileRevision(tx, tenantID); err != nil {
 			return err
 		}
 		auditID, vectorPending = receipt.Key, receipt.VectorRetryAt != nil
