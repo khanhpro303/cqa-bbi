@@ -115,6 +115,12 @@ var toolCatalog = []ToolInfo{
 	// agent, never given by default; it is always a draft until a person agrees:
 	// in the staff member's own Zalo chat, or on the page for a given task.
 	{Name: ToolEmailCustomer, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	// The Messages page for an agent on a task: every channel's conversations,
+	// and answers to them, which go out in the name of the person who gave the
+	// task once they approve. An agent it is not ticked on still has both for
+	// the one conversation its task is about (agenttask.Runner).
+	{Name: ToolReadConversations, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Tasks: true},
+	{Name: ToolProposeReply, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -238,6 +244,10 @@ const (
 	ToolProposeCustomerMessage = "propose_customer_message"
 	// ToolEmailCustomer drafts an email to a customer and sends it once agreed.
 	ToolEmailCustomer = "email_customer"
+	// ToolReadConversations reads the conversations of every channel, and
+	// ToolProposeReply drafts answers to them.
+	ToolReadConversations = "read_conversations"
+	ToolProposeReply      = "propose_reply"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
@@ -362,6 +372,10 @@ var ToolPermission = map[string][]string{
 	// They name the customer, and the groups to write to.
 	ToolProposeOrder:     {"orders", "crm"},
 	ToolProposeComplaint: {"cases", "crm"},
+	// The app shows conversations on the Messages page. Customers' codes come
+	// along only for someone who may see CRM.
+	ToolReadConversations: {"messages"},
+	ToolProposeReply:      {"messages"},
 }
 
 // ToolEditPermission is the one of a tool's permissions that the person must
@@ -372,6 +386,7 @@ var ToolEditPermission = map[string]string{
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
 	ToolEmailCustomer:          "crm",
+	ToolProposeReply:           "messages",
 	ToolSecondBrainRead:        "second_brain",
 	ToolSecondBrainDraft:       "second_brain",
 	ToolSecondBrainSave:        "second_brain",

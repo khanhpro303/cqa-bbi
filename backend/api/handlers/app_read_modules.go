@@ -60,7 +60,7 @@ func appReadModules() []appReadModule {
 			statuses: []string{"active", "scheduled", "paused", "awaiting_confirm", "needs_manager", "won", "lost", "cancelled", "expired"}, run: readAppMissions},
 		{key: "order_tracking", title: "Theo dõi đơn hàng", answers: "Tổng đơn đã gửi khách, khách đã xác nhận và chờ xác nhận (từ trước tới nay)",
 			needs: []string{"orders:r"}, run: readAppOrderTracking},
-		{key: "ai_cost", title: "Nhật ký chi phí", answers: "Chi phí AI trong kỳ, hôm nay, tháng này, theo tác vụ và kênh (USD và VNĐ)",
+		{key: "ai_cost", title: "Nhật ký chi phí", answers: "Chi phí AI trong kỳ, hôm nay, tháng này, theo nhóm việc, tác vụ và kênh (USD và VNĐ)",
 			needs: []string{"logs:r"}, params: appReadDays, run: readAppAICost},
 		{key: "notifications", title: "Lịch sử thông báo", answers: "Thông báo đã gửi, lỗi, chưa xác nhận trong kỳ theo nguồn",
 			needs: []string{"jobs:r|logs:r"}, params: appReadDays, run: readAppNotifications},
@@ -559,37 +559,40 @@ func readAppAICost(ctx context.Context, in appReadInput) (gin.H, error) {
 	money := func(usd float64) gin.H {
 		return gin.H{"usd": math.Round(usd*10000) / 10000, "vnd": math.Round(usd * rate)}
 	}
-	top := func(column, join string, name func(string) string) ([]gin.H, error) {
-		query := in.db(ctx).Model(&models.AIUsageLog{})
-		if join != "" {
-			query = query.Joins(join)
-		}
-		var rows []struct {
-			Name string
-			Cost float64
-		}
-		column = "COALESCE(" + column + ", '')"
-		err := query.Select(column+" AS name, SUM(ai_usage_logs.cost_usd) AS cost").
-			Where("ai_usage_logs.tenant_id = ? AND ai_usage_logs.created_at >= ? AND ai_usage_logs.created_at < ?", in.tenantID, window.from, window.to).
-			Group(column).Order("cost DESC").Limit(10).Scan(&rows).Error
-		out := []gin.H{}
-		for _, row := range rows {
-			line := money(row.Cost)
-			line["name"] = name(row.Name)
-			out = append(out, line)
-		}
-		return out, err
-	}
-	byTask, err := top("ai_usage_logs.task", "", aiTaskCostLabel)
+	// Split and named as on the page.
+	period := aiCostPeriod{from: window.from, to: window.to, previousFrom: window.from, previousTo: window.from}
+	reading, err := readAICost(in.db(ctx), aiCostFilter{tenantID: in.tenantID}, period, nil)
 	if err != nil {
 		return nil, err
 	}
-	byChannel, err := top("channels.name", "LEFT JOIN channels ON channels.id = ai_usage_logs.channel_id", func(name string) string { return cmp.Or(name, "Hệ thống / Job") })
+	top := func(by string) ([]gin.H, error) {
+		rows := reading.rows(by)
+		rows = rows[:min(len(rows), 10)]
+		out := []gin.H{}
+		if err := nameAICostRows(ctx, in.db(ctx), in.tenantID, by, rows); err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			line := money(row.TotalCost)
+			line["name"] = row.Label
+			out = append(out, line)
+		}
+		return out, nil
+	}
+	byArea, err := top("area")
+	if err != nil {
+		return nil, err
+	}
+	byTask, err := top("task")
+	if err != nil {
+		return nil, err
+	}
+	byChannel, err := top("channel")
 	if err != nil {
 		return nil, err
 	}
 	return gin.H{"period": window.describe(in), "cost_in_period": money(costs.Period), "cost_today": money(costs.Today), "cost_this_month": money(costs.Month),
-		"top_tasks": byTask, "top_channels": byChannel, "exchange_rate_vnd": rate}, nil
+		"top_areas": byArea, "top_tasks": byTask, "top_channels": byChannel, "exchange_rate_vnd": rate}, nil
 }
 
 // appExchangeRate is the company's USD rate, as the dashboard uses it.

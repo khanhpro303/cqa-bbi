@@ -43,7 +43,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ZALO_LOGO_URL, channelTypeColor, channelTypeIcon, channelTypeLabel, isZaloOaChannel } from '../../utils/channel'
-import './dashboard-skeleton.css'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface Stat { label: string; value: number; icon: string; color: string }

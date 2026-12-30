@@ -141,8 +141,8 @@ jobs:
         env:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
-          go test -p 1 ./agenttask ./api/handlers
-          -run 'Test(DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL)$' -count=1
+          go test -p 1 ./agenttask ./mcp ./api/handlers
+          -run 'Test(ConversationsOfACustomerAcrossChannelsMySQL|LongMessagesKeepTheNewestMySQL|DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL|TaskAboutAConversationMySQL|TickedAgentPassesConversationsOnMySQL|AgentAnswers.*Conversations?MySQL|AgentSendsFilesOfMessagesMySQL|ApproverReadsWhatCameAfterADraftMySQL)$' -count=1
       - name: Verify AI memory access and campaign guard against MySQL
         working-directory: backend
         env:

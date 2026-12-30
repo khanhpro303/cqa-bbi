@@ -228,6 +228,9 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		if tool.Name == agents.ToolEmailCustomer {
 			continue // Requires a verified staff turn of an agent it is ticked on.
 		}
+		if tool.Name == agents.ToolReadConversations || tool.Name == agents.ToolProposeReply {
+			continue // Require a signed run of an agent task.
+		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
 			!isShipmentStaffTool(tool.Name) && tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)

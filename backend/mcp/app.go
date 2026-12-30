@@ -24,8 +24,9 @@ var notInApp = map[string]string{
 	"cqa_list_internal_work": "internal_work_find answers it.",
 }
 
-// appRunning keeps the chat from waiting behind outside AIs, or they behind it.
-var appRunning = make(chan struct{}, 4)
+// appRunning keeps the chat from waiting behind outside AIs, or they behind it;
+// taskRunning keeps both from waiting behind the agents that work on tasks.
+var appRunning, taskRunning = make(chan struct{}, 4), make(chan struct{}, 2)
 
 // AppTools lists the tools of the in-app chat for what a member may do, as the
 // company words them. The gateway keeps the words of the table below: a person
@@ -66,6 +67,16 @@ func IsAppTool(name string) bool {
 // CallAppTool runs one of AppTools for a member of the company they have open;
 // the arguments cannot name another one.
 func CallAppTool(ctx context.Context, tenantID, userID, name string, raw json.RawMessage) (text string, failed bool) {
+	return callAppTool(ctx, appRunning, tenantID, userID, name, raw)
+}
+
+// CallTaskTool is CallAppTool for an agent on a task: it reads what the member
+// who gave the task may.
+func CallTaskTool(ctx context.Context, tenantID, userID, name string, raw json.RawMessage) (text string, failed bool) {
+	return callAppTool(ctx, taskRunning, tenantID, userID, name, raw)
+}
+
+func callAppTool(ctx context.Context, slots chan struct{}, tenantID, userID, name string, raw json.RawMessage) (text string, failed bool) {
 	t, _ := findTool(name)
 	if !IsAppTool(name) {
 		return "Unknown tool: " + name, true
@@ -74,7 +85,7 @@ func CallAppTool(ctx context.Context, tenantID, userID, name string, raw json.Ra
 	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
 		return "Invalid arguments", true
 	}
-	out, err := runToolIn(ctx, appRunning, "", t, caller{UserID: userID, TenantID: tenantID}, args)
+	out, err := runToolIn(ctx, slots, "", t, caller{UserID: userID, TenantID: tenantID}, args)
 	if _, refused := explain(t.name, err); err != nil {
 		return string(refused), true
 	}

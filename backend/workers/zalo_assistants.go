@@ -42,13 +42,13 @@ func zaloOAAssistants(ctx context.Context, payload ZaloWebhookPayload, channel m
 // vault do so from the same chat; nil for everyone else.
 func zaloOASecondBrain(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, credentials channels.ZaloOACredentials,
 	activeSessionID, staffUser string) *engine.SecondBrainGrant {
-	chat, first, _, err := zaloOAOwnChat(ctx, payload, channel, credentials, activeSessionID, staffUser)
+	chat, first, last, err := zaloOAOwnChat(ctx, payload, channel, credentials, activeSessionID, staffUser)
 	if err != nil {
 		log.Printf("[second-brain] channel %s: verify the sender: %v", channel.ID, err)
 		return nil
 	}
 	// A turn collected from several messages has each on lines of its own.
-	grant, err := agents.TurnSecondBrain(ctx, chat, []string{payload.Message.Text}, first)
+	grant, err := agents.TurnSecondBrain(ctx, chat, []string{payload.Message.Text}, first, last)
 	if err != nil {
 		log.Printf("[second-brain] channel %s: read the sender's rights: %v", channel.ID, err)
 	}

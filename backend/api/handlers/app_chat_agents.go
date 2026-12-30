@@ -124,13 +124,15 @@ func appChatGiveMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	}
 }
 
-func prepareAppChatAgentWork(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, error) {
+func prepareAppChatAgentWork(ctx context.Context, person workspacePerson, chatID string, args map[string]json.RawMessage) (appChatDraft, error) {
 	var in struct {
 		Agent     string  `json:"agent"`
 		Title     string  `json:"title,omitempty"`
 		Goal      string  `json:"goal"`
 		Expected  string  `json:"expected,omitempty"`
 		BudgetUSD float64 `json:"budget_usd,omitempty"`
+		// ConversationID is the conversation the work is about.
+		ConversationID string `json:"conversation_id,omitempty"`
 	}
 	if !decodeToolArgs(args, &in) {
 		return appChatDraft{}, errAssistantArguments
@@ -154,10 +156,15 @@ func prepareAppChatAgentWork(ctx context.Context, person workspacePerson, args m
 	if strings.TrimSpace(in.Goal) == "" {
 		return appChatDraft{}, assistantRefusal{"invalid_request", "Cần nói rõ việc giao cho agent."}
 	}
-	in.Agent = list[at].ID
+	conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID)
+	if err != nil {
+		return appChatDraft{}, err
+	}
+	in.Agent, in.ConversationID = list[at].ID, conversation.ID
 	card := appChatCard{Subject: list[at].Name}
 	card.add("agent", list[at].Name)
 	card.add("title", in.Title)
+	card.addConversation(conversation)
 	card.add("goal", in.Goal)
 	card.add("expected", in.Expected)
 	if in.BudgetUSD > 0 {
@@ -178,6 +185,8 @@ type appChatGiven struct {
 	Expected  string   `json:"expected"`
 	BudgetUSD float64  `json:"budget_usd"`
 	Files     []string `json:"files"`
+
+	ConversationID string `json:"conversation_id"`
 }
 
 // appChatGives reports whether action gives an agent work.
@@ -203,7 +212,7 @@ func runAppChatGive(ctx context.Context, person workspacePerson, action models.A
 	}
 	files, err := appChatGivenFiles(ctx, person, action.ChatID, work.Files, true)
 	if err == nil {
-		in := agentTaskInput{AgentID: agentID, Title: work.Title, Goal: work.Goal, Expected: work.Expected, BudgetUSD: work.BudgetUSD, once: id}
+		in := agentTaskInput{AgentID: agentID, Title: work.Title, Goal: work.Goal, Expected: work.Expected, BudgetUSD: work.BudgetUSD, ConversationID: work.ConversationID, once: id}
 		for _, f := range files {
 			in.files = append(in.files, agenttask.GivenFile{Name: f.Name, Data: f.Data})
 		}

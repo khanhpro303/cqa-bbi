@@ -241,6 +241,8 @@ func assistantToolError(tenantID string, err error) gin.H {
 		return gin.H{"error": "assistant_off", "message": "Trợ lý này đang tắt. Bật lại bằng save_my_assistant với is_active=true nếu người dùng muốn."}
 	case errors.Is(err, agents.ErrNotFound), errors.Is(err, agenttask.ErrNotFound):
 		return gin.H{"error": "not_found", "message": "Không tìm thấy trợ lý hoặc việc này của người đang chat."}
+	case errors.Is(err, errNoConversation):
+		return gin.H{"error": "conversation_not_found", "message": err.Error()}
 	case errors.Is(err, agenttask.ErrTooManyOpen):
 		return gin.H{"error": "too_many_open_tasks", "message": err.Error()}
 	case errors.Is(err, agenttask.ErrTooManySchedules):
@@ -294,6 +296,26 @@ func (a assistantChat) page(taskID string) string {
 
 // team is the person's assistants, found by name.
 type assistantTeam []personalAssistant
+
+// searchesWeb reports whether mate, or one its work can reach, reads the web.
+func (t assistantTeam) searchesWeb(mate personalAssistant) bool {
+	reached := []string{mate.ID}
+	for i := 0; i < len(reached); i++ {
+		at := slices.IndexFunc(t, func(other personalAssistant) bool { return other.ID == reached[i] })
+		if at < 0 {
+			continue
+		}
+		if slices.Contains(t[at].Tools, agents.ToolSearchWeb) {
+			return true
+		}
+		for _, id := range t[at].Delegates {
+			if !slices.Contains(reached, id) {
+				reached = append(reached, id)
+			}
+		}
+	}
+	return false
+}
 
 func (t assistantTeam) find(name string) (personalAssistant, error) {
 	name = strings.TrimSpace(name)

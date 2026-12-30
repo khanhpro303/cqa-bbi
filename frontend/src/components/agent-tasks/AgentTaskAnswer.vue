@@ -1,6 +1,10 @@
 <template>
   <div class="ata" :data-testid="`task-answer-${task.id}`">
-    <div v-ascii-reveal="question.text" class="ata-text text-body-2">{{ question.text }}</div>
+    <template v-if="replies.length">
+      <div class="text-body-2 mb-2">{{ question.action?.summary }}</div>
+      <TaskReplies v-model:texts="texts" v-model:off="off" :tenant-id="tenantId" :items="replies" :own="task.can_decide !== false" :editable="canEdit && task.can_decide !== false" :disabled="!!busy" />
+    </template>
+    <div v-else v-ascii-reveal="question.text" class="ata-text text-body-2">{{ question.text }}</div>
     <div v-if="question.until" class="text-caption text-medium-emphasis mt-1">
       {{ $t('at_answer_until', { time: formatTime(question.until) }) }}
     </div>
@@ -8,7 +12,7 @@
     <template v-if="canEdit && task.can_answer !== false">
       <!-- An action the agent wants to take: run only once a person approves -->
       <div v-if="question.kind === 'approval' && task.can_decide === false" class="text-caption text-medium-emphasis mt-2" data-testid="task-approve-owner-only">
-        {{ $t('at_approve_owner_only') }}
+        {{ $t(replies.length ? 'at_approve_giver_only' : 'at_approve_owner_only') }}
       </div>
       <div v-else-if="question.kind === 'approval'" class="mt-3">
         <v-text-field
@@ -21,8 +25,8 @@
           data-testid="task-answer-note"
         />
         <div class="d-flex flex-wrap ga-2">
-          <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy || !question.action?.id"
-            data-testid="task-approve" @click="send({ decision: 'approve', text: note })">{{ $t(['send_email', 'email_customer'].includes(question.action?.tool ?? '') ? 'at_approve' : 'at_approve_do') }}</v-btn>
+          <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy || !question.action?.id || !sendable"
+            data-testid="task-approve" @click="send({ decision: 'approve', text: note, ...(replies.length && { items: chosen }) })">{{ $t(['send_email', 'email_customer', 'propose_reply'].includes(question.action?.tool ?? '') ? 'at_approve' : 'at_approve_do') }}</v-btn>
           <v-btn variant="outlined" color="error" prepend-icon="mdi-close" :loading="busy === 'reject'" :disabled="!!busy || !question.action?.id"
             data-testid="task-reject" @click="send({ decision: 'reject', text: note })">{{ $t('at_reject') }}</v-btn>
         </div>
@@ -92,7 +96,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import SaveToInstructions from '../my-assistants/SaveToInstructions.vue'
-import type { AgentTask, TaskQuestion } from './types'
+import TaskReplies from './TaskReplies.vue'
+import { replyFits, type AgentTask, type TaskQuestion } from './types'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = withDefaults(defineProps<{
@@ -106,6 +111,8 @@ const props = withDefaults(defineProps<{
 }>(), { maxBudget: 100 })
 const emit = defineEmits<{
   (event: 'answered', id: string): void
+  // What the page shows of the question is out of date: whoever hears it loads the task again.
+  (event: 'stale'): void
   (event: 'notify', text: string, color?: string): void
   // The assistant's prompt changed.
   (event: 'taught'): void
@@ -117,6 +124,12 @@ const reply = ref('')
 const note = ref('')
 const budget = ref(0)
 const busy = ref('')
+// The messages one approval sends, as the person changed them.
+const replies = computed(() => question.value.action?.items ?? [])
+const texts = ref<Record<string, string>>({})
+const off = ref<string[]>([])
+const chosen = computed(() => replies.value.filter(item => !off.value.includes(item.key)).map(item => ({ key: item.key, text: (texts.value[item.key] ?? item.text).trim(), last_id: item.last_id ?? '' })))
+const sendable = computed(() => !replies.value.length || chosen.value.length > 0 && chosen.value.every(({ key, text }) => replyFits(replies.value.find(item => item.key === key)!, text)))
 const instructions = ref<InstanceType<typeof SaveToInstructions> | null>(null)
 // What the tree has used up. A sub-task may be the one asking, and its own
 // spending is only a part of it.
@@ -128,6 +141,8 @@ const atCap = computed(() => used.value >= props.maxBudget)
 watch(() => question.value.at, () => {
   reply.value = ''
   note.value = ''
+  texts.value = {}
+  off.value = []
   budget.value = Math.min(Math.round((used.value * 2 + 1) * 100) / 100, props.maxBudget)
 }, { immediate: true })
 watch(() => props.maxBudget, most => { budget.value = Math.min(budget.value, most) })
@@ -136,7 +151,7 @@ function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-async function send(body: { text?: string, decision?: string, budget_usd?: number }, key?: string) {
+async function send(body: { text?: string, decision?: string, budget_usd?: number, items?: typeof chosen.value }, key?: string) {
   if (busy.value) return
   const approvalId = body.decision ? question.value.action?.id : undefined
   if (body.decision && !approvalId) {
@@ -175,7 +190,13 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
       emit('notify', t('ag_off_error'), 'error')
       return
     }
-    const failed = t(status === 409 ? 'at_answer_conflict' : data?.error === 'agent_task_restricted' ? 'at_restricted' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed')
+    // A customer wrote in the meantime: the draft waits, with what they wrote.
+    if (data?.error === 'agent_task_conversation_moved') {
+      emit('notify', t('at_reply_moved'), 'warning')
+      emit('stale')
+      return
+    }
+    const failed = t(status === 409 ? 'at_answer_conflict' : data?.error === 'agent_task_restricted' ? 'at_restricted' : status === 403 ? (replies.value.length ? 'at_approve_giver_only' : 'at_approve_owner_only') : 'at_answer_failed')
     emit('notify', kept ? `${failed} ${t('at_teach_kept')}` : failed, 'error')
     if (status === 409) emit('answered', props.task.id)
   } finally {

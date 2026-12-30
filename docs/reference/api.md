@@ -129,6 +129,7 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/dashboard/services` | Thành viên workspace; số kênh lỗi cần **AI Engines · Xem** |
 | `GET` | `/tenants/:tenantId/activity-logs` | `logs:r` |
 | `GET` | `/tenants/:tenantId/cost-logs` | `logs:r` |
+| `GET` | `/tenants/:tenantId/analytics/ai-cost` | `logs:r` |
 | `GET` | `/tenants/:tenantId/settings` | Quyền đọc phù hợp theo handler |
 | `PUT` | `/tenants/:tenantId/settings/general` | `settings:w` |
 | `PUT` | `/tenants/:tenantId/settings/ai` | `ai_configuration:w` |

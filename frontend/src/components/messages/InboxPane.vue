@@ -14,6 +14,11 @@
           <span v-if="store.counts.unread"><v-icon size="16">mdi-email-outline</v-icon>{{ store.counts.unread > 99 ? '99+' : store.counts.unread }}</span>
           <span v-if="store.counts.waiting"><v-icon size="16">mdi-reply-outline</v-icon>{{ store.counts.waiting > 99 ? '99+' : store.counts.waiting }}</span>
         </div>
+        <nav v-if="store.groupUnread || filters.group" class="inbox-groups" :aria-label="t('msg_groups')">
+          <button v-for="group in groups" :key="group.value" type="button" :title="group.hint" :aria-pressed="filters.group === group.value" :data-testid="`inbox-group-${group.value || 'all'}`" @click="chooseGroup(group.value)">
+            {{ group.title }}<span v-if="group.unread" :aria-label="t('msg_group_unread', { count: group.unread })">{{ group.unread > 99 ? '99+' : group.unread }}</span>
+          </button>
+        </nav>
         <div class="cqa-tools inbox-tools">
           <v-text-field v-model="search" :placeholder="t('msg_search')" :aria-label="t('msg_search')" prepend-inner-icon="mdi-magnify" clearable density="compact" variant="outlined" hide-details />
           <v-btn class="inbox-tool" :class="{ 'is-on': showFilters }" icon variant="outlined" rounded="lg" aria-controls="messages-filters" :aria-expanded="showFilters" :aria-label="folding ? `${t('filter')} (${folding})` : t('filter')" :title="t('filter')" data-testid="messages-filter-toggle" @click="showFilters = !showFilters">
@@ -32,7 +37,7 @@
             <ChannelAvatar channel-type="zalo_oa" size="18" aria-hidden="true" />
             <span class="inbox-kind__name">{{ t('msg_zalo_mine') }}</span>
           </button>
-          <button v-for="kind in kinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, own: false, channel: '' })">
+          <button v-for="kind in shownKinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, own: false, channel: '' })">
             <ChannelAvatar :channel-type="kind.value" size="18" aria-hidden="true" />
             <span class="inbox-kind__name">{{ kind.title }}</span>
           </button>
@@ -79,14 +84,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useConversationStore, type Conversation, type InboxView } from '../../stores/conversations'
+import { GROUP_KINDS, useConversationStore, type Conversation, type GroupKind, type InboxView } from '../../stores/conversations'
 import { useAfterTyping } from '../../composables/useAfterTyping'
 import BotWaiting from '../BotWaiting.vue'
 import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import InboxRow from './InboxRow.vue'
 
-export interface InboxFilters { view: InboxView; kind: string; /** Only the chats of the person's own Zalo. */ own: boolean; channel: string; verdict: string; search: string }
+export interface InboxFilters { view: InboxView; kind: string; /** Only the chats of the person's own Zalo. */ own: boolean; /** Only the Zalo groups of one kind. */ group: GroupKind | ''; channel: string; verdict: string; search: string }
 
 const props = defineProps<{
   openId: string
@@ -126,6 +131,19 @@ const views = computed(() => [
   { value: 'unread' as const, title: t('msg_view_unread'), count: store.counts.unread },
   { value: 'waiting' as const, title: t('msg_view_waiting'), count: store.counts.waiting },
 ])
+const groups = computed(() => [
+  { value: '' as const, title: t('msg_group_all'), hint: t('msg_group_all_hint'), unread: 0 },
+  ...GROUP_KINDS.map(value => ({ value, title: t(`msg_group_${value}`), hint: t(`msg_group_${value}_hint`), unread: store.groupUnread?.[value] ?? 0 })),
+])
+/** Only Zalo has groups here. */
+const hasGroups = (kind: string) => kind === 'zalo_oa' || kind === 'personal_zalo_import'
+const shownKinds = computed(() => (filters.value.group ? props.kinds.filter(kind => hasGroups(kind.value)) : props.kinds))
+function chooseGroup(group: GroupKind | '') {
+  const { kind, channel } = filters.value
+  const type = kind || props.channels.find(item => item.value === channel)?.channel_type
+  // A choice that leaves no group would leave an empty list.
+  set({ group, ...(group && type && !hasGroups(type) ? { kind: '', channel: '' } : {}) })
+}
 const verdicts = computed(() => [
   { title: t('filter_evaluated'), value: 'evaluated' },
   { title: t('filter_not_evaluated'), value: 'not_evaluated' },
@@ -134,8 +152,9 @@ const verdicts = computed(() => [
 ])
 const rows = computed(() => (props.extra ? [props.extra, ...store.conversations] : store.conversations))
 const empty = computed(() => {
-  const { view, kind, own, search: words } = filters.value
-  if (kind || own || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !kind && !own && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
+  const { view, kind, own, group, search: words } = filters.value
+  if (group && view === 'all' && !kind && !own && !words && !folding.value) return { icon: 'mdi-account-group-outline', text: `msg_empty_${group}`, connect: false }
+  if (group || kind || own || words || folding.value) return { icon: 'mdi-text-box-search-outline', text: words && !group && !kind && !own && !folding.value ? 'msg_empty_search' : 'msg_empty_filtered', connect: false }
   if (view !== 'all') return { icon: 'mdi-check-circle-outline', text: `msg_empty_${view}`, connect: false }
   return { icon: 'mdi-message-text-outline', text: 'msg_empty_desc', connect: !!props.channelsPage }
 })
@@ -193,7 +212,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-body { position: absolute; inset: 0 auto 0 0; display: flex; flex-direction: column; inline-size: var(--inbox-wide); max-inline-size: 100%; overflow: hidden; border-inline-end: 1px solid var(--cqa-line); background: rgb(var(--v-theme-surface)); transition: max-inline-size 0.42s var(--inbox-ease), box-shadow 0.3s ease; }
 .is-peeking .inbox-body { max-inline-size: var(--inbox-wide); box-shadow: 18px 0 40px -24px rgba(15, 23, 42, 0.45); }
 
-.inbox-head { position: relative; flex: none; inline-size: var(--inbox-wide); border-block-end: 1px solid var(--cqa-line); }
+.inbox-head { container: inbox-head / inline-size; position: relative; flex: none; inline-size: var(--inbox-wide); border-block-end: 1px solid var(--cqa-line); }
 .inbox-head > :not(.inbox-unfold, .inbox-sums) { transition: opacity 0.22s ease; }
 .is-folded .inbox-head > :not(.inbox-unfold, .inbox-sums) { opacity: 0; visibility: hidden; transition: opacity 0.18s ease, visibility 0s 0.18s; }
 .inbox-unfold { position: absolute; inset: 14px auto auto 18px; opacity: 0; visibility: hidden; transition: opacity 0.2s ease; }
@@ -205,6 +224,22 @@ onBeforeUnmount(() => clearTimeout(timer))
 .inbox-tool.v-btn { position: relative; flex: none; inline-size: 40px; color: var(--cqa-muted); }
 .inbox-tool.is-on { border-color: rgba(var(--v-theme-primary), 0.4); background: rgba(var(--v-theme-primary), 0.08); color: rgb(var(--v-theme-primary)); }
 .inbox-tool__count { position: absolute; inset-block-start: -7px; inset-inline-end: -7px; min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: 0.6875rem; font-weight: 700; line-height: 18px; }
+
+/* Which chats: with colleagues, with customers, or not sorted yet. */
+.inbox-groups { display: flex; padding: 6px 8px 0; border-block-end: 1px solid var(--cqa-line); }
+.inbox-groups button { position: relative; display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 4px; block-size: 40px; padding: 0 5px; border: 0; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
+.inbox-groups button::after { content: ''; position: absolute; inset: auto 5px 0; block-size: 3px; border-radius: 3px 3px 0 0; background: rgb(var(--v-theme-primary)); scale: 0 1; transition: scale 0.28s var(--inbox-ease); }
+.inbox-groups button:hover, .inbox-groups button[aria-pressed='true'] { color: rgb(var(--v-theme-on-surface)); }
+.inbox-groups button[aria-pressed='true']::after { scale: 1; }
+.inbox-groups button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -3px; border-radius: 10px; }
+.inbox-groups span { min-inline-size: 17px; padding-inline: 4px; border-radius: 9px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: 0.6563rem; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+/* All four stay in sight: closer together, then two by two. */
+@container inbox-head (max-width: 350px) {
+  .inbox-groups { padding-inline: 4px; }
+  .inbox-groups button { gap: 3px; padding-inline: 3px; font-size: 0.75rem; }
+  .inbox-groups button::after { inset-inline: 3px; }
+}
+@container inbox-head (max-width: 300px) { .inbox-groups { display: grid; grid-template-columns: 1fr 1fr; } }
 
 /* Three views; the plate under the chosen one slides. */
 .inbox-views { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-inline: 14px; padding: 3px; border-radius: 12px; background: var(--cqa-tint); }
@@ -251,6 +286,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 @media (pointer: coarse) {
   .inbox-tool.v-btn { inline-size: 44px; block-size: 44px; }
   .inbox-views button { block-size: 40px; }
+  .inbox-groups button { block-size: 44px; }
   /* One line, however many channels there are: the rest is a swipe away. */
   .inbox-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .inbox-kinds::-webkit-scrollbar { display: none; }
@@ -262,6 +298,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 @keyframes inbox-ghost { to { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .inbox, .inbox-body, .inbox-head > *, .inbox-views::before, .inbox-mark, .row-move, .row-enter-active { transition: none !important; }
+  .inbox, .inbox-body, .inbox-head > *, .inbox-views::before, .inbox-groups button::after, .inbox-mark, .row-move, .row-enter-active { transition: none !important; }
 }
 </style>

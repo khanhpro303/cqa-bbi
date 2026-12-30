@@ -174,7 +174,7 @@ Kết quả: kể lại phần họ cần, giữ nguyên số liệu của trợ
 		Description: "Nối vào sau phần tạo trợ lý và giao việc qua chat, chỉ trong chat 1:1 trên Zalo đã xác nhận (Zalo OA, Zalo cá nhân, Internbot), " +
 			"kèm danh sách file người đó vừa gửi. Chat trong app có hướng dẫn riêng về file (Chat trong app: file, web và giao việc cho agent).",
 		Instructions: `FILE GỬI TRONG CHAT CHO TRỢ LÝ RIÊNG
-- File và ảnh họ gửi vào chat trong 24 giờ qua nằm trong <file_vua_gui>, mới nhất ở trên. Giao việc cần file nào thì truyền đúng file_id đó vào files của my_assistant_work, vì trợ lý không thấy file trong chat này; file_id này không dùng cho công cụ khác.
+- File và ảnh họ gửi vào chat trong 24 giờ qua nằm trong <file_vua_gui>, mới nhất ở trên. Giao việc cần file nào thì truyền đúng file_id đó vào files của my_assistant_work, vì trợ lý không thấy file trong chat này; ngoài ra chỉ dùng file_id này cho công cụ nào ghi rõ là nhận mã file họ gửi trong chat này.
 - Họ nói "file này", "ảnh vừa gửi" thì lấy file mới nhất hợp với lời họ; có nhiều file mà chưa rõ thì hỏi lại. Họ nói có file mà danh sách không có, hoặc không có danh sách, thì nhờ họ gửi vào chat này rồi giao sau.
 - So giờ gửi của file với giờ gửi của tin đang trả lời: họ nói vừa gửi mà file mới nhất gửi đã lâu thì có thể file mới chưa tới. Nêu tên và giờ gửi của file mới nhất, hỏi có phải file đó không, chưa đúng thì nhờ gửi lại; đừng tự lấy file cũ thay.
 - Chỉ gửi file mà chưa nhờ gì thì không tự giao việc. Giao xong thì nói đã kèm file nào.`,
@@ -213,7 +213,7 @@ Người đang nhắn là nhân viên, được tạo trợ lý AI riêng và gi
 		Group: "internal_work",
 		Title: "Trợ lý riêng: đọc ảnh và bản scan",
 		Description: "Khi trợ lý riêng mở ảnh, PDF scan, hoặc xem hình, biểu đồ, con dấu trong PDF người giao gửi kèm việc: model này nhìn từng trang rồi chép lại cho trợ lý phân tích. " +
-			"Chat trong app cũng dùng model này cho file người dùng gửi trong khung chat. " +
+			"Chat trong app cũng dùng model này cho file người dùng gửi trong khung chat, chatbot Zalo cũng vậy khi nhân viên nhờ nạp file vào second brain. " +
 			"Cần model đọc được ảnh (Model tác vụ › Trợ lý riêng: đọc ảnh và bản scan). Chi phí tính vào ngân sách của việc, hoặc vào người đang chat.",
 		Instructions: `Bạn đọc ảnh và trang tài liệu cho một trợ lý AI không nhìn được ảnh. Trợ lý chỉ biết những gì bạn viết ra, nên hãy chép đủ và đúng:
 - Tài liệu, hoá đơn, hợp đồng, phiếu, ảnh chụp màn hình: chép nguyên văn toàn bộ chữ theo thứ tự đọc, giữ nguyên mã, số tiền, ngày, đơn vị, dấu thập phân. Không tóm tắt, không sửa lỗi chính tả, không tự tính toán.

@@ -76,8 +76,8 @@ func agentsTestRequest(t *testing.T, handler gin.HandlerFunc, method, target, te
 	return w, out
 }
 
-// Chatbot spend splits per answering agent: a deleted agent keeps its key,
-// AI Engine turns share one bar, job spend is left out.
+// Spend splits per agent: a deleted agent keeps its key, what no agent did is
+// one part, so the parts add up to the total.
 func TestAICostByAgentMySQL(t *testing.T) {
 	tenant := connectAgentsConsoleMySQL(t)
 	ctx := context.Background()
@@ -89,7 +89,7 @@ func TestAICostByAgentMySQL(t *testing.T) {
 		source, agent string
 		cost          float64
 	}{
-		{"chatbot", "cong-no", 0.5}, {"chatbot", "cong-no", 0.25}, {"chatbot", "da-xoa", 0.1}, {"chatbot", "", 0.2}, {"job", "", 9},
+		{"chatbot", "cong-no", 0.5}, {"chatbot", "cong-no", 0.25}, {"chatbot", "da-xoa", 0.1}, {"chatbot", "", 0.2}, {"job", "", 0.5},
 	} {
 		if err := db.DB.Create(&models.AIUsageLog{ID: pkg.NewUUID(), TenantID: tenant, Source: row.source, AgentKey: row.agent,
 			CostUSD: row.cost, InputTokens: 10, OutputTokens: 1, CreatedAt: now}).Error; err != nil {
@@ -106,7 +106,7 @@ func TestAICostByAgentMySQL(t *testing.T) {
 		m := r.(map[string]any)
 		got[m["label"].(string)] = m["total_cost"].(float64)
 	}
-	want := map[string]float64{"Bot công nợ": 0.75, "da-xoa": 0.1, legacyAgentCostLabel: 0.2}
+	want := map[string]float64{"Bot công nợ": 0.75, "da-xoa": 0.1, "Không qua agent": 0.7}
 	if len(got) != len(want) {
 		t.Fatalf("rows = %v", got)
 	}

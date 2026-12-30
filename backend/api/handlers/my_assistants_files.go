@@ -47,8 +47,8 @@ var errSentFilesSlow = assistantRefusal{"files_too_slow", "Chưa giao việc: t�
 var readSentFile = channels.NewPersonalZaloAttachmentArchive("").ReadSource
 
 // notePersonalZaloSentFiles remembers the files of a staff member's 1:1 turn,
-// which the bot is about to answer as Chatbot or as Internbot, for their
-// assistants (agents.NoteSentFiles).
+// which the bot is about to answer as Chatbot or as Internbot, for what they
+// may do with them (agents.NoteSentFiles).
 func notePersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotRequest) error {
 	files := casework.NormalizeAttachments(personalZaloWorkAttachments(req))
 	if len(files) == 0 {

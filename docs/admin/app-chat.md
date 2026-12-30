@@ -50,6 +50,7 @@ Hỏi về quy định, quy trình, quy chuẩn hay tài liệu của công ty t
 
 Nhắn điều cần nhớ, trợ lý soạn ghi chú cho [kho Google Drive](./drive-knowledge.md#train-bang-chat) theo `AGENTS.md` của kho rồi đưa thẻ cho bạn xem trước. Thẻ ghi rõ ghi chú nào, ai đọc được, phần thêm hoặc bớt, và dòng sẽ ghi vào INDEX, MOC, LOG. Bấm **Lưu vào second brain** thì app mới ghi lên Drive. Dùng được cả trên Telegram.
 
+- Có sẵn văn bản thì gửi file rồi nhắn “nạp vào tri thức”: trợ lý đọc file rồi soạn ghi chú, file dài thì chia thành nhiều ghi chú để bạn duyệt từng thẻ. Xem [Nạp từ file](./drive-knowledge.md#train-file).
 - Cần Owner cấp quyền **Train second brain** ở trang **Người dùng**, và quản trị viên đã nối thư mục.
 - Muốn sửa bản soạn thì nhắn tiếp, trợ lý soạn thẻ mới và thẻ cũ tự bỏ.
 - Trợ lý không xoá, đổi tên hay chuyển ghi chú.
@@ -80,7 +81,9 @@ Danh sách sau dấu @ chỉ gồm những agent bạn được giao việc:
 
 **Biết có cập nhật mới**: linh vật hiện lời nhắn “agent nào vừa làm xong việc gì”, nút linh vật và cuộc chat trong **Lịch sử** có chấm đỏ. Bấm lời nhắn để mở đúng cuộc chat. Chấm mất khi bạn đã xem báo cáo. Trên điện thoại chỉ có chấm cam ở avatar góc phải thanh trên cùng; bấm vào là mở đúng cuộc chat có báo cáo. Khi bạn đang mở ứng dụng, thông báo hiện sau khoảng 20 giây; việc chạy lâu hơn 10 phút thì sau khoảng 1 phút.
 
-- Trợ lý riêng đang hỏi thì trả lời ngay trong chat hoặc bấm nút trong báo cáo. Agent của công ty hỏi thì trả lời ở trang của việc, bằng nút trong báo cáo.
+- Agent hỏi, xin thêm ngân sách hay chờ duyệt thì trả lời, duyệt hoặc từ chối **ngay trên báo cáo trong chat**, trên máy tính và điện thoại. Trên Telegram thì bấm nút trong báo cáo để mở app.
+- Agent soạn tin trả lời khách thì báo cáo hiện từng tin, kênh nào, gửi từ Zalo nào. Sửa lời, bỏ bớt rồi bấm **Duyệt và gửi**; xem [Hội thoại mọi kênh](./agent-tasks.md#hoi-thoai-moi-kenh).
+- Giao việc khi đang mở chat cạnh một hội thoại thì việc gắn với hội thoại đó, thẻ xác nhận ghi rõ dòng **Hội thoại** (trợ lý có công cụ tra web thì chỉ gắn khi việc cần tới hội thoại). Agent đọc và soạn trả lời được hội thoại đó dù chưa tick công cụ. Muốn giao việc không liên quan thì nói rõ, ví dụ “việc này không liên quan khách này”.
 - Hỏi tiếp về kết quả ngay trong cuộc chat đó; trợ lý đọc được báo cáo.
 - Mất quyền xem việc thì báo cáo sau đó chỉ ghi là có cập nhật, không kèm nội dung. Xóa việc thì báo cáo của việc cũng bị xóa. Việc tự xóa theo thời hạn lưu phiên agent thì báo cáo vẫn ở lại cùng cuộc chat.
 - Công tắc **Agents AI** tắt thì không tag được ai.
@@ -173,7 +176,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
-| Tin nhắn | Tìm hội thoại chưa đọc hoặc đang chờ trả lời; [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
+| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |

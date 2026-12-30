@@ -2,7 +2,8 @@
 
 Tab **Agents AI → Giao việc** cho người có quyền AI Agents giao việc cho một AI
 agent ngay trên app, không cần Zalo. Agent nhận việc tự làm, có thể chia việc
-con cho agent khác, hỏi lại người giao, tạo file và soạn email chờ duyệt.
+con cho agent khác, hỏi lại người giao, tạo file, soạn email và soạn tin trả lời
+khách [trên mọi kênh](#hoi-thoai-moi-kenh), đều chờ duyệt.
 
 Khi [công tắc Agents AI](./agents.md#cong-tac-agents-ai) tắt, lượt đang chạy
 dở được làm nốt, việc còn lại nằm chờ và không giao được việc mới. Bật lại thì
@@ -33,6 +34,7 @@ việc con cho" độc lập với thành viên Bộ điều phối.
 | --- | --- |
 | Người có quyền AI Agents (ghi) | Giao việc, trả lời câu hỏi, nâng ngân sách, dừng, xóa |
 | Người giao việc gốc của cây, hoặc chủ | Duyệt / từ chối email agent soạn (người khác chỉ xem, API trả 403) |
+| Chỉ người giao việc gốc | Duyệt / từ chối [tin trả lời khách](#hoi-thoai-moi-kenh), vì tin gửi đi dưới tên họ |
 | Người có quyền AI Agents (đọc) | Xem cây việc, lịch sử, tải file (trừ việc có dữ liệu khách mà họ chưa được xem, xem bên dưới) |
 | Chủ / admin | Thêm: sửa **Giới hạn**; mở phiên chạy ở tab Phiên agent |
 | Agent nhận việc | Agent đang bật, runtime Native, phục vụ nhân viên (không phải bán hàng, không phải khách) |
@@ -51,6 +53,8 @@ Agent làm việc **thay cho người giao việc** (người giao việc gốc 
   quyền cần có (`agent_tasks.data_permissions`). Đồng nghiệp thiếu quyền đó vẫn
   thấy tên việc và trạng thái, nhưng kết quả, câu hỏi, lịch sử và file bị ẩn, và
   họ không trả lời thay được. Người giao việc và chủ luôn xem được.
+- Việc gắn với một hội thoại thì đồng nghiệp không có quyền Hội thoại chỉ thấy
+  "Việc về một hội thoại", không thấy tên khách và lời giao.
 
 Trong cửa sổ sửa agent, mục **Giao việc tiếp cho agent khác** chọn các agent mà
 agent này được chia việc con. Không chọn ai thì agent tự làm hết.
@@ -84,6 +88,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `search_web` | Tick ở [trợ lý riêng](./my-assistants.md#tim-tren-web), và Owner bật ở thẻ Firecrawl | Chỉ đọc web công khai qua Firecrawl, tối đa 10 lần mỗi cây việc; từ chối khi cây việc đã đọc dữ liệu khách hàng. Không hiện ở form agent công ty. Hỏi CQA có [công tắc riêng](./app-chat.md#tra-web) |
 | `propose_order`, `propose_complaint`, `propose_customer_message` | Tick ở [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin. Agent công ty không có |
 | `email_customer` | Tick trong nhóm "Khách hàng", ở agent công ty hoặc trợ lý riêng | [Soạn mail cho khách](./customer-email.md); gửi tới email của khách trên Cloudify sau khi duyệt. Người giao cần quyền CRM: sửa |
+| `read_conversations`, `propose_reply` | Tick trong nhóm "Khách hàng", ở agent công ty hoặc trợ lý riêng; hoặc việc có gắn hội thoại (chỉ hội thoại đó) | [Hội thoại mọi kênh](#hoi-thoai-moi-kenh). Quyền cần có ghi ở đó |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |
@@ -112,6 +117,44 @@ Tra cứu trong việc giao khác trong chat ở ba điểm:
 - **Phạm vi hẹp thì không đọc gì.** Quyền "Bot nội bộ" ở đơn hàng, khách hàng,
   công nợ để khác "tất cả" thì việc giao không biết khách nào được phân cho ai,
   nên từ chối thay vì trả dữ liệu của mọi khách.
+
+## Hội thoại mọi kênh {#hoi-thoai-moi-kenh}
+
+Agent công ty, trợ lý riêng và các agent được chia việc con dùng chung hai công cụ, trên Zalo OA, Zalo cá nhân,
+Messenger, Instagram và Shopee:
+
+| Công cụ | Người giao cần quyền | Làm gì |
+| --- | --- | --- |
+| **Đọc hội thoại mọi kênh** (`read_conversations`) | Hội thoại: xem | Xem các hội thoại (cả bộ lọc khách đang chờ trả lời), đọc tin, tìm chữ, mở file và ảnh khách gửi |
+| **Soạn tin trả lời mọi kênh** (`propose_reply`) | Hội thoại: sửa. Zalo OA và Zalo cá nhân của công ty: thêm Nhắn bằng Zalo công ty. Zalo riêng: chỉ chủ của nó | Soạn tối đa 10 tin một lần, mỗi hội thoại một tin, kèm được file. Tin chỉ đi khi người giao bấm **Duyệt và gửi** |
+
+**Agent được đọc tới đâu**
+
+- Tick công cụ thì đọc được mọi hội thoại mà người giao đọc được ở trang **Tin nhắn**.
+- Không tick mà việc có gắn hội thoại thì chỉ đọc và soạn trả lời được đúng hội thoại đó. Việc con cũng vậy.
+- Hội thoại được gắn vào việc khi giao từ [Hỏi CQA cạnh một hội thoại](/usage/messages#luong-tro-ly), hiện trên thẻ xác nhận. Bấm **Giao lại** thì giữ hội thoại cũ và bỏ ra được.
+- Trợ lý riêng có công cụ **Tìm trên web** (hoặc giao việc được cho trợ lý có công cụ đó) thì không tự gắn: Hỏi CQA phải chọn gắn hội thoại hay để trợ lý ra web, vì việc có dữ liệu khách không ra web được. Xem dòng **Hội thoại** trên thẻ trước khi xác nhận.
+- Mã khách ERP chỉ gắn với hội thoại Zalo. Messenger, Instagram và Shopee không có mã khách, nên agent không tự kết luận hai
+  tài khoản trùng tên là một người.
+
+**Duyệt tin**
+
+- Agent phải đọc tới tin cuối của hội thoại mới soạn được. Khách nhắn chen vào lúc agent đang làm thì agent đọc lại rồi soạn.
+- Người duyệt thấy câu cuối của khách, và từng tin sẽ gửi cho ai, ở kênh nào, từ Zalo nào. Sửa lời hoặc bỏ bớt tin ngay tại đó, trên trang này hoặc
+  ngay trong [Hỏi CQA](./app-chat.md#giao-viec-cho-agent).
+- Khách nhắn thêm sau khi soạn thì tin mới hiện phía trên bản nháp (10 tin gần nhất, nhiều hơn thì trang nhắc mở hội thoại). Có tin mới mà người duyệt chưa thấy thì app chưa gửi gì,
+  hiện tin đó ra để đọc rồi duyệt lại.
+- Trang nhắc khi tin vào hội thoại khác với việc, vào nhóm nội bộ, vào nhóm giữ giá riêng, hoặc kèm file của hội thoại khác.
+- Tin đi như khi chính người giao bấm Gửi ở trang Tin nhắn: cùng quyền, cùng giới hạn của kênh, dưới tên họ. Mỗi tin chỉ gửi một lần.
+- Kết quả ghi rõ từng tin: đã gửi, lỗi, hay chưa rõ. Tin chưa rõ thì kiểm tra trong hội thoại, agent không soạn lại.
+- Trợ lý vừa soạn đơn vừa soạn tin thì đó là hai lần duyệt riêng.
+
+Muốn agent xử lý khách ở mọi kênh: mở **Agents AI → sửa agent → Công cụ → Khách hàng**, tick hai công cụ này. Ví dụ việc giao:
+“Xem khách nào nhắn từ sáng mà chưa ai trả lời, tra tồn kho rồi soạn tin trả lời từng người”.
+
+Đọc hội thoại là đọc dữ liệu khách hàng: việc đó không ra web nữa. Chatbot trên các kênh không có hai công cụ này.
+
+Code: `agenttask/conversations.go`, `api/handlers/task_conversations.go`, `task_replies.go`, gửi qua `inbox`.
 
 ## Chi phí
 
@@ -159,14 +202,17 @@ Tất cả dưới `/api/v1/tenants/:id/agent-tasks`.
 - `GET /inbox?scope=`: việc đang chờ người.
 - `GET /agents?scope=`: agent nhận được việc, kèm ngân sách của từng agent và mức cao nhất.
 - `GET|PUT /limits`: giới hạn (PUT: chủ / admin), kèm `email_ready`, `runner_ready`.
-- `POST` `{agent_id, title, goal, expected, budget_usd}`: giao việc. Kèm file cho trợ lý riêng thì
+- `POST` `{agent_id, title, goal, expected, budget_usd, conversation_id}`: giao việc. `conversation_id` là hội thoại việc này nói về,
+  để trống được; `agent_task_conversation_refused` (400) khi không còn hoặc người giao không được xem tin nhắn. Kèm file cho trợ lý riêng thì
   gửi `multipart/form-data`: trường `task` là JSON trên, mỗi file một trường `files`. Lỗi
   `agent_task_file_refused` kèm `file` và `reason`; `agent_task_files_refused` khi agent không nhận
   file; `agent_task_files_too_large` (413).
 - `GET /:taskId`: cả cây `{root_id, tasks, events, files}`; file người giao gửi có `uploaded: true`.
 - `GET /:taskId/session?id=`: các bước của một lượt chạy (trống = lượt đang chạy), cho người
   giao việc và owner.
-- `POST /:taskId/answer` `{text}` | `{decision: approve|reject, text}` | `{budget_usd}`.
+- `POST /:taskId/answer` `{text}` | `{decision: approve|reject, approval_id, text, items}` | `{budget_usd}`. `items`
+  `[{key, text, last_id}]` là các tin được chọn gửi; `agent_task_conversation_moved` (409) khi hội thoại có tin mới hơn `last_id`,
+  chưa gửi gì và vẫn duyệt lại được.
 - `POST /:taskId/cancel`, `DELETE /:taskId` (cây đã kết thúc).
 - `GET /:taskId/files/:fileId`: tải file.
 

@@ -49,7 +49,6 @@
 </template>
 
 <script setup lang="ts">
-import './dashboard-skeleton.css'
 
 defineProps<{
   active: boolean

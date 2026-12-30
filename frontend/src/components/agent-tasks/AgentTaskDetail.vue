@@ -11,8 +11,12 @@
         <header class="atd-head">
           <AgentTile :name="refName(root.agent)" :size="42" :status="stateNow" />
           <div class="flex-grow-1 min-w-0">
-            <h2 class="atd-title" data-testid="task-detail-title">{{ root.title || $t('at_private_title') }}</h2>
+            <h2 class="atd-title" data-testid="task-detail-title">{{ root.title || $t(unnamedTask(root)) }}</h2>
             <div class="atd-sub">{{ $t('at_given_by', { who: refName(root.assigner), agent: refName(root.agent) }) }} · {{ formatTime(root.created_at) }}<template v-if="root.runs > 1"> · {{ $t('at_runs', { n: root.runs }) }}</template></div>
+            <a v-if="root.conversation" class="atd-about" :href="conversationPath(tenantId, root.conversation.id)" target="_blank" rel="noopener" data-testid="task-conversation">
+              <ChannelAvatar :channel-type="root.conversation.channel_type" size="18" :name="root.conversation.channel_name" />
+              <span>{{ $t('at_about', { name: root.conversation.name || $t('at_about_nameless') }) }} · {{ root.conversation.channel_name }}</span>
+            </a>
             <div class="atd-facts">
               <span class="cqa-pill" :class="statusPill(stateNow)" data-testid="task-detail-status">{{ $t(stateNow === 'waiting_human' && !asksViewer ? 'at_waiting_owner' : `at_status_${stateNow}`) }}</span>
               <span v-ascii-reveal class="atd-cost" :title="$t('at_field_budget')">
@@ -33,7 +37,7 @@
           </div>
         </header>
         <v-alert v-if="root.restricted" type="info" variant="tonal" density="compact" class="mx-5 mb-4" data-testid="task-restricted">
-          {{ $t(root.goal ? 'at_restricted' : 'at_restricted_personal') }}
+          {{ $t(root.goal || root.about_conversation ? 'at_restricted' : 'at_restricted_personal') }}
         </v-alert>
 
         <!-- What was asked for -->
@@ -53,7 +57,7 @@
               <b class="flex-grow-1 min-w-0">{{ task.can_answer === false ? refName(task.agent) : $t('at_asks', { who: refName(task.agent) }) }}</b>
               <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question!.kind}`) }}</span>
             </header>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="emit('answered', $event)"
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="emit('answered', $event)" @stale="emit('stale')"
               @notify="(text, color) => emit('notify', text, color)" @taught="emit('taught')" />
           </article>
         </section>
@@ -166,10 +170,11 @@ import api from '../../api'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { glow } from '../../utils/glow'
 import { artifactIcon } from '../artifacts/artifactKinds'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import AgentTile from './AgentTile.vue'
 import BotWaiting from '../BotWaiting.vue'
-import { STATUS_COLOR, formatSize, formatUSD, isOpen, statusPill, treeOrder } from './types'
+import { STATUS_COLOR, conversationPath, formatSize, formatUSD, isOpen, statusPill, treeOrder, unnamedTask } from './types'
 import type { AgentTask, TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
@@ -193,6 +198,8 @@ const emit = defineEmits<{
   (event: 'changed'): void
   // Whoever hears it calls load.
   (event: 'answered', id: string): void
+  // What an agent asks has changed: whoever hears it calls load.
+  (event: 'stale'): void
   (event: 'deleted', id: string): void
   (event: 'open-session', id: string, taskId: string): void
   (event: 'again', task: AgentTask): void
@@ -395,6 +402,9 @@ defineExpose({ load })
 .atd-head { display: flex; align-items: flex-start; gap: 14px; padding: 20px 20px 16px; }
 .atd-title { margin: 0; font-size: 1.125rem; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .atd-sub { display: block; font-size: .78rem; line-height: 1.5; color: var(--cqa-muted); }
+.atd-about { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin-top: 8px; color: inherit; font-size: .8125rem; font-weight: 550; text-decoration: none; }
+.atd-about span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atd-about:hover span { color: rgb(var(--v-theme-primary)); text-decoration: underline; }
 .atd-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
 .atd-cost { display: inline-flex; align-items: center; gap: 8px; font-size: .78rem; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
 .atd-meter { width: 72px; }
@@ -451,7 +461,7 @@ defineExpose({ load })
 .atd-link { font-size: .8rem; font-weight: 600; color: rgb(var(--v-theme-primary)); text-decoration: none; }
 .atd-link:hover { text-decoration: underline; }
 .atd-working { display: flex; align-items: center; gap: 13px; padding: 2px 5px 6px; font-size: .86rem; font-weight: 600; }
-.atd button:focus-visible, .atd-link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 6px; }
+.atd button:focus-visible, .atd-link:focus-visible, .atd-about:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 6px; }
 
 /* Who is at work now: light runs over the words, beside the dots of BotWaiting. */
 .atd-shimmer {

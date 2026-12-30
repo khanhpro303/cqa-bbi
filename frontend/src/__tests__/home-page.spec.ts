@@ -5,7 +5,7 @@ import { createPinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import Dashboard from '../views/Dashboard.vue'
 import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
-import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
+import AiCostCard from '../components/dashboard/AiCostCard.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import HomeFigures from '../components/dashboard/HomeFigures.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
@@ -64,7 +64,7 @@ describe('home page', () => {
     const wrapper = await openHome(role as string, permissions as Record<string, string>)
     expect(wrapper.findComponent(AgentSwitchCard).exists()).toBe(shown.bots)
     expect(wrapper.get('.home-top').classes('home-top--split')).toBe(shown.bots)
-    expect(wrapper.findComponent(AiCostCarousel).exists()).toBe(shown.costs)
+    expect(wrapper.findComponent(AiCostCard).exists()).toBe(shown.costs)
     expect(wrapper.get('.home-charts').classes('home-charts--pair')).toBe(shown.costs)
     const cash = wrapper.findComponent(SePayCashflowCard)
     expect(cash.exists()).toBe(shown.cash)

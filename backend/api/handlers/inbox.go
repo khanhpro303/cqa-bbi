@@ -54,21 +54,12 @@ func NewInbox(cfg *config.Config) *inbox.Service {
 func SetInbox(service *inbox.Service) { inboxSender = service }
 
 const (
-	inboxRecent    = 30 * 24 * time.Hour // the unread and waiting views look back this far
+	inboxRecent    = db.RecentConversations
 	inboxMaxUnread = 99
 	inboxPreview   = 160
 	inboxMaxUpload = 12 << 20 // what the web server in front lets through
 	inboxTime      = "2006-01-02T15:04:05+07:00"
 )
-
-// inboxNewest sorts the messages m of one conversation. Naming the conversation
-// too has MySQL walk idx_msg_conv_time back from its end and stop at the first
-// match; without it every message of the conversation is read and sorted.
-const inboxNewest = ` ORDER BY m.conversation_id DESC, m.sent_at DESC, m.id DESC LIMIT 1`
-
-// inboxLastMessage picks a conversation's last message; a notice of the channel
-// is none.
-const inboxLastMessage = ` FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type <> 'system'` + inboxNewest
 
 // inboxView narrows a list of conversations to a view of the page.
 type inboxView struct {
@@ -98,10 +89,9 @@ func (v inboxView) narrow(query *gorm.DB, name string) *gorm.DB {
 		const readTo = `GREATEST(COALESCE((SELECT r.read_at FROM inbox_reads r WHERE r.tenant_id = conversations.tenant_id AND r.user_id = ? AND r.conversation_id = conversations.id), ?), ?)`
 		return query.Where("conversations.last_message_at > ?", v.since).
 			Where("conversations.last_message_at > "+readTo, v.userID, v.since, v.since).
-			Where("(SELECT m.sent_at FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type = 'customer'"+inboxNewest+") > "+readTo, v.userID, v.since, v.since)
+			Where("(SELECT m.sent_at FROM messages m WHERE m.conversation_id = conversations.id AND m.sender_type = 'customer'"+db.NewestMessage+") > "+readTo, v.userID, v.since, v.since)
 	case "waiting":
-		return query.Where("conversations.last_message_at > ?", time.Now().UTC().Add(-inboxRecent)).
-			Where("(SELECT m.sender_type" + inboxLastMessage + ") = 'customer'")
+		return db.WaitingConversations(query)
 	}
 	return query
 }
@@ -171,7 +161,7 @@ func (v inboxView) rows(ctx context.Context, tenantID string, conversations []mo
 	conn := db.DB.WithContext(ctx)
 	var lastIDs []string
 	if err := conn.Model(&models.Conversation{}).Where("conversations.tenant_id = ? AND conversations.id IN ?", tenantID, ids).
-		Pluck("COALESCE((SELECT m.id"+inboxLastMessage+"), '')", &lastIDs).Error; err != nil {
+		Pluck("COALESCE((SELECT m.id"+db.LastMessage+"), '')", &lastIDs).Error; err != nil {
 		return nil, err
 	}
 	var last []models.Message
@@ -253,7 +243,7 @@ const inboxContent = "LEFT(content, IF(content_type = 'text', 400, 8000)) AS con
 func inboxText(m models.Message) string {
 	text := m.Content
 	if m.ContentType != "text" && strings.HasPrefix(strings.TrimSpace(text), "{") {
-		if text = chatSessionMediaCaption(text); strings.HasPrefix(text, "{") {
+		if text = zaloimage.Caption(text); strings.HasPrefix(text, "{") {
 			text = ""
 		}
 	}

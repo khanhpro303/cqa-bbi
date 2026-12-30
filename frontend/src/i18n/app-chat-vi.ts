@@ -220,6 +220,7 @@ export default {
   // Nhãn trên thẻ
   apc_f_shipment: 'Vận đơn',
   apc_f_customer: 'Khách hàng',
+  apc_f_conversation: 'Hội thoại',
   apc_f_group: 'Nhóm Zalo',
   apc_f_order: 'Đơn hàng',
   apc_f_current_customer: 'Khách hiện tại',

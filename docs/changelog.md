@@ -1,5 +1,39 @@
 # Lịch sử cập nhật
 
+## 29/12/2026 · Giao việc cho AI trên mọi kênh
+
+- Agent công ty, trợ lý riêng và agent được chia việc con [đọc được hội thoại và file của mọi kênh](/admin/agent-tasks#hoi-thoai-moi-kenh): Zalo OA, Zalo cá nhân, Messenger, Instagram, Shopee. Lọc được khách đang chờ trả lời.
+- Agent soạn tin trả lời tối đa 10 hội thoại một lần. Bạn sửa lời, bỏ bớt rồi bấm **Duyệt và gửi** một lần. Khách vừa nhắn thêm thì app cho xem tin mới trước khi gửi.
+- Agent hỏi hay chờ duyệt thì trả lời ngay trong **Hỏi CQA**, trên web và điện thoại, không phải mở trang khác.
+- Giao việc từ Hỏi CQA cạnh một hội thoại thì việc gắn sẵn với hội thoại đó.
+- Quyền: theo quyền **Hội thoại** của người giao (xem để đọc, sửa để trả lời; tin từ Zalo công ty cần thêm **Nhắn bằng Zalo công ty**). Chỉ người giao duyệt được tin, vì tin đi dưới tên họ.
+- Để dùng: tick **Đọc hội thoại mọi kênh** và **Soạn tin trả lời mọi kênh** ở agent hoặc trợ lý. Chưa tick thì agent chỉ đọc và soạn trả lời được hội thoại gắn với việc. Chatbot trên các kênh không đổi.
+
+## 29/12/2026 · Chi phí AI: biết tiền đi vào việc gì
+
+- **[Nhật ký chi phí](/usage/cost-logs)** có thêm cột **Dùng cho**: mỗi lượt gọi AI ghi rõ tác vụ và nhóm việc.
+- Biểu đồ **Chi phí AI theo ngày** ở Trang chủ chỉ tách 5 khoản lớn nhất và **Khác**, nên vẫn gọn khi có hàng trăm nhân viên hay tác vụ. Bấm một khoản hoặc một cột để xem sâu dần, bấm **✕** để trở ra.
+- Trang Nhật ký chi phí có cùng biểu đồ ở dạng đầy đủ, kèm danh sách tìm được mọi mục. Bảng bên dưới liệt kê đúng các lượt gọi của phần đang xem.
+- Hỏi CQA trả lời thêm chi phí theo nhóm việc.
+- Khác ngay khi cập nhật:
+  - Biểu đồ ở Trang chủ theo khoảng ngày đang chọn và không còn tự chuyển khung. Bộ lọc nguồn chatbot, tác vụ chạy nền nằm ở trang Nhật ký chi phí.
+  - Nhật ký chi phí mở ra với 28 ngày gần nhất thay vì toàn bộ. Chọn khoảng ngày để xem cũ hơn.
+- Quyền xem vẫn là **Nhật ký**. Cách ghi chi phí và chatbot không đổi.
+
+## 29/12/2026 · Nạp file vào second brain qua chat
+
+- Gửi file rồi nhắn “nạp vào tri thức”: bot hiểu là ghi vào second brain, ở Hỏi CQA, Telegram và Zalo. Xem [Nạp từ file](/admin/drive-knowledge#train-file).
+- Trên **Zalo OA** và **Zalo cá nhân**, bot đọc được cả phần sau của file mà người có quyền **Train second brain** vừa gửi. Trước đây bot chỉ thấy khoảng 8.000 ký tự đầu và 2 trang scan.
+- File dài được chia thành nhiều ghi chú, mỗi ghi chú xác nhận một lần. Quyền và cách xác nhận không đổi, bot trả lời khách không đổi.
+
+## 29/12/2026 · Trang Tin nhắn: chuyển nhanh giữa các loại nhóm, dòng thời gian dễ đọc
+
+- Đầu danh sách có thêm **[Mọi chat, Nội bộ, Khách CRM, Khác](/usage/messages#tim-va-loc)** kèm số chưa đọc, dựa theo cách nhóm được phân loại trong CRM. Hỏi CQA cũng tìm hội thoại theo các loại nhóm này.
+- **Đánh giá** và **Phân loại** trình bày thành dòng thời gian theo ngày. Sửa lỗi nội dung bị ép dẹt, không cuộn được khi xem chi tiết vấn đề.
+- **Hành trình khách hàng** làm lại: nguồn và nhãn ở một chỗ, diễn biến theo thứ tự thời gian, không còn bị cắt.
+- Lần chấm bị bỏ qua không còn hiện nhầm là Không đạt.
+- Áp dụng cả máy tính lẫn điện thoại. Quyền và chatbot trả lời khách không đổi.
+
 ## 29/12/2026 · Trạng thái dịch vụ kiểm tra thật
 
 - Thẻ **[Trạng thái dịch vụ](/usage/dashboard#trang-thai-dich-vu)** ở Trang chủ trước đây luôn báo "Bình thường" mà không kiểm tra gì. Giờ thẻ kiểm tra database, hàng đợi tin nhắn, bộ xử lý, lịch chạy và lần đồng bộ gần nhất của các kênh chat.

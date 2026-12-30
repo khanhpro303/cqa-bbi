@@ -173,7 +173,7 @@ Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_
 
 Ba công cụ tick riêng cho từng trợ lý. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc
 nguyên văn trên trang rồi bấm **Duyệt và thực hiện** hoặc **Từ chối**. Chưa duyệt thì chưa có gì được ghi hay
-gửi. Chỉ người giao duyệt được, và chỉ trên trang.
+gửi. Chỉ người giao duyệt được, trên trang hoặc ngay trên báo cáo trong [Hỏi CQA](./app-chat.md#giao-viec-cho-agent).
 
 | Công cụ | Người giao cần quyền | Duyệt xong thì |
 | --- | --- | --- |
@@ -182,6 +182,10 @@ gửi. Chỉ người giao duyệt được, và chỉ trên trang.
 | **Soạn tin cho khách** (`propose_customer_message`) | CRM: sửa | Gửi đúng nguyên văn vào nhóm Zalo của khách |
 
 Trợ lý còn tick được **Soạn và gửi mail cho khách** (`email_customer`), duyệt cùng cách này: xem [Soạn và gửi mail cho khách](./customer-email.md).
+
+Để trợ lý đọc và trả lời khách trên mọi kênh (Zalo OA, Zalo cá nhân, Messenger, Instagram, Shopee), tick **Đọc hội thoại mọi kênh** và
+**Soạn tin trả lời mọi kênh**: xem [Hội thoại mọi kênh](./agent-tasks.md#hoi-thoai-moi-kenh). Khác với **Soạn tin cho khách**: tin trả lời đi
+dưới tên bạn từ chính hội thoại đó, còn **Soạn tin cho khách** nhờ bot nhắn vào nhóm Zalo theo mã khách.
 
 Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
 trợ lý riêng soạn.
@@ -341,7 +345,7 @@ Cách hoạt động:
   lại bản đó khi người dùng muốn.
 - Đặt lịch qua chat ("mỗi sáng thứ 2 tới thứ 6 lúc 8 giờ nhờ Mai báo tồn kho") thì lịch chạy ngay, không cần duyệt; bot nhắc
   lại giờ và lần chạy tới để người nhắn kiểm tra. Sửa, tắt, bật lại lịch qua chat cũng được.
-- Xóa trợ lý, xóa lịch và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) chỉ làm trên trang; bot đưa liên kết.
+- Xóa trợ lý, xóa lịch và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) không làm được qua chat Zalo; bot đưa liên kết tới trang.
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
@@ -351,7 +355,7 @@ Cách hoạt động:
 Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". File phải
 tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nhau được bot đọc chung một lượt).
 
-- Bot nhớ 10 file mới nhất trong 24 giờ. Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
+- Bot nhớ 10 file mới nhất trong 24 giờ, dùng chung với [nạp file vào second brain](./drive-knowledge.md#train-file). Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
   cái sau có thể không tới bot: hãy gửi từng đợt. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
   gì thì bot không tự giao việc.
 - Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc

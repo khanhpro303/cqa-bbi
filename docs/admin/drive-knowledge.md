@@ -148,7 +148,7 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
 ## Train bằng chat {#train-bang-chat}
 
 Nhắn cho bot điều cần nhớ, bot ghi thẳng vào thư mục này theo đúng nguyên tắc của thư mục, không
-cần nạp file hay mở Obsidian. Ví dụ: “ghi nhớ quy trình đổi trả mới: …”, “bổ sung vào ghi chú Đổi trả:
+cần mở Obsidian. Có sẵn văn bản thì [gửi file](#train-file) cho bot. Ví dụ: “ghi nhớ quy trình đổi trả mới: …”, “bổ sung vào ghi chú Đổi trả:
 hàng khuyến mãi không đổi”, “trong kho đang có gì về bảo hành, gom lại giúp tôi”. Nhờ “ghi nhớ”, “lưu lại” một quy định hay
 quy trình của công ty thì bot ghi vào kho. Cách làm việc riêng của bạn, điều về
 một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ muốn bot nhớ cho cả công ty thì bot giữ ở
@@ -172,6 +172,25 @@ một khách, giới hạn việc tự gửi tin, hoặc khi bạn nói rõ mu�
    `MOC.md` khi cần. Ghi chú được nạp để tra cứu ngay, không chờ tới đêm. `INDEX.md` chỉ có bảng hoặc không có mục nào thì app
    không tự thêm được: bản xem trước và kết quả lưu đều đưa dòng cần thêm tay. Ba file này phải là văn bản UTF-8, không thì app
    để nguyên và báo lại.
+
+**Nạp từ file** {#train-file}
+
+Gửi file cho bot rồi nhắn “nạp vào tri thức”, “train file này” hay “ghi file này vào kho”. Nhắn kèm file hoặc ở tin sau đều được.
+
+| | Hỏi CQA, Telegram | Zalo OA, Zalo cá nhân |
+| --- | --- | --- |
+| File | PDF, Word (docx), Excel (xlsx), CSV, TXT, MD, ảnh JPG, PNG, WEBP, tối đa 5 MB một file | Như bên trái, thêm HTML |
+| Dùng được file nào | File trong cuộc chat đó | 10 file mới nhất người đó gửi trong chat riêng, 24 giờ gần nhất |
+| Ảnh và bản scan | Tối đa 9 trang mỗi câu trả lời | Như bên trái |
+
+- Bot đọc phần cần ghi rồi mới soạn. Phần nào chưa đọc được thì bot nói rõ.
+- Kho lưu **ghi chú** soạn từ file, không lưu file gốc.
+- Chatbot trả lời khách không đọc kho này. Muốn chatbot dùng nội dung file thì tải file lên trang **Tài liệu chatbot**.
+- File dài thì bot đọc từng đoạn: nói đã đọc tới đâu, đưa bảng chia thành nhiều ghi chú để bạn chốt, rồi soạn từng ghi chú. Nhắn “đọc tiếp” để bot đọc đoạn sau. Mỗi ghi chú xác nhận một lần.
+- File nhiều trang hoặc bản scan dài nên gửi ở Hỏi CQA: trên Zalo mỗi câu trả lời có ít thời gian hơn.
+- Ảnh và bản scan do model của mục **Trợ lý riêng: đọc ảnh và bản scan** ở **AI Engines** đọc, chi phí tính cho cuộc chat đó.
+- Số đọc từ ảnh hoặc bản scan có thể nhầm, hãy soát lại trước khi lưu.
+- Trên Zalo, app nhớ liên kết tải file 24 giờ và phần chữ đọc từ ảnh, bản scan trong 2 giờ. Chỉ chính người đó, trong chính cuộc chat đó, dùng được. File trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như mọi tin nhắn khác.
 
 **Trên Zalo**
 

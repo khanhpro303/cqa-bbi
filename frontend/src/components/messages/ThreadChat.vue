@@ -32,7 +32,7 @@
           v-for="(message, i) in chat.messages" :key="message.id" :message="message" :last="i === lastAnswer" :can-ask-again="!chat.busy"
           :actions="chat.actions.filter(action => action.message_id === message.id)" @edit="composer?.edit(message)" @again="again(i)" @go="emit('go', $event)"
         >
-          <button v-if="canReply && message.role !== 'user' && message.status === 'done' && message.text && !asks.has(message.id)" type="button" class="thread-use" data-testid="thread-use" @click="use(message.text, $event)">
+          <button v-if="canReply && message.role !== 'user' && message.status === 'done' && message.text && !asks.has(message.id) && (message.report?.kind ?? 'done') === 'done'" type="button" class="thread-use" data-testid="thread-use" @click="use(message.text, $event)">
             <v-icon size="17" aria-hidden="true">mdi-arrow-left-bottom</v-icon>{{ t('msg_thread_use') }}
           </button>
         </ChatMessage>

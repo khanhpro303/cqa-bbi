@@ -343,7 +343,7 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 		c.InputTokens != 1200 || c.OutputTokens != 80 || c.Source != "job" || c.AgentType != "" {
 		t.Errorf("cost row = %+v, task spent %v", c, task.SpentUSD)
 	}
-	if label := aiTaskCostLabel(agentTaskCostTask); label == agentTaskCostTask || label == botTurnCostLabel {
+	if label := aiCostPurposeOf(agentTaskCostTask).Label; label == agentTaskCostTask {
 		t.Errorf("cost label = %q", label)
 	}
 }

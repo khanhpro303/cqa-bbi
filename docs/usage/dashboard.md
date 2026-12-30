@@ -36,9 +36,11 @@ Khi mục có hội thoại tương ứng, bấm vào mục đó để mở chi 
 
 ## Biểu đồ và chi phí
 
-Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và số tin trả lời của nhân viên theo ngày. Biểu đồ chi phí thể hiện xu hướng chi phí AI theo ngày.
+Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và số tin trả lời của nhân viên theo ngày.
 
-Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Chi phí AI](/usage/cost-logs).
+Biểu đồ **Chi phí AI theo ngày** dành cho người có quyền **Nhật ký**. Mỗi cột tách 5 khoản lớn nhất và **Khác**, theo đúng khoảng ngày đang chọn. Bấm một khoản hoặc một cột để xem sâu hơn ngay trên thẻ, đổi cách chia ở nút **Theo nhóm việc**. Nút **Nhật ký chi phí** mở trang đầy đủ ở đúng chỗ đang xem.
+
+Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Nhật ký chi phí](/usage/cost-logs).
 
 ## Trạng thái dịch vụ
 

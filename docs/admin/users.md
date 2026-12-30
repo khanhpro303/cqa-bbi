@@ -59,7 +59,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 | **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
 | **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
 | **Hỏi CQA qua Telegram** | Cần Sửa. Tự nối bot Telegram riêng để chat với [Hỏi CQA](./app-chat.md#telegram) theo đúng quyền của mình. Nội dung đi qua máy chủ Telegram. |
-| **Train second brain** | Cần Sửa. Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong [kho Google Drive](./drive-knowledge.md#train-bang-chat). Bot chỉ ghi khi người đó xác nhận. |
+| **Train second brain** | Cần Sửa. Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong [kho Google Drive](./drive-knowledge.md#train-bang-chat), kể cả [nạp từ file](./drive-knowledge.md#train-file). Bot chỉ ghi khi người đó xác nhận. |
 | **Sales agent** | Agent và bộ điều phối bán hàng. Quyền **Nhiệm vụ bán hàng** tiếp tục dùng để vận hành nhiệm vụ. |
 
 Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Langflow, Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.

@@ -213,6 +213,35 @@ describe('Messages channel placeholders and avatars', () => {
     wrapper.unmount()
   })
 
+  it('goes between the kinds of Zalo groups, once there are groups', async () => {
+    const none = mountMessages([], [])
+    await flushPromises()
+    expect(none.find('.inbox-groups').exists()).toBe(false)
+    none.unmount()
+
+    const wrapper = mountMessages([], [])
+    const answer = mocks.get.getMockImplementation()!
+    mocks.get.mockImplementation((url: string) => url.endsWith('/conversations')
+      ? Promise.resolve({ data: { data: [], total: 0, counts: { unread: 0, waiting: 0 }, group_unread: { internal: 2, crm: 0, other: 120 } } })
+      : answer(url))
+    await flushPromises()
+    await wrapper.findAll('.inbox-kind')[0]!.trigger('click') // Messenger
+    await flushPromises()
+    const tabs = wrapper.findAll('.inbox-groups button')
+    expect(tabs.map(tab => tab.text())).toEqual(['msg_group_all', 'msg_group_internal2', 'msg_group_crm', 'msg_group_other99+'])
+
+    // Messenger has no groups: choosing one lets go of it.
+    await tabs[1]!.trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30, group: 'internal' } })
+    expect(wrapper.findAll('.inbox-kind').map(kind => kind.get('.inbox-kind__name').text())).toEqual(['channel_zalo', 'channel_personal_zalo'])
+    expect(wrapper.text()).toContain('msg_empty_internal')
+    await wrapper.get('[data-testid="inbox-group-all"]').trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { per_page: 30 } })
+    wrapper.unmount()
+  })
+
   it('offers what the person may do: export with edit rights, the channel page with channel rights', async () => {
     mocks.canEdit.mockReturnValue(false)
     mocks.canView.mockImplementation((resource: string) => resource !== 'channels')

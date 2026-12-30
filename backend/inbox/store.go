@@ -147,25 +147,38 @@ func (s *Service) takes(ctx context.Context, conn *gorm.DB, channel models.Chann
 	return able, err
 }
 
+// Check tells whether Send would take the request now, and what the
+// conversation takes. It sends nothing.
+func (s *Service) Check(ctx context.Context, in Request) (Ability, error) {
+	_, able, rows, err := s.check(ctx, in)
+	if err == nil && len(rows) == 0 {
+		err = ErrInvalid
+	}
+	return able, err
+}
+
+func (s *Service) check(ctx context.Context, in Request) (conversation models.Conversation, able Ability, rows []models.InboxOutgoing, err error) {
+	in.Text = strings.TrimSpace(in.Text)
+	if in.ClientID == "" || len(in.ClientID) > 64 || strings.ContainsRune(in.Text, 0) {
+		return conversation, able, nil, ErrInvalid
+	}
+	if err = found(s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", in.ConversationID, in.TenantID).Take(&conversation).Error); err != nil {
+		return conversation, able, nil, err
+	}
+	if able, err = s.Ability(ctx, in.UserID, conversation); err != nil {
+		return conversation, able, nil, err
+	}
+	if !able.Allowed {
+		return conversation, able, nil, CannotSend{able.Reason}
+	}
+	rows, err = s.rows(in, conversation, able)
+	return conversation, able, rows, err
+}
+
 // Send queues the messages of a request. The same request again only sends
 // those of its messages that failed, or whose fate is unknown.
 func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing, error) {
-	in.Text = strings.TrimSpace(in.Text)
-	if in.ClientID == "" || len(in.ClientID) > 64 || strings.ContainsRune(in.Text, 0) {
-		return nil, ErrInvalid
-	}
-	var conversation models.Conversation
-	if err := found(s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", in.ConversationID, in.TenantID).Take(&conversation).Error); err != nil {
-		return nil, err
-	}
-	able, err := s.Ability(ctx, in.UserID, conversation)
-	if err != nil {
-		return nil, err
-	}
-	if !able.Allowed {
-		return nil, CannotSend{able.Reason}
-	}
-	rows, err := s.rows(in, conversation, able)
+	conversation, _, rows, err := s.check(ctx, in)
 	if err != nil {
 		return nil, err
 	}

@@ -41,6 +41,8 @@ func (a assistantProposals) Propose(ctx context.Context, t models.AgentTask, too
 		return a.proposeCustomerMessage(ctx, t, data)
 	case agents.ToolEmailCustomer:
 		return a.proposeCustomerEmail(ctx, t, data)
+	case agents.ToolProposeReply:
+		return a.proposeReplies(ctx, t, args)
 	}
 	return agenttask.Proposal{}, fmt.Errorf("unknown tool %s", tool)
 }
@@ -58,6 +60,8 @@ func (a assistantProposals) Carry(ctx context.Context, t models.AgentTask, actio
 		return a.carryCustomerMessage(ctx, t, action.Args)
 	case agents.ToolEmailCustomer:
 		return a.carryCustomerEmail(ctx, t, action.Args)
+	case agents.ToolProposeReply:
+		return a.carryReplies(ctx, t, action)
 	}
 	return "", notStarted(t, fmt.Errorf("unknown tool %s", action.Tool))
 }

@@ -219,15 +219,15 @@ const channelTypes = computed(() => ['facebook', 'zalo_oa', 'personal_zalo_impor
 /** The same types as a filter: a fanpage goes by the name of its chat app. */
 const kinds = computed(() => channelTypes.value.map(({ title, value }) => ({ title: value === 'facebook' ? 'Messenger' : title, value })))
 const channelOptions = computed(() => channels.channels
-  .filter(item => !filters.value.kind || item.channel_type === filters.value.kind)
+  .filter(item => (filters.value.kind ? item.channel_type === filters.value.kind : !filters.value.group || isZaloOaChannel(item.channel_type) || item.channel_type === 'personal_zalo_import'))
   .map(item => ({ title: item.name, value: item.id, channel_type: item.channel_type, avatar_url: avatarOf(item.id, item.channel_type) })))
 
 // ---------- The list ----------
-const filters = ref<InboxFilters>({ view: 'all', kind: '', own: false, channel: typeof route.query.channel_id === 'string' ? route.query.channel_id : '', verdict: '', search: '' })
+const filters = ref<InboxFilters>({ view: 'all', kind: '', own: false, group: '', channel: typeof route.query.channel_id === 'string' ? route.query.channel_id : '', verdict: '', search: '' })
 const query = () => {
-  const { view, kind, own, channel: channelId, verdict, search } = filters.value
+  const { view, kind, own, group, channel: channelId, verdict, search } = filters.value
   return {
-    ...(view !== 'all' ? { view } : {}), ...(kind ? { channel_type: kind } : {}), ...(own ? { account: 'mine' } : {}), ...(channelId ? { channel_id: channelId } : {}),
+    ...(view !== 'all' ? { view } : {}), ...(kind ? { channel_type: kind } : {}), ...(own ? { account: 'mine' } : {}), ...(group ? { group } : {}), ...(channelId ? { channel_id: channelId } : {}),
     ...(verdict ? { evaluation: verdict } : {}), ...(search ? { search } : {}),
   }
 }
@@ -274,8 +274,8 @@ const channel = computed(() => {
   return { id, type, name: row.value?.channel_name || known?.name || '', avatarUrl: avatarOf(id, type), account, accountOwner }
 })
 const platform = computed(() => (channel.value.type === 'facebook' ? 'messenger' : isZaloOaChannel(channel.value.type) || channel.value.type === 'personal_zalo_import' ? 'zalo' : 'default'))
-/** A conversation that a link led to stands on top of the list when that does not hold it. */
-const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search ? undefined : row.value))
+/** A conversation that a link led to stands on top of the list when that does not hold it, but not among what was searched or the groups of one kind. */
+const extra = computed<Conversation | undefined>(() => (loading.value || listed.value || filters.value.search || filters.value.group ? undefined : row.value))
 const photoOf = useConversationPhotos(() => tenantId.value, () => [...store.conversations.map(item => item.id), ...(openId.value && !listed.value ? [openId.value] : [])])
 const findRow = () => (openId.value && !listed.value ? store.fetchLinked(tenantId.value, openId.value).catch(() => { /* Its header does without the channel. */ }) : undefined)
 const images = useAuthImages(() => store.messages)
