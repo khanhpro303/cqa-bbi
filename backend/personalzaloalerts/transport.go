@@ -63,7 +63,14 @@ type groupNotice struct {
 // internal recipient. The gateway checks the account's live membership and
 // retains a receipt for this delivery key.
 func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
-	return SendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text)
+	_, err := SendTrackedGroupNotice(ctx, cfg, channel, groupID, deliveryKey, text)
+	return err
+}
+
+// SendTrackedGroupNotice is SendGroupNotice that also returns the id of the
+// Zalo message, or "" when the gateway did not give one.
+func SendTrackedGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) (string, error) {
+	return sendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text, false)
 }
 
 // SendStaffText expects a validated internal group or an active whitelist entry.

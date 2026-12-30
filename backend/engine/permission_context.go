@@ -92,6 +92,11 @@ type GroupPermissionContext struct {
 	// Unix milliseconds. An answer typed before a group notice was drafted
 	// does not confirm it. Old tokens omit it and cannot send a notice.
 	InternalWorkTurnAt int64 `json:"internal_work_turn_at,omitempty"`
+	// GroupWorkID is the CRM group whose work a staff member's turn in that
+	// group may read and update, with internal_work_find and
+	// internal_work_progress alone (casework.WorkGroup). Each call checks the
+	// group, its switch and the sender again. Every other group turn omits it.
+	GroupWorkID string `json:"group_work_id,omitempty"`
 	// StaffMessage names the staff member and the message an Internbot answers
 	// them for in their own chat, for the tools that wait for a yes in a later
 	// message there (email_customer). It is signed only for an agent with such

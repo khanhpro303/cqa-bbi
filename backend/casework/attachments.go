@@ -82,7 +82,7 @@ func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models
 
 // SaveReplyAttachments keeps on an assigned work the files that someone sent
 // with a message about it, and returns how many. It keeps none from a person
-// who may not update the work now.
+// who may not update the work now, or in a group that no longer takes updates.
 func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID string, sources []models.WorkAttachmentSource, at time.Time) (int, error) {
 	files := NormalizeAttachments(sources)
 	if len(files) == 0 {
@@ -92,6 +92,9 @@ func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID st
 		at = time.Now()
 	}
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := scope.Group.confirm(tx, scope.TenantID); err != nil {
+			return err
+		}
 		work, _, _, canManage, err := managedWriteTarget(tx, scope.TenantID, scope.UserID, caseID)
 		if err != nil {
 			return err
@@ -101,7 +104,7 @@ func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID st
 		}
 		return saveWorkAttachments(tx, work, files, at.UTC())
 	})
-	if errors.Is(err, ErrManagedForbidden) || errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrManagedForbidden) || errors.Is(err, ErrWorkGroupClosed) || errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, nil
 	}
 	if err != nil {

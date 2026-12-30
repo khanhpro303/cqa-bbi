@@ -89,7 +89,7 @@ var appPageModules = []appPageModule{
 			}
 			return nil
 		},
-		Shows: []string{"name", "description", "customer_code", "customer_codes", "channel_id", "channel.name", "bot_internal", "owner_count", "archived_at"},
+		Shows: []string{"name", "description", "customer_code", "customer_codes", "channel_id", "channel.name", "bot_internal", "bot_work_updates", "owner_count", "archived_at"},
 		More: func(row appPageRow) gin.H {
 			return gin.H{"employees": appPagePeople(row.rows("employees")), "customers": appPagePeople(row.rows("customers"))}
 		},

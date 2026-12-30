@@ -78,6 +78,10 @@ type ManagedWorkView struct {
 
 type ManagedWorkScope struct {
 	TenantID, UserID string
+	// Group narrows the work to one group chat's, for a turn that everyone
+	// there reads: the group's work instead of the person's. What the person
+	// may change stays theirs (ManagedWorkView.CanManage, CanProgress).
+	Group *WorkGroup
 }
 
 func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedBatchResult, error) {
@@ -496,6 +500,9 @@ func scopedManagedBoard(tx *gorm.DB, scope ManagedWorkScope, legacy bool) (*gorm
 	query := managedBoardRows(tx, scope.TenantID)
 	if !legacy {
 		query = query.Where("m.case_id IS NOT NULL")
+	}
+	if scope.Group != nil {
+		return scope.Group.only(query), actor, nil
 	}
 	if !managedAdmin(actor) {
 		query = query.Where(`(customer_cases.assignee_id = ? OR m.creator_user_id = ?

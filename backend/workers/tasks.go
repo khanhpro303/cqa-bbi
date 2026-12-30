@@ -405,12 +405,17 @@ var agentRouterAsk = agents.TenantAsk
 type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) engine.PromotionTurnGuidance
 
 func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, nil, nil, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, nil, nil, nil, promotionLookup...)
 }
 
 func HandleZaloWebhookTaskWithDongNghiep(cfg *config.Config, langflowClient *engine.LangflowClient,
 	handleDongNghiep ZaloOAInboxAction, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, nil, handleDongNghiep, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, nil, handleDongNghiep, nil, promotionLookup...)
+}
+
+func HandleZaloWebhookTaskWithGroupWork(cfg *config.Config, langflowClient *engine.LangflowClient,
+	handleGroupWork ZaloOAGroupWorkAction, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
+	return handleZaloWebhookTask(cfg, langflowClient, nil, nil, handleGroupWork, promotionLookup...)
 }
 
 // exactZaloOAStaffUser is intentionally narrower than the legacy whitelist
@@ -450,7 +455,7 @@ type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permiss
 func HandleZaloWebhookTaskWithHandoverOrder(cfg *config.Config, langflowClient *engine.LangflowClient,
 	handleHandoverOrder HandoverOrderAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, nil, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, nil, nil, promotionLookup...)
 }
 
 func zaloOAGroupMessageEvent(event string) bool {
@@ -463,7 +468,7 @@ func zaloOAGroupMessageEvent(event string) bool {
 }
 
 func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient,
-	handleHandoverOrder HandoverOrderAction, handleDongNghiep ZaloOAInboxAction,
+	handleHandoverOrder HandoverOrderAction, handleDongNghiep ZaloOAInboxAction, handleGroupWork ZaloOAGroupWorkAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
 	var asynqClient *asynq.Client
@@ -1257,6 +1262,22 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			memSenderName = whitelistRec.Name
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
+		// Staff reporting on the group's work, in an internal group that takes it.
+		if handleGroupWork != nil && groupMember && groupAccess.Internal && isWhitelisted && payload.SignatureVerified && !payload.CollectedTurn &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			turn := zaloOAGroupWorkTurn(ctx, *matchedChannel, groupAccess, payload, workAttachments)
+			turn.SenderName, turn.TurnID, turn.Text, turn.Quotes = memSenderName, turnID, staffRequestText, replyContext
+			turn.Called = botAccountMentioned || callsGroupBot(staffRequestText, groupBotNames(meta), "")
+			reply, handled, err := handleGroupWork(ctx, turn)
+			if err != nil {
+				return err
+			}
+			if handled {
+				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+					matchedGroup.Name, messageText, memSenderName, true)
+				return sendZaloOAGroupWorkReply(ctx, adapter, *matchedChannel, groupAccess, turn, reply)
+			}
+		}
 		// Photo evidence for complaints comes from the same shared core as
 		// personal Zalo (customercases/complaint_photos.go). An uncaptioned
 		// group photo turn whose photos another member's complaint took is

@@ -450,6 +450,53 @@ it('keeps draft customer codes visible but removes them when saving an internal 
   })
 })
 
+it.each([
+  ['admin', false, true], ['admin', true, false], ['member', true, false],
+])('saves work updates of an internal group for an %s only (now %s)', async (role, on, next) => {
+  const group = { id: 'group-1', name: 'Kho vận', description: '', bot_internal: true, bot_work_updates: on }
+  vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/crm/groups') ? [group] : [] }))
+  vi.mocked(api.put).mockResolvedValue({ data: {} })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const form = defineComponent({
+    setup(_, { expose, slots }) {
+      expose({ validate: async () => ({ valid: true }) })
+      return () => h('div', slots.default?.())
+    },
+  })
+  const control = () => defineComponent({
+    props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-model': String(props.modelValue), 'data-disabled': String(props.disabled) }),
+  })
+  const [checkbox, toggle] = [control(), control()]
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role, permissions: { crm: 'rw' } }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VForm: form, VCheckbox: checkbox, VSwitch: toggle }, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  expect(wrapper.get('[data-group-id="group-1"]').text().includes('crm_group_work_updates_row')).toBe(on)
+  ;(wrapper.vm as any).openEditGroupDialog(group)
+  await wrapper.vm.$nextTick()
+  const find = (id: string) => [...wrapper!.findAllComponents(checkbox), ...wrapper!.findAllComponents(toggle)].find(item => item.attributes('data-testid') === id)
+  const updates = find('crm-group-work-updates')!
+  expect(updates.attributes()).toMatchObject({ 'data-model': String(on), 'data-disabled': String(role === 'member') })
+
+  find('crm-group-bot-internal')!.vm.$emit('update:modelValue', false)
+  await wrapper.vm.$nextTick()
+  expect(find('crm-group-work-updates')).toBeUndefined()
+  find('crm-group-bot-internal')!.vm.$emit('update:modelValue', true)
+  await wrapper.vm.$nextTick()
+  find('crm-group-work-updates')!.vm.$emit('update:modelValue', next)
+  await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
+  await flushPromises()
+  const body = { name: group.name, description: '', customer_codes: [], bot_internal: true }
+  expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/groups/group-1', role === 'admin' ? { ...body, bot_work_updates: next } : body)
+})
+
 it('unlinks a CRM customer without removing the real Zalo member before internal reclassification', async () => {
   const customer = { id: 'customer-1', name: 'Khách đã rời quy trình', zalo_user_id: '20001' }
   const group = { id: 'group-1', name: 'Nhóm khách', customer_codes: ['S084'], customers: [customer], owner_count: 0, bot_internal: false }

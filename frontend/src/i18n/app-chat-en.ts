@@ -276,6 +276,7 @@ export default {
   apc_f_cron: 'Repeats (cron)',
   apc_f_customer_codes: 'Customer codes',
   apc_f_internal: 'Internal group',
+  apc_f_work_updates: 'Report work progress in the group',
   apc_f_customer_ids: 'Customers',
   apc_f_employee_ids: 'Staff',
   apc_f_crm_only: 'CRM only',

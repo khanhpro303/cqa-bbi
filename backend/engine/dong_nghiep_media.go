@@ -45,10 +45,19 @@ func (destination dongNghiepDestination) isGroup() bool {
 }
 
 // takesReplies reports whether the recipient can answer the message itself: the
-// bot reads what they write in private while it answers on that channel.
+// bot reads what they write in private while it answers on that channel, and in
+// a group that takes work updates.
 func (destination dongNghiepDestination) takesReplies(ctx context.Context) bool {
-	if destination.isGroup() || db.DB == nil || !destination.channel.AutoReplyEnabled && !destination.channel.PersonalZaloAutoReplyEnabled {
+	if db.DB == nil || !destination.channel.AutoReplyEnabled && !destination.channel.PersonalZaloAutoReplyEnabled {
 		return false
+	}
+	if destination.isGroup() {
+		group, err := casework.OpenWorkGroup(db.DB.WithContext(ctx), destination.channel.TenantID, destination.channel.ID, destination.id, false)
+		if err != nil || group == nil {
+			return false
+		}
+		_, serving, err := CurrentZaloGroupChannel(ctx, destination.channel, destination.id)
+		return err == nil && serving
 	}
 	on, err := agentswitch.Enabled(db.DB.WithContext(ctx), destination.channel.TenantID)
 	return err == nil && on
@@ -352,7 +361,9 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSende
 			messageID, sendErr = sender.(dongNghiepMediaSender).SendInternalWorkMedia(ctx, destination.id, destination.isGroup(), attachment.Name, data, authorize)
 		}
 	}
-	if readErr == nil && sendErr == nil {
+	// A file goes to a group once, for everyone who was given the work: it is
+	// not about one person's.
+	if readErr == nil && sendErr == nil && !destination.isGroup() {
 		linkDongNghiepMessage(ctx, work, destination, messageID)
 	}
 	status, reason := dongNghiepMediaOutcome(readErr, sendErr, messageID, attempt)

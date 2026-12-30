@@ -450,6 +450,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		groupStaff := groupAccess.Staff
+		// Staff reporting on the group's work, in an internal group that takes it.
+		if handlePersonalZaloGroupWork(c, ctx, cfg, channel, req, sessionConfig) {
+			return
+		}
 		// A product complaint owns this turn before quoted or general
 		// internal-work handlers can attach it to a staff task.
 		req.taggedHandoverEligible = req.ThreadType == personalZaloThreadGroup && !groupStaff && identity.AgentType != agents.TierPrivate

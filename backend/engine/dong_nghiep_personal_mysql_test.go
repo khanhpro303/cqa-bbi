@@ -292,10 +292,50 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		if parts != 6 {
 			t.Fatalf("expected group text and media for the channel's own record, got %d", parts)
 		}
-		var linked int64
-		if err := db.DB.Model(&models.InternalWorkAlertMessage{}).Where("tenant_id = ? AND message_id = ?", tenant, "123456789").Count(&linked).Error; err != nil || linked != 0 {
-			t.Fatalf("messages in a group linked to one person's chat: %d, %v", linked, err)
+		var linked []models.InternalWorkAlertMessage
+		if err := db.DB.Where("tenant_id = ? AND message_id = ?", tenant, "123456789").Find(&linked).Error; err != nil || len(linked) != 1 || linked[0].RecipientID != group.ZaloGroupID {
+			t.Fatalf("a message in a group belongs to the group, not to one person's chat: %+v, %v", linked, err)
 		}
+
+		// Where the group takes updates, the text asks for a reply right there.
+		asksForReply := func(name string, want bool) {
+			t.Helper()
+			var text, messageID string
+			sendDongNghiepPersonal = func(_ context.Context, _ *config.Config, _ models.Channel, msg channels.PersonalZaloInternalWorkMessage) (string, error) {
+				id := pkg.NewUUID()
+				if msg.Text != "" {
+					text, messageID = msg.Text, id
+				}
+				return id, nil
+			}
+			input.IdempotencyKey, input.Title = "personal-team-"+name, "Kiểm tra kho "+name
+			dispatch()
+			if strings.Contains(text, "trả lời (trích dẫn) ngay tin này") != want || strings.Contains(text, "nhắn riêng chatbot") == want {
+				t.Errorf("%s:\n%s", name, text)
+			}
+			var work models.CustomerCase
+			err := db.DB.Joins("JOIN internal_work_alert_messages told ON told.case_id = customer_cases.id").
+				Where("customer_cases.tenant_id = ? AND told.message_id = ? AND told.recipient_id = ?", tenant, messageID, group.ZaloGroupID).Take(&work).Error
+			if err != nil || work.Title != input.Title {
+				t.Errorf("%s: the message is linked to %q: %v", name, work.Title, err)
+			}
+		}
+		serve := func(metadata string, columns map[string]any) {
+			t.Helper()
+			if err := db.DB.Model(&models.Channel{}).Where("id = ?", personal.ID).Update("metadata", metadata).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.DB.Model(&models.CRMGroup{}).Where("id = ?", group.ID).Updates(columns).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		const answering = `{"personal_zalo_alert_confirmed_groups":["22001"],"personal_zalo_group_reply_enabled":true}`
+		serve(answering, map[string]any{"bot_internal": true, "bot_work_updates": true})
+		asksForReply("on", true)
+		serve(answering, map[string]any{"bot_work_updates": false})
+		asksForReply("off", false)
+		serve(`{"personal_zalo_alert_confirmed_groups":["22001"]}`, map[string]any{"bot_work_updates": true})
+		asksForReply("bot silent in groups", false)
 	})
 }
 

@@ -514,6 +514,19 @@
               data-testid="crm-group-bot-internal"
             />
 
+            <v-switch
+              v-if="isEditGroup && groupForm.bot_internal"
+              v-model="groupForm.bot_work_updates"
+              :disabled="!isOwnerOrAdmin"
+              :label="t('crm_group_work_updates')"
+              :hint="t(isOwnerOrAdmin ? 'crm_group_work_updates_hint' : 'crm_group_work_updates_locked')"
+              persistent-hint
+              color="primary"
+              density="comfortable"
+              class="mb-3"
+              data-testid="crm-group-work-updates"
+            />
+
             <v-alert
               v-if="editingGroupHasCustomerLinks"
               type="info"
@@ -1478,7 +1491,7 @@ const loadingGroups = ref(false)
 const groupDialog = ref(false)
 const savingGroup = ref(false)
 const isEditGroup = ref(false)
-const groupForm = ref({ id: '', name: '', description: '', asset_id: '', channel_id: '', customer_codes: [] as string[], bot_internal: false })
+const groupForm = ref({ id: '', name: '', description: '', asset_id: '', channel_id: '', customer_codes: [] as string[], bot_internal: false, bot_work_updates: false })
 const personalRosterSearch = ref('')
 const personalRosterRevision = ref(0)
 const personalRosterPreference = ref<boolean>()
@@ -2098,7 +2111,7 @@ function openCreateGroupDialog(rosterGroup: UnlinkedGroup | null = null) {
   const firstOA = zaloOAChannels.value[0]
   const defaultChannelId = firstOA ? firstOA.id : ''
   groupSource.value = rosterGroup || (!firstOA && hasPersonalZaloChannel.value) ? 'personal' : 'oa'
-  groupForm.value = { id: '', name: rosterGroup?.name || '', description: '', asset_id: '', channel_id: defaultChannelId, customer_codes: [], bot_internal: false }
+  groupForm.value = { id: '', name: rosterGroup?.name || '', description: '', asset_id: '', channel_id: defaultChannelId, customer_codes: [], bot_internal: false, bot_work_updates: false }
   if (defaultChannelId && groupSource.value === 'oa') {
     fetchGmfPackages(defaultChannelId)
   } else {
@@ -2119,7 +2132,7 @@ function onChannelSelected(channelId: string) {
 function openEditGroupDialog(g: any) {
   isEditGroup.value = true
   linkFromList.value = false
-  groupForm.value = { id: g.id, name: g.name, description: g.description, asset_id: g.zalo_asset_id || '', channel_id: g.channel_id || '', customer_codes: groupCodes(g), bot_internal: !!g.bot_internal }
+  groupForm.value = { id: g.id, name: g.name, description: g.description, asset_id: g.zalo_asset_id || '', channel_id: g.channel_id || '', customer_codes: groupCodes(g), bot_internal: !!g.bot_internal, bot_work_updates: !!g.bot_work_updates }
   groupDialog.value = true
 }
 
@@ -2139,7 +2152,10 @@ async function saveGroup() {
         name: groupForm.value.name,
         description: groupForm.value.description,
         customer_codes: submittedCustomerCodes,
-        bot_internal: botInternal
+        bot_internal: botInternal,
+        // Only an owner or admin may change it, and only on an internal group.
+        ...(isOwnerOrAdmin.value && botInternal && groupForm.value.bot_work_updates !== !!editingGroup.value?.bot_work_updates
+          ? { bot_work_updates: groupForm.value.bot_work_updates } : {}),
       })
       showSnack('Đã cập nhật nhóm thành công', 'success')
     } else if (bot) {

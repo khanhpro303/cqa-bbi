@@ -16,6 +16,7 @@ type Group = {
   zalo_group_id?: string
   zalo_group_link?: string
   bot_internal?: boolean
+  bot_work_updates?: boolean
   needs_management?: boolean
   needs_management_explicit?: boolean
   owner_count?: number
@@ -193,6 +194,7 @@ watch([search, channel, managed, () => props.archived], () => {
                       <template v-else>{{ sourceLabel }}</template>
                     </span>
                     <span v-if="silent" class="subtitle silent" :title="silentNames"><v-icon size="16">mdi-volume-off</v-icon>{{ silent }}</span>
+                    <span v-if="group.bot_internal && group.bot_work_updates" class="subtitle silent"><v-icon size="16">mdi-clipboard-check-outline</v-icon>{{ t('crm_group_work_updates_row') }}</span>
                     <span v-if="warning" class="bot-warning">
                       <v-icon size="16">mdi-alert-outline</v-icon>{{ warning }}
                     </span>

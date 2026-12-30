@@ -95,7 +95,7 @@ func newQuotedWorkChat(t *testing.T, channelType string) *quotedWorkChat {
 			chat.asked++
 			body = `{"model":"openai/classifier","choices":[{"message":{"content":"{\"label\":\"CASUAL\",\"agent\":\"` + chat.routed + `\"}"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
 		case "openapi.zalo.me":
-			if strings.HasSuffix(r.URL.Path, "/message/cs") {
+			if strings.HasSuffix(r.URL.Path, "/message/cs") || strings.HasSuffix(r.URL.Path, "/group/message") {
 				var sent struct{ Message struct{ Text string } }
 				_ = json.NewDecoder(r.Body).Decode(&sent)
 				chat.written = append(chat.written, sent.Message.Text)

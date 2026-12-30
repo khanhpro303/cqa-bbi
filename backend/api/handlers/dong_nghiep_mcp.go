@@ -146,6 +146,9 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 }
 
 func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
+	if turn.permissions != nil && turn.permissions.GroupWorkID != "" {
+		return visibleGroupWorkMCPTools(ctx, tenantID, agentType, turn)
+	}
 	if _, ok := dongNghiepMCPScope(ctx, tenantID, agentType, turn.permissions); !ok {
 		return nil
 	}
@@ -154,6 +157,9 @@ func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, 
 
 func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	permission *engine.GroupPermissionContext, name string, raw map[string]json.RawMessage) gin.H {
+	if permission != nil && permission.GroupWorkID != "" {
+		return handleGroupWorkMCPTool(ctx, tenantID, agentType, permission, name, raw)
+	}
 	caller, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {
 		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
@@ -175,6 +181,8 @@ func dongNghiepMCPResult(result any, err error) gin.H {
 			code = "not_found"
 		case errors.Is(err, casework.ErrManagedForbidden):
 			code = "permission_denied"
+		case errors.Is(err, casework.ErrWorkGroupClosed):
+			code = "group_takes_no_updates"
 		case errors.Is(err, casework.ErrManagedRecipient):
 			code = "recipient_unverified_on_channel"
 		case errors.Is(err, casework.ErrManagedConflict):
@@ -191,7 +199,7 @@ func dongNghiepMCPResult(result any, err error) gin.H {
 }
 
 func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name string, raw map[string]json.RawMessage) (any, error) {
-	tenantID, userID := caller.scope.channel.TenantID, caller.userID
+	userID := caller.userID
 	text := func(key string) (string, error) { return mcpString(raw, key, false) }
 	switch name {
 	case agents.ToolInternalWorkFind:
@@ -229,11 +237,11 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		case "assigned_to_me":
 			filter.AssigneeID = userID
 		}
-		items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenantID, UserID: userID}, filter)
+		items, err := casework.SearchManagedWork(ctx, caller.workScope(), filter)
 		if err != nil {
 			return nil, err
 		}
-		found, err := dongNghiepWorkBriefs(ctx, tenantID, items, dongNghiepClock())
+		found, err := caller.briefs(ctx, items, dongNghiepClock())
 		if err == nil && len(items) == limit {
 			found["maybe_more"] = true
 		}

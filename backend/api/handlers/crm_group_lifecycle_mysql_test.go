@@ -337,3 +337,51 @@ func TestChannelAlertsToGroup(t *testing.T) {
 		}
 	}
 }
+
+// Only an owner or admin decides whether an internal group takes work updates,
+// and a group that stops being internal stops taking them.
+func TestCRMGroupWorkUpdatesSwitchMySQL(t *testing.T) {
+	f := newAppPagesFixture(t)
+	save := func(role, body string) (int, string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPut, "/crm/groups/"+f.group, strings.NewReader(body))
+		c.Params = gin.Params{{Key: "id", Value: f.group}}
+		c.Set("tenant_id", f.tenant)
+		c.Set("tenant_role", role)
+		UpdateCRMGroup(c)
+		return w.Code, w.Body.String()
+	}
+	on := func() bool {
+		t.Helper()
+		var group models.CRMGroup
+		if err := db.DB.Take(&group, "id = ?", f.group).Error; err != nil {
+			t.Fatal(err)
+		}
+		return group.BotWorkUpdates
+	}
+	if err := db.DB.Where("group_id = ?", f.group).Delete(&models.CRMGroupCustomer{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		role, body, says string
+		status           int
+		on               bool
+	}{
+		{"member", `{"name":"Kho","bot_internal":true}`, "", 200, false},
+		{"member", `{"name":"Kho","bot_internal":true,"bot_work_updates":true}`, "insufficient_role", 403, false},
+		{"admin", `{"name":"Kho","bot_internal":false,"bot_work_updates":true}`, "Chỉ nhóm nội bộ", 400, false},
+		{"admin", `{"name":"Kho","bot_internal":true,"bot_work_updates":true}`, `"bot_work_updates":true`, 200, true},
+		{"member", `{"name":"Kho vận","bot_internal":true}`, "", 200, true},
+		{"member", `{"name":"Kho vận","bot_internal":true,"bot_work_updates":false}`, "insufficient_role", 403, true},
+		{"member", `{"name":"Kho vận","bot_internal":false}`, "", 200, false},
+		{"member", `{"name":"Kho vận","bot_internal":true}`, "", 200, false},
+		{"owner", `{"name":"Kho vận","bot_internal":true,"bot_work_updates":true}`, "", 200, true},
+		{"owner", `{"name":"Kho vận","bot_internal":true,"bot_work_updates":false}`, "", 200, false},
+	} {
+		if status, answer := save(step.role, step.body); status != step.status || !strings.Contains(answer, step.says) || on() != step.on {
+			t.Errorf("%s %s: %d %s, on=%v", step.role, step.body, status, answer, on())
+		}
+	}
+}

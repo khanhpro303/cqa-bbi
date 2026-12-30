@@ -56,7 +56,7 @@ func personalZaloQuoteArchive(ctx context.Context, req personalZaloChatbotReques
 		var rows []models.Message
 		recallID := "recall:" + req.ThreadID + ":" + id
 		err := db.DB.WithContext(ctx).Model(&models.Message{}).
-			Select("messages.conversation_id, messages.external_message_id, messages.content, messages.content_type, messages.sender_name, messages.sent_at, messages.raw_data, messages.attachments").
+			Select("messages.conversation_id, messages.external_message_id, messages.content, messages.content_type, messages.sender_type, messages.sender_name, messages.sent_at, messages.raw_data, messages.attachments").
 			Joins("JOIN conversations ON conversations.id = messages.conversation_id").
 			Where("messages.tenant_id = ? AND conversations.tenant_id = ? AND conversations.channel_id = ?", req.TenantID, req.TenantID, req.ChannelID).
 			Where("conversations.external_conversation_id = ?", composeImportConversationID(req.ThreadType, req.ThreadID)).

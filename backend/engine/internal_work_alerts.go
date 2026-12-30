@@ -418,7 +418,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				oa, setupErr := aiFailureSenderFor(target)
 				err := setupErr
 				if setupErr == nil {
-					observeWorkAlertMessages(oa, work, target.ID, recipient)
+					observeWorkAlertMessages(oa, work, target.ID, recipient, false)
 					err = oa.SendTextMessage(ctx, recipient, body)
 				}
 				recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
@@ -435,14 +435,14 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				target, recipient = bot, uid
 			}
 			if isGroup {
-				err := sendInternalWorkAlert(ctx, target, recipient, true, deliveryKey, body)
+				err := sendInternalWorkGroupAlert(ctx, work, target, recipient, deliveryKey, body)
 				recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
 				return err
 			}
 			messageID, err := sendPersonalInternalWorkDM(ctx, target, recipient, deliveryKey, body)
 			recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
 			if err == nil {
-				linkWorkAlertMessage(ctx, work, target.ID, recipient, messageID)
+				linkWorkAlertMessage(ctx, work, target.ID, recipient, false, messageID)
 			}
 			return err
 		}
@@ -641,6 +641,28 @@ func sendInternalWorkAlert(ctx context.Context, target models.Channel, recipient
 		return err
 	}
 	return personalzaloalerts.SendGroupNotice(ctx, cfg, target, recipient, deliveryKey, body)
+}
+
+// sendInternalWorkGroupAlert posts to a group and links the message to work, so
+// staff there can reply to it.
+func sendInternalWorkGroupAlert(ctx context.Context, work models.CustomerCase, target models.Channel, groupID, deliveryKey, body string) error {
+	if target.ChannelType == "zalo_oa" {
+		oa, err := aiFailureSenderFor(target)
+		if err != nil {
+			return err
+		}
+		observeWorkAlertMessages(oa, work, target.ID, groupID, true)
+		return oa.SendGroupMessage(ctx, groupID, body)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	messageID, err := personalzaloalerts.SendTrackedGroupNotice(ctx, cfg, target, groupID, deliveryKey, body)
+	if err == nil && messageID != "" {
+		linkWorkAlertMessage(ctx, work, target.ID, groupID, true, messageID)
+	}
+	return err
 }
 
 func sendPersonalInternalWorkDM(ctx context.Context, target models.Channel, recipient, deliveryKey, body string) (messageID string, err error) {

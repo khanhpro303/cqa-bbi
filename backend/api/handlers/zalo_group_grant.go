@@ -52,7 +52,11 @@ func liveZaloGroupGrant(ctx context.Context, p *engine.GroupPermissionContext, c
 	if a.Internal && (p.AgentKey == "" || p.PersonalZaloOrderScope != "" || p.ComplaintCRMGroupID != "") {
 		return deny, false, nil
 	}
-	if a.Internal {
+	if p.GroupWorkID != "" {
+		if open, err := groupWorkGranted(ctx, ch, p, a); err != nil || !open {
+			return deny, false, err
+		}
+	} else if a.Internal {
 		for _, tool := range p.AgentTools {
 			if tool != knowledgeMCPToolName {
 				return deny, false, nil

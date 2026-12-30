@@ -161,7 +161,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	} else if destination.isGroup() {
 		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
 	} else {
-		observeWorkAlertMessages(sender, work, destination.channel.ID, destination.id)
+		observeWorkAlertMessages(sender, work, destination.channel.ID, destination.id, false)
 		err = sender.SendTextMessage(ctx, destination.id, body)
 	}
 	if errors.Is(err, errDongNghiepDestinationChanged) {

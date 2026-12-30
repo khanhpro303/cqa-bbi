@@ -16,22 +16,24 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-// AlertReplyStatus says what became of a private reply to a work alert.
+// AlertReplyStatus says what became of a reply to a work alert.
 type AlertReplyStatus string
 
 const (
-	AlertReplyUnknown     AlertReplyStatus = ""             // the quoted message is not an alert sent in this chat
+	AlertReplyUnknown     AlertReplyStatus = ""             // the quoted message is not an alert sent in this chat, or the group takes no updates
 	AlertReplyNoted       AlertReplyStatus = "noted"        // the note is in the work history
 	AlertReplyNoAccount   AlertReplyStatus = "no_account"   // the sender's Zalo has no CQA account of the tenant
 	AlertReplyNotAssignee AlertReplyStatus = "not_assignee" // someone else, or no one, is in charge
 	AlertReplyClosed      AlertReplyStatus = "closed"       // the work is done or cancelled
 )
 
-// AlertReply is a private message that quotes what the bot sent about a work: an
-// alert, an assignment or a reminder. SenderID comes from the verified
-// transport; who that person is gets looked up again here.
+// AlertReply is a message that quotes what the bot sent about a work: an alert,
+// an assignment or a reminder. SenderID comes from the verified transport; who
+// that person is gets looked up again here. Group is the group chat it was
+// written in, nil in private.
 type AlertReply struct {
 	TenantID, ChannelID, SenderID string
+	Group                         *WorkGroup
 	QuotedID, TurnID, Text        string
 	Attachments                   []models.WorkAttachmentSource
 	At                            time.Time
@@ -48,14 +50,32 @@ type AlertReplyResult struct {
 	AssignerName string
 }
 
-// SaveAlertMessage links one delivered private message about a work to it.
+// chat is the kind of chat the reply was written in and its ID there.
+func (r AlertReply) chat() (threadType, threadID string) {
+	if r.Group != nil {
+		return "group", r.Group.ZaloGroupID
+	}
+	return "user", r.SenderID
+}
+
+// SaveAlertMessage links one message about a work, delivered to a person in
+// private, to that work.
 func SaveAlertMessage(ctx context.Context, work models.CustomerCase, channelID, recipientID, messageID string) error {
+	return saveAlertMessage(ctx, work, channelID, "user", recipientID, messageID)
+}
+
+// SaveGroupAlertMessage is SaveAlertMessage for a message sent to a group.
+func SaveGroupAlertMessage(ctx context.Context, work models.CustomerCase, channelID, groupID, messageID string) error {
+	return saveAlertMessage(ctx, work, channelID, "group", groupID, messageID)
+}
+
+func saveAlertMessage(ctx context.Context, work models.CustomerCase, channelID, threadType, recipientID, messageID string) error {
 	messageID = strings.TrimSpace(messageID)
 	if db.DB == nil || work.ID == "" || channelID == "" || recipientID == "" || !validMessageID(messageID) {
 		return errors.New("internal work alert link needs work, channel, recipient and message")
 	}
 	link := models.InternalWorkAlertMessage{
-		ID:       messageLinkID(work.TenantID, channelID, "user", recipientID, messageID),
+		ID:       messageLinkID(work.TenantID, channelID, threadType, recipientID, messageID),
 		TenantID: work.TenantID, CaseID: work.ID, ChannelID: channelID, RecipientID: recipientID,
 		MessageID: messageID, CreatedAt: time.Now(),
 	}
@@ -65,22 +85,23 @@ func SaveAlertMessage(ctx context.Context, work models.CustomerCase, channelID, 
 	return nil
 }
 
-// AlertedWork returns the ID of the work that the quoted message, sent to this
-// person in this chat, was about. It is empty for any other message.
+// AlertedWork returns the ID of the work that the quoted message, sent in this
+// chat, was about. It is empty for any other message.
 func AlertedWork(ctx context.Context, reply AlertReply) (string, error) {
 	quoted := strings.TrimSpace(reply.QuotedID)
 	if db.DB == nil || reply.TenantID == "" || reply.ChannelID == "" || reply.SenderID == "" || !validMessageID(quoted) {
 		return "", nil
 	}
-	link, err := findAlertMessage(db.DB.WithContext(ctx), reply.TenantID, reply.ChannelID, reply.SenderID, quoted)
+	link, err := findAlertMessage(db.DB.WithContext(ctx), reply, quoted)
 	return link.CaseID, err
 }
 
-// findAlertMessage is the empty link when the bot sent this person no such
-// message.
-func findAlertMessage(tx *gorm.DB, tenantID, channelID, recipientID, messageID string) (models.InternalWorkAlertMessage, error) {
+// findAlertMessage is the empty link when the bot sent no such message in the
+// chat of the reply.
+func findAlertMessage(tx *gorm.DB, reply AlertReply, messageID string) (models.InternalWorkAlertMessage, error) {
 	var link models.InternalWorkAlertMessage
-	err := tx.Where("id = ?", messageLinkID(tenantID, channelID, "user", recipientID, messageID)).Take(&link).Error
+	threadType, threadID := reply.chat()
+	err := tx.Where("id = ?", messageLinkID(reply.TenantID, reply.ChannelID, threadType, threadID, messageID)).Take(&link).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return models.InternalWorkAlertMessage{}, nil
 	}
@@ -121,8 +142,14 @@ func RecordAlertReply(ctx context.Context, input AlertReply) (AlertReplyResult, 
 }
 
 func recordAlertReply(tx *gorm.DB, input AlertReply) (AlertReplyResult, error) {
-	link, err := findAlertMessage(tx, input.TenantID, input.ChannelID, input.SenderID, input.QuotedID)
+	link, err := findAlertMessage(tx, input, input.QuotedID)
 	if err != nil || link.CaseID == "" {
+		return AlertReplyResult{}, err
+	}
+	if err := input.Group.confirm(tx, input.TenantID); err != nil {
+		if errors.Is(err, ErrWorkGroupClosed) {
+			err = nil
+		}
 		return AlertReplyResult{}, err
 	}
 	// The channel row is locked before the work row, as in RecordReply.
@@ -164,8 +191,9 @@ func noteAlertReply(tx *gorm.DB, input AlertReply, result AlertReplyResult) (Ale
 	if err != nil {
 		return AlertReplyResult{}, err
 	}
+	threadType, threadID := input.chat()
 	turnID := normalizeTurnID(strings.Join([]string{
-		input.TenantID, input.ChannelID, "user", input.SenderID, input.SenderID, input.TurnID}, "\x00"))
+		input.TenantID, input.ChannelID, threadType, threadID, input.SenderID, input.TurnID}, "\x00"))
 	err = tx.Where("tenant_id = ? AND case_id = ? AND turn_id = ?", input.TenantID, work.ID, turnID).Take(&result.Event).Error
 	if err == nil {
 		result.Status = AlertReplyNoted
