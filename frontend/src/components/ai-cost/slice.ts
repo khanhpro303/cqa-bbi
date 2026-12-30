@@ -12,13 +12,13 @@ export type Split = typeof SPLITS[number]
 
 export interface CostSum { total_cost: number; previous_cost: number; input_tokens: number; output_tokens: number; call_count: number }
 /** `hint` picks the icon: the area of a task, the type of a channel, the provider of a model. */
-export interface CostPart extends CostSum { key: string; label: string; hint?: string }
+export interface CostPart extends CostSum { key: string; label: string; hint?: string; /** The photo of a person. */ avatar?: string }
 export interface CostPoint { date: string; end_date: string; values: number[]; others: number }
 export interface CostReport extends Days {
   group_by: Split
   /** How many parts each split has here. */
   splits: Partial<Record<Split, number>>
-  filters: { by: Split; key: string; label: string; hint?: string }[]
+  filters: { by: Split; key: string; label: string; hint?: string; avatar?: string }[]
   total: CostSum
   rows: CostPart[]
   others: CostSum & { count: number }

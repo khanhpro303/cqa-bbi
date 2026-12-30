@@ -342,6 +342,7 @@ export default {
   channel_facebook: 'Facebook Fanpage',
   channel_instagram: 'Instagram',
   channel_shopee: 'Shopee',
+  channel_tiktok: 'TikTok',
   pancake_channel_note: 'CQA reads and answers {app} customers through the company\'s Pancake account. Connect the page in Pancake first.',
   pancake_channel_guide: 'Where to find these two',
   pancake_channel_created: 'Connected. Messages will arrive in a few minutes.',

@@ -5,7 +5,7 @@
   brings the rest back over the conversation.
 -->
 <template>
-  <section class="inbox" :class="{ 'is-folded': folded && !peeking, 'is-peeking': folded && peeking }" data-guide="messages" :aria-label="t('msg_inbox')" @pointerenter="arrive" @pointerleave="depart" @focusin="onFocus" @focusout="onBlur">
+  <section ref="pane" class="inbox" :class="{ 'is-folded': folded && !peeking, 'is-peeking': folded && peeking }" data-guide="messages" :aria-label="t('msg_inbox')" @pointerenter="arrive" @pointerleave="depart" @focusin="onFocus" @focusout="onBlur">
     <div class="inbox-body">
       <header class="inbox-head">
         <v-btn v-if="folded" class="inbox-unfold" icon variant="text" size="40" :aria-label="t('msg_inbox_show')" :title="t('msg_inbox_show')" :aria-expanded="peeking" @click="peeking = !peeking"><v-icon size="22">mdi-forum-outline</v-icon></v-btn>
@@ -27,21 +27,13 @@
           </v-btn>
           <v-btn v-if="canExport" class="inbox-tool" icon variant="outlined" rounded="lg" :aria-label="t('msg_export')" :title="t('msg_export')" data-testid="messages-export" @click="emit('export')"><v-icon size="20">mdi-export</v-icon></v-btn>
         </div>
-        <div class="inbox-views" role="group" :aria-label="t('msg_views')" :style="{ '--at': views.findIndex(v => v.value === filters.view) }">
-          <button v-for="view in views" :key="view.value" type="button" :aria-pressed="filters.view === view.value" :data-testid="`inbox-view-${view.value}`" @click="set({ view: view.value })">
+        <div ref="viewBar" class="inbox-views" role="group" :aria-label="t('msg_views')">
+          <span v-if="plate" class="inbox-views__plate" :style="{ inlineSize: `${plate.width}px`, transform: `translateX(${plate.left}px)` }" aria-hidden="true" />
+          <button v-for="view in views" :key="view.value" type="button" :title="view.hint" :aria-pressed="filters.view === view.value" :data-testid="`inbox-view-${view.value}`" @click="set({ view: view.value })">
             {{ view.title }}<span v-if="view.count" class="inbox-views__count">{{ view.count > 99 ? '99+' : view.count }}</span>
           </button>
         </div>
-        <div class="inbox-kinds" role="group" :aria-label="t('channel_type')">
-          <button v-if="store.ownZalo || filters.own" type="button" class="inbox-kind" :title="t('msg_zalo_mine_hint')" :aria-pressed="filters.own" data-testid="inbox-own" @click="set({ own: !filters.own, kind: '', channel: '' })">
-            <ChannelAvatar channel-type="zalo_oa" size="18" aria-hidden="true" />
-            <span class="inbox-kind__name">{{ t('msg_zalo_mine') }}</span>
-          </button>
-          <button v-for="kind in shownKinds" :key="kind.value" type="button" class="inbox-kind" :title="kind.title" :aria-pressed="filters.kind === kind.value" @click="set({ kind: filters.kind === kind.value ? '' : kind.value, own: false, channel: '' })">
-            <ChannelAvatar :channel-type="kind.value" size="18" aria-hidden="true" />
-            <span class="inbox-kind__name">{{ kind.title }}</span>
-          </button>
-        </div>
+        <SourceBar :sources="shownSources" :kind="filters.kind" :channel="filters.channel" :own="filters.own" :show-own="store.ownZalo || filters.own" @choose="set" @bubble="onBubble" @connect="emit('connect')" />
         <v-expand-transition>
           <div v-show="showFilters" id="messages-filters">
             <div class="inbox-filters">
@@ -82,14 +74,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GROUP_KINDS, useConversationStore, type Conversation, type GroupKind, type InboxView } from '../../stores/conversations'
+import { useElementWidth } from '../../composables/useElementWidth'
 import { useAfterTyping } from '../../composables/useAfterTyping'
 import BotWaiting from '../BotWaiting.vue'
-import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import InboxRow from './InboxRow.vue'
+import SourceBar, { type Source } from './SourceBar.vue'
 
 export interface InboxFilters { view: InboxView; kind: string; /** Only the chats of the person's own Zalo. */ own: boolean; /** Only the Zalo groups of one kind. */ group: GroupKind | ''; channel: string; verdict: string; search: string }
 
@@ -97,7 +90,7 @@ const props = defineProps<{
   openId: string
   /** The open conversation, when the list does not hold it (a link led there). */
   extra?: Conversation
-  kinds: { title: string; value: string }[]
+  sources: Source[]
   channels: { title: string; value: string; channel_type: string; avatar_url: string }[]
   evaluated: Record<string, string>
   avatarOf: (row: Conversation) => string
@@ -114,7 +107,7 @@ const props = defineProps<{
   /** Where channels are connected; '' for who may not. */
   channelsPage: string
 }>()
-const emit = defineEmits<{ open: [id: string, keys: boolean]; more: []; reload: []; export: [] }>()
+const emit = defineEmits<{ open: [id: string, keys: boolean]; more: []; reload: []; export: []; /** To where channels are connected. */ connect: [] }>()
 const filters = defineModel<InboxFilters>('filters', { required: true })
 const { t } = useI18n()
 const store = useConversationStore()
@@ -127,17 +120,26 @@ const folding = computed(() => [filters.value.channel, filters.value.verdict].fi
 const showFilters = ref(!!filters.value.channel)
 
 const views = computed(() => [
-  { value: 'all' as const, title: t('all'), count: 0 },
-  { value: 'unread' as const, title: t('msg_view_unread'), count: store.counts.unread },
-  { value: 'waiting' as const, title: t('msg_view_waiting'), count: store.counts.waiting },
+  { value: 'all' as const, title: t('all'), hint: undefined, count: 0 },
+  { value: 'unread' as const, title: t('msg_view_unread'), hint: undefined, count: store.counts.unread },
+  { value: 'waiting' as const, title: t('msg_view_waiting'), hint: t('msg_view_waiting_hint'), count: store.counts.waiting },
 ])
+/** Under the chosen view, as wide as its words and number are. */
+const viewBar = useTemplateRef('viewBar')
+const chosenView = shallowRef<HTMLElement | null>(null)
+const plate = ref<{ left: number; width: number } | null>(null)
+watch([() => filters.value.view, views, useElementWidth(viewBar), useElementWidth(chosenView)], () => {
+  const button = viewBar.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
+  chosenView.value = button ?? null
+  plate.value = button?.offsetWidth ? { left: button.offsetLeft, width: button.offsetWidth } : null
+}, { immediate: true, flush: 'post' })
 const groups = computed(() => [
   { value: '' as const, title: t('msg_group_all'), hint: t('msg_group_all_hint'), unread: 0 },
   ...GROUP_KINDS.map(value => ({ value, title: t(`msg_group_${value}`), hint: t(`msg_group_${value}_hint`), unread: store.groupUnread?.[value] ?? 0 })),
 ])
 /** Only Zalo has groups here. */
 const hasGroups = (kind: string) => kind === 'zalo_oa' || kind === 'personal_zalo_import'
-const shownKinds = computed(() => (filters.value.group ? props.kinds.filter(kind => hasGroups(kind.value)) : props.kinds))
+const shownSources = computed(() => (filters.value.group ? props.sources.filter(source => hasGroups(source.value)) : props.sources))
 function chooseGroup(group: GroupKind | '') {
   const { kind, channel } = filters.value
   const type = kind || props.channels.find(item => item.value === channel)?.channel_type
@@ -189,6 +191,7 @@ function onScroll() {
 }
 
 // ---------- Folded ----------
+const pane = useTemplateRef('pane')
 const peeking = ref(false)
 let timer = 0
 function arrive(event: PointerEvent) {
@@ -201,7 +204,14 @@ function depart(event: PointerEvent) {
   if (event.pointerType === 'mouse') timer = window.setTimeout(() => { if (!document.querySelector('.v-overlay--active')) peeking.value = false }, 240)
 }
 function onFocus(event: FocusEvent) { if (props.folded && (event.target as HTMLElement).matches('input, :focus-visible')) peeking.value = true }
-function onBlur(event: FocusEvent) { if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) peeking.value = false }
+/** The bubble with the pages of a source is part of the pane, though it is not drawn in it. */
+let bubble = false
+function onBubble(open: boolean) {
+  bubble = open
+  clearTimeout(timer)
+  if (!open) timer = window.setTimeout(() => { if (!pane.value?.matches(':hover, :focus-within')) peeking.value = false }, 240)
+}
+function onBlur(event: FocusEvent) { if (!bubble && event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) peeking.value = false }
 watch(() => [props.folded, props.openId], () => { peeking.value = false })
 onBeforeUnmount(() => clearTimeout(timer))
 </script>
@@ -241,21 +251,16 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 @container inbox-head (max-width: 300px) { .inbox-groups { display: grid; grid-template-columns: 1fr 1fr; } }
 
-/* Three views; the plate under the chosen one slides. */
-.inbox-views { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-inline: 14px; padding: 3px; border-radius: 12px; background: var(--cqa-tint); }
-.inbox-views::before { content: ''; position: absolute; inset: 3px auto 3px 3px; inline-size: calc((100% - 6px) / 3); border-radius: 9px; background: rgb(var(--v-theme-surface)); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.13); transform: translateX(calc(var(--at) * 100%)); transition: transform 0.32s var(--inbox-ease); }
-.v-theme--dark .inbox-views::before { background: rgba(var(--v-theme-on-surface), 0.12); }
-.inbox-views button { position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; min-inline-size: 0; block-size: 32px; padding: 0 2px; border: 0; border-radius: 9px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
-.inbox-views button[aria-pressed='true'] { color: rgb(var(--v-theme-on-surface)); }
-.inbox-views button:focus-visible, .inbox-kind:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
+/* Three views, each as wide as it needs; the plate under the chosen one slides. */
+.inbox-views { position: relative; display: flex; margin-inline: 14px; padding: 3px; border-radius: 12px; background: var(--cqa-tint); }
+.inbox-views__plate { position: absolute; inset: 3px auto 3px 0; border-radius: 9px; background: rgb(var(--v-theme-primary)); box-shadow: 0 1px 4px rgba(var(--v-theme-primary), 0.35); transition: transform 0.32s var(--inbox-ease), inline-size 0.32s var(--inbox-ease); }
+.inbox-views button { position: relative; display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 5px; min-inline-size: 0; block-size: 32px; padding: 0 8px; border: 0; border-radius: 9px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color 0.2s ease; }
+.inbox-views button:hover { color: rgb(var(--v-theme-on-surface)); }
+.inbox-views button[aria-pressed='true'] { color: rgb(var(--v-theme-on-primary)); }
+.inbox-views button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -1px; }
 .inbox-views__count { min-inline-size: 18px; padding-inline: 5px; border-radius: 9px; background: rgba(var(--v-theme-on-surface), 0.09); color: rgb(var(--v-theme-on-surface)); font-size: 0.6875rem; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
-.inbox-views button[aria-pressed='true'] .inbox-views__count { background: rgba(var(--v-theme-primary), 0.12); }
+.inbox-views button[aria-pressed='true'] .inbox-views__count { background: rgba(var(--v-theme-on-primary), 0.22); color: inherit; }
 
-.inbox-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 11px; }
-.inbox-kind { display: inline-flex; flex: none; align-items: center; gap: 5px; block-size: 28px; padding: 0 9px 0 5px; border: 1px solid var(--cqa-line); border-radius: 14px; background: none; color: var(--cqa-muted); font: inherit; font-size: 0.75rem; cursor: pointer; transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease; }
-.inbox-kind:hover { background: var(--cqa-tint); }
-.inbox-kind[aria-pressed='true'] { border-color: rgba(var(--v-theme-primary), 0.45); background: rgba(var(--v-theme-primary), 0.08); color: rgb(var(--v-theme-on-surface)); font-weight: 600; }
-.inbox-kind__name { white-space: nowrap; }
 .inbox-filters { display: grid; gap: 10px; padding: 4px 14px 14px; }
 .inbox-filters > * { min-inline-size: 0; }
 
@@ -287,10 +292,6 @@ onBeforeUnmount(() => clearTimeout(timer))
   .inbox-tool.v-btn { inline-size: 44px; block-size: 44px; }
   .inbox-views button { block-size: 40px; }
   .inbox-groups button { block-size: 44px; }
-  /* One line, however many channels there are: the rest is a swipe away. */
-  .inbox-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-  .inbox-kinds::-webkit-scrollbar { display: none; }
-  .inbox-kind { block-size: 38px; border-radius: 19px; padding-inline: 9px 13px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .inbox-ghosts > span { animation: inbox-ghost 1.1s ease-in-out infinite alternate; }
@@ -298,6 +299,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 @keyframes inbox-ghost { to { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .inbox, .inbox-body, .inbox-head > *, .inbox-views::before, .inbox-groups button::after, .inbox-mark, .row-move, .row-enter-active { transition: none !important; }
+  .inbox, .inbox-body, .inbox-head > *, .inbox-views__plate, .inbox-groups button::after, .inbox-mark, .row-move, .row-enter-active { transition: none !important; }
 }
 </style>

@@ -372,6 +372,10 @@ func TestInboxGroupsMySQL(t *testing.T) {
 			t.Errorf("unread with %q = %v", query, list["group_unread"])
 		}
 	}
+	// Colleagues write to each other in an internal group: it waits only where it was asked for.
+	if list := lan.page(http.MethodGet, "/conversations?view=waiting", nil, 200); fmt.Sprint(list["counts"]) != "map[unread:3 waiting:2]" || len(inboxNames(list)) != 2 {
+		t.Errorf("waiting = %v %v", inboxNames(list), list["counts"])
+	}
 	if list := lan.page(http.MethodGet, "/conversations?group=internal&per_page=1", nil, 200); fmt.Sprint(list["counts"]) != "map[unread:1 waiting:1]" {
 		t.Errorf("the views of a kind = %v", list["counts"])
 	} else if next := lan.page(http.MethodGet, "/conversations?group=internal&per_page=1&cursor="+list["next_cursor"].(string), nil, 200); len(inboxNames(next)) != 1 || next["group_unread"] != nil {

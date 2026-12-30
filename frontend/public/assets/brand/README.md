@@ -8,6 +8,10 @@ The C-shaped speech bubble is the app mark. Its red tile and gold spark match th
 - `icons/icon-maskable-512.png` has an opaque background and extra space for launcher masks. The iOS icon, `icons/apple-touch-icon.png`, is an opaque 180 × 180 square.
 - Browser icons include `icons/favicon.ico`, the 16 and 32 px PNGs and the 64 px fallback at `/favicon.png`.
 
+## Channel logos
+
+`messenger-logo.svg`, `shopee-logo.svg`, `instagram-logo.webp` and `tiktok-logo.png` (128 px) come from [vnlogos](https://github.com/RinNguyens/vnlogos). They are trademarks of their owners and only show which app a chat or channel is on.
+
 ## Link preview
 
 `social/bbi-social-preview.png` is shared by Open Graph and Twitter Card. The generated illustration uses the sign-in scene as its reference. The logo, app name and Vietnamese sign-in line were placed separately using the app's Google Sans font for the text. Keep them inside the center 630 × 630 area of the 1200 × 630 image so they remain visible in a square crop.

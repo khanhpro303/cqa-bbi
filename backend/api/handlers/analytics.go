@@ -138,6 +138,8 @@ type aiCostRow struct {
 	// Hint picks the icon: the area of a task, the type of a channel, the
 	// provider of a model.
 	Hint string `json:"hint,omitempty"`
+	// Avatar is the photo of a person, as the page draws any person.
+	Avatar string `json:"avatar,omitempty"`
 	aiCostSum
 	columns []float64 // its spend in each column of the chart
 }
@@ -477,6 +479,8 @@ func GetAICostAnalytics(c *gin.Context) {
 		return
 	}
 
+	drawAICostPeople(database, filter.tenantID, by, rows)
+
 	filters := []gin.H{}
 	for _, name := range aiCostDimensions {
 		value, ok := filter.by[name]
@@ -491,7 +495,8 @@ func GetAICostAnalytics(c *gin.Context) {
 			failed(err)
 			return
 		}
-		filters = append(filters, gin.H{"by": name, "key": value, "label": chosen[0].Label, "hint": chosen[0].Hint})
+		drawAICostPeople(database, filter.tenantID, name, chosen)
+		filters = append(filters, gin.H{"by": name, "key": value, "label": chosen[0].Label, "hint": chosen[0].Hint, "avatar": chosen[0].Avatar})
 	}
 	rate, err := appExchangeRate(database, filter.tenantID)
 	if err != nil {

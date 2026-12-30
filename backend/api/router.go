@@ -352,6 +352,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/conversations/evaluated", middleware.RequirePermission("messages", "r"), handlers.ListEvaluatedConversations)
 			tenant.GET("/conversations/avatars", middleware.RequirePermission("messages", "r"), handlers.GetConversationAvatars(cfg))
 			tenant.GET("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "r"), handlers.GetConversationMessages)
+			tenant.GET("/conversations/:conversationId/sender-avatars", middleware.RequirePermission("messages", "r"), handlers.GetConversationSenderAvatars(cfg))
 			tenant.POST("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "w"), middleware.RateLimit(60), handlers.SendConversationMessage)
 			tenant.DELETE("/conversations/:conversationId/outgoing/:outgoingId", middleware.RequirePermission("messages", "w"), handlers.DiscardConversationMessage)
 			tenant.POST("/conversations/:conversationId/read", middleware.RequirePermission("messages", "r"), handlers.ReadConversation)

@@ -48,6 +48,7 @@ export function channelKindColor(kind?: string) {
 
 export interface ChatSession {
   id: string
+  conversation_id?: string
   channel_id: string
   subject_type: 'user' | 'group'
   subject_id: string

@@ -178,16 +178,22 @@ type conversationPeer struct {
 	id           string
 }
 
+// avatarIDs reads a list of IDs parted by commas, each once.
+func avatarIDs(list string) []string {
+	var ids []string
+	for id := range strings.SplitSeq(list, ",") {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // GetConversationAvatars answers {conversation id: photo URL} for the given
 // conversations of the tenant, leaving out those without a photo.
 func GetConversationAvatars(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var ids []string
-		for _, id := range strings.Split(c.Query("ids"), ",") {
-			if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
+		ids := avatarIDs(c.Query("ids"))
 		if len(ids) == 0 || len(ids) > conversationAvatarMax {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_conversation_ids"})
 			return
@@ -302,24 +308,37 @@ func conversationPeers(ctx context.Context, channel models.Channel, conversation
 	return peers
 }
 
-// channelPeerPhotos finds the photos for the conversations of one channel: what
-// is kept first, then what CQA saved, then the provider.
+// channelPeerPhotos finds the photos for the conversations of one channel.
 func channelPeerPhotos(ctx context.Context, cfg *config.Config, channel models.Channel, conversations []models.Conversation) map[string]string {
 	peers := conversationPeers(ctx, channel, conversations)
-	if len(peers) == 0 {
-		return nil
-	}
-	keyOf := func(peer conversationPeer) peerPhotoKey {
-		return peerPhotoKey{channel.ID, channel.ExternalID, peer.threadType, peer.id}
-	}
+	photos := peerPhotosOf(ctx, cfg, channel, peers)
 	found := map[string]string{}
+	for _, peer := range peers {
+		if url := photos[peer.photoKey(channel)]; url != "" {
+			found[peer.conversation.ID] = url
+		}
+	}
+	return found
+}
+
+func (peer conversationPeer) photoKey(channel models.Channel) peerPhotoKey {
+	return peerPhotoKey{channel.ID, channel.ExternalID, peer.threadType, peer.id}
+}
+
+// peerPhotosOf finds the photos of people and groups of one channel: what is
+// kept first, then what CQA saved, then the provider.
+func peerPhotosOf(ctx context.Context, cfg *config.Config, channel models.Channel, peers []conversationPeer) map[peerPhotoKey]string {
+	found := map[peerPhotoKey]string{}
+	if len(peers) == 0 {
+		return found
+	}
 	// kept takes what the cache has and leaves the rest.
 	kept := func(peers []conversationPeer) (rest []conversationPeer) {
 		for _, peer := range peers {
-			if url, ok := peerPhotos.get(keyOf(peer)); !ok {
+			if url, ok := peerPhotos.get(peer.photoKey(channel)); !ok {
 				rest = append(rest, peer)
 			} else if url != "" {
-				found[peer.conversation.ID] = url
+				found[peer.photoKey(channel)] = url
 			}
 		}
 		return rest
@@ -339,11 +358,11 @@ func channelPeerPhotos(ctx context.Context, cfg *config.Config, channel models.C
 	// keep records an answer, also "has no photo", and shows it.
 	var mu sync.Mutex
 	keep := func(peer conversationPeer, url string, ttl time.Duration) {
-		peerPhotos.put(keyOf(peer), url, ttl)
+		peerPhotos.put(peer.photoKey(channel), url, ttl)
 		if url != "" {
 			mu.Lock()
 			defer mu.Unlock()
-			found[peer.conversation.ID] = url
+			found[peer.photoKey(channel)] = url
 		}
 	}
 
@@ -356,6 +375,10 @@ func channelPeerPhotos(ctx context.Context, cfg *config.Config, channel models.C
 		photos := personalZaloApprovalPhotos(ctx, channel, items)
 		for _, peer := range missing {
 			url := photos[personalZaloRosterEntryKey{peer.threadType, peer.id}]
+			if url == "" && peer.id == channel.ExternalID && peer.threadType == personalZaloThreadUser {
+				// Zalo describes the account's contacts, not the account.
+				url = personalZaloOwnPhoto(ctx, cfg.PersonalZaloGatewayBaseURL, channel)
+			}
 			ttl := peerPhotoTTL
 			if url == "" {
 				if ctx.Err() != nil {
@@ -371,6 +394,21 @@ func channelPeerPhotos(ctx context.Context, cfg *config.Config, channel models.C
 		facebookPeerPhotos(ctx, cfg, channel, missing, keep)
 	}
 	return found
+}
+
+// personalZaloOwnPhoto is the photo of the channel's own account, "" when the
+// gateway is signed in with another one.
+func personalZaloOwnPhoto(ctx context.Context, gatewayBaseURL string, channel models.Channel) string {
+	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, gatewayBaseURL)
+	if err != nil {
+		log.Printf("[personal-zalo] own photo of channel %s: %v", channel.ID, personalZaloGatewayErrorCause(err))
+		return ""
+	}
+	account := findPersonalZaloGatewayAccount(accounts, channel.TenantID, channel.ID)
+	if account == nil || account.ZaloUID != channel.ExternalID {
+		return ""
+	}
+	return personalZaloMemberAvatar(account.AvatarURL)
 }
 
 type keepPeerPhoto func(conversationPeer, string, time.Duration)

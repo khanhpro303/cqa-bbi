@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
@@ -140,6 +141,19 @@ func TestConversationsOfACustomerAcrossChannelsMySQL(t *testing.T) {
 	if latest := waiting["Messenger"].Latest; len(latest) != 1 || latest[0].Content != "tin của Messenger" {
 		t.Errorf("latest: %+v", latest)
 	}
+
+	// A sticker alone asks for no answer, as on the Messages page.
+	sticker := func(kind string) {
+		t.Helper()
+		if err := db.DB.Model(&models.Message{}).Where("tenant_id = ? AND content = ?", h.tenant, "tin của Messenger").UpdateColumn("content_type", kind).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sticker("sticker")
+	if got := keys(list(reader, `{"waiting":true}`)); len(got) != 6 || slices.Contains(got, "Messenger") {
+		t.Errorf("waiting beside a sticker: %q", got)
+	}
+	sticker("text")
 
 	text := ask(reader, "cqa_get_messages", `{"conversation_id":"`+group+`"}`)
 	var read struct {

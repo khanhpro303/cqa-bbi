@@ -11,6 +11,8 @@ export default {
   aic_model: 'Model',
   aic_split: 'Chia theo',
   aic_split_by: 'Theo {name}',
+  aic_pause: 'Dừng tự chuyển biểu đồ',
+  aic_play: 'Tự chuyển biểu đồ',
   aic_hint: 'Bấm một mục hoặc một cột để xem sâu hơn.',
   aic_hint_list: 'Bấm một mục để xem sâu hơn.',
   aic_total: 'Tổng chi phí',

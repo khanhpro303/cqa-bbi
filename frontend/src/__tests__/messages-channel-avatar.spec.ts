@@ -11,6 +11,7 @@ import type { Conversation, Message } from '../stores/conversations'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   replace: vi.fn(),
+  push: vi.fn(),
   canView: vi.fn(),
   canEdit: vi.fn(),
 }))
@@ -26,7 +27,7 @@ vi.mock('../api', () => ({
 }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, get query() { return routeQuery.value } }),
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
 }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, te: () => true, locale: ref('vi') }),
@@ -198,7 +199,10 @@ describe('Messages channel placeholders and avatars', () => {
     expect(wrapper.text()).toContain('msg_empty_desc')
     expect(wrapper.text()).toContain('go_to_channels')
     const kinds = wrapper.findAll('.inbox-kind')
-    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['Messenger', 'channel_zalo', 'channel_personal_zalo'])
+    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['Messenger', 'channel_zalo', 'channel_personal_zalo', 'channel_instagram', 'channel_shopee', 'channel_tiktok'])
+    // Not connected: it leads to where that is done.
+    await wrapper.get('[data-testid="source-shopee"]').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/tenant-1/channels')
     await kinds[1]!.trigger('click')
     await flushPromises()
     expect(kinds[1]!.attributes('aria-pressed')).toBe('true')
@@ -472,8 +476,7 @@ describe('Messages channel placeholders and avatars', () => {
 
     fbImg.vm.$emit('error')
     await nextTick()
-    expect(facebookAvatar.findComponent(VImgStub).exists()).toBe(false)
-    expect(facebookAvatar.getComponent(VIconStub).text().trim()).toBe('mdi-facebook-messenger')
+    expect(facebookAvatar.getComponent(VImgStub).props('src')).toBe('/assets/brand/messenger-logo.svg')
 
     wrapper.unmount()
   })
@@ -685,9 +688,9 @@ describe('Messages channel placeholders and avatars', () => {
   })
 
   it.each([
-    { channelType: 'personal_zalo_import', iconName: 'mdi-cellphone-link', color: 'teal' },
-    { channelType: 'facebook', iconName: 'mdi-facebook-messenger', color: 'blue' },
-  ])('falls back to an icon for $channelType when avatar_url is missing', async ({ channelType, iconName, color }) => {
+    { channelType: 'personal_zalo_import', logo: '/assets/brand/zalo-logo.svg' },
+    { channelType: 'facebook', logo: '/assets/brand/messenger-logo.svg' },
+  ])('falls back to the logo of the app for $channelType when avatar_url is missing', async ({ channelType, logo }) => {
     const channels: Channel[] = [
       {
         id: 'ch-no-avatar',
@@ -723,10 +726,7 @@ describe('Messages channel placeholders and avatars', () => {
     await flushPromises()
 
     const prepend = wrapper.find('.inbox-face')
-    expect(prepend.findComponent(VImgStub).exists()).toBe(false)
-    const icon = prepend.getComponent(VIconStub)
-    expect(icon.text().trim()).toBe(iconName)
-    expect(prepend.getComponent(VAvatarStub).props('color')).toBe(color)
+    expect(prepend.getComponent(VImgStub).props('src')).toBe(logo)
 
     wrapper.unmount()
   })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/servicequality"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 	"gorm.io/gorm"
 )
@@ -51,7 +53,7 @@ var tools = []tool{
 			"or only those waiting for an answer. kind is crm (a customer with a code in CRM), internal (colleagues) or other (not sorted in CRM, so a customer or a colleague).",
 		params: []param{channelParam, {"customer_name", "string", "Part of the customer's name"},
 			{"customer_code", "string", "ERP customer code: their conversations on Zalo OA and personal Zalo, groups too. Other channels are not linked to codes"},
-			{"waiting", "boolean", "Only conversations of the last 30 days whose last message is the customer's, without internal ones. A page may then hold fewer than limit"},
+			{"waiting", "boolean", "Only conversations of the last 30 days where the customer wrote last and still needs an answer: without internal ones, those marked as handled, those where only a sticker or a thank-you came within 30 minutes of our reply, and those where the customer only ever sent stickers. A page may then hold fewer than limit"},
 			{"latest", "integer", "Also return this many latest messages of each conversation, at most 3, clipped. Then limit is at most 20"},
 			sinceParam, pageParam, limitParam("20", "100")},
 		run: listConversations,
@@ -223,6 +225,17 @@ func listConversations(ctx context.Context, by caller, args arguments) (any, err
 	}
 	if waiting {
 		query = db.WaitingConversations(query)
+		var ids []string
+		if err := query.Session(&gorm.Session{}).Select("/*+ MAX_EXECUTION_TIME(5000) */ conversations.id").Scan(&ids).Error; err != nil {
+			return nil, err
+		}
+		settled, err := servicequality.Settled(conn, by.TenantID, ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(settled) > 0 {
+			query = query.Where("conversations.id NOT IN ?", slices.Collect(maps.Keys(settled)))
+		}
 	}
 	rows := []conversationRow{}
 	if err := query.Order("conversations.last_message_at DESC, conversations.id DESC").

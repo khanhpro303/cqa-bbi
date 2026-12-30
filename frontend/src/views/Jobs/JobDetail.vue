@@ -894,6 +894,7 @@
                         :style="isHighlighted(group, msg) ? 'border: 2px solid #ff9800;' : 'border: 1px solid #e0e0e0;'"
                       >
                         <div class="d-flex align-center mb-1">
+                          <IdentityAvatar v-if="msg.sender_type !== 'agent' || senderPhoto(msg)" class="mr-2" :name="msg.sender_name" :src="senderPhoto(msg)" :size="22" />
                           <span class="text-caption font-weight-bold" :class="msg.sender_type === 'agent' ? 'text-blue' : 'text-grey-darken-2'">
                             {{ msg.sender_name }}
                           </span>
@@ -954,6 +955,7 @@
                       :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
                       v-bind="evidenceChannel(group.channelId)"
                       :customer-name="group.customerName"
+                      :photos="evidencePhotos(group.conversationId)"
                     />
                     <div v-if="parseDetail(v.detail)?.explanation" v-ascii-reveal class="text-caption text-grey-darken-1">
                       {{ parseDetail(v.detail).explanation }}
@@ -1117,6 +1119,7 @@
                     :style="isHighlighted(dialogGroup, msg) ? 'border: 2px solid #ff9800;' : 'border: 1px solid #e0e0e0;'"
                   >
                     <div class="d-flex align-center mb-1">
+                      <IdentityAvatar v-if="msg.sender_type !== 'agent' || senderPhoto(msg)" class="mr-2" :name="msg.sender_name" :src="senderPhoto(msg)" :size="22" />
                       <span class="text-caption font-weight-bold" :class="msg.sender_type === 'agent' ? 'text-blue' : 'text-grey-darken-2'">{{ msg.sender_name }}</span>
                       <v-spacer />
                       <span class="text-caption text-grey">{{ formatTime(msg.sent_at) }}</span>
@@ -1173,6 +1176,7 @@
                   :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
                   v-bind="evidenceChannel(dialogGroup.channelId)"
                   :customer-name="dialogGroup.customerName"
+                  :photos="evidencePhotos(dialogGroup.conversationId)"
                 />
                 <div v-if="parseDetail(v.detail)?.explanation" v-ascii-reveal class="text-caption text-grey-darken-1">{{ parseDetail(v.detail).explanation }}</div>
                 <div v-if="parseDetail(v.detail)?.suggestion" v-ascii-reveal class="text-caption text-success mt-1">
@@ -1313,6 +1317,8 @@ import api from '../../api'
 import ChatAttachmentLink from '../../components/ChatAttachmentLink.vue'
 import EvidenceTranscript from '../../components/EvidenceTranscript.vue'
 import { useEvidenceChannels } from '../../composables/useEvidenceChannels'
+import IdentityAvatar from '../../components/channels/IdentityAvatar.vue'
+import { photosByName, useSenderPhotos } from '../../components/messages/useSenderPhotos'
 import ExcludeParentsImportModal from '../../components/erp-exclusions/ExcludeParentsImportModal.vue'
 import ExcludeParentsManageModal from '../../components/erp-exclusions/ExcludeParentsManageModal.vue'
 import ExcludeCustomersImportModal from '../../components/erp-exclusions/ExcludeCustomersImportModal.vue'
@@ -1580,6 +1586,8 @@ const paginatedRuns = computed(() => {
 
 // Chat messages cache
 const chatMessages = shallowReactive<Record<string, any[]>>({})
+const senderPhoto = useSenderPhotos(() => tenantId.value, () => Object.entries(chatMessages).map(([conversationId, messages]) => ({ conversationId, messages })))
+const evidencePhotos = (conversationId: string) => photosByName(chatMessages[conversationId] || [], senderPhoto)
 
 // Results: the page of conversations the server sent
 const paginatedResults = computed<ConversationGroup[]>(() => conversations.value.map(c => ({

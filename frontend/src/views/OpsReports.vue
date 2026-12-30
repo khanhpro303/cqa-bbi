@@ -109,7 +109,7 @@
 
       <!-- Messenger -->
       <template v-if="r.messenger?.included">
-        <div class="d-flex align-center ga-2 text-h6 mb-2"><v-icon size="22" color="blue" aria-hidden="true">mdi-facebook-messenger</v-icon>Messenger</div>
+        <div class="d-flex align-center ga-2 text-h6 mb-2"><img :src="channelLogoUrl('facebook')" alt="" width="22" height="22" />Messenger</div>
         <v-card v-if="chartUrl" variant="outlined" class="pa-2 mb-4">
           <img :src="chartUrl" alt="Biểu đồ tin nhắn khách Messenger theo mức tiềm năng" style="width: 100%; max-width: 1200px; display: block" />
         </v-card>
@@ -155,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { ZALO_LOGO_URL } from '../utils/channel'
+import { ZALO_LOGO_URL, channelLogoUrl } from '../utils/channel'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'

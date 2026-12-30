@@ -23,10 +23,7 @@
           </template>
           <template v-else>
             <li v-for="channel in channels" :key="channel.channel_type" class="channel">
-              <img v-if="isZaloOaChannel(channel.channel_type)" :src="ZALO_LOGO_URL" alt="" width="20" height="20" />
-              <v-icon v-else :color="channelTypeColor(channel.channel_type)" size="20" aria-hidden="true">
-                {{ channelTypeIcon(channel.channel_type) }}
-              </v-icon>
+              <ChannelAvatar :channel-type="channel.channel_type" size="20" variant="bare" aria-hidden="true" />
               <span class="channel__name">{{ channelName(channel.channel_type) }}</span>
               <span class="channel__bar" aria-hidden="true" :style="{ '--share': channel.count / channelTotal }" />
               <strong class="channel__count" data-ascii-value>{{ number(channel.count) }}</strong>
@@ -42,8 +39,9 @@
 /** The numbers at the top of the home page: conversations and where they came from, then the rest. */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ZALO_LOGO_URL, channelTypeColor, channelTypeIcon, channelTypeLabel, isZaloOaChannel } from '../../utils/channel'
+import { channelTypeLabel, isZaloOaChannel } from '../../utils/channel'
 import { vAsciiReveal } from '../../utils/asciiReveal'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 
 interface Stat { label: string; value: number; icon: string; color: string }
 
@@ -126,7 +124,6 @@ function channelName(type: string) {
 .figure--lead .figure__value { grid-area: 2 / 1 / auto / -1; margin-top: 8px; font-size: 2.5rem; line-height: 1.15; letter-spacing: -0.025em; }
 .channels { grid-area: 3 / 1 / auto / -1; display: grid; gap: 10px; margin-top: 14px; }
 .channel { display: grid; grid-template-columns: 20px 5.75rem minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 0.8125rem; }
-.channel img { border-radius: 5px; object-fit: cover; }
 .channel__name { color: var(--cqa-muted); }
 .channel__count { min-width: 2.5rem; font-weight: 650; font-variant-numeric: tabular-nums; text-align: end; }
 .channel__bar { height: 6px; overflow: hidden; border-radius: 3px; background: rgba(var(--v-theme-on-surface), 0.07); }

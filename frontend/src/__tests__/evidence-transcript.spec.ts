@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import { evidencePreview, formatEvidenceTime, parseEvidenceTranscript } from '../utils/evidence-transcript'
 
@@ -72,6 +73,17 @@ describe('EvidenceTranscript', () => {
   } } })
   const stubs = { ChannelAvatar: { template: '<span class="channel-avatar" />' }, VIcon: true }
   const mountIt = (props: Record<string, unknown>) => mount(EvidenceTranscript, { props, global: { plugins: [i18n], stubs } })
+
+  it('draws who wrote with their own photo, then the one of their name, then the only customer', () => {
+    const photo = (name: string) => `https://img.example/${name}.jpg`
+    const line = (name: string, role: string, avatarUrl = '') => ({ at: '', atMs: null, name, role, text: name, avatarUrl })
+    const wrapper = mountIt({
+      transcript: [line('Lan', 'customer', photo('own')), line('Minh', 'customer'), line('Ai đó', 'customer'), line('Nhân viên', 'agent')],
+      photos: { Lan: photo('lan'), Minh: photo('minh') }, customerPhoto: photo('customer'),
+    })
+    expect(wrapper.findAllComponents(IdentityAvatar).map(face => face.props('src'))).toEqual([photo('own'), photo('minh'), photo('customer'), ''])
+    wrapper.unmount()
+  })
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-29T07:00:00Z')) })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
@@ -140,10 +152,10 @@ describe('EvidenceTranscript', () => {
     expect(wrapper.get('.evidence-chat__bubble--notice').text()).toBe('Tin nhắn đã được thu hồi')
     await flushPromises()
     expect(mocks.get).toHaveBeenCalledWith('/files/' + local_path, expect.objectContaining({ responseType: 'blob' }))
-    expect(wrapper.get('img').attributes('src')).toMatch(/^blob:/)
-    await wrapper.get('img').trigger('error')
-    expect(wrapper.get('img').attributes('src')).toBe(url)
-    await wrapper.get('img').trigger('error')
+    expect(wrapper.get('.evidence-chat__bubble img').attributes('src')).toMatch(/^blob:/)
+    await wrapper.get('.evidence-chat__bubble img').trigger('error')
+    expect(wrapper.get('.evidence-chat__bubble img').attributes('src')).toBe(url)
+    await wrapper.get('.evidence-chat__bubble img').trigger('error')
     expect(wrapper.text()).toContain('Không tải được ảnh')
     wrapper.unmount()
   })

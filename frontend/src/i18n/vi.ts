@@ -341,6 +341,7 @@ export default {
   channel_facebook: 'Facebook Fanpage',
   channel_instagram: 'Instagram',
   channel_shopee: 'Shopee',
+  channel_tiktok: 'TikTok',
   pancake_channel_note: 'CQA đọc và trả lời khách {app} qua tài khoản Pancake của công ty. Trang cần được kết nối trong Pancake trước.',
   pancake_channel_guide: 'Xem cách lấy hai mục này',
   pancake_channel_created: 'Đã kết nối. Tin nhắn sẽ về sau vài phút.',
