@@ -66,3 +66,6 @@ __pycache__/
 
 # Raw Langflow dumps (may contain secrets); commit only via scripts/export_langflow_flows.py
 .langflow-export/
+
+# Google Cloud service account keys (secrets)
+/cqa-bbi-*.json
