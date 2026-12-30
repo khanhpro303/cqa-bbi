@@ -78,13 +78,13 @@ func TestDeleteChatSessionScopesAndCasesMySQL(t *testing.T) {
 	createDeletionTestRows(t, &session, &open, &prior, &inherited, &matchingUser, &unrelated, &other,
 		&shared, &sharedPrevious, &sharedProfile, &sharedElsewhere, &reportedCase, &event, &staffNote)
 
-	if _, _, err := DeleteSummarizedSession(ctx, otherTenant, session.ID, false); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, _, err := DeleteClosedSession(ctx, otherTenant, session.ID, false); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("other tenant delete returned %v, want not found", err)
 	}
-	if _, _, err := DeleteSummarizedSession(ctx, tenant, open.ID, false); !errors.Is(err, ErrSessionNotSummarized) {
-		t.Fatalf("open session delete returned %v, want not summarized", err)
+	if _, _, err := DeleteClosedSession(ctx, tenant, open.ID, false); !errors.Is(err, ErrSessionNotDeletable) {
+		t.Fatalf("open session delete returned %v, want not deletable", err)
 	}
-	receipt, pending, err := DeleteSummarizedSession(ctx, tenant, session.ID, false)
+	receipt, pending, err := DeleteClosedSession(ctx, tenant, session.ID, false)
 	if err != nil || receipt == "" || pending {
 		t.Fatalf("delete result = %q, %t, %v", receipt, pending, err)
 	}
@@ -110,15 +110,42 @@ func TestDeleteChatSessionScopesAndCasesMySQL(t *testing.T) {
 	}
 	assertDeletionTestRow(t, staffNote, staffNote.ID, true)
 
-	if _, _, err := DeleteSummarizedSession(ctx, tenant, sharedPrevious.ID, false); err != nil {
+	if _, _, err := DeleteClosedSession(ctx, tenant, sharedPrevious.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	assertDeletionTestRow(t, sharedProfile, sharedProfile.ID, true)
-	if _, _, err := DeleteSummarizedSession(ctx, tenant, shared.ID, false); err != nil {
+	if _, _, err := DeleteClosedSession(ctx, tenant, shared.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	assertDeletionTestRow(t, sharedProfile, sharedProfile.ID, false)
 	assertDeletionTestRow(t, sharedElsewhere, sharedElsewhere.ID, true)
+}
+
+func TestDeleteUnpublishedChatSessionPreservesProfileMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenant, channel := pkg.NewUUID(), pkg.NewUUID()
+	cleanDeletionTestTenants(t, tenant)
+	now := time.Now().Truncate(time.Millisecond)
+	profile := deletionTestProfile(tenant, channel, "user", "existing-customer", "KH01")
+	createDeletionTestRows(t, &profile)
+
+	for _, status := range []string{"failed", "skipped"} {
+		t.Run(status, func(t *testing.T) {
+			session := deletionTestSession(tenant, channel, "user", profile.SubjectID, now)
+			session.Status, session.Summary, session.SummarizedAt = status, "", nil
+			createDeletionTestRows(t, &session)
+			receipt, pending, err := DeleteClosedSession(ctx, tenant, session.ID, true)
+			if err != nil || receipt == "" || pending {
+				t.Fatalf("delete result = %q, %t, %v", receipt, pending, err)
+			}
+			assertDeletionTestRow(t, session, session.ID, false)
+			assertDeletionTestRow(t, profile, profile.ID, true)
+			if revision, err := profileRevision(db.DB, tenant); err != nil || revision != 0 {
+				t.Fatalf("profile revision = %d, %v; want 0", revision, err)
+			}
+		})
+	}
 }
 
 func TestDeleteChatSessionPersonalBoundaryMySQL(t *testing.T) {
@@ -132,13 +159,14 @@ func TestDeleteChatSessionPersonalBoundaryMySQL(t *testing.T) {
 	previous.Status = "open"
 	removed := deletionTestSession(tenant, channel, "user", previous.SubjectID, start.Add(5*time.Minute))
 	removed.Source = previous.Source
+	removed.Status, removed.Summary, removed.SummarizedAt = "skipped", "", nil
 	createDeletionTestRows(t, &previous, &removed)
 
 	_, beforeEnd, err := personalTranscriptWindow(ctx, &previous)
 	if err != nil || !beforeEnd.Equal(removed.StartedAt.Add(-time.Millisecond)) {
 		t.Fatalf("original transcript end = %v, %v", beforeEnd, err)
 	}
-	if _, _, err := DeleteSummarizedSession(ctx, tenant, removed.ID, false); err != nil {
+	if _, _, err := DeleteClosedSession(ctx, tenant, removed.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	_, afterEnd, err := personalTranscriptWindow(ctx, &previous)
@@ -185,16 +213,20 @@ func TestDeleteChatSessionOAReplayAndVectorRetryMySQL(t *testing.T) {
 	if err := db.DB.First(&original, "tenant_id = ? AND external_message_id = ?", tenant, msg.ExternalID).Error; err != nil {
 		t.Fatal(err)
 	}
+	// A failed rerun retains the previous publication and any indexed copy.
+	profile := deletionTestProfile(tenant, channel, "user", turn.ZaloUserID, "KH01")
+	createDeletionTestRows(t, &profile)
 	if err := db.DB.Model(&models.ChatSession{}).Where("id = ?", turn.SessionID).
-		UpdateColumns(map[string]any{"status": "summarized", "summary": "Deleted session summary"}).Error; err != nil {
+		UpdateColumns(map[string]any{"status": "failed", "summary": "Deleted session summary", "summarized_at": start}).Error; err != nil {
 		t.Fatal(err)
 	}
-	receipt, pending, err := DeleteSummarizedSession(ctx, tenant, turn.SessionID, true)
+	receipt, pending, err := DeleteClosedSession(ctx, tenant, turn.SessionID, true)
 	if err != nil || !pending {
 		t.Fatalf("delete pending = %t, %v", pending, err)
 	}
 	assertDeletionTestRow(t, models.ChatSession{}, turn.SessionID, false)
 	assertDeletionTestRow(t, original, original.ID, true)
+	assertDeletionTestRow(t, profile, profile.ID, false)
 
 	if err := record(ctx, turn, msg, true); err != nil {
 		t.Fatal(err)

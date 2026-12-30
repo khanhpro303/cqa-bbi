@@ -9,7 +9,7 @@ Mở **Insights khách** khi muốn xem việc cần xử lý, thông tin đã t
 | [Khiếu nại](/admin/complaint-cases) | Theo dõi từng vấn đề khách phản ánh và tiến độ giải quyết | Có quyền xem Khiếu nại |
 | [Việc nội bộ](/usage/internal-work) | Giao việc, kiểm tra hạn hoặc cập nhật việc được giao | Mọi thành viên, trong phạm vi công việc được xem |
 | Hồ sơ khách | Xem thông tin tổng hợp qua các phiên, chẳng hạn cách xưng hô, mối quan tâm và lưu ý phục vụ | Có quyền xem Hội thoại |
-| Phiên chat | Xem tóm tắt của từng lần trao đổi, vấn đề và cảnh báo của phiên | Có quyền xem Hội thoại |
+| Phiên chat | Xem trạng thái, tóm tắt, vấn đề và cảnh báo của từng phiên | Có quyền xem Hội thoại |
 | [Gợi ý sản phẩm](/admin/recommendations) | Đọc gợi ý theo khách và lịch sử mua | Owner hoặc Admin có quyền xem Gợi ý sản phẩm và Đơn hàng |
 
 Trong cùng một nhóm chat có thể có nhiều yêu cầu khác nhau. Đối chiếu tin gốc, người nhắn và nội dung trước khi cập nhật một khiếu nại hay giao việc tiếp.
@@ -24,5 +24,7 @@ Trong cùng một nhóm chat có thể có nhiều yêu cầu khác nhau. Đối
 **Đang mở / chờ tóm tắt**, **Bỏ qua** và **Lỗi tóm tắt** là trạng thái xử lý phiên. Chúng không cho biết khiếu nại đã giải quyết hay chưa. Nếu chỉ thấy một vài tab, kiểm tra [quyền tại công ty](/admin/users).
 
 ::: warning Phạm vi xóa
-Xóa hồ sơ vẫn giữ các phiên đã tóm tắt. Một phiên sau có thể tạo lại hồ sơ. Xóa phiên đã tóm tắt sẽ gỡ phiên và bản tóm tắt khỏi Insights, có thể đặt lại hồ sơ liên quan. Tin gốc vẫn nằm trong lịch sử kênh. Chỉ dùng nút xóa khi đã kiểm tra đúng đối tượng và có quyền xóa.
+Nếu có quyền **Xóa** trong **Hội thoại**, mở phiên **Đã tóm tắt**, **Lỗi tóm tắt** hoặc **Bỏ qua**, chọn **Xoá phiên chat** rồi xác nhận. Thao tác này xóa vĩnh viễn phiên và bản tóm tắt đã lưu khỏi Insights. Hồ sơ liên quan có thể được đặt lại nếu phiên từng được tóm tắt. Tin nhắn gốc vẫn nằm trong lịch sử kênh.
+
+Xóa hồ sơ vẫn giữ các phiên đã tóm tắt. Một phiên sau có thể tạo lại hồ sơ.
 :::

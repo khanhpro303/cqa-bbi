@@ -91,16 +91,17 @@ func DeleteChatProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// DeleteChatSession removes one summary and queues cleanup of its indexed copy.
+// DeleteChatSession removes a terminal session and queues index cleanup when needed.
 func DeleteChatSession(cfg *config.Config) gin.HandlerFunc {
 	vectorConfigured := chatmemory.NewVectorIndex(cfg) != nil
 	return func(c *gin.Context) {
 		tenantID := middleware.GetTenantID(c)
-		auditID, vectorPending, err := chatmemory.DeleteSummarizedSession(c.Request.Context(), tenantID, c.Param("sessionId"), vectorConfigured)
+		auditID, vectorPending, err := chatmemory.DeleteClosedSession(c.Request.Context(), tenantID, c.Param("sessionId"), vectorConfigured)
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
-		case errors.Is(err, chatmemory.ErrSessionNotSummarized):
+		case errors.Is(err, chatmemory.ErrSessionNotDeletable):
+			// Keep the existing conflict code for clients of this endpoint.
 			c.JSON(http.StatusConflict, gin.H{"error": "session_not_summarized"})
 		case err != nil:
 			log.Printf("[chat-memory] delete session tenant=%s: %v", tenantID, err)

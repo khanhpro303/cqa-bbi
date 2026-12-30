@@ -54,6 +54,14 @@ func TestChatMemoryDeletionRoutesMySQL(t *testing.T) {
 	insert(&models.ChatSession{ID: removedID, TenantID: tenant, ChannelID: "channel",
 		SubjectType: "user", SubjectID: "session-only", Status: "summarized", Summary: summary, SummarizedAt: &now,
 		StartedAt: now, LastActivityAt: now, Intents: "[]", Products: "[]", Issues: "[]"})
+	failedID, skippedID, summarizingID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	for _, session := range []struct{ id, status string }{
+		{failedID, "failed"}, {skippedID, "skipped"}, {summarizingID, "summarizing"},
+	} {
+		insert(&models.ChatSession{ID: session.id, TenantID: tenant, ChannelID: "channel",
+			SubjectType: "user", SubjectID: "session-only", Status: session.status,
+			StartedAt: now, LastActivityAt: now, Intents: "[]", Products: "[]", Issues: "[]"})
+	}
 	caseID, eventID := pkg.NewUUID(), pkg.NewUUID()
 	insert(&models.CustomerCase{ID: caseID, TenantID: tenant, ChannelID: "channel",
 		Source: "summary", OpenedSessionID: removedID, Status: "in_progress", Title: "Case title", Detail: summary, Images: "[]"})
@@ -78,18 +86,23 @@ func TestChatMemoryDeletionRoutesMySQL(t *testing.T) {
 		return res
 	}
 	request(http.MethodDelete, tenant, "sessions/"+removedID, http.StatusForbidden)
+	request(http.MethodDelete, tenant, "sessions/"+failedID, http.StatusForbidden)
+	request(http.MethodDelete, tenant, "sessions/"+skippedID, http.StatusForbidden)
 	request(http.MethodDelete, tenant, "profiles/"+profileID, http.StatusForbidden)
 	if err := db.DB.Model(membership).Update("permissions", `{"messages":"rd"}`).Error; err != nil {
 		t.Fatal(err)
 	}
 	request(http.MethodDelete, outsider, "sessions/"+removedID, http.StatusForbidden)
 	request(http.MethodDelete, tenant, "sessions/"+openID, http.StatusConflict)
+	request(http.MethodDelete, tenant, "sessions/"+summarizingID, http.StatusConflict)
 	request(http.MethodDelete, tenant, "profiles/"+profileID, http.StatusOK)
 	request(http.MethodDelete, tenant, "profiles/"+profileID, http.StatusNotFound)
 	request(http.MethodGet, tenant, "sessions?id="+openID, http.StatusOK)
-	request(http.MethodDelete, tenant, "sessions/"+removedID, http.StatusOK)
-	request(http.MethodGet, tenant, "sessions/"+removedID+"/messages", http.StatusNotFound)
-	request(http.MethodDelete, tenant, "sessions/"+removedID, http.StatusNotFound)
+	for _, id := range []string{removedID, failedID, skippedID} {
+		request(http.MethodDelete, tenant, "sessions/"+id, http.StatusOK)
+		request(http.MethodGet, tenant, "sessions/"+id+"/messages", http.StatusNotFound)
+		request(http.MethodDelete, tenant, "sessions/"+id, http.StatusNotFound)
+	}
 
 	var savedCase models.CustomerCase
 	if err := db.DB.First(&savedCase, "id = ?", caseID).Error; err != nil {
@@ -110,7 +123,7 @@ func TestChatMemoryDeletionRoutesMySQL(t *testing.T) {
 		[]string{"chat_memory.profile_deleted", "chat_memory.session_deleted"}).Find(&audit).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(audit) != 2 {
+	if len(audit) != 4 {
 		t.Fatalf("expected an audit row per successful delete, got %d", len(audit))
 	}
 	for _, entry := range audit {
