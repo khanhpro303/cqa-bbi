@@ -51,3 +51,9 @@ export function draftFromRevision(draft: Agent, rev: AgentRevision, toolNames: s
     options: JSON.parse(JSON.stringify(rev.options ?? {})),
   }
 }
+
+// revisionTime is when a revision was saved, as people read it.
+export function revisionTime(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+}

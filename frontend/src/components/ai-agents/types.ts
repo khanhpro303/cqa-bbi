@@ -23,6 +23,9 @@ export interface AgentOptions {
   inline_guides?: boolean
   // Agents (ids) this one may give sub-tasks to on a task given on the app.
   delegates?: string[]
+  // The most a task given to this agent may cost when the person who gives it
+  // sets no budget. 0 or none: the tenant's own limit.
+  task_budget_usd?: number
 }
 
 // Who chose a topic's tools: the tenant's AI (kept current by the server)
@@ -84,10 +87,19 @@ export interface ToolInfo {
   group: string
   tiers: Tier[]
   writes: boolean
+  // Not ticked on an agent: `comes` says when the system brings it.
   hidden?: boolean
+  comes?: ToolComes[]
   // Works on tasks given on the app (no chat needed).
   tasks?: boolean
+  // Works on given tasks and in no chat of an agent.
+  tasks_only?: boolean
 }
+
+// When the system brings a tool nobody ticks (backend agents.Comes*): on every
+// given task, on a personal assistant's task, in a verified staff member's own
+// chat, in the in-app chat "Hỏi CQA", with an agent that has guides to open.
+export type ToolComes = 'task' | 'own_task' | 'staff_chat' | 'app_chat' | 'guides'
 
 export interface AgentRevision {
   id: string

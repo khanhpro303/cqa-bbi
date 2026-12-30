@@ -20,17 +20,8 @@
         <!-- What it can do -->
         <section>
           <div class="ad-title">{{ $t('ma_tools') }}</div>
-          <div class="ad-hint">{{ $t('ma_tools_hint') }}</div>
-          <div v-for="group in toolGroups" :key="group.group" class="mt-3">
-            <div class="text-caption font-weight-medium text-medium-emphasis">{{ groupLabel(group.group) }}</div>
-            <div v-for="tool in group.tools" :key="tool.name" class="ad-tool">
-              <v-checkbox :model-value="form.tools.includes(tool.name)" :disabled="tool.needs.length > 0 && !form.tools.includes(tool.name)"
-                density="compact" hide-details color="primary" :label="toolLabel(tool.name)" :data-testid="`assistant-tool-${tool.name}`"
-                @update:model-value="on => setTool(tool.name, !!on)" />
-              <span v-if="tool.needs.length" class="ad-needs">{{ $t('ma_tool_needs', { perms: needs(tool) }) }}</span>
-              <ToolHelp :name="tool.name" />
-            </div>
-          </div>
+          <div class="ad-hint mb-3">{{ $t('ma_tools_hint') }}</div>
+          <ToolAccordion :groups="toolPanels" :selected="form.tools" plain test-id="assistant-tool" @set="setTools" />
           <div v-if="errors.tools" class="text-error text-caption mt-1">{{ errors.tools }}</div>
           <KnowledgeTagsInput v-if="form.tools.includes('search_knowledge')" v-model="form.knowledge_tags" class="mt-3" variant="outlined" />
         </section>
@@ -42,7 +33,7 @@
             {{ $t('ma_no_provider') }}
           </v-alert>
           <div class="ad-row mt-2">
-            <v-select v-model="form.provider" :items="providerItems" :label="$t('ag_field_provider')" variant="outlined" density="comfortable"
+            <AIProviderSelect v-model="form.provider" :items="providerItems" :label="$t('ag_field_provider')" variant="outlined" density="comfortable"
               :error-messages="errors.provider" data-testid="assistant-provider" @update:model-value="pickProvider" />
             <v-combobox :model-value="form.model" :items="modelItems" item-title="title" item-value="value" :return-object="false" :loading="modelsLoading"
               :label="$t('ag_field_model')" :hint="$t('ag_field_model_hint')" persistent-hint variant="outlined" density="comfortable"
@@ -84,10 +75,11 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor, providerOptions, type AIProvider } from '../../composables/aiModelCatalog'
 import { PERMISSION_GROUPS } from '../../utils/memberPermissions'
-import { TOOL_GROUP_ORDER, toolLabelKey } from '../ai-agents/agentRules'
+import { TOOL_GROUP_ORDER, type ToolPanel } from '../ai-agents/agentRules'
 import AIModelIcon from '../AIModelIcon.vue'
+import AIProviderSelect from '../AIProviderSelect.vue'
 import KnowledgeTagsInput from '../KnowledgeTagsInput.vue'
-import ToolHelp from '../ai-agents/ToolHelp.vue'
+import ToolAccordion from '../ai-agents/ToolAccordion.vue'
 import type { Assistant, AssistantOptions, AssistantTool } from './types'
 
 const props = defineProps<{
@@ -103,7 +95,7 @@ const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'saved', assistant: Assistant): void
 }>()
-const { t, te } = useI18n()
+const { t } = useI18n()
 const { xs } = useDisplay()
 
 function blank(): Assistant {
@@ -126,28 +118,34 @@ watch(() => props.modelValue, open => {
   error.value = ''
 }, { immediate: true })
 
-const toolGroups = computed(() => {
+const toolPanels = computed<ToolPanel[]>(() => {
   const groups = new Map<string, AssistantTool[]>()
   for (const tool of props.options.tools) groups.set(tool.group, [...(groups.get(tool.group) || []), tool])
   const rank = (group: string) => (TOOL_GROUP_ORDER.includes(group) ? TOOL_GROUP_ORDER.indexOf(group) : TOOL_GROUP_ORDER.length)
-  return [...groups].map(([group, tools]) => ({ group, tools })).sort((a, b) => rank(a.group) - rank(b.group))
+  return [...groups].sort(([a], [b]) => rank(a) - rank(b)).map(([group, tools]) => ({
+    group,
+    names: tools.map(tool => tool.name),
+    bulk: tools.filter(tool => !tool.needs.length).map(tool => tool.name),
+    tools: tools.map(tool => ({
+      name: tool.name,
+      blocked: tool.needs.length > 0,
+      pills: [
+        ...(tool.writes ? [{ text: t('ag_tool_writes'), tone: 'warning' as const }] : []),
+        ...(tool.needs.length ? [{ text: t('ma_tool_needs', { perms: needs(tool) }), tone: 'error' as const }] : []),
+      ],
+    })),
+  }))
 })
-function groupLabel(group: string): string {
-  const key = `ag_group_${group}`
-  return te(key) ? t(key) : group
-}
-function toolLabel(name: string): string {
-  const key = toolLabelKey(name)
-  return te(key) ? t(key) : name
-}
 function needs(tool: AssistantTool): string {
   return tool.needs.map(perm => {
-    const label = PERMISSION_GROUPS.find(g => g.key === perm)?.label || perm
+    // "admin" is a role, not a permission of the table.
+    const label = perm === 'admin' ? t('ma_tool_needs_admin') : PERMISSION_GROUPS.find(g => g.key === perm)?.label || perm
     return perm === tool.edit ? t('ma_tool_needs_edit', { perm: label }) : label
   }).join(', ')
 }
-function setTool(name: string, on: boolean) {
-  form.tools = on ? [...form.tools.filter(x => x !== name), name] : form.tools.filter(x => x !== name)
+function setTools(names: string[], on: boolean) {
+  const others = form.tools.filter(name => !names.includes(name))
+  form.tools = on ? [...others, ...names] : others
 }
 
 const provider = computed<AIProvider | ''>(() => (isAIProvider(form.provider) ? form.provider : ''))
@@ -159,7 +157,7 @@ const modelsLoading = computed(() => isModelCatalogLoading(provider.value))
 watch(() => [props.modelValue, provider.value] as const, ([open, chosen]) => {
   if (open) ensureModelCatalog(props.tenantId, chosen, { nineRouterSaved: true })
 }, { immediate: true })
-function pickProvider(value: string) {
+function pickProvider(value: string | undefined) {
   form.model = props.options.providers.find(p => p.provider === value)?.default_model || ''
 }
 
@@ -189,16 +187,13 @@ async function save() {
   }
 }
 
-defineExpose({ form, errors, error, ready, save, setTool, pickProvider, providerItems, mates })
+defineExpose({ form, errors, error, ready, save, setTools, pickProvider, providerItems, mates })
 </script>
 
 <style scoped>
 .ad-body { display: flex; flex-direction: column; gap: 24px; padding-top: 20px !important; }
 .ad-title { font-weight: 600; }
 .ad-hint { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .6); }
-.ad-tool { display: flex; align-items: center; gap: 8px; }
-.ad-tool > :first-child { flex: 1 1 auto; min-width: 0; }
-.ad-needs { font-size: .75rem; text-align: right; color: rgba(var(--v-theme-on-surface), .6); }
 .ad-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .ad-budget { max-width: 420px; }
 </style>

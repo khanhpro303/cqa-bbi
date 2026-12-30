@@ -413,7 +413,7 @@ describe('Cloudify order watch card', () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text().includes('Cấu hình chi tiết'))!.trigger('click')
     await flushPromises()
-    const shown = () => wrapper!.findAll<HTMLElement>('.settings-section').filter(node => node.element.style.display !== 'none').map(node => node.get('h3').text())
+    const shown = () => wrapper!.findAll<HTMLElement>('.cqa-section').filter(node => node.element.style.display !== 'none').map(node => node.get('h3').text())
     const visible = (id: string) => wrapper!.get<HTMLElement>(`[data-testid="${id}"]`).element.style.display !== 'none'
     expect(shown()).toEqual(['Báo tiến độ đơn hàng'])
 

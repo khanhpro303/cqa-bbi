@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_who_uses: 'Nhân viên hỏi kho này bằng Hỏi CQA (trong ứng dụng hoặc Telegram), hoặc bằng trợ lý riêng đã tick “Tìm trong kho Google Drive”. Mỗi người chỉ nhận nội dung từ ghi chú mình được đọc. Chatbot trả lời khách chưa dùng kho này.',
+  kd_who_uses: 'Nhân viên hỏi kho này bằng Hỏi CQA (trong ứng dụng hoặc Telegram), hoặc giao việc cho trợ lý riêng hay agent của công ty có chọn “Tìm trong kho Google Drive”. Mỗi người chỉ nhận nội dung từ ghi chú mình được đọc. Chatbot trả lời khách chưa dùng kho này.',
   kd_load_failed: 'Không tải được kho Drive.',
   kd_connect_title: 'Kết nối thư mục Google Drive',
   kd_connect_intro: 'App đọc file .md trong một thư mục bạn chọn. App chỉ ghi vào thư mục khi người có quyền Train second brain xác nhận.',

@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_who_uses: 'Staff ask this library through Ask CQA (in the app or on Telegram), or through a personal assistant with “Search the Google Drive library” ticked. Each person only gets content from notes they may read. The chatbot that answers customers does not use it yet.',
+  kd_who_uses: 'Staff ask this library through Ask CQA (in the app or on Telegram), or give a task to a personal assistant or a company agent with “Search the Google Drive library” selected. Each person only gets content from notes they may read. The chatbot that answers customers does not use it yet.',
   kd_load_failed: 'The Drive library could not be loaded.',
   kd_connect_title: 'Connect a Google Drive folder',
   kd_connect_intro: 'The app reads the .md files in one folder you choose. It writes there only when someone with the Train second brain permission confirms.',

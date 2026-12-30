@@ -1,5 +1,17 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Cửa sổ Agent AI mới, agent không còn thiếu công cụ
+
+- **[Cửa sổ tạo và sửa agent](/admin/agents#cua-so-cau-hinh-agent)** chia thành từng mục có danh mục bên trái, trên điện thoại là một ô chọn. Có tên mục còn lỗi hay chưa lưu.
+- **Danh sách công cụ thu gọn theo nhóm**, ở cả agent và [trợ lý riêng](/admin/my-assistants): mỗi nhóm một dòng ghi số công cụ đang chọn, bấm vào mới mở. Cửa sổ agent có thêm ô tìm và bộ lọc đang chọn.
+- Agent của công ty chọn được thêm công cụ mà trước đây chỉ trợ lý riêng có: soạn đơn hàng, soạn khiếu nại, soạn tin cho khách, tìm trong kho Google Drive, tìm trên web. Các công cụ này chỉ chạy khi [làm việc được giao](/admin/agent-tasks#tool), theo quyền của người giao, và bản nháp vẫn chờ người giao duyệt.
+- Khi làm việc được giao, agent và trợ lý riêng dùng thêm được: khuyến mãi B2B, tài khoản nhận tiền, soạn vận đơn, soạn nhắc nợ. Gợi ý sản phẩm và lịch sử mua của khách cần người giao là chủ hoặc quản trị viên.
+- Mọi việc được giao đọc được [số liệu các trang trong app](/admin/app-read) mà người giao được xem.
+- Công cụ tự có được liệt kê trong cửa sổ, kèm lúc nào agent có. Đặt được chi phí tối đa một việc cho từng agent.
+- Công tắc web của trợ lý riêng ở thẻ Firecrawl nay tính cả agent của công ty có chọn **Tìm trên web**.
+- Giao việc cạnh một hội thoại cho agent có **Tìm trên web** thì Hỏi CQA chỉ gắn hội thoại khi việc cần, như với trợ lý riêng, vì việc gắn hội thoại khách không ra web được.
+- Agent đang có không tự nhận thêm công cụ phải chọn. Chatbot trả lời khách và nhân viên trên Zalo không đổi.
+
 ## 30/12/2026 · Danh sách phòng ban không còn mất khi MEMORY.md sai định dạng
 
 - Phần đầu file `MEMORY.md` trên Google Drive bị viết sai thì ô **Bộ phận** ở **Cấu hình giao việc** vẫn cho chọn từ [danh sách đọc được gần nhất](/admin/drive-knowledge), kèm cảnh báo để sửa file. Trước đây ô này lặng lẽ chuyển sang gõ tay.
