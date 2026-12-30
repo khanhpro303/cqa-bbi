@@ -121,7 +121,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if delivery.Status == "sent" {
 		return finishDongNghiepMediaDelivery(ctx, sender, destination, schedule, work, managed, authorize, now)
 	}
-	body := dongNghiepReminderBody(ctx, schedule, work, managed)
+	body := dongNghiepReminderBody(ctx, schedule, work, managed, destination)
 	// Reauthorize and verify the exact work/schedule/recipient tuple immediately
 	// before changing the durable receipt to sending. This closes the common
 	// race where the task is completed or staff access is revoked while the
@@ -161,6 +161,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	} else if destination.isGroup() {
 		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
 	} else {
+		observeWorkAlertMessages(sender, work, destination.channel.ID, destination.id)
 		err = sender.SendTextMessage(ctx, destination.id, body)
 	}
 	if errors.Is(err, errDongNghiepDestinationChanged) {
@@ -169,6 +170,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if err != nil {
 		return failDongNghiepDelivery(ctx, schedule, delivery, now, err, dongNghiepDeliveryUnconfirmed(err))
 	}
+	linkDongNghiepMessage(ctx, work, destination, messageID)
 	if err := completeDongNghiepDelivery(ctx, schedule, delivery, work, messageID, now); err != nil {
 		return err
 	}
@@ -287,7 +289,7 @@ func dongNghiepOccurrenceKey(schedule models.InternalWorkReminderSchedule) strin
 // dongNghiepReminderBody fills the editable message the assignee receives
 // (AI Engine › Việc nội bộ): the new work, or a reminder.
 func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkReminderSchedule,
-	work models.CustomerCase, managed models.ManagedInternalWork,
+	work models.CustomerCase, managed models.ManagedInternalWork, destination dongNghiepDestination,
 ) string {
 	key := PromptInternalWorkReminderMessage
 	if schedule.Kind == "assigned" {
@@ -313,6 +315,8 @@ func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkRem
 	show["neu_nguoi_giao"] = vars["nguoi_giao"] != ""
 	vars["tai_lieu"] = dongNghiepDocumentLinks(ctx, work, managed)
 	show["neu_tai_lieu"] = vars["tai_lieu"] != ""
+	show["neu_tra_loi"] = destination.takesReplies(ctx)
+	show["neu_nhan_rieng"] = !show["neu_tra_loi"]
 	return strings.TrimSpace(FillMessageTemplate(TaskPromptText(work.TenantID, key), vars, show))
 }
 

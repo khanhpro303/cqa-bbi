@@ -46,12 +46,18 @@ Mỗi việc chỉ báo một lần (ghi vào `last_alert_at` của việc). N�
 
 ### Trả lời tin báo việc trên Zalo {#tra-loi-tin-bao-viec}
 
-Người phụ trách **trích dẫn (Trả lời)** tin báo việc trong chat riêng với bot, trên Zalo cá nhân hoặc OA, rồi nhắn nội dung. Không cần gọi từ khóa mở phiên.
+Nhân viên **trích dẫn (Trả lời)** tin về việc trong chat riêng với bot, trên Zalo cá nhân hoặc OA, rồi nhắn nội dung. Không cần gọi từ khóa mở phiên, không cần ghi mã việc. Áp dụng cho tin *Báo việc nội bộ mới*, tin cập nhật việc, tin giao việc và tin nhắc việc.
 
-1. Bot ghi nội dung và tệp đính kèm vào đúng việc, hiện trong lịch sử của thẻ.
-2. Bot báo cho nhân viên đã giao việc. Việc do khách nhờ thì bot không nhắn cho khách.
-3. Bot xác nhận lại với người nhắn. Việc vẫn mở cho tới khi có người đổi trạng thái ở trang **Việc nội bộ**.
+| Kênh | Bot làm gì |
+|---|---|
+| Có agent [Đồng nghiệp](./dong-nghiep.md) nhận tin của nhân viên đó | Đổi trạng thái, giờ dự kiến hoặc ghi chú đúng việc được trích dẫn, rồi nhắn lại trạng thái vừa ghi. Người xem được việc thì hỏi được về việc |
+| Không có | Chỉ ghi nội dung vào lịch sử của việc. Việc vẫn mở cho tới khi có người đổi trạng thái ở trang **Việc nội bộ** |
 
-Điều kiện: kênh đang bật bot, Zalo đã xác minh, **đã gắn với tài khoản CQA** và là người phụ trách việc. Chưa đủ thì bot nói lý do và không ghi. Người không phụ trách mà đang nói chuyện với bot thì bot trả lời như bình thường. Chỉ áp dụng cho tin *Báo việc nội bộ mới* và tin cập nhật việc gửi từ khi có tính năng này, chưa áp dụng cho tin giao việc từ web và tin nhắc hạn.
+- Ảnh, tệp gửi kèm tin trả lời được lưu vào việc đang mở.
+- Với việc bot tự ghi từ chat, tin trả lời của người phụ trách được ghi vào lịch sử của thẻ khi việc còn mở, và bot báo cho nhân viên đã giao việc. Việc do khách nhờ thì bot không nhắn cho khách. AI đang lỗi thì tin vẫn được ghi và bot vẫn xác nhận.
+- Với việc giao qua Đồng nghiệp hoặc trên web, người giao nhận [tin tiến độ](./dong-nghiep.md#su-dung) như thường lệ. Việc đã đóng thì nhờ người giao mở lại.
+- Trả lời một tin về việc không đổi agent đang giữ cuộc chat khi Bộ điều phối bật **Không cho agent chuyển lượt cho nhau**.
+
+Điều kiện: kênh đang bật bot, Zalo đã xác minh, **đã gắn với tài khoản CQA** và được cập nhật việc đó. Chưa đủ thì bot nói lý do và không ghi. Người không phụ trách mà đang nói chuyện với bot thì bot trả lời như bình thường. Tin gửi trước khi có tính năng này không nối được với việc. Tin gửi qua Internbot chỉ ghi chú vào việc.
 
 **Trong nhóm**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.

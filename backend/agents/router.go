@@ -23,6 +23,9 @@ const (
 	ReasonRouted = "router"
 	// ReasonRouterKept: the coordinator kept the agent it started from.
 	ReasonRouterKept = "router_kept"
+	// ReasonOneTurn: the agent answers this turn only (TakeTurn); the chat
+	// stays with whoever has it.
+	ReasonOneTurn = "one_turn"
 	// ReasonRouterFailed: the coordinator gave no usable answer, so the
 	// agent it started from answers.
 	ReasonRouterFailed = "router_failed"
@@ -105,6 +108,31 @@ func (p *Plan) StickTo(key string) bool {
 	a, ok := p.Selection.candidate(key)
 	if ok && p.Mode == ModeAgent {
 		p.Selection.Agent, p.Selection.Reason = a, ReasonSticky
+		return true
+	}
+	return false
+}
+
+// TakeTurn hands the turn to the candidate that holds tool, whoever has the
+// chat: the turn is about something only that agent can do. Afterwards the
+// agent has the chat as if the coordinator had picked it, unless the team does
+// not let agents hand a chat over. It reports false, changing nothing, when no
+// candidate has the tool.
+func (p *Plan) TakeTurn(tool string) bool {
+	if p.Mode != ModeAgent {
+		return false
+	}
+	for _, a := range p.Selection.Candidates {
+		if !a.HasTool(tool) {
+			continue
+		}
+		switch {
+		case a.Key == p.Selection.Agent.Key && p.Selection.Reason == ReasonSticky:
+		case p.Selection.Team.Options.DisableHandoff:
+			p.Selection.Agent, p.Selection.Reason = a, ReasonOneTurn
+		default:
+			p.Selection.Agent, p.Selection.Reason = a, ReasonRouted
+		}
 		return true
 	}
 	return false

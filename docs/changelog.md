@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Trả lời tin giao việc, tin nhắc việc là bảng việc đổi ngay
+
+- Nhân viên trích dẫn (Trả lời) tin giao việc, tin nhắc hoặc tin báo việc trong chat riêng với bot rồi nhắn «xong rồi»: bot [cập nhật đúng việc đó](/admin/staff-alerts#tra-loi-tin-bao-viec) và nhắn lại trạng thái. Không cần từ khóa, không cần mã việc, kể cả khi có nhiều việc đang mở. Có trên Zalo cá nhân và Zalo OA.
+- Cần kênh có agent [Đồng nghiệp](/admin/dong-nghiep). Kênh không có thì nội dung vẫn được ghi chú vào việc như trước.
+- Tin giao việc và tin nhắc gửi riêng nay ghi «trả lời (trích dẫn) ngay tin này». Đơn vị đã tự sửa mẫu tin thì giữ mẫu của mình.
+- Chỉ áp dụng cho tin gửi từ khi cập nhật. Quyền trên việc và cách bot trả lời khách không đổi.
+
 ## 30/12/2026 · Báo tiến độ việc bot tự ghi ngay trong chat
 
 - Hỏi bot «tôi có việc gì» thì thấy cả việc được giao lẫn [việc bot tự ghi từ chat](/usage/internal-work#viec-do-bot-ghi-nhan). Trước đây loại sau chỉ có trên web.

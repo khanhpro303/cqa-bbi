@@ -65,7 +65,8 @@ func sendSalesPersonalZaloText(ctx context.Context, channel models.Channel, thre
 func personalZaloSalesManagerReply(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) salesmissions.ManagerReply {
 	// The resolved identity already names the CQA user, whether the person is
 	// on this channel's whitelist or linked from an OA's.
-	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.StaffUserID == "" || db.DB == nil {
+	// A reply about a work is no answer to a mission's question.
+	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.StaffUserID == "" || len(req.quotedWorks) > 0 || db.DB == nil {
 		return salesmissions.ManagerReply{}
 	}
 	return salesmissions.HandleManagerReply(ctx, req.TenantID, identity.StaffUserID, req.Text, salesmissions.Chat{ChannelID: req.ChannelID, SenderID: req.SenderID})

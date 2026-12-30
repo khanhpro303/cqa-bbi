@@ -96,6 +96,10 @@ type personalZaloChatbotRequest struct {
 
 	taggedHandoverEligible bool
 	groupAccess            *engine.ZaloGroupAccess // Server-resolved scope, never supplied by the gateway.
+	// quotedWorks are the works that messages of this 1:1 staff turn reply to,
+	// for the Đồng nghiệp agent; quotedWorkMessages are those messages' IDs.
+	quotedWorks        []engine.QuotedWork
+	quotedWorkMessages []string
 
 	// RecentImageReads is what was read from photos in RecentMessages, by
 	// message ID (personal_zalo_recent_images.go).
@@ -401,9 +405,19 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
-			// Staff replying to a private work alert, session or not.
+			// Staff replying to what the bot told them about a work, session or
+			// not. Đồng nghiệp, where it serves them, answers with the work at
+			// hand; elsewhere the reply is noted on the work.
 			if identity.AgentType == agents.TierPrivate && !personalZaloReplyIsOperational(req, sessionConfig) {
-				reply, whole, err := answerPersonalZaloWorkAlert(ctx, &req, personalZaloBotListening(ctx, req))
+				settlesElse, err := personalZaloSettlesSomethingElse(ctx, req, identity.StaffUserID, currentText)
+				if err == nil && !settlesElse {
+					err = readPersonalZaloQuotedWorks(ctx, &req)
+				}
+				var reply string
+				var whole bool
+				if err == nil {
+					reply, whole, err = answerPersonalZaloWorkAlert(ctx, &req, personalZaloBotListening(ctx, req))
+				}
 				if err != nil {
 					log.Printf("[internal-work-alert] reply on personal Zalo %s not noted: %v", channel.ID, err)
 					personalZaloRetryTurn(c, "internal_work_unavailable")
@@ -450,7 +464,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
-		if !groupAccess.Internal {
+		if !groupAccess.Internal && len(req.quotedWorks) == 0 {
 			if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
 				if reply == "" {
 					c.Status(http.StatusNoContent)
@@ -514,7 +528,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			(personalZaloHandoverRequested(req.Text) || taggedStaffRequest) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
-		if !staffRequestCandidate && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
+		if !staffRequestCandidate && len(req.quotedWorks) == 0 && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
 			// Staff talking in the group rather than to the bot are recorded
@@ -633,7 +647,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName,
 			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
 		ctx = engine.WithAIUsageScope(ctx, usage)
-		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
+		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && len(req.quotedWorks) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) && !personalZaloSavesNoteNow(ctx, req, identity) {
 			var wait time.Duration
 			if !groupStaff && usageAgentType == "public" {
@@ -678,7 +692,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return existingOutcome.Event.ID != ""
 			}
 			workChecked = true
-			if staffRequestCandidate || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
+			if staffRequestCandidate || len(req.quotedWorks) > 0 || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
 				return false
 			}
 			target, err := engine.VerifiedInternalWorkTarget(ctx, engine.InternalWorkTurn{
@@ -717,7 +731,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		staffGroupComplaint := groupTurn.Staff && addressed
 		staffRequest := (staffGroupComplaint || (groupTurn.Staff && choiceEvidence != "")) &&
 			(req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
-		complaintEligible := !groupAccess.Internal && customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
+		complaintEligible := !groupAccess.Internal && len(req.quotedWorks) == 0 && customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
 		canRouteGuest := !guest || agentPlan.KeepGuestCandidates(complaintEligible)
 		if !canRouteGuest {
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
@@ -728,7 +742,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// Who trains the second brain may be telling how customers are handed to
 		// staff: there the agent tells, not the words.
 		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||
-			(identity.SecondBrain == nil && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
+			(identity.SecondBrain == nil && len(req.quotedWorks) == 0 && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
 		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
@@ -746,10 +760,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
-				// So does a staff member's answer to what their assistant wrote
-				// here, to the note draft shown here, or to an email that waits
-				// for their yes.
-				return negotiating || (identity.AgentType == agents.TierPrivate && personalZaloCustomerEmails(req).Asked(ctx)) ||
+				// So does a staff member's answer to a message about their work,
+				// to what their assistant wrote here, to the note draft shown
+				// here, or to an email that waits for their yes.
+				return negotiating || len(req.quotedWorks) > 0 || (identity.AgentType == agents.TierPrivate && personalZaloCustomerEmails(req).Asked(ctx)) ||
 					agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL()) || personalZaloAnswersNoteDraft(ctx, req, identity)
 			})
 			if err != nil {
@@ -773,7 +787,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		senderRule := personalZaloSenderRule(ctx, req, identity)
 		// 1:1 small talk: the same classifier and budget as the OA.
 		var smallTalk workers.DirectSmallTalkResult
-		if turn.RunFlow && !handover && !guest && !negotiating && !existingWork.Matched && choiceEvidence == "" {
+		if turn.RunFlow && !handover && !guest && !negotiating && !existingWork.Matched && choiceEvidence == "" && len(req.quotedWorks) == 0 {
 			smallTalk = personalZaloDirectSmallTalk(ctx, channel, sessionConfig, req, identity, senderRule)
 		}
 		smallTalkHandled := smallTalk.Quiet || smallTalk.Reply != ""
@@ -851,7 +865,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if permissionFollowUp {
 				ctx = permissionHandoverCtx
 			}
-			noteFailed := err != nil && identity.SecondBrain != nil && generation.orderSummary == ""
+			quotedNoted := err != nil && engine.QuotedWorkNoted(req.quotedWorks) != ""
+			noteFailed := err != nil && identity.SecondBrain != nil && generation.orderSummary == "" && !quotedNoted
 			if noteFailed && generation.complaint {
 				// Only a complaint that was recorded is followed up: the text
 				// of a lesson may name a customer too.
@@ -882,6 +897,17 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				if agents.NoteDraftText(ctx, req.TenantID, identity.SecondBrain) == "" {
 					generation.reply = agents.NoteTurnFailed(identity.SecondBrain)
 				}
+				permissionFollowUp, err = false, nil
+			}
+			if quotedNoted {
+				// The message is on its work, whatever became of the agent.
+				if ctx.Err() != nil {
+					outOfTime = true
+					var cancelNoted context.CancelFunc
+					ctx, cancelNoted = context.WithTimeout(context.WithoutCancel(ctx), personalZaloNoteReserve)
+					defer cancelNoted()
+				}
+				generation = personalZaloAIResult{reply: engine.QuotedWorkNoted(req.quotedWorks)}
 				permissionFollowUp, err = false, nil
 			}
 			if err != nil && (!generation.complaint || staffRequest) && !permissionFollowUp {
@@ -1120,7 +1146,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// task can use its configured assignee or stream instead.
 		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
 		requireWork := productRequest || (handover && (staffWork || modelStaffWork))
-		if !outOfTime && !arrivalAnswered && workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
+		if !outOfTime && !arrivalAnswered && len(req.quotedWorks) == 0 && workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()

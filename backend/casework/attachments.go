@@ -1,8 +1,11 @@
 package casework
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path"
@@ -11,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 	"gorm.io/gorm"
@@ -74,6 +78,36 @@ func attachmentID(caseID string, source models.WorkAttachmentSource) string {
 
 func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models.WorkAttachmentSource, at time.Time) error {
 	return persistWorkAttachmentRows(tx, workAttachmentRows(work, sources, at))
+}
+
+// SaveReplyAttachments keeps on an assigned work the files that someone sent
+// with a message about it, and returns how many. It keeps none from a person
+// who may not update the work now.
+func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID string, sources []models.WorkAttachmentSource, at time.Time) (int, error) {
+	files := NormalizeAttachments(sources)
+	if len(files) == 0 {
+		return 0, nil
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		work, _, _, canManage, err := managedWriteTarget(tx, scope.TenantID, scope.UserID, caseID)
+		if err != nil {
+			return err
+		}
+		if !canManage && (work.Status == "resolved" || work.Status == "cancelled") {
+			return ErrManagedForbidden
+		}
+		return saveWorkAttachments(tx, work, files, at.UTC())
+	})
+	if errors.Is(err, ErrManagedForbidden) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("keep the files sent about work %s: %w", caseID, err)
+	}
+	return len(files), nil
 }
 
 func workAttachmentRows(work models.CustomerCase, sources []models.WorkAttachmentSource, at time.Time) []models.InternalWorkAttachment {

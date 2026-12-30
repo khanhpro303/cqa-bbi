@@ -1158,7 +1158,7 @@
   {
    "name": "internal_work_progress",
    "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú.",
-   "schema": "6fe95b690b8eeb2b",
+   "schema": "881d26b7c57befa6",
    "read_by": [
     "in-app-chat",
     "internal-work"

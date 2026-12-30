@@ -1766,17 +1766,34 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
-		// Staff replying to a private work alert, session or not.
+		// Staff replying to what the bot told them about a work, session or
+		// not. Đồng nghiệp, where it serves them, answers with the work at hand;
+		// elsewhere the reply is noted on the work.
+		var quotedWorks []engine.QuotedWork
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified && !payload.CollectedTurn && payload.Message.QuoteMsgID != "" &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
 			messageID := firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID)
-			reply, handled, err := engine.AnswerInternalWorkAlert(ctx, casework.AlertReply{
+			workReply := casework.AlertReply{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID,
 				QuotedID: payload.Message.QuoteMsgID, TurnID: messageID,
 				Text: payload.Message.Text, Attachments: workAttachments, At: webhookTime(payload.Timestamp),
-			}, activeSessionID != "")
-			if err != nil {
-				return err
+			}
+			if dongNghiepStaffTurn {
+				quoted, err := engine.ReadQuotedWork(ctx, workReply, verifiedInboxStaffUser)
+				if err != nil {
+					return err
+				}
+				if quoted != nil {
+					quotedWorks = append(quotedWorks, *quoted)
+				}
+			}
+			var reply string
+			var handled bool
+			if len(quotedWorks) == 0 {
+				var err error
+				if reply, handled, err = engine.AnswerInternalWorkAlert(ctx, workReply, activeSessionID != ""); err != nil {
+					return err
+				}
 			}
 			if handled {
 				if activeSessionID == "" {
@@ -1808,7 +1825,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The person in charge of a sales mission answering the bot's
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.
-		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
+		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified && len(quotedWorks) == 0 {
 			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText,
 				salesmissions.Chat{ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID}); reply.Handled {
 				if activeSessionID == "" {
@@ -1832,7 +1849,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// A delivered draft has its own expiry, independent of the
 			// conversational session. The signed reply can settle it without
 			// reopening the bot or giving the sender access to other tools.
-			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
+			if (isCustomer || isWhitelisted) && len(quotedWorks) == 0 && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
 				// An error before the draft was read (handled false) retries the turn.
 				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled || err != nil {
@@ -1849,8 +1866,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
 				start = zaloSessionSalesMission
 			}
-			// So does a staff member whose assistant wrote to them here, or who
-			// was asked to approve an email to a customer.
+			// So does a staff member who replies to a message about their work.
+			if len(quotedWorks) > 0 {
+				start = zaloSessionNotice
+			}
+			// And one whose assistant wrote to them here, or who was asked to
+			// approve an email to a customer.
 			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
 				(customerEmails.Asked(ctx) ||
 					agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL)) {
@@ -1959,7 +1980,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		savesNote := func() bool {
 			return !publicChat && savesZaloOANoteNow(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 		}
-		canCollect := !payload.CollectedTurn && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+		canCollect := !payload.CollectedTurn && len(quotedWorks) == 0 && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
@@ -2105,7 +2126,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, 0)
 		})
 		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
-		if !stockQuantityFollowup {
+		if !stockQuantityFollowup && len(quotedWorks) == 0 {
 			handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval)
 			if !handled && err != nil {
 				// The draft could not be read: nothing was sent, retry the turn.
@@ -2183,7 +2204,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The agent that answered this chat's last turn keeps it until the
 		// coordinator decides otherwise (below, once the intent is known).
 		agentPlan.Stick(ctx, workKey)
-		customerEmails.Keep(ctx, &agentPlan)
+		if len(quotedWorks) == 0 || !agentPlan.TakeTurn(agents.ToolInternalWorkCommit) {
+			customerEmails.Keep(ctx, &agentPlan)
+		}
 		// AI task calls of this turn (classifiers, coordinator, small talk,
 		// lookups) are billed to the channel and sender in the cost logs.
 		usageAgentType := "public"
@@ -2240,9 +2263,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			matchedGroup.ZaloGroupID, hasGroup && matchedGroup.ChannelID == matchedChannel.ID &&
 				(botAccountMentioned || staffTurnKind == staffTurnCalled))
 		stockQuantityContinuation := stockQuantityFollowup && agentPlan.Allows("inventory_by_sku")
-		awaiting := engine.TakeAwaitingFollowup(ctx, workKey)
+		// A reply about a work leaves what else waits for an answer alone.
+		awaiting := len(quotedWorks) == 0 && engine.TakeAwaitingFollowup(ctx, workKey)
 		if explicitCustomerStaffRequest || (staffHandoverEligible && conversationturn.HumanRequested(userText)) {
 			intent, classified = "HANDOVER", "HANDOVER"
+		} else if len(quotedWorks) > 0 {
+			// The agent that keeps the works answers, whatever the words.
+			intent, classified, continuation = "IN_SCOPE", "IN_SCOPE", true
 		} else if (awaiting && !meta.UnansweredHandoverEnabled) ||
 			(staffTurnKind != staffTurnNotForBot && (stockQuantityContinuation || (awaiting && isExpectedLookupFollowup(userText)))) {
 			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
@@ -2814,6 +2841,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Đồng nghiệp serves the sender.
 		if permCtx.VerifiedZaloOAInbox && (dongNghiepStaffTurn || !payload.CollectedTurn) && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
 			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
+			systemPromptToUse = engine.AppendQuotedWorkGuide(systemPromptToUse, matchedChannel.TenantID, quotedWorks)
 		}
 		// Sales missions: a customer the manager gave the agent a lot to sell
 		// to. Only a signed customer turn answered by an agent with the mission
@@ -2849,7 +2877,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// pick, rewrite userText to the stored postback and fall through to the
 		// button-intercept handlers below — no Langflow round-trip. An out-of-range
 		// number re-prompts while keeping the menu so the user can pick again.
-		if db.RedisClient != nil && !stockQuantityFollowup {
+		if db.RedisClient != nil && !stockQuantityFollowup && len(quotedWorks) == 0 {
 			pendingKey := workKey + engine.PendingOptionsSuffix
 			if raw, err := db.RedisClient.Get(ctx, pendingKey).Result(); err == nil && raw != "" {
 				var pendingOptions []string
@@ -3465,7 +3493,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Single-use: consumed here so it never leaks into unrelated later turns.
 		// Small talk ("cảm ơn" before the color and size) leaves it for the
 		// actual answer.
-		if !strings.HasPrefix(userText, "#") && classified != "CASUAL" && !stockQuantityFollowup && agentPlan.Allows("inventory_by_sku") {
+		if !strings.HasPrefix(userText, "#") && classified != "CASUAL" && !stockQuantityFollowup && len(quotedWorks) == 0 && agentPlan.Allows("inventory_by_sku") {
 			if lockedLine := engine.TakeAwaitingVariantLine(ctx, workKey); lockedLine != "" {
 				log.Printf("[stock-pick] variant-line lock active: scoping %q to chosen line %q (workKey=%s)", userText, lockedLine, workKey)
 				userText = fmt.Sprintf("%s [DÒNG ĐÃ CHỌN: %s — chỉ tra tồn kho đúng dòng này bằng exact_web_name=true; KHÔNG mở rộng sang dòng khác]", userText, lockedLine)
@@ -3768,7 +3796,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if requiredStaffHandoverErr != nil {
 					return requiredStaffHandoverErr
 				}
-				if secondBrain != nil {
+				if noted := engine.QuotedWorkNoted(quotedWorks); noted != "" {
+					reply = noted
+				} else if secondBrain != nil {
 					reply = agents.NoteTurnFailed(secondBrain)
 				}
 				if strings.TrimSpace(reply) != "" {

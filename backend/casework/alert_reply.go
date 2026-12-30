@@ -27,8 +27,9 @@ const (
 	AlertReplyClosed      AlertReplyStatus = "closed"       // the work is done or cancelled
 )
 
-// AlertReply is a private message that quotes a work alert. SenderID comes from
-// the verified transport; who that person is gets looked up again here.
+// AlertReply is a private message that quotes what the bot sent about a work: an
+// alert, an assignment or a reminder. SenderID comes from the verified
+// transport; who that person is gets looked up again here.
 type AlertReply struct {
 	TenantID, ChannelID, SenderID string
 	QuotedID, TurnID, Text        string
@@ -41,9 +42,13 @@ type AlertReplyResult struct {
 	Work                   models.CustomerCase
 	Event                  models.CustomerCaseEvent
 	StaffName, StaffUserID string
+	// AssignerName is who assigned the work and hears of the note from their
+	// next progress report. It is empty for work a bot recorded, and when the
+	// writer assigned the work to themselves.
+	AssignerName string
 }
 
-// SaveAlertMessage links one delivered private alert to its work.
+// SaveAlertMessage links one delivered private message about a work to it.
 func SaveAlertMessage(ctx context.Context, work models.CustomerCase, channelID, recipientID, messageID string) error {
 	messageID = strings.TrimSpace(messageID)
 	if db.DB == nil || work.ID == "" || channelID == "" || recipientID == "" || !validMessageID(messageID) {
@@ -58,6 +63,28 @@ func SaveAlertMessage(ctx context.Context, work models.CustomerCase, channelID, 
 		return fmt.Errorf("save internal work alert link: %w", err)
 	}
 	return nil
+}
+
+// AlertedWork returns the ID of the work that the quoted message, sent to this
+// person in this chat, was about. It is empty for any other message.
+func AlertedWork(ctx context.Context, reply AlertReply) (string, error) {
+	quoted := strings.TrimSpace(reply.QuotedID)
+	if db.DB == nil || reply.TenantID == "" || reply.ChannelID == "" || reply.SenderID == "" || !validMessageID(quoted) {
+		return "", nil
+	}
+	link, err := findAlertMessage(db.DB.WithContext(ctx), reply.TenantID, reply.ChannelID, reply.SenderID, quoted)
+	return link.CaseID, err
+}
+
+// findAlertMessage is the empty link when the bot sent this person no such
+// message.
+func findAlertMessage(tx *gorm.DB, tenantID, channelID, recipientID, messageID string) (models.InternalWorkAlertMessage, error) {
+	var link models.InternalWorkAlertMessage
+	err := tx.Where("id = ?", messageLinkID(tenantID, channelID, "user", recipientID, messageID)).Take(&link).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.InternalWorkAlertMessage{}, nil
+	}
+	return link, err
 }
 
 // alertReplyTxOptions let a delivery that waited for the work row see the note
@@ -94,12 +121,8 @@ func RecordAlertReply(ctx context.Context, input AlertReply) (AlertReplyResult, 
 }
 
 func recordAlertReply(tx *gorm.DB, input AlertReply) (AlertReplyResult, error) {
-	var link models.InternalWorkAlertMessage
-	err := tx.Where("id = ?", messageLinkID(input.TenantID, input.ChannelID, "user", input.SenderID, input.QuotedID)).Take(&link).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return AlertReplyResult{}, nil
-	}
-	if err != nil {
+	link, err := findAlertMessage(tx, input.TenantID, input.ChannelID, input.SenderID, input.QuotedID)
+	if err != nil || link.CaseID == "" {
 		return AlertReplyResult{}, err
 	}
 	// The channel row is locked before the work row, as in RecordReply.
@@ -137,9 +160,13 @@ func recordAlertReply(tx *gorm.DB, input AlertReply) (AlertReplyResult, error) {
 
 func noteAlertReply(tx *gorm.DB, input AlertReply, result AlertReplyResult) (AlertReplyResult, error) {
 	work := result.Work
+	managed, err := noteAssigner(tx, &result)
+	if err != nil {
+		return AlertReplyResult{}, err
+	}
 	turnID := normalizeTurnID(strings.Join([]string{
 		input.TenantID, input.ChannelID, "user", input.SenderID, input.SenderID, input.TurnID}, "\x00"))
-	err := tx.Where("tenant_id = ? AND case_id = ? AND turn_id = ?", input.TenantID, work.ID, turnID).Take(&result.Event).Error
+	err = tx.Where("tenant_id = ? AND case_id = ? AND turn_id = ?", input.TenantID, work.ID, turnID).Take(&result.Event).Error
 	if err == nil {
 		result.Status = AlertReplyNoted
 		return result, nil
@@ -170,8 +197,35 @@ func noteAlertReply(tx *gorm.DB, input AlertReply, result AlertReplyResult) (Ale
 	if err := saveWorkAttachments(tx, work, input.Attachments, input.At); err != nil {
 		return AlertReplyResult{}, err
 	}
+	if result.AssignerName != "" {
+		if err := queueManagedProgressReport(tx, managed, result.StaffUserID, result.Event.ActorName, input.Text, input.At); err != nil {
+			return AlertReplyResult{}, err
+		}
+	}
 	result.Status = AlertReplyNoted
 	return result, nil
+}
+
+// noteAssigner names in result the person who assigned its work, unless that is
+// the writer, and returns the work's assignment.
+func noteAssigner(tx *gorm.DB, result *AlertReplyResult) (models.ManagedInternalWork, error) {
+	var managed models.ManagedInternalWork
+	if result.Work.WorkSource != ManagedWorkSource {
+		return managed, nil
+	}
+	err := tx.Where("tenant_id = ? AND case_id = ?", result.Work.TenantID, result.Work.ID).Take(&managed).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return managed, nil
+	}
+	if err != nil || managed.CreatorUserID == "" || managed.CreatorUserID == result.StaffUserID {
+		return managed, err
+	}
+	name, err := managedActorName(tx, managed.CreatorUserID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return managed, nil
+	}
+	result.AssignerName = name
+	return managed, err
 }
 
 // isAssignee compares accounts too: work assigned through the person's entry on

@@ -71,7 +71,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
 			toolWords(engine.PromptToolWorkProgress, nil),
 			[]string{"ref"}, map[string]any{
-				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find."),
+				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find, hoặc từ <viec_dang_tra_loi> khi có."),
 				"status": map[string]any{"type": "string", "enum": []string{"open", "in_progress", "resolved", "cancelled"}, "description": "resolved: đã xong; in_progress: đang làm; cancelled: hủy (việc có người giao thì chỉ người giao hoặc quản lý)."},
 				"eta":    dongNghiepField("string", "Dự kiến xong. "+dongNghiepTimeFormat+" Việc recorded_from_chat không có trường này, ghi giờ hẹn vào note."),
 				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
