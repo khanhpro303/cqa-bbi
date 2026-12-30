@@ -32,6 +32,7 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptReconciliationSkill, "Khi kênh bật đối soát và khách hỏi đối soát."},
 	{engine.PromptInternalWorkGuide, "Khi nhân viên đã xác thực chat riêng với kênh bật Đồng nghiệp và agent có công cụ việc nội bộ (kèm thời điểm hiện tại và tên người nhắn)."},
 	{engine.PromptInternalWorkQuoted, "Khi tin nhắn riêng đó trích dẫn tin bot đã gửi về một việc (kèm mã, tên và trạng thái của việc)."},
+	{engine.PromptInternalWorkGroup, "Khi nhân viên trích dẫn tin việc hoặc gọi bot kèm mã việc trong nhóm nội bộ đã bật Báo tiến độ việc ngay trong nhóm. Lượt đó chỉ có công cụ tra việc và cập nhật tiến độ."},
 }
 
 // conditionalParts are the previewContextParts plan's agent can get, among
