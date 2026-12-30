@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -240,6 +241,20 @@ func GetDashboard(c *gin.Context) {
 	})
 }
 
+// aiKeySaved reports whether the company chose an AI provider or saved a key for one.
+// Saving the key of the default provider leaves ai_provider unset.
+func aiKeySaved(tx *gorm.DB, tenantID string) bool {
+	keys := []string{"ai_api_key"}
+	for _, provider := range ai.Providers {
+		keys = append(keys, ai.ProviderAPIKeySettingKey(provider))
+	}
+	var count int64
+	tx.Model(&models.AppSetting{}).
+		Where("tenant_id = ? AND ((setting_key = 'ai_provider' AND value_plain <> '') OR (setting_key IN ? AND (value_plain <> '' OR LENGTH(value_encrypted) > 0)))", tenantID, keys).
+		Count(&count)
+	return count > 0
+}
+
 func GetOnboardingStatus(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 
@@ -252,8 +267,7 @@ func GetOnboardingStatus(c *gin.Context) {
 	db.DB.Model(&models.Conversation{}).Where("tenant_id = ?", tenantID).Count(&convCount)
 
 	// Step 3: AI configured?
-	var aiSetting models.AppSetting
-	aiConfigured := db.DB.Where("tenant_id = ? AND setting_key = ? AND value_plain != ''", tenantID, "ai_provider").First(&aiSetting).Error == nil
+	aiConfigured := aiKeySaved(db.DB, tenantID)
 
 	// Step 4: Has jobs?
 	var jobCount int64

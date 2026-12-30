@@ -2,7 +2,7 @@
   <div>
     <ModuleHero scene="mcp" :title="$t('mcp_connections')">
       <template #actions>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openDialog">
+        <v-btn color="primary" prepend-icon="mdi-plus" data-guide="mcp-create" @click="openDialog">
           {{ $t('create_connection') }}
         </v-btn>
       </template>

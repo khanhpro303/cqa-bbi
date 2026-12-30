@@ -19,8 +19,8 @@
       </template>
     </ModuleHero>
     <v-tabs v-model="tab" color="primary" class="mb-5 border-b" density="comfortable">
-      <v-tab value="reports" class="text-none">Báo cáo vận hành</v-tab>
-      <v-tab value="journal" class="text-none">Nhật ký thu chi</v-tab>
+      <v-tab value="reports" class="text-none" data-guide="reports-daily">Báo cáo vận hành</v-tab>
+      <v-tab value="journal" class="text-none" data-guide="reports-journal">Nhật ký thu chi</v-tab>
     </v-tabs>
     <SePayJournal v-if="tab === 'journal'" :key="tenantId" :tenant-id="tenantId" />
     <section v-else>
