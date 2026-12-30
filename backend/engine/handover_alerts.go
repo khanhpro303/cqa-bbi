@@ -31,9 +31,15 @@ type HandoverGroupSender interface {
 // HandoverAlert describes one customer message the intent classifier marked
 // HANDOVER (complaint or request for a human).
 type HandoverAlert struct {
-	TenantID     string
-	Channel      models.Channel
-	ZaloUserID   string
+	TenantID   string
+	Channel    models.Channel
+	ZaloUserID string
+	// ZaloGroupID is the Zalo group the message came from, "" in a 1:1 chat.
+	ZaloGroupID string
+	// Staff, CustomerName and CustomerCode say who wrote: ResolveZaloSender
+	// fills them when the alert is sent (identified). Staff: CustomerName is a
+	// staff member's.
+	Staff        bool
 	CustomerName string
 	CustomerCode string
 	ChatGroup    string // CRM group name when the message came from a group chat
@@ -78,21 +84,25 @@ func ParseHandoverAlertGroupID(metadata string) string {
 	return ""
 }
 
+// title is what the alert is about.
+func (a HandoverAlert) title() string {
+	if a.Staff {
+		return "Nhân viên cần hỗ trợ"
+	}
+	return "Khách cần nhân viên hỗ trợ"
+}
+
 // BuildHandoverAlertMessage renders the staff alert. Pure for unit tests.
 func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 	var b strings.Builder
 	if a.WorkRef == "" {
-		b.WriteString("🔔 Khách cần nhân viên hỗ trợ\n")
+		fmt.Fprintf(&b, "🔔 %s\n", a.title())
 	} else if a.WorkUpdate {
 		fmt.Fprintf(&b, "🔔 Cập nhật việc #%s\n", a.WorkRef)
 	} else {
-		fmt.Fprintf(&b, "🔔 Khách cần nhân viên hỗ trợ · Việc #%s\n", a.WorkRef)
+		fmt.Fprintf(&b, "🔔 %s · Việc #%s\n", a.title(), a.WorkRef)
 	}
-	name := strings.TrimSpace(a.CustomerName)
-	if name == "" {
-		name = "(chưa xác minh)"
-	}
-	fmt.Fprintf(&b, "Khách: %s\n", name)
+	b.WriteString(senderLine(a.Staff, a.CustomerName))
 	if code := strings.TrimSpace(a.CustomerCode); code != "" {
 		fmt.Fprintf(&b, "Mã KH: %s\n", code)
 	}
@@ -172,6 +182,7 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	if err != nil || loc == nil {
 		loc = time.Local
 	}
+	a = a.identified(ctx)
 	msg := BuildHandoverAlertMessage(a, time.Now().In(loc))
 	attempted := false
 	send := func() error {
@@ -232,7 +243,7 @@ func recordHandoverAlertLog(a HandoverAlert, recipient, body, status, errMsg str
 		ChannelType:  "zalo",
 		Source:       "handover",
 		Recipient:    recipient,
-		Subject:      "Khách cần nhân viên hỗ trợ",
+		Subject:      a.title(),
 		Body:         body,
 		Status:       status,
 		ErrorMessage: errMsg,
@@ -257,6 +268,7 @@ type SessionIssueAlert struct {
 	Channel      models.Channel
 	SessionID    string
 	ZaloUserID   string
+	Staff        bool // CustomerName is a staff member's, see identified
 	CustomerName string
 	CustomerCode string
 	ChatGroup    string
@@ -273,11 +285,7 @@ type SessionIssueAlert struct {
 func BuildSessionIssueAlertMessage(a SessionIssueAlert, at time.Time) string {
 	var b strings.Builder
 	b.WriteString("⚠️ Phiên chatbot có vấn đề cần xử lý\n")
-	name := strings.TrimSpace(a.CustomerName)
-	if name == "" {
-		name = "(chưa xác minh)"
-	}
-	fmt.Fprintf(&b, "Khách: %s\n", name)
+	b.WriteString(senderLine(a.Staff, a.CustomerName))
 	if code := strings.TrimSpace(a.CustomerCode); code != "" {
 		fmt.Fprintf(&b, "Mã KH: %s\n", code)
 	}
@@ -288,9 +296,9 @@ func BuildSessionIssueAlertMessage(a SessionIssueAlert, at time.Time) string {
 		fmt.Fprintf(&b, "Tóm tắt: %s\n", truncateRunes(s, 400))
 	}
 	for _, is := range a.Issues {
-		fmt.Fprintf(&b, "• [%s] %s", issueTypeLabel(is.Type), truncateRunes(strings.TrimSpace(is.Detail), 300))
+		fmt.Fprintf(&b, "• [%s] %s", issueTypeLabel(is.Type, a.Staff), truncateRunes(strings.TrimSpace(is.Detail), 300))
 		if ev := strings.TrimSpace(is.Evidence); ev != "" {
-			fmt.Fprintf(&b, " (khách: \"%s\")", truncateRunes(ev, 200))
+			fmt.Fprintf(&b, " (%s: \"%s\")", strings.ToLower(senderNoun(a.Staff)), truncateRunes(ev, 200))
 		}
 		b.WriteString("\n")
 	}
@@ -298,8 +306,9 @@ func BuildSessionIssueAlertMessage(a SessionIssueAlert, at time.Time) string {
 	return b.String()
 }
 
-// issueTypeLabel shows an issue type from the summarizer in Vietnamese.
-func issueTypeLabel(t string) string {
+// issueTypeLabel shows an issue type from the summarizer in Vietnamese; staff:
+// the session is a staff member's.
+func issueTypeLabel(t string, staff bool) string {
 	switch strings.ToLower(strings.TrimSpace(t)) {
 	case "complaint":
 		return "Khiếu nại"
@@ -314,6 +323,9 @@ func issueTypeLabel(t string) string {
 	case "bot_failure":
 		return "Bot trả lời sai"
 	case "staff_request":
+		if staff {
+			return "Cần người hỗ trợ"
+		}
 		return "Khách cần nhân viên"
 	default:
 		return "Khác"
@@ -348,6 +360,7 @@ type CaseAlert struct {
 	Channel        models.Channel
 	Kind           string // created | followup | reopened
 	ZaloUserID     string
+	Staff          bool // ReporterName is a staff member's and there is no customer
 	ReporterName   string
 	CustomerName   string
 	CustomerCode   string
@@ -396,10 +409,10 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 		if a.MaterialUpdate && a.ReceiptCode != "" {
 			fmt.Fprintf(&b, "🔁 Đã cập nhật khiếu nại #%s\n", a.ReceiptCode)
 		} else {
-			fmt.Fprintf(&b, "🔁 Khách hỏi lại vấn đề đang chờ xử lý (lần %d)\n", a.FollowupCount)
+			fmt.Fprintf(&b, "🔁 %s hỏi lại vấn đề đang chờ xử lý (lần %d)\n", senderNoun(a.Staff), a.FollowupCount)
 		}
 	case "reopened":
-		b.WriteString("♻️ Khách báo vấn đề đã xử lý vẫn chưa ổn\n")
+		fmt.Fprintf(&b, "♻️ %s báo vấn đề đã xử lý vẫn chưa ổn\n", senderNoun(a.Staff))
 	case "moved":
 		if by := strings.TrimSpace(a.MovedBy); by != "" {
 			fmt.Fprintf(&b, "➡️ %s chuyển khiếu nại sang luồng này\n", by)
@@ -417,10 +430,7 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	if name == "" {
 		name = strings.TrimSpace(a.ReporterName)
 	}
-	if name == "" {
-		name = "(chưa xác minh)"
-	}
-	fmt.Fprintf(&b, "Khách: %s\n", name)
+	b.WriteString(senderLine(a.Staff, name))
 	if code := strings.TrimSpace(a.CustomerCode); code != "" {
 		fmt.Fprintf(&b, "Mã KH: %s\n", code)
 	}
@@ -444,10 +454,10 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 		fmt.Fprintf(&b, "Chi tiết: %s\n", truncateRunes(d, 500))
 	}
 	if ev := strings.TrimSpace(a.Evidence); ev != "" {
-		fmt.Fprintf(&b, "Khách nói: \"%s\"\n", truncateRunes(ev, 300))
+		fmt.Fprintf(&b, "%s nói: \"%s\"\n", senderNoun(a.Staff), truncateRunes(ev, 300))
 	}
 	if a.ImageCount > 0 {
-		fmt.Fprintf(&b, "Ảnh khách gửi: %d ảnh (xem ở trang Insights khách → Khiếu nại)\n", a.ImageCount)
+		fmt.Fprintf(&b, "Ảnh %s gửi: %d ảnh (xem ở trang Insights khách → Khiếu nại)\n", strings.ToLower(senderNoun(a.Staff)), a.ImageCount)
 	}
 	if a.Kind != "created" && a.StatusLabel != "" {
 		fmt.Fprintf(&b, "Trạng thái: %s\n", a.StatusLabel)
@@ -491,7 +501,7 @@ func NotifyCaseToGroup(ctx context.Context, sender interface {
 	if err != nil || loc == nil {
 		loc = time.Local
 	}
-	msg := BuildCaseAlertMessage(a, time.Now().In(loc))
+	msg := BuildCaseAlertMessage(a.identified(ctx), time.Now().In(loc))
 	if err := sender.SendTrackedStaffText(ctx, zaloGroupID, msg, true); err != nil {
 		log.Printf("[case-alert] send to group %s failed: %v", zaloGroupID, err)
 		logAlert(msg, "failed", err.Error())

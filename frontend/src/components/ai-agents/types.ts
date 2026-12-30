@@ -87,6 +87,8 @@ export interface ToolInfo {
   hidden?: boolean
   // Works on tasks given on the app (no chat needed).
   tasks?: boolean
+  // On a task only a person's own assistants have it.
+  personal?: boolean
 }
 
 export interface AgentRevision {

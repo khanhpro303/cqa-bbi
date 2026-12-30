@@ -153,6 +153,7 @@
           :tenant-id="tenantId"
           :session="detail.session"
           :events="detail.events"
+          :requester-photo="requesterPhoto"
           :tr="tr"
           :locale="intlLocale"
           :loading="detailLoading"
@@ -230,6 +231,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
+import { useRequesterPhoto } from './useRequesterPhoto'
 import type { Agent } from '../ai-agents/types'
 import SessionDetail from './SessionDetail.vue'
 import BrowserTaskCreateDialog from './BrowserTaskCreateDialog.vue'
@@ -274,6 +276,7 @@ const loadingMore = ref(false)
 const error = ref('')
 const selectedId = ref(typeof route.query?.session === 'string' ? route.query.session : '')
 const detail = ref<{ session: AgentSession, events: SessionEvent[] } | null>(null)
+const requesterPhoto = useRequesterPhoto(() => props.tenantId, () => detail.value?.session)
 const detailLoading = ref(false)
 const detailError = ref('')
 const acting = ref('')

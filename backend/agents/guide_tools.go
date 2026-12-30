@@ -115,12 +115,13 @@ func agentGuideTools(tenantID string, a Agent) []guideTool {
 }
 
 // sectionGuideTools are the tools a tenant's section rules may be attached
-// to: every tool an agent can be given.
+// to: every tool an agent can be given, but for the Personal ones. Those rules
+// are the customer agents' too, who never have such a tool.
 func sectionGuideTools(tenantID string) []guideTool {
 	public, private := toolDescriptions(tenantID, TierPublic), toolDescriptions(tenantID, TierPrivate)
 	var out []guideTool
 	for _, info := range Catalog() {
-		if info.Hidden || slices.Contains(noGuideTools, info.Name) {
+		if info.Hidden || info.Personal || slices.Contains(noGuideTools, info.Name) {
 			continue
 		}
 		description := public[info.Name]

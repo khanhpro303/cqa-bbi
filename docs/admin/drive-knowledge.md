@@ -8,21 +8,21 @@ Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đ
 **Ai được đọc**, **Lớp quyền Google**, **Train bằng chat** và **File trong thư mục**; cột phải là **Tìm thử nội
 dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
-> Nhân viên hỏi kho này ở hai nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
+> Nhân viên hỏi kho này ở ba nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
 >
 > - [Hỏi CQA](./app-chat.md#kho-google-drive), trong ứng dụng và qua Telegram: có sẵn khi đã nối thư mục.
 > - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
 >   **Tìm trong kho Google Drive**.
+> - [Chat riêng với bot trên Zalo](#hoi-tren-zalo): khi agent nội bộ được tick công cụ đó, chỉ trong ghi chú mở cho mọi nhân viên.
 >
 > Các file khác trong thư mục (PDF, Word, Excel...) không nằm trong kho, nhưng nhân viên có thể nhờ bot
 > [kèm vào mail gửi khách](./customer-email.md#file-tren-google-drive), theo quyền chia sẻ trên Google Drive.
 >
-> Chatbot trả lời khách, Internbot trên Zalo và agent của công ty **chưa** trả lời từ kho này.
-> Riêng người có quyền **Train second brain** hỏi được ngay trên Zalo, chỉ trong ghi chú mở cho mọi nhân viên.
+> Chatbot trả lời khách, bot trong nhóm Zalo và việc giao cho agent của công ty **không** đọc kho này.
 >
 > Người có quyền **Train second brain** còn thêm và sửa được ghi chú bằng chat, xem [Train bằng chat](#train-bang-chat).
 
-Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA và trợ lý riêng.
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA, trợ lý riêng và agent nội bộ trên Zalo.
 
 ## Kết nối
 
@@ -160,6 +160,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
 hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA và trợ lý riêng của họ tìm được đúng phần đó.
+Trên Zalo thì chỉ tìm được phần mở cho mọi nhân viên, xem [Hỏi trên Zalo](#hoi-tren-zalo).
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
   bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ
@@ -173,6 +174,25 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
   chỉ cần biết từ nào khớp là dò ra được chữ bên trong.
 - Đoạn đúng có thể bị sót khi 50 đoạn được đề xuất phần lớn đã bị thay, bị gỡ, hoặc bị lớp
   quyền Google chặn. Phần tìm theo từ khóa chỉ bù được một phần.
+
+## Hỏi trên Zalo {#hoi-tren-zalo}
+
+Nhân viên nhắn riêng cho bot trên Zalo OA, Zalo cá nhân hoặc Internbot thì bot tìm được trong kho này. Quản trị viên bật một lần:
+**Agents AI → Agent chuyên môn → agent nội bộ (đối tượng Nhân viên) → Công cụ MCP được gọi → Tài liệu chatbot**, tick **Tìm trong kho Google Drive** rồi lưu.
+
+- **Chỉ ghi chú mở cho mọi nhân viên.** Đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** đọc được, nên ghi chú dành cho một bộ phận
+  hay một số người không hiện ở đây, kể cả với người được đọc nó. Bot mời hỏi ở [Hỏi CQA](./app-chat.md#kho-google-drive).
+  Khi bật [lớp quyền Google](#lop-quyen-google), trên Zalo chỉ còn ghi chú **Ngoại bộ** và file mở cho bất kỳ ai có link.
+- **Chỉ nhân viên đã xác minh, trong chat riêng.** Mỗi lần tìm, app xét lại danh sách nhân viên của kênh. Khách, người chưa xác minh, người
+  đã thu hồi quyền và mọi nhóm Zalo đều không có công cụ này. Kênh Zalo OA phải cấu hình xác minh chữ ký webhook.
+- Không cần quyền **Train second brain** và không phải xác nhận Zalo. Hai điều đó dành cho [train bằng chat](#train-bang-chat): ai có quyền này
+  thì hỏi được trên Zalo cả khi agent chưa tick, sau khi xác nhận Zalo đó là của mình một lần.
+- Chỉ agent phục vụ **Nhân viên** tick được. Agent có phục vụ khách thì ô này khóa, và máy chủ cũng từ chối lưu.
+- Bot được dặn tìm ở đây trước khi nói chưa có nguồn hoặc chuyển cho người khác. Lời dặn sửa được ở **AI Engines → Prompt cho các tác vụ AI**,
+  nhóm **Công cụ của bot**, mục **Tìm trong kho Google Drive (chat riêng của nhân viên trên Zalo)**.
+- Trên Zalo OA, bộ phân loại tin cũng được dặn để câu hỏi về công ty tới được bot, sửa ở mục **Tìm trong kho Google Drive: nhận ra câu hỏi về công ty**.
+- Thử trước ở **Chat thử → Bộ điều phối**: chọn bộ có agent đó, người nhắn là **Nhân viên**, bật **Cho agent trả lời thử** (chỉ chủ tài khoản và
+  quản trị viên). Kết quả cũng chỉ gồm ghi chú mở cho mọi nhân viên. Chế độ **Tài liệu** không có công cụ này.
 
 ## Train bằng chat {#train-bang-chat}
 

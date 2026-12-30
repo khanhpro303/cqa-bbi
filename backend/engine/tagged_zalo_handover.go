@@ -71,6 +71,7 @@ func DeliverTaggedZaloHandover(ctx context.Context, cfg *config.Config, alert Ha
 		log.Printf("[tagged-zalo-handover] channel %s: cannot verify tagged staff: %v", alert.Channel.ID, err)
 	}
 	state := routeTaggedZaloHandover(ctx, recipient, func(ctx context.Context, id string) error {
+		alert := alert.identified(ctx)
 		body := taggedZaloHandoverBody(alert)
 		sendCtx, cancel := context.WithTimeout(ctx, taggedHandoverSendBudget)
 		err := sendTaggedZaloStaff(sendCtx, cfg, alert.Channel, id, zaloWorkDigest(key), body)

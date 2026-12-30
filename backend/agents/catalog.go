@@ -56,8 +56,10 @@ type ToolInfo struct {
 	// Tasks marks tools that work in a task given on the app (no chat to
 	// ask back in): an agent running a task is offered only these.
 	Tasks bool `json:"tasks,omitempty"`
-	// Personal tools are for personal assistants alone, who are offered them
-	// although they are Hidden from everyone else.
+	// Personal tools read or write as one person. On a task only that person's
+	// assistants have them, who are offered them although most are Hidden. One
+	// that is not Hidden may also be ticked on a staff agent of the company, to
+	// serve a staff member in their own chat (search_drive).
 	Personal bool `json:"personal,omitempty"`
 }
 
@@ -94,9 +96,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
-	// The company's Google Drive notes (package drivekb), as the person the
-	// assistant works for may read them.
-	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
+	// The company's Google Drive notes (package drivekb). An assistant reads
+	// what the person it works for may; a staff agent of the company, what is
+	// open to everyone who works here, for a staff member in their own Zalo
+	// chat with the bot. Its tasks do not have it: nobody's rights fit them.
+	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true, Personal: true},
 	// Training that vault by chat (second_brain.go): comes with a turn signed
 	// for it (Selection.ApplyTo) and with the in-app chat, never ticked.
 	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true},

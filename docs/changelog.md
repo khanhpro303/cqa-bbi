@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Bot nội bộ trên Zalo tra được second brain
+
+- Agent nội bộ có thêm công cụ **Tìm trong kho Google Drive**. Tick một lần ở [Agents AI](/admin/drive-knowledge#hoi-tren-zalo), nhân viên nhắn riêng cho bot trên Zalo OA, Zalo cá nhân hoặc Internbot là hỏi được kho ghi chú như ở Hỏi CQA.
+- **Chỉ nhân viên đã xác minh, chỉ trong chat riêng, chỉ ghi chú mở cho mọi nhân viên.** Khách, người chưa xác minh và nhóm Zalo không dùng được. Bot trả lời khách không đổi.
+- [Tin báo cần người hỗ trợ](/admin/staff-alerts#ten-nguoi-nhan) ghi đúng người nhắn: nhân viên thì ghi **Nhân viên: tên**, khách đã xác minh thì ghi tên khách, trên mọi kênh Zalo. **Khách: (chưa xác minh)** chỉ còn dành cho người app thật sự chưa biết.
+- [Phiên agent](/admin/agent-sessions) hiện ảnh Zalo của người yêu cầu, trên máy tính và điện thoại.
+
 ## 30/12/2026 · Hướng dẫn cho người dùng mới khớp với app hiện tại
 
 - [Hướng dẫn lần đầu đăng nhập](/usage/new-user-guide) có phần cho mọi trang trên menu, thêm AI Engines, Gợi ý sản phẩm, Nhật ký hệ thống, Lịch sử thông báo và Kết nối MCP. Người mới vẫn chỉ xem tối đa năm phần chính.

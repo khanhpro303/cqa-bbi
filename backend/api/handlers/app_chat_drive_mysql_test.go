@@ -91,7 +91,7 @@ func TestAppChatSearchesDriveMySQL(t *testing.T) {
 		t.Errorf("search_knowledge says %q", told)
 	}
 	buyer.ask(gin.H{"text": "Quy chuẩn?"}, toolOnce(&got, knowledgeMCPToolName, gin.H{"query": "quy chuẩn"}))
-	if !strings.Contains(got, `"passages"`) || !strings.HasSuffix(got, strings.TrimSpace(appChatDriveToo(nil))) {
+	if !strings.Contains(got, `"passages"`) || !strings.HasSuffix(got, strings.TrimSpace(searchDriveToo(nil))) {
 		t.Errorf("search_knowledge answers %s", got)
 	}
 

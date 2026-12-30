@@ -225,7 +225,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		if tool.Group == agents.ToolGroupTeamwork {
 			continue // Requires a signed run of an agent task.
 		}
-		if tool.Name == agents.ToolEmailCustomer {
+		if tool.Name == agents.ToolEmailCustomer || tool.Name == agents.ToolSearchDrive {
 			continue // Requires a verified staff turn of an agent it is ticked on.
 		}
 		if tool.Name == agents.ToolReadConversations || tool.Name == agents.ToolProposeReply {

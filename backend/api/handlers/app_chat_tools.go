@@ -169,7 +169,7 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		switch spec.Name {
 		case knowledgeMCPToolName:
 			if s.signed(agents.ToolSearchDrive) {
-				out[i].Description += " " + appChatDriveToo(texts)
+				out[i].Description += " " + searchDriveToo(texts)
 			}
 		case agents.ToolInternalWorkPlan:
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
@@ -318,7 +318,7 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		err = s.markPrivate(ctx, person)
 	}
 	if err == nil && !result.IsError && name == knowledgeMCPToolName && s.signed(agents.ToolSearchDrive) {
-		result.Text += "\n\n" + appChatDriveToo(engine.LoadToolTexts(ctx, tenantID))
+		result.Text += "\n\n" + searchDriveToo(engine.LoadToolTexts(ctx, tenantID))
 	}
 	return result, false, err
 }

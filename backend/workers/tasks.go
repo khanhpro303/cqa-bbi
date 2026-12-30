@@ -1053,7 +1053,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		newHandoverAlert := func(message, reason string) engine.HandoverAlert {
 			alert := engine.HandoverAlert{
 				TenantID: matchedChannel.TenantID, Channel: *matchedChannel,
-				ZaloUserID: payload.Sender.ID, ChatGroup: matchedGroup.Name,
+				ZaloUserID: payload.Sender.ID, ZaloGroupID: matchedGroup.ZaloGroupID, ChatGroup: matchedGroup.Name,
 				Message: strings.TrimSpace(message), Reason: strings.TrimSpace(reason),
 			}
 			if alert.Message == "" {
@@ -1062,6 +1062,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if isCustomer {
 				alert.CustomerName = customerName
 				alert.CustomerCode = customerCode
+			}
+			if isWhitelisted {
+				alert.Staff, alert.CustomerName, alert.CustomerCode = true, whitelistRec.Name, ""
 			}
 			return alert
 		}
@@ -2326,7 +2329,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		} else {
 			var err error
 			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
-				agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain), meta.UnansweredHandoverEnabled)
+				agentPlan.StaffDriveIntentRule(matchedChannel.TenantID,
+					agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain)), meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -2396,15 +2400,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				intent = "IN_SCOPE"
 			}
 			alert := engine.HandoverAlert{
-				TenantID:   matchedChannel.TenantID,
-				Channel:    *matchedChannel,
-				ZaloUserID: payload.Sender.ID,
-				ChatGroup:  matchedGroup.Name,
-				Message:    userText,
+				TenantID:    matchedChannel.TenantID,
+				Channel:     *matchedChannel,
+				ZaloUserID:  payload.Sender.ID,
+				ZaloGroupID: matchedGroup.ZaloGroupID,
+				ChatGroup:   matchedGroup.Name,
+				Message:     userText,
 			}
 			if isCustomer {
 				alert.CustomerName = customerName
 				alert.CustomerCode = customerCode
+			}
+			if isWhitelisted {
+				alert.Staff, alert.CustomerName, alert.CustomerCode = true, whitelistRec.Name, ""
 			}
 			// This turn's own alert, not deduplicated against the user's
 			// earlier handover alerts.
@@ -3713,7 +3721,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			Input: langflowInput, SystemPrompt: systemPromptToUse,
 			PermissionToken: permissionToken, AgentToken: erpAgentToken, CustomerCode: customerCode,
 		}
-		if agentInput.AgentToken == "" && nativeTurn && secondBrain != nil {
+		if agentInput.AgentToken == "" && nativeTurn && (secondBrain != nil || (permCtx.StaffID != "" && agentPlan.Allows(agents.ToolSearchDrive))) {
 			// The vault is not in the ERP. As on personal Zalo, a company
 			// without an ERP code for staff still has the tools that check the
 			// signed turn themselves; ERP reads stay shut.

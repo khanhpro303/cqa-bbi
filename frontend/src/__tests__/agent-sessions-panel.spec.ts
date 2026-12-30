@@ -493,6 +493,66 @@ describe('Session transcript', () => {
   })
 })
 
+describe('the photo of who asked', () => {
+  const zalo = session({ channel: { id: 'c1', type: 'personal_zalo_import' } })
+  const photoURL = '/tenants/tenant-1/agent-sessions/run%3Aabc/requester-photo'
+  const src = (wrapper: ReturnType<typeof shallowMount>) => wrapper.getComponent(SessionDetail).props('requesterPhoto')
+
+  async function open(run: AgentSession, photo: () => Promise<unknown>) {
+    mocks.route.query = { session: run.id }
+    mocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/requester-photo')) return photo()
+      if (url.endsWith('/agent-sessions')) return Promise.resolve(page([run]))
+      return Promise.resolve({ data: { session: run, events: [] } })
+    })
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    return wrapper
+  }
+  const asked = () => mocks.get.mock.calls.filter(([url]) => String(url).endsWith('/requester-photo')).map(([url]) => url)
+
+  it('comes from Zalo after the run, once, and stays while the run refreshes', async () => {
+    const wrapper = await open(zalo, () => Promise.resolve({ data: { avatar: 'https://img.example/lan.jpg' } }))
+    expect(asked()).toEqual([photoURL])
+    expect(src(wrapper)).toBe('https://img.example/lan.jpg')
+    await (wrapper.vm as any).refreshAll()
+    await flushPromises()
+    expect(asked()).toHaveLength(1)
+    expect(src(wrapper)).toBe('https://img.example/lan.jpg')
+    wrapper.unmount()
+  })
+
+  it('leaves the initials when Zalo gives none, or does not answer', async () => {
+    for (const photo of [() => Promise.resolve({ data: { avatar: '' } }), () => Promise.reject(new Error('timeout'))]) {
+      const wrapper = await open(zalo, photo)
+      expect(wrapper.findComponent(SessionDetail).exists()).toBe(true)
+      expect(src(wrapper)).toBe('')
+      // The run refreshes every few seconds while it works; Zalo is not asked each time.
+      const before = asked().length
+      await (wrapper.vm as any).refreshAll()
+      await flushPromises()
+      expect(asked()).toHaveLength(before)
+      wrapper.unmount()
+    }
+  })
+
+  it('is not asked for when the run already has it, or no channel can give one', async () => {
+    for (const run of [session(), session({ requester: { id: 'u1', name: 'Lan', kind: 'user', avatar: 'photo:1' }, channel: { id: 'c1' } })]) {
+      const wrapper = await open(run, () => Promise.resolve({ data: { avatar: 'https://img.example/x.jpg' } }))
+      expect(asked()).toEqual([])
+      wrapper.unmount()
+    }
+  })
+
+  it('is worn by the requester', () => {
+    const wrapper = shallowMount(SessionDetail, {
+      props: { tenantId: 'tenant-1', session: zalo, events: [], requesterPhoto: 'https://img.example/lan.jpg', tr, locale: 'vi-VN' },
+      global,
+    })
+    expect(wrapper.find('[data-testid="fact-requester"]').html()).toContain('https://img.example/lan.jpg')
+  })
+})
+
 describe('Session cleanup dialogs', () => {
   it('counts first, then deletes with the same cut-off', async () => {
     vi.setSystemTime(new Date('2026-12-17T08:00:00Z'))

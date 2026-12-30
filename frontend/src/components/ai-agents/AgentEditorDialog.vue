@@ -322,10 +322,11 @@
                       >
                         <template #label>
                           <span class="tool-label">
+                            <img v-if="providerLogo(toolLabel(t.info.name))" :src="providerLogo(toolLabel(t.info.name))" alt="" class="tool-provider">
                             <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
                             <code class="tool-code">{{ toolCode(t.info.name) }}</code>
                             <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
-                            <v-chip v-if="t.info.tasks && t.info.group !== 'teamwork'" size="x-small" color="teal" variant="tonal">{{ $t('ag_tool_tasks') }}</v-chip>
+                            <v-chip v-if="t.info.tasks && !t.info.personal && t.info.group !== 'teamwork'" size="x-small" color="teal" variant="tonal">{{ $t('ag_tool_tasks') }}</v-chip>
                             <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
                             <v-chip v-if="isSales && SALES_REQUIRED_TOOLS.includes(t.info.name)" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_sales_tools_required') }}</v-chip>
                           </span>
@@ -674,6 +675,7 @@ import {
   SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO, TOOL_GROUP_ICONS,
   diffLines, diffStats, foldText, groupTools, normalizeTags, toolLabelKey, unusableTools,
 } from './agentRules'
+import { providerLogo } from '../../utils/providerLogo'
 import { slugify } from '../../utils/slug'
 
 const props = defineProps<{
@@ -1454,6 +1456,11 @@ defineExpose({ draft, errors, save, validate, restoreRevision, loadRevisions, re
   gap: 4px 6px;
   font-size: 0.875rem;
   line-height: 1.4;
+}
+.tool-provider {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }
 .tool-code {
   font-size: 0.75rem;

@@ -510,26 +510,9 @@ func conversationMessageStaffAvatars(database *gorm.DB, conversation models.Conv
 		return nil, nil
 	}
 
-	avatarBySender := make(map[string]string)
-	if personalZalo {
-		identities, err := loadPersonalZaloCRMMemberIdentities(database, channel, senderIDs)
-		if err != nil {
-			return nil, err
-		}
-		for senderID, identity := range identities {
-			if identity.Role == personalZaloStaffIdentity {
-				avatarBySender[senderID] = personalZaloMemberAvatar(identity.Avatar)
-			}
-		}
-	} else {
-		var staff []models.ZaloWhitelist
-		if err := database.Select("zalo_user_id", "avatar").Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id IN ?",
-			channel.TenantID, channel.ID, "active", senderIDs).Find(&staff).Error; err != nil {
-			return nil, err
-		}
-		for _, identity := range staff {
-			avatarBySender[identity.ZaloUserID] = personalZaloMemberAvatar(identity.Avatar)
-		}
+	avatarBySender, err := zaloStaffPhotos(database, channel, senderIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	result := make(map[string]string)
@@ -539,6 +522,33 @@ func conversationMessageStaffAvatars(database *gorm.DB, conversation models.Conv
 		}
 	}
 	return result, nil
+}
+
+// zaloStaffPhotos are the photos CQA has of the staff among the people of one
+// Zalo channel, by their Zalo ID there.
+func zaloStaffPhotos(database *gorm.DB, channel models.Channel, ids []string) (map[string]string, error) {
+	photos := make(map[string]string)
+	if channel.ChannelType == "personal_zalo_import" {
+		identities, err := loadPersonalZaloCRMMemberIdentities(database, channel, ids)
+		if err != nil {
+			return nil, err
+		}
+		for id, identity := range identities {
+			if identity.Role == personalZaloStaffIdentity {
+				photos[id] = personalZaloMemberAvatar(identity.Avatar)
+			}
+		}
+		return photos, nil
+	}
+	var staff []models.ZaloWhitelist
+	if err := database.Select("zalo_user_id", "avatar").Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id IN ?",
+		channel.TenantID, channel.ID, "active", ids).Find(&staff).Error; err != nil {
+		return nil, err
+	}
+	for _, identity := range staff {
+		photos[identity.ZaloUserID] = personalZaloMemberAvatar(identity.Avatar)
+	}
+	return photos, nil
 }
 
 func conversationMessageSenderID(message models.Message, personalZalo bool, oaPeer string) string {

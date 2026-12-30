@@ -100,7 +100,7 @@ func NotifyUnansweredHandover(ctx context.Context, sender unansweredHandoverSend
 	if reason == "" {
 		reason = "Bot đã tra cứu và chưa xác nhận được câu trả lời."
 	}
-	body := BuildHandoverAlertMessage(alert, time.Now().In(location)) + "\nLý do: " + reason
+	body := BuildHandoverAlertMessage(alert.identified(ctx), time.Now().In(location)) + "\nLý do: " + reason
 	return notifyUnansweredHandoverRecipients(ctx, db.RedisClient, sender, channel, turnID, body, destinations), true
 }
 

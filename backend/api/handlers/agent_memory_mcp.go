@@ -277,7 +277,8 @@ func withJITMemories(ctx context.Context, permissionToken string, p *engine.Grou
 	args map[string]json.RawMessage, result gin.H) gin.H {
 	// app_read counts over every customer, a chart shows numbers already read
 	// and a note quotes any number: one in them is nobody's code.
-	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead || tool == agents.ToolDrawChart {
+	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead || tool == agents.ToolDrawChart ||
+		(tool == agents.ToolSearchDrive && p.AgentTaskID == "") {
 		return result
 	}
 	content, _ := result["content"].([]gin.H)

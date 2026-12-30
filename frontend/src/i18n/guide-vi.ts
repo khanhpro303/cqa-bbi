@@ -85,7 +85,7 @@ export default {
   guide_knowledge_add_title: 'Dạy bot bằng tài liệu',
   guide_knowledge_add_text: 'Tải file, nhập văn bản hoặc dán link. Bot tra các tài liệu này khi trả lời khách.',
   guide_knowledge_drive_title: 'Kho ghi chú trên Google Drive',
-  guide_knowledge_drive_text: 'Nối thư mục ghi chú của công ty ở tab này. Nhân viên hỏi bằng Hỏi CQA và chỉ nhận được ghi chú mình được đọc. Bot trả lời khách không dùng kho này.',
+  guide_knowledge_drive_text: 'Nối thư mục ghi chú của công ty ở tab này. Nhân viên hỏi bằng Hỏi CQA và chỉ nhận được ghi chú mình được đọc. Tick “Tìm trong kho Google Drive” cho agent nội bộ ở Agents AI thì hỏi được cả trên Zalo, trong ghi chú mở cho mọi nhân viên. Bot trả lời khách không dùng kho này.',
   guide_knowledge_try_title: 'Hỏi thử như khách',
   guide_knowledge_try_text: 'Bấm robot nhỏ ở góc màn hình để mở Chat thử, rồi nhắn như khách để xem bot trả lời thế nào. Đây là phiên thử, khách không thấy.',
   guide_knowledge_try_text_phone: 'Chạm vào robot trên thanh trên cùng để mở Chat thử, rồi nhắn như khách để xem bot trả lời thế nào. Đây là phiên thử, khách không thấy.',

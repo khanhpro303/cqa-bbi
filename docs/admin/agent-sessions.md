@@ -9,6 +9,8 @@ Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận c�
 3. Nếu bot trả lời sai khách hoặc thiếu thông tin, đối chiếu đối tượng và quyền trong phiên với [CRM Khách hàng](/usage/crm) và [bộ điều phối](./agents.md) của kênh.
 4. Với [việc trình duyệt](./browser-tasks.md), đọc kỹ bước đang chờ trước khi duyệt. Đường dẫn cũ `?tab=browser-tasks` cũng mở **Phiên agent**.
 
+**Người yêu cầu** hiện kèm ảnh khi mở phiên: người giao việc trên app thì ảnh hồ sơ của tài khoản, người nhắn trên Zalo thì ảnh nhân viên CQA đang giữ hoặc ảnh Zalo của họ. Chưa có ảnh thì hiện chữ cái đầu tên.
+
 Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái công cụ. Thiếu nội dung kết quả trên màn hình chưa đủ để kết luận công cụ trả về rỗng.
 
 ## Nguồn phiên
@@ -150,6 +152,8 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   trả `{sessions, next, sources}`. `state`: `active`, `attention`, `done`, `failed`.
 - `GET /api/v1/tenants/:id/agent-sessions/:sessionId` trả `{session, events}`.
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
+- `GET /api/v1/tenants/:id/agent-sessions/:sessionId/requester-photo` trả `{avatar}`: ảnh của
+  người yêu cầu nhắn từ Zalo, rỗng khi không có. Quyền như xem phiên.
 - `POST /api/v1/tenants/:id/agent-sessions/review` body `{ids}` (tối đa 10) trả
   `{summary, findings: [{cause, title, detail, fix, runs, rule}]}`. 409
   `agent_session_not_reviewable` khi có phiên chưa xong hoặc tác vụ trình duyệt, 409 `ai_not_configured` khi chưa

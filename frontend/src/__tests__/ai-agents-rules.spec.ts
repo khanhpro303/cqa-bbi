@@ -41,6 +41,12 @@ describe('agent rules', () => {
     expect(unusableTools(catalog, ['staff_only', 'lookup_debt', 'gone'], 'customer')).toEqual(['staff_only', 'gone'])
   })
 
+  it('offers the Google Drive library to staff agents only', () => {
+    const drive: ToolInfo = { name: 'search_drive', group: 'knowledge', tiers: ['private'], writes: false, tasks: true, personal: true }
+    expect(groupTools([drive], [], 'staff')).toEqual([{ group: 'knowledge', tools: [{ info: drive, usable: true }] }])
+    for (const audience of ['customer', 'all'] as const) expect(groupTools([drive], [], audience)[0].tools[0].usable).toBe(false)
+  })
+
   it('finds the audiences a team leaves silent', () => {
     const customer = { audience: 'customer' as const, is_active: true }
     const staffOff = { audience: 'staff' as const, is_active: false }

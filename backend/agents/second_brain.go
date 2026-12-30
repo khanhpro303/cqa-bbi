@@ -370,3 +370,14 @@ func SecondBrainIntentRule(tenantID, rule string, grant *engine.SecondBrainGrant
 	}
 	return strings.TrimSpace(rule + "\n\n" + engine.TaskPromptText(tenantID, engine.PromptSecondBrainIntent))
 }
+
+// StaffDriveIntentRule adds to rule that the sender's questions about the
+// company are for an agent of theirs that searches the vault. No agent that
+// serves customers has that tool, so their turns keep rule as it is.
+func (p Plan) StaffDriveIntentRule(tenantID, rule string) string {
+	searches := func(a Agent) bool { return a.HasTool(ToolSearchDrive) }
+	if p.Mode != ModeAgent || !searches(p.Selection.Agent) && !slices.ContainsFunc(p.Selection.Candidates, searches) {
+		return rule
+	}
+	return strings.TrimSpace(rule + "\n\n" + engine.TaskPromptText(tenantID, engine.PromptStaffDriveIntent))
+}

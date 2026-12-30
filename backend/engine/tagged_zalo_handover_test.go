@@ -111,6 +111,7 @@ func TestTaggedZaloHandoverRedisClaim(t *testing.T) {
 }
 
 func TestMySQLFirstTaggedZaloStaff(t *testing.T) {
+	t.Run("who wrote is named by the same staff list", zaloSendersMySQL)
 	tenant := connectAIUsageMySQL(t)
 	ctx := t.Context()
 	t.Cleanup(func() {

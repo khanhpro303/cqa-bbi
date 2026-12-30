@@ -292,7 +292,8 @@ func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, cha
 		WorkAttachmentNotice: req.WorkAttachmentNotice,
 	}, saved)
 	if req.ThreadType == "group" {
-		alert.ChatGroup = req.ThreadID
+		// CRM's name for the group takes its place when the alert is sent.
+		alert.ZaloGroupID, alert.ChatGroup = req.ThreadID, req.ThreadID
 	}
 	turnID := personalZaloTaggedHandoverTurnID(req)
 	deliveryID := work.DeliveryID(turnID)
