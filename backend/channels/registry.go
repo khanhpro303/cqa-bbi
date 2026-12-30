@@ -11,7 +11,7 @@ func SupportsPullSync(channelType string) bool {
 	case "zalo_oa", "facebook":
 		return true
 	default:
-		return false
+		return IsPancake(channelType)
 	}
 }
 
@@ -22,6 +22,13 @@ func IsExternallyManagedImport(channelType string) bool {
 
 // NewAdapter creates a ChannelAdapter from channel type and decrypted credentials JSON.
 func NewAdapter(channelType string, credentialsJSON []byte) (ChannelAdapter, error) {
+	if IsPancake(channelType) {
+		creds, err := ParsePancakeCredentials(channelType, credentialsJSON)
+		if err != nil {
+			return nil, err
+		}
+		return NewPancakeAdapter(creds), nil
+	}
 	switch channelType {
 	case "zalo_oa":
 		var creds ZaloOACredentials

@@ -89,6 +89,10 @@ func main() {
 	if err := engine.MigrateNamingModel(context.Background()); err != nil {
 		log.Fatalf("Failed to give naming its own AI model: %v", err)
 	}
+	// Only what the AI Engine page compares: a failure is retried on the next start.
+	if err := engine.NoteTaskPromptBases(context.Background()); err != nil {
+		log.Printf("Failed to note the defaults of edited prompts: %v", err)
+	}
 	// Only photos: a failure is retried on the next start.
 	if err := handlers.AdoptBundledBanners(context.Background()); err != nil {
 		log.Printf("Failed to store the bundled banner photos: %v", err)
@@ -194,11 +198,19 @@ func main() {
 	scheduler.Start()
 	defer scheduler.Stop()
 
+	// New Messenger messages of Pages with a Pancake token, within seconds.
+	intakeCtx, stopIntake := context.WithCancel(context.Background())
+	defer stopIntake()
+	intake := engine.NewPancakeIntake(db.DB, cfg)
+	go intake.Run(intakeCtx)
+
 	// Pancake realtime tags: one headless websocket per tenant (opt-in).
 	if cfg.PancakeSocketEnabled {
 		listenerCtx, stopListener := context.WithCancel(context.Background())
 		defer stopListener()
-		go pancakelabels.NewListener(db.DB, cfg.EncryptionKey, cfg.PancakeSocketURL).Run(listenerCtx)
+		listener := pancakelabels.NewListener(db.DB, cfg.EncryptionKey, cfg.PancakeSocketURL)
+		listener.OnActivity = intake.Kick
+		go listener.Run(listenerCtx)
 		log.Println("[pancake-socket] realtime tag listener enabled")
 	}
 
@@ -297,6 +309,9 @@ func main() {
 			taskQueue.Close()
 		}
 	}()
+	replies := handlers.NewInbox(cfg)
+	handlers.SetInbox(replies)
+	go replies.Run(importCtx)
 	router := api.SetupRouter(cfg, browserAPI)
 	telegramCtx, stopTelegram := context.WithCancel(context.Background())
 	defer stopTelegram()

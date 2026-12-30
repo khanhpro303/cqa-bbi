@@ -24,6 +24,10 @@ type Reader struct {
 	// when it is not known.
 	Google         *GoogleAccount
 	GoogleUnlinked bool
+	// Manager is an owner or admin, who connects the folder and sees the names
+	// of all that is in it. It opens no note: it only counts for the files
+	// that carry no access tag (canTake).
+	Manager bool
 }
 
 // Readable returns the access tags whose documents r may read.
@@ -70,10 +74,13 @@ func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
 	return r.GoogleUnlinked || (r.Google != nil && r.Google.sharedWith(f.GoogleReaders))
 }
 
-// openToStaff reports whether everyone who works here may read f now, whatever
-// their department and Google account.
+// anyStaff reads only what everyone who works here may, whatever their
+// department and Google account.
+var anyStaff = Reader{Staff: true, Google: &GoogleAccount{}}
+
+// openToStaff reports whether everyone who works here may read f now.
 func (rules Rules) openToStaff(f models.DriveKnowledgeFile) bool {
-	return rules.CanRead(f, Reader{Staff: true, Google: &GoogleAccount{}})
+	return rules.CanRead(f, anyStaff)
 }
 
 // Guards reports whether the Google guard decides on f after the tags.

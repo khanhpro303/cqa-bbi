@@ -87,7 +87,7 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 		if name == agents.ToolSearchWeb {
 			return !web
 		}
-		if name == agents.ToolSearchDrive {
+		if name == agents.ToolSearchDrive || agents.IsSecondBrainTool(name) {
 			return drive == nil || !drive.Enabled
 		}
 		if tool, ok := findOrderTool(name); ok {
@@ -121,19 +121,13 @@ func appChatOrderStaff(ctx context.Context, person workspacePerson) (bool, error
 	return listed > 0, err
 }
 
-const appChatCardSuffix = " Công cụ chỉ soạn sẵn: ứng dụng hiện thẻ để người dùng xem và bấm xác nhận."
-
-// appChatDescriptions replace the words of tools that describe a Zalo chat.
-var appChatDescriptions = map[string]string{
-	"draft_order_create": "Soạn đơn đặt hàng mới cho một khách hàng. Đã có mã khách, mã SKU đúng màu, size và số lượng (người dùng đưa, hoặc đã tra được trong cuộc chat này) thì gọi luôn, công cụ báo rõ nếu mã khách hoặc mã SKU không có. " +
-		"Chưa có mã SKU thì tìm bằng search_products rồi search_product_variants. Mã trong parent_codes là mã cha, không dùng làm mã SKU; mã người dùng đưa kèm màu hoặc size thì đối chiếu bằng search_product_variants trước. " +
-		"Chưa có mã khách thì tìm bằng find_customer. Người dùng chưa nói số lượng thì hỏi. " +
-		"Khi người dùng chỉ rõ đơn muốn đặt thêm, truyền parent_order_code. Giá do hệ thống lấy từ ERP." + appChatCardSuffix,
-	"draft_order_update": "Soạn việc sửa một đơn đặt hàng đã có: đổi số lượng, thêm hoặc bỏ dòng, ghi chú, trạng thái. items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). " +
-		"Ghi chú mặc định được thêm vào sau ghi chú đang có." + appChatCardSuffix,
-	"draft_order_cancel": "Soạn việc hủy một đơn đặt hàng (chuyển trạng thái sang Hủy, không xóa đơn)." + appChatCardSuffix,
-	agents.ToolInternalWorkPlan: "Soạn một lần giao việc nội bộ, mỗi người nhận một thẻ việc. " +
-		"Kết quả có problems (kèm assignable_staff, groups hoặc reminder_channels) khi cần chọn lại." + appChatCardSuffix,
+// appChatTexts replace the words of tools that describe a Zalo chat: here a
+// card shows what a tool prepared, and the member presses it.
+var appChatTexts = map[string]string{
+	"draft_order_create":        engine.PromptToolOrderCreateApp,
+	"draft_order_update":        engine.PromptToolOrderUpdateApp,
+	"draft_order_cancel":        engine.PromptToolOrderCancelApp,
+	agents.ToolInternalWorkPlan: engine.PromptToolWorkPlanApp,
 }
 
 // ListTools lists what the member may use in this turn.
@@ -143,12 +137,13 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		return nil, err
 	}
 	out := slices.DeleteFunc(listed, func(spec ai.ToolSpec) bool { return !s.signed(spec.Name) || appChatLocalTool(spec.Name) })
-	for _, tool := range slices.Concat(assistantMCPTools(), dongNghiepMCPTools()) {
+	texts := engine.LoadToolTexts(ctx, tenantID)
+	for _, tool := range wordTools(texts, slices.Concat(assistantMCPTools(), dongNghiepMCPTools())) {
 		if s.signed(tool.Name) {
 			out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 		}
 	}
-	for _, spec := range []ai.ToolSpec{appChatFileMCPTool(), appChatDriveMCPTool(), appChatWebMCPTool(), appChatGiveMCPTool()} {
+	for _, spec := range append(appChatSecondBrainTools(texts), appChatFileMCPTool(texts), appChatDriveMCPTool(texts), appChatWebMCPTool(texts), appChatGiveMCPTool(texts)) {
 		if s.signed(spec.Name) {
 			out = append(out, spec)
 		}
@@ -159,27 +154,30 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
 	}
 	if s.signed(agents.ToolAppFind) {
-		out = append(out, appPageFindTool(s.pages.readable(s.person)))
+		out = append(out, appPageFindTool(texts, s.pages.readable(s.person)))
 	}
 	if s.signed(agents.ToolAppDo) {
-		out = append(out, appPageDoTool(s.pages.offers(s.person)))
+		out = append(out, appPageDoTool(texts, s.pages.offers(s.person)))
 	}
 	for i, spec := range out {
-		if text, ok := appChatDescriptions[spec.Name]; ok {
-			out[i].Description = text
+		if key, ok := appChatTexts[spec.Name]; ok {
+			out[i].Description = texts.Text(key, nil)
 		}
 		switch spec.Name {
 		case knowledgeMCPToolName:
 			if s.signed(agents.ToolSearchDrive) {
-				out[i].Description += appChatDriveToo
+				out[i].Description += " " + appChatDriveToo(texts)
 			}
 		case agents.ToolInternalWorkPlan:
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
 		case agents.ToolMyAssistantWork:
 			describeProperty(spec.Parameters, "files", "give: file_id trong <file_trong_chat> của các file mà việc này cần. Trợ lý chỉ thấy file được truyền ở đây.")
+			describeWorkConversation(spec.Parameters)
+		case agents.ToolGiveAgentWork:
+			describeWorkConversation(spec.Parameters)
 		}
 	}
-	return append(out, mcp.AppTools(models.UserTenant{Role: s.person.role, Permissions: s.person.permissions})...), nil
+	return append(out, mcp.AppTools(models.UserTenant{Role: s.person.role, Permissions: s.person.permissions}, texts)...), nil
 }
 
 func (s *appChatTools) signed(name string) bool {
@@ -189,7 +187,7 @@ func (s *appChatTools) signed(name string) bool {
 // appChatLocalTool: the ERP MCP server serves these only to a Zalo chat or to
 // a task run.
 func appChatLocalTool(name string) bool {
-	return agents.IsAssistantTool(name) || isDongNghiepMCPTool(name) || agenttask.IsTool(name)
+	return agents.IsAssistantTool(name) || agents.IsSecondBrainTool(name) || isDongNghiepMCPTool(name) || agenttask.IsTool(name)
 }
 
 func withoutProperty(schema map[string]any, name string) map[string]any {
@@ -274,6 +272,8 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		return result, false, err
 	case name == agents.ToolSearchDrive:
 		return s.searchDrive(ctx, person, args), false, nil
+	case name == agents.ToolSecondBrainRead:
+		return readAppChatSecondBrain(ctx, person, args), false, nil
 	case name == agents.ToolSearchWeb:
 		result, err = s.searchWeb(ctx, person, args)
 		return result, false, err
@@ -284,7 +284,7 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		err = s.markPrivate(ctx, person)
 	}
 	if err == nil && !result.IsError && name == knowledgeMCPToolName && s.signed(agents.ToolSearchDrive) {
-		result.Text += "\n\n" + strings.TrimSpace(appChatDriveToo)
+		result.Text += "\n\n" + appChatDriveToo(engine.LoadToolTexts(ctx, tenantID))
 	}
 	return result, false, err
 }
@@ -378,7 +378,11 @@ func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name
 	}
 	action := models.AppChatAction{TenantID: person.tenantID, UserID: person.userID, ChatID: s.chatID, MessageID: s.answerID,
 		Tool: name, Arguments: draft.Arguments, Card: card, RefID: draft.RefID, ExpiresAt: draft.ExpiresAt}
-	if err := (appchat.Store{DB: db.DB}).Propose(ctx, &action); err != nil {
+	store := appchat.Store{DB: db.DB}
+	if agents.IsSecondBrainTool(name) {
+		store.DB = drivekb.Unlogged(db.DB) // the card holds the note
+	}
+	if err := store.Propose(ctx, &action); err != nil {
 		return native.ToolResult{}, false, err
 	}
 	s.mu.Lock()
@@ -471,6 +475,8 @@ func appChatRefusalBody(tool string, err error) gin.H {
 		return gin.H{"error": refused.code, "message": refused.message}
 	case errors.As(err, &order):
 		return gin.H{"status": "error", "message": order.message}
+	case agents.IsSecondBrainTool(tool):
+		return secondBrainError("", err)
 	case agents.IsAssistantTool(tool), tool == agents.ToolGiveAgentWork:
 		return assistantToolError("", err)
 	case isDongNghiepMCPTool(tool):

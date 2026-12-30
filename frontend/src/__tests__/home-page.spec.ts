@@ -5,10 +5,11 @@ import { createPinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import Dashboard from '../views/Dashboard.vue'
 import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
-import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
+import AiCostCard from '../components/dashboard/AiCostCard.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import HomeFigures from '../components/dashboard/HomeFigures.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
+import ServiceStatusCard from '../components/dashboard/ServiceStatusCard.vue'
 import { useAuthStore } from '../stores/auth'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }))
@@ -63,7 +64,7 @@ describe('home page', () => {
     const wrapper = await openHome(role as string, permissions as Record<string, string>)
     expect(wrapper.findComponent(AgentSwitchCard).exists()).toBe(shown.bots)
     expect(wrapper.get('.home-top').classes('home-top--split')).toBe(shown.bots)
-    expect(wrapper.findComponent(AiCostCarousel).exists()).toBe(shown.costs)
+    expect(wrapper.findComponent(AiCostCard).exists()).toBe(shown.costs)
     expect(wrapper.get('.home-charts').classes('home-charts--pair')).toBe(shown.costs)
     const cash = wrapper.findComponent(SePayCashflowCard)
     expect(cash.exists()).toBe(shown.cash)
@@ -72,7 +73,9 @@ describe('home page', () => {
     expect(wrapper.text().includes('Xóa dữ liệu demo')).toBe(shown.reset)
     // For everyone: the numbers, the activity, the cost summary and the services.
     expect(wrapper.findComponent(HomeFigures).exists()).toBe(true)
-    for (const text of ['recent_activity', 'cost_today', 'cost_this_month', 'service_status', 'API Server', 'Database', 'Scheduler', 'messages_by_day']) {
+    const status = wrapper.getComponent(ServiceStatusCard)
+    expect(status.props('canViewAiEngines')).toBe(role === 'owner' || !!(permissions as Record<string, string>).ai_engines)
+    for (const text of ['recent_activity', 'cost_today', 'cost_this_month', 'messages_by_day']) {
       expect(wrapper.text()).toContain(text)
     }
     wrapper.unmount()

@@ -646,7 +646,12 @@ const (
 	toolFinish            = "finish_reading"
 )
 
-func replyTools() []ai.ToolSpec {
+// ReplyToolNames are the tools of the AI that reads what staff reply to a
+// transfer alert. They are its own: no agent is given them.
+var ReplyToolNames = []string{toolSearchCustomers, toolRecordCustomer, toolRecordNotCustomer, toolClearCustomer, toolAskStaff, toolFinish}
+
+// ReplyTools are those tools as a company with texts words them.
+func ReplyTools(texts engine.ToolTexts) []ai.ToolSpec {
 	object := func(fields map[string]string) map[string]any {
 		properties, required := map[string]any{}, []string{}
 		for _, name := range []string{"query", "transaction", "transactions", "customer_code", "reason", "question"} {
@@ -659,17 +664,17 @@ func replyTools() []ai.ToolSpec {
 	}
 	const transaction = "Mã giao dịch trong đầu vào, ví dụ GD1."
 	return []ai.ToolSpec{
-		{Name: toolSearchCustomers, Description: "Tra khách hàng ERP theo mã KH hoặc tên. Trả về mã đầy đủ và tên.",
+		{Name: toolSearchCustomers, Description: texts.Text(engine.PromptToolReplySearch, nil),
 			Parameters: object(map[string]string{"query": "Mã KH hoặc tên khách như nhân viên viết."})},
-		{Name: toolRecordCustomer, Description: "Ghi khách hàng của một giao dịch theo xác nhận của nhân viên. Ghi đè khách đã ghi trước đó.",
+		{Name: toolRecordCustomer, Description: texts.Text(engine.PromptToolReplyCustomer, nil),
 			Parameters: object(map[string]string{"transaction": transaction, "customer_code": "Mã KH đầy đủ, đúng nguyên văn trong kết quả search_customers hoặc khach_goi_y."})},
-		{Name: toolRecordNotCustomer, Description: "Ghi rằng giao dịch không phải tiền của khách nào, khi nhân viên nói rõ đây là tiền khác: hoàn tiền cho công ty, chuyển nội bộ, vay, lãi ngân hàng... Ghi đè khách đã ghi trước đó.",
+		{Name: toolRecordNotCustomer, Description: texts.Text(engine.PromptToolReplyNotCustomer, nil),
 			Parameters: object(map[string]string{"transaction": transaction, "reason": "Đây là tiền gì, ngắn gọn theo lời nhân viên, ví dụ: chị Trang hoàn lại tiền công ty. Nhân viên chưa nói là tiền gì thì hỏi lại bằng ask_staff."})},
-		{Name: toolClearCustomer, Description: "Bỏ khách đã ghi của một giao dịch khi nhân viên nói ghi nhầm mà chưa biết là tiền của ai.",
+		{Name: toolClearCustomer, Description: texts.Text(engine.PromptToolReplyClear, nil),
 			Parameters: object(map[string]string{"transaction": transaction})},
-		{Name: toolAskStaff, Description: "Hỏi lại nhân viên một câu ngắn trong nhóm khi chưa rõ khách hoặc giao dịch.",
+		{Name: toolAskStaff, Description: texts.Text(engine.PromptToolReplyAsk, nil),
 			Parameters: object(map[string]string{"transactions": "Các mã giao dịch mà câu hỏi nói tới, cách nhau bằng dấu phẩy, ví dụ GD1 hoặc GD1,GD2.", "question": "Câu hỏi tiếng Việt, ngắn, nêu rõ số tiền và các mã KH cần chọn."})},
-		{Name: toolFinish, Description: "Báo đã đọc xong cả tin, gọi sau cùng, kể cả khi tin không có gì cần ghi. Chưa gọi thì chưa giao dịch nào được lưu.",
+		{Name: toolFinish, Description: texts.Text(engine.PromptToolReplyFinish, nil),
 			Parameters: object(nil)},
 	}
 }
@@ -687,10 +692,11 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 		return errors.New("the selected AI model cannot call tools")
 	}
 	messages := []ai.ToolChatMessage{{Role: ai.RoleUser, Text: t.scope.input(staffName, text)}}
+	tools := ReplyTools(engine.LoadToolTexts(ctx, t.tenantID))
 	calls, reminded, spoke := 0, false, false
 	for round := 0; round < maxReplyRounds; round++ {
 		resp, err := model.ChatWithTools(ctx, ai.ToolChatRequest{
-			System: engine.TaskPromptText(t.tenantID, engine.PromptSePayReplyReader), Messages: messages, Tools: replyTools(),
+			System: engine.TaskPromptText(t.tenantID, engine.PromptSePayReplyReader), Messages: messages, Tools: tools,
 		})
 		engine.RecordAITask(ctx, t.tenantID, engine.PromptSePayReplyReader, resolved, resp.AIResponse, err)
 		if err != nil {

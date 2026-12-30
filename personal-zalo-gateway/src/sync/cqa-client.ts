@@ -45,7 +45,7 @@ export function signInternalRequestBody(
   return { requestId, timestamp, signature };
 }
 
-export function buildSignedImportRequest(accountBatch: AccountSyncBatch): {
+export function buildSignedImportRequest(accountBatch: AccountSyncBatch, live = false): {
   url: string;
   requestId: string;
   timestamp: string;
@@ -60,6 +60,7 @@ export function buildSignedImportRequest(accountBatch: AccountSyncBatch): {
     channel_id: accountBatch.account.channelId,
     account_external_id: accountBatch.account.accountExternalId || accountBatch.account.zaloUid || '',
     imported_at: new Date().toISOString(),
+    ...(live && { live: true }),
     conversations: accountBatch.conversations.map(({ conversation, messages }) => ({
       conversation,
       messages,
@@ -135,8 +136,9 @@ export async function fetchImportSettings(account: GatewayAccountRecord, timeout
 export async function sendImportBatch(
   accountBatch: AccountSyncBatch,
   timeoutMs: number,
+  live = false,
 ): Promise<CQAImportResponse> {
-  const request = buildSignedImportRequest(accountBatch);
+  const request = buildSignedImportRequest(accountBatch, live);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 

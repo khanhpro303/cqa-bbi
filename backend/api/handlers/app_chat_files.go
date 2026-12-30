@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/fileread"
+	"github.com/vietbui/chat-quality-agent/mcp"
 )
 
 // The files of the in-app chat are kept with the chat and read by the tools
@@ -47,6 +48,10 @@ type appChatAsk struct {
 	// KeepFiles names the files of the replaced question to keep; all of
 	// them when it is left out.
 	KeepFiles *[]string `json:"keep_files"`
+	// ConversationID starts the chat beside a customer conversation, on its
+	// message AnchorMessageID when that is set.
+	ConversationID  string `json:"conversation_id"`
+	AnchorMessageID string `json:"anchor_message_id"`
 
 	files []agenttask.GivenFile
 	// onTelegram is set for a question from the member's Telegram bot, and
@@ -118,18 +123,18 @@ func appChatFileNote(files []models.AppChatFile, messageID string) string {
 	return b.String()
 }
 
+// readPageCaveats is what to know of the pages a model copied out, on every
+// channel where the bot reads a file a person sent (agenttask.FileReader).
+const readPageCaveats = "Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người dùng. cut là true: trang quá dài, chỉ chép được phần đầu. " +
+	"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "
+
 // appChatFileMCPTool is read_file as this chat has it.
-func appChatFileMCPTool() ai.ToolSpec {
+func appChatFileMCPTool(texts engine.ToolTexts) ai.ToolSpec {
 	tool := appChatTaskTool(agents.ToolReadFile)
-	tool.Description = "Đọc file người dùng gửi trong cuộc chat này (pdf, docx, xlsx, csv, txt, md, ảnh jpg, png, webp). " +
-		"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-		"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. " +
-		"Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-		"Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page). Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng."
-	describeProperty(tool.Parameters, "file_id", "Mã file trong <file_trong_chat>. Để trống để xem danh sách file của cuộc chat.")
+	tool.Description = texts.Text(engine.PromptToolReadFileApp, nil)
+	describeProperty(tool.Parameters, "file_id", "Mã file trong <file_trong_chat>, hoặc file_id trong files của tin nhắn mà cqa_get_messages trả về. Để trống để xem danh sách file của cuộc chat.")
 	describeProperty(tool.Parameters, "page", fmt.Sprintf("Trang của ảnh hoặc pdf để AI nhìn rồi chép lại, mỗi lần tối đa %d trang kể từ trang này; còn next_page thì gọi lại với page=next_page. ", fileread.MaxPictures)+
-		"Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người dùng. cut là true: trang quá dài, chỉ chép được phần đầu. "+
-		"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "+
+		readPageCaveats+
 		fmt.Sprintf("Mỗi câu trả lời xem được tối đa %d trang kiểu này: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh.", appChatMaxLooks))
 	return tool
 }
@@ -139,7 +144,7 @@ func appChatFileMCPTool() ai.ToolSpec {
 func appChatTaskTool(name string) ai.ToolSpec {
 	specs := agenttask.Specs()
 	spec := specs[slices.IndexFunc(specs, func(s agenttask.ToolSpec) bool { return s.Name == name })]
-	return ai.ToolSpec{Name: spec.Name, Description: spec.Description, Parameters: spec.Schema}
+	return ai.ToolSpec{Name: spec.Name, Parameters: spec.Schema}
 }
 
 // describeProperty changes the words about a parameter of a schema made for
@@ -176,6 +181,10 @@ func (s *appChatTools) readFile(ctx context.Context, person workspacePerson, arg
 	if !decodeToolArgs(args, &in) {
 		return appChatResult(gin.H{"error": "invalid_arguments"}, true), nil
 	}
+	part, question := fileread.Query{Sheet: in.Sheet, Find: strings.TrimSpace(in.Find), From: in.From}, strings.TrimSpace(in.Question)
+	if _, _, ok := mcp.ParseMessageFileID(strings.TrimSpace(in.FileID)); ok {
+		return s.readMessageFile(ctx, person, strings.TrimSpace(in.FileID), part, in.Page, question)
+	}
 	store, owner := appchat.Store{DB: db.DB}, appChatOwner(person)
 	if strings.TrimSpace(in.FileID) == "" {
 		files, err := store.Files(ctx, owner, s.chatID)
@@ -196,13 +205,7 @@ func (s *appChatTools) readFile(ctx context.Context, person workspacePerson, arg
 		return native.ToolResult{}, err
 	}
 	reader := agenttask.FileReader{
-		Look: func(ctx context.Context, p fileread.Picture, question string) (agenttask.Seen, error) {
-			if !s.mayLook() {
-				return agenttask.Seen{}, errAppChatLooks
-			}
-			seen, _, err := lookAtPage(ctx, s.cfg, person.tenantID, s.usage, p, question)
-			return seen, err
-		},
+		Look: s.look(person),
 		Kept: func(ctx context.Context) (map[int]agenttask.Seen, error) {
 			rows, err := store.Readings(ctx, owner, file.ID)
 			if err != nil {
@@ -218,7 +221,39 @@ func (s *appChatTools) readFile(ctx context.Context, person workspacePerson, arg
 			store.KeepReading(ctx, owner, file.ID, page, seen.Text, seen.Cut)
 		},
 	}
-	read := reader.Read(ctx, file.Name, file.Data, fileread.Query{Sheet: in.Sheet, Find: strings.TrimSpace(in.Find), From: in.From}, in.Page, strings.TrimSpace(in.Question))
+	read := reader.Read(ctx, file.Name, file.Data, part, in.Page, question)
+	return native.ToolResult{Text: read.Text, IsError: read.IsError}, nil
+}
+
+// look has a model that sees read a page, within what one answer may.
+func (s *appChatTools) look(person workspacePerson) func(context.Context, fileread.Picture, string) (agenttask.Seen, error) {
+	return func(ctx context.Context, p fileread.Picture, question string) (agenttask.Seen, error) {
+		if !s.mayLook() {
+			return agenttask.Seen{}, errAppChatLooks
+		}
+		seen, _, err := lookAtPage(ctx, s.cfg, person.tenantID, s.usage, p, question)
+		return seen, err
+	}
+}
+
+// readMessageFile answers read_file with a file of a message on the Messages
+// page. Its pages are not kept with the chat: they are the customer's.
+func (s *appChatTools) readMessageFile(ctx context.Context, person workspacePerson, id string, part fileread.Query, page int, question string) (native.ToolResult, error) {
+	if !person.may(models.PermMessages, "r") {
+		return appChatResult(gin.H{"error": "tool_not_allowed", "message": "Tài khoản này chưa có quyền xem tin nhắn."}, true), nil
+	}
+	if err := s.markPrivate(ctx, person); err != nil {
+		return native.ToolResult{}, err
+	}
+	file, err := openMessageFile(ctx, messageFilesBase, person.tenantID, id)
+	var refused *fileread.Refusal
+	if errors.As(err, &refused) {
+		return appChatResult(gin.H{"error": refused.Code, "message": refused.Message}, true), nil
+	}
+	if err != nil {
+		return native.ToolResult{}, err
+	}
+	read := agenttask.FileReader{Look: s.look(person)}.Read(ctx, file.Name, file.Data, part, page, question)
 	return native.ToolResult{Text: read.Text, IsError: read.IsError}, nil
 }
 

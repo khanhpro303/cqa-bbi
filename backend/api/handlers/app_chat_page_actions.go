@@ -561,10 +561,12 @@ var appPageActions = []appPageAction{
 	{Name: "channel_on", Module: "channels", Method: http.MethodPut, Path: "/channels/:channelId", Does: "Bật hoặc tắt kênh. Tắt kênh thì bot của kênh cũng tắt trả lời.",
 		Fields: appPageOn, Body: appPageEnabled("is_active"), Watch: []string{"name", "is_active"}},
 	{
-		Name: "channel_auto_reply", Module: "channels", Method: http.MethodPut, Path: "/channels/:channelId", Does: "Bật hoặc tắt bot tự trả lời của kênh.",
+		Name: "channel_auto_reply", Module: "channels", Method: http.MethodPut, Path: "/channels/:channelId", Does: "Bật hoặc tắt bot tự trả lời của kênh. Zalo riêng của nhân viên không bật bot được.",
 		Fields: appPageOn, Body: appPageEnabled("auto_reply_enabled"), Watch: []string{"name", "is_active", "auto_reply_enabled"},
 		Fits: func(call appPageCall) string {
 			switch {
+			case call.Row.yes("staff_account"):
+				return "Đây là Zalo riêng của nhân viên nên không bật bot được."
 			case !call.Row.yes("supports_auto_reply"):
 				return "Kênh này không có bot tự trả lời."
 			case call.In["on"] == true && !call.Row.yes("is_active"):
@@ -699,6 +701,18 @@ var appPageActions = []appPageAction{
 			card.add("customer", strings.TrimSpace(call.Row.text("customer_name")+" "+call.Row.text("customer_code")))
 		}},
 
+	{
+		Name: "message_send", Module: "conversations", Method: http.MethodPost, Path: "/conversations/:conversationId/messages",
+		Does: "Gửi tin nhắn cho khách vào hội thoại, ghi tên người đang chat. Khách thấy tin từ tài khoản của chính hội thoại đó: Zalo riêng của người đang chat, " +
+			"Zalo công ty (bot Zalo và Zalo OA, cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. Khách đọc được ngay và không thu hồi được.",
+		Fields: []appPageField{{Name: "text", Kind: "long", Need: true, Help: "đúng nguyên văn khách sẽ đọc"}},
+		Load:   loadAppPageAccount, Watch: []string{"customer_name", "account"},
+		Fits: func(call appPageCall) string { return inboxAccountRefusals[call.Row.text("cannot_send")] },
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			card.add("channel", call.Row.text("channel_name"))
+			card.code("account", call.Row.text("account"))
+		},
+	},
 	{
 		Name: "conversation_resolve", Module: "service_quality", Method: http.MethodPost, Path: "/service-quality/:conversationId/resolve", Does: "Đánh dấu hội thoại đang chờ là đã xử lý.",
 		Fields: []appPageField{{Name: "note", Kind: "text", Need: true, Help: "lý do đã xử lý"}},

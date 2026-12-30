@@ -223,7 +223,7 @@ func TestSaveTaskPromptRuleSerializesConcurrentBudgetChecks(t *testing.T) {
 }
 
 func TestSaveTaskPromptRuleRejectsMachineReadTasksAndInvalidInput(t *testing.T) {
-	for _, key := range []string{PromptOrderApproval, PromptIntentClassifier, PromptAgentRouter, PromptProductCodeMatch} {
+	for _, key := range []string{PromptOrderApproval, PromptIntentClassifier, PromptAgentRouter, PromptProductCodeMatch, PromptMyAssistantsIntent, PromptSecondBrainIntent} {
 		t.Run(key, func(t *testing.T) {
 			if _, _, err := SaveTaskPromptRule(t.Context(), "tenant", "", TaskPromptRule{TaskKey: key, Title: "T", Value: "V"}); !errors.Is(err, ErrTaskPromptRuleIneligible) {
 				t.Fatalf("got %v, want ErrTaskPromptRuleIneligible", err)

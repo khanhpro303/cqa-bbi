@@ -413,6 +413,10 @@ func updatePersonalZaloAutoReply(ctx context.Context, previous models.Channel, u
 	if err != nil {
 		return false, err
 	}
+	// The transaction below stops when the channel has changed since previous.
+	if previous.StaffZalo() && (enable || next.Enabled || next.Mode == personalZaloInternbotMode) {
+		return false, errStaffZaloNoBot
+	}
 	if next.Mode != current.Mode || next.Mode == personalZaloInternbotMode {
 		updates["personal_zalo_auto_reply_enabled"] = false
 	}

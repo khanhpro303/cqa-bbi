@@ -86,7 +86,7 @@ const router = createRouter({
           path: 'messages',
           name: 'messages',
           component: () => import('../views/Messages.vue'),
-          meta: { perm: 'messages' },
+          meta: { perm: 'messages', fill: true },
         },
         {
           path: 'service-quality',

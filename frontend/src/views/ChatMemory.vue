@@ -312,7 +312,7 @@
         <v-divider />
         <v-card-actions class="flex-wrap">
           <v-btn
-            v-if="['summarized', 'skipped', 'failed'].includes(selectedSession.status)"
+            v-if="closedSessionStatuses.includes(selectedSession.status)"
             variant="text"
             prepend-icon="mdi-refresh"
             :loading="resummarizing"
@@ -320,7 +320,7 @@
           >{{ $t('cm_resummarize') }}</v-btn>
           <BotWaiting v-if="resummarizing" />
           <v-btn
-            v-if="canDeleteMemory && selectedSession.status === 'summarized'"
+            v-if="canDeleteMemory && closedSessionStatuses.includes(selectedSession.status)"
             color="error"
             variant="text"
             prepend-icon="mdi-delete"
@@ -501,6 +501,7 @@ const confirmDelete = computed({
 })
 
 const sessionDialog = ref(false)
+const closedSessionStatuses = ['summarized', 'skipped', 'failed']
 let sessionOpener: HTMLElement | null = null
 const selectedSession = ref<ChatSession | null>(null)
 const transcript = ref<TranscriptLine[]>([])
@@ -654,7 +655,7 @@ async function openProfile(p: ChatProfile) {
 
 function requestDelete(record: ChatMemoryDeleteRecord) {
   if (!canDeleteMemory.value || deleting.value) return
-  if (record.kind === 'session' && (record.row.status !== 'summarized' || resummarizing.value)) return
+  if (record.kind === 'session' && (!closedSessionStatuses.includes(record.row.status) || resummarizing.value)) return
   deleteError.value = ''
   deleteTarget.value = { ...record, tenantId: tenantId.value }
 }

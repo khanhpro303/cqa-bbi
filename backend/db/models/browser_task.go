@@ -28,6 +28,12 @@ type BrowserTask struct {
 	SnapshotURL  string     `gorm:"type:text"`
 	Progress     string     `gorm:"type:text"`
 	ErrorCode    string     `gorm:"size:64"`
+	// The Steel browser of the task, and the saved sign-in it was opened with.
+	RemoteSession string     `gorm:"size:64;not null;default:''"`
+	RemoteLogin   string     `gorm:"size:36;not null;default:''"`
+	RemoteUntil   *time.Time `gorm:"index"`
+	// RemoteParked keeps the browser's page for the person who approves.
+	RemoteParked bool `gorm:"not null;default:false"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }

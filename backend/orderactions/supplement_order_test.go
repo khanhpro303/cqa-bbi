@@ -112,14 +112,19 @@ func TestCommitNumberedOrderFamily(t *testing.T) {
 		}
 	}
 	confirm("", StatusDone, "DH0001", 1)
-	confirm("", StatusFamilyPending, "", 1)
-	erp.orders["DH0001"]["TRANG_THAI_DUYET"] = "2"
+	// The first order is still waiting for approval.
 	confirm("", StatusDone, "DH0001-2", 2)
-	confirm("DH0001", StatusFamilyPending, "", 2)
-	erp.orders["DH0001-2"]["TRANG_THAI_DUYET"] = "2"
+	// Cancelled by hand, and Cloudify returns no status the app knows.
+	erp.orders["DH0001-2"]["TRANG_THAI"] = false
 	confirm("DH0001", StatusDone, "DH0001-3", 3)
-	erp.orders["DH0001-3"]["TRANG_THAI_DUYET"] = "2"
+	// Deleted on Cloudify: its code is never given again.
+	delete(erp.orders, "DH0001-3")
+	confirm("", StatusDone, "DH0001-4", 4)
+	for code := range erp.orders {
+		delete(erp.orders, code)
+	}
+	confirm("", StatusDone, "DH0001-5", 5)
 	erp.unknownNext = true
-	confirm("", StatusUnknown, "DH0001-4", 4)
-	confirm("", StatusFamilyChanged, "", 4)
+	confirm("", StatusUnknown, "DH0001-6", 6)
+	confirm("", StatusFamilyChanged, "", 6)
 }

@@ -27,10 +27,12 @@ type rawConversation struct {
 	UpdatedAt string    `json:"updated_at"`
 	Tags      *[]rawTag `json:"tags"`
 	From      *struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	} `json:"from"`
 	Customers []struct {
 		FBID string `json:"fb_id"`
+		Name string `json:"name"`
 	} `json:"customers"`
 	PageCustomer *struct {
 		PSID string `json:"psid"`

@@ -84,6 +84,11 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = false
 	}
+	// So do the tools that train the vault of notes, for whoever may.
+	for _, tool := range secondBrainTools(true) {
+		served[tool.Name] = true
+		listed[tool.Name] = false
+	}
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
 	auto := agents.Agent{OwnerUserID: "fixture", Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()
@@ -219,6 +224,12 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		}
 		if tool.Group == agents.ToolGroupTeamwork {
 			continue // Requires a signed run of an agent task.
+		}
+		if tool.Name == agents.ToolEmailCustomer {
+			continue // Requires a verified staff turn of an agent it is ticked on.
+		}
+		if tool.Name == agents.ToolReadConversations || tool.Name == agents.ToolProposeReply {
+			continue // Require a signed run of an agent task.
 		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
 			!isShipmentStaffTool(tool.Name) && tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {

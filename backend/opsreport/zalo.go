@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +35,11 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 	}
 	if err := q.Order("name ASC").Find(&channels).Error; err != nil {
 		return section, err
+	}
+	if len(channelIDs) == 0 {
+		// Every channel means the company's: a staff member's own Zalo is only
+		// reported on when it is chosen.
+		channels = slices.DeleteFunc(channels, models.Channel.StaffZalo)
 	}
 	if len(channels) == 0 {
 		section.Included = len(channelIDs) == 0

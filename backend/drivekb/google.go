@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,22 @@ const (
 	ErrInternal    = "internal"
 	// ErrSharingHidden is a folder the Google guard cannot work with.
 	ErrSharingHidden = "sharing_hidden"
+	// ErrAuthor is the Google account for new notes (models.DriveNoteAuthor)
+	// that Google no longer lets the app use.
+	ErrAuthor = "author_signed_out"
+	// ErrAuthorScope is an account that may not make files in the folder with
+	// the narrow access it gave, ErrAuthorHidden one whose files the service
+	// account could not change afterwards.
+	ErrAuthorScope  = "author_needs_access"
+	ErrAuthorHidden = "author_files_hidden"
+	// ErrOAuthApp is the app's own registration with Google (OAuthApp) that
+	// Google does not accept: no account can be used until it is set right.
+	ErrOAuthApp = "google_app_rejected"
+	// ErrStorageFull is an account without room for the file it owns,
+	// ErrFolderFull a folder, drive or account with as many files as Google
+	// allows. More access helps neither.
+	ErrStorageFull = "storage_full"
+	ErrFolderFull  = "folder_full"
 )
 
 // CodeError carries one of the codes above and the cause for the log.
@@ -60,16 +77,22 @@ var (
 	errNotFound = errors.New("drive file not found")
 	// errBadRequest is how Google answers a page token it no longer accepts.
 	errBadRequest = errors.New("drive rejected the request")
+	// errUnexplained is a refusal without a reason.
+	errUnexplained = errors.New("drive refused without a reason")
 	// errTrashed is a root folder that someone moved to the trash.
 	errTrashed = errors.New("the folder is in the trash")
 )
 
 const (
 	googleTokenURL = "https://oauth2.googleapis.com/token"
+	googleRevoke   = "https://oauth2.googleapis.com/revoke"
 	googleDriveURL = "https://www.googleapis.com/drive/v3"
-	driveScope     = "https://www.googleapis.com/auth/drive.readonly"
-	folderMime     = "application/vnd.google-apps.folder"
-	fileFields     = "id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime,driveId"
+	googleUploads  = "https://www.googleapis.com/upload/drive/v3"
+	// driveScope is all the sync asks for. Only the client that saves a note a
+	// person has confirmed (write.go) asks for writeScope.
+	driveScope = "https://www.googleapis.com/auth/drive.readonly"
+	folderMime = "application/vnd.google-apps.folder"
+	fileFields = "id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime,driveId"
 	// sharingFields are asked for on the root folder, and on every file while
 	// the Google guard is on. Google fills them in only for an account that may
 	// share the file.
@@ -116,7 +139,11 @@ type driveFile struct {
 	ModifiedTime time.Time `json:"modifiedTime"`
 	DriveID      string    `json:"driveId"`
 
-	Permissions []drivePermission `json:"permissions,omitempty"`
+	Permissions  []drivePermission `json:"permissions,omitempty"`
+	Capabilities struct {
+		CanEdit        bool `json:"canEdit"`
+		CanAddChildren bool `json:"canAddChildren"`
+	} `json:"capabilities"`
 }
 
 func (f driveFile) isFolder() bool { return f.MimeType == folderMime }
@@ -141,12 +168,16 @@ type driveChange struct {
 	File    *driveFile `json:"file"`
 }
 
-// driveClient talks to the Drive API with a service account.
+// driveClient talks to the Drive API with a service account, or as the person
+// who signed in with refresh (with).
 type driveClient struct {
 	email, keyID string
 	key          *rsa.PrivateKey
+	scope        string
+	refresh      url.Values
 	tokenURL     string
 	baseURL      string
+	uploadURL    string
 	retryDelay   time.Duration
 
 	mu      sync.Mutex
@@ -160,9 +191,26 @@ func newDriveClient(credentials []byte) (*driveClient, error) {
 		return nil, err
 	}
 	return &driveClient{
-		email: c.ClientEmail, keyID: c.PrivateKeyID, key: key,
-		tokenURL: googleTokenURL, baseURL: googleDriveURL, retryDelay: time.Second,
+		email: c.ClientEmail, keyID: c.PrivateKeyID, key: key, scope: driveScope,
+		tokenURL: googleTokenURL, baseURL: googleDriveURL, uploadURL: googleUploads, retryDelay: time.Second,
 	}, nil
+}
+
+// grant is what the client shows Google for an access token.
+func (c *driveClient) grant(now time.Time) (url.Values, error) {
+	if c.refresh != nil {
+		return c.refresh, nil
+	}
+	assertion := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss": c.email, "scope": c.scope, "aud": googleTokenURL,
+		"iat": now.Add(-30 * time.Second).Unix(), "exp": now.Add(55 * time.Minute).Unix(),
+	})
+	assertion.Header["kid"] = c.keyID
+	signed, err := assertion.SignedString(c.key)
+	if err != nil {
+		return nil, coded(ErrCredentials, err)
+	}
+	return url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {signed}}, nil
 }
 
 func (c *driveClient) accessToken(ctx context.Context) (string, error) {
@@ -172,16 +220,10 @@ func (c *driveClient) accessToken(ctx context.Context) (string, error) {
 	if c.token != "" && now.Before(c.expires) {
 		return c.token, nil
 	}
-	assertion := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": c.email, "scope": driveScope, "aud": googleTokenURL,
-		"iat": now.Add(-30 * time.Second).Unix(), "exp": now.Add(55 * time.Minute).Unix(),
-	})
-	assertion.Header["kid"] = c.keyID
-	signed, err := assertion.SignedString(c.key)
+	form, err := c.grant(now)
 	if err != nil {
-		return "", coded(ErrCredentials, err)
+		return "", err
 	}
-	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {signed}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
@@ -192,16 +234,30 @@ func (c *driveClient) accessToken(ctx context.Context) (string, error) {
 		return "", coded(ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-		return "", coded(ErrUnavailable, fmt.Errorf("token status %d", resp.StatusCode))
-	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var out struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
+		Error       string `json:"error"`
 	}
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &out) != nil || out.AccessToken == "" {
-		return "", coded(ErrCredentials, fmt.Errorf("token status %d", resp.StatusCode))
+	if err == nil {
+		err = json.Unmarshal(body, &out)
+	}
+	cause := fmt.Errorf("token status %d %s", resp.StatusCode, out.Error)
+	switch {
+	case resp.StatusCode == http.StatusOK && err == nil && out.AccessToken != "":
+	case resp.StatusCode == http.StatusOK, busyStatus(resp.StatusCode), out.Error == "":
+		// Only Google's own word ends a key or a sign-in, not an answer that
+		// broke off or came from something in between.
+		return "", coded(ErrUnavailable, cause)
+	case c.refresh == nil:
+		return "", coded(ErrCredentials, cause)
+	case slices.Contains([]string{"invalid_client", "deleted_client", "disabled_client"}, out.Error):
+		return "", coded(ErrOAuthApp, cause)
+	default:
+		// invalid_grant is a sign-in that ended, unauthorized_client one that
+		// was given to another registration of the app: a new one mends both.
+		return "", coded(ErrAuthor, cause)
 	}
 	c.token = out.AccessToken
 	c.expires = now.Add(time.Duration(out.ExpiresIn)*time.Second - time.Minute)
@@ -257,6 +313,18 @@ func (c *driveClient) getOnce(ctx context.Context, path string, query url.Values
 	case http.StatusRequestedRangeNotSatisfiable:
 		return nil, false, nil // an empty file has no first byte
 	}
+	retry, err := c.refusal(resp)
+	return nil, retry, err
+}
+
+// busyStatus reports whether a status says that Google cannot answer just now.
+func busyStatus(status int) bool {
+	return status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+}
+
+// refusal reads an answer that is not a success, and whether asking again at
+// once may help.
+func (c *driveClient) refusal(resp *http.Response) (retry bool, err error) {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var failure struct {
 		Error struct {
@@ -274,22 +342,33 @@ func (c *driveClient) getOnce(ctx context.Context, path string, query url.Values
 	cause := fmt.Errorf("drive status %d %s", resp.StatusCode, reason)
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, false, errNotFound
+		return false, errNotFound
 	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusGone:
-		return nil, false, coded(ErrUnavailable, errBadRequest)
+		return false, coded(ErrUnavailable, errBadRequest)
 	case resp.StatusCode == http.StatusUnauthorized:
+		// The access token may end early. Whether the key or the sign-in still
+		// counts is told when the next try asks for a new one (accessToken).
 		c.mu.Lock()
 		c.token = ""
 		c.mu.Unlock()
-		return nil, false, coded(ErrCredentials, cause)
-	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500,
-		reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
-		return nil, true, coded(ErrUnavailable, cause)
-	case reason == "accessNotConfigured":
-		return nil, false, coded(ErrAPIDisabled, cause)
-	default:
-		return nil, false, coded(ErrForbidden, cause)
+		return true, coded(ErrUnavailable, cause)
+	case busyStatus(resp.StatusCode), reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
+		return true, coded(ErrUnavailable, cause)
+	case resp.StatusCode == http.StatusForbidden && reason == "":
+		// Google gives the reason of every refusal that is about rights.
+		return true, coded(ErrUnavailable, fmt.Errorf("%w: %w", errUnexplained, cause))
 	}
+	switch reason {
+	case "dailyLimitExceeded", "sharingRateLimitExceeded", "UrlLeaseLimitExceeded":
+		return false, coded(ErrUnavailable, cause) // later, not in a few seconds
+	case "storageQuotaExceeded":
+		return false, coded(ErrStorageFull, cause)
+	case "teamDriveFileLimitExceeded", "numChildrenInNonRootLimitExceeded", "activeItemCreationLimitExceeded":
+		return false, coded(ErrFolderFull, cause)
+	case "accessNotConfigured":
+		return false, coded(ErrAPIDisabled, cause)
+	}
+	return false, coded(ErrForbidden, cause)
 }
 
 func (c *driveClient) getJSON(ctx context.Context, path string, query url.Values, out any) error {
@@ -425,6 +504,31 @@ func (c *driveClient) content(ctx context.Context, id string, head, maxBytes int
 		rangeHeader = fmt.Sprintf("bytes=0-%d", head-1)
 	}
 	return c.get(ctx, "/files/"+url.PathEscape(id), url.Values{"alt": {"media"}, "supportsAllDrives": {"true"}}, rangeHeader, maxBytes)
+}
+
+// revisions lists the checksums of what a file has held, oldest first. Google
+// shows them to whoever may change the file, and keeps them for 30 days.
+func (c *driveClient) revisions(ctx context.Context, id string) ([]string, error) {
+	query := url.Values{"pageSize": {"1000"}, "fields": {"nextPageToken,revisions(md5Checksum)"}}
+	var out []string
+	for {
+		var page struct {
+			NextPageToken string `json:"nextPageToken"`
+			Revisions     []struct {
+				MD5 string `json:"md5Checksum"`
+			} `json:"revisions"`
+		}
+		if err := c.getJSON(ctx, "/files/"+url.PathEscape(id)+"/revisions", query, &page); err != nil {
+			return nil, err
+		}
+		for _, r := range page.Revisions {
+			out = append(out, r.MD5)
+		}
+		if page.NextPageToken == "" {
+			return out, nil
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
 }
 
 var driveIDExpr = regexp.MustCompile(`^[A-Za-z0-9_-]{10,128}$`)

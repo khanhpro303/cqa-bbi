@@ -157,6 +157,17 @@ func personalZaloTurnContinues(req personalZaloChatbotRequest) bool {
 	return false
 }
 
+// personalZaloAnsweredSince reports whether the account has written after the
+// last message of the sender before this one: this one starts anew.
+func personalZaloAnsweredSince(req personalZaloChatbotRequest) bool {
+	for i := len(req.RecentMessages) - 1; i >= 0; i-- {
+		if message := req.RecentMessages[i]; strings.TrimSpace(message.Text) != "" {
+			return message.FromAccount
+		}
+	}
+	return false
+}
+
 func parsePersonalZaloInternbotHandover(reply string) (bool, string, string) {
 	first, rest, _ := strings.Cut(strings.TrimSpace(reply), "\n")
 	if strings.Trim(strings.TrimSpace(first), "*`") != engine.HumanReviewMarker {

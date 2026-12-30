@@ -52,6 +52,20 @@ func TestLinkedManagerAnswersSalesQuestionMySQL(t *testing.T) {
 	if !reply.Handled || !strings.Contains(reply.Ack, "NVAAAA") || !strings.Contains(reply.Ack, "NVBBBB") {
 		t.Fatalf("linked manager was not recognised: %+v (identity %+v)", reply, identity)
 	}
+	// "Ok" in front of the code of a note draft that waits is about the draft.
+	if err := db.DB.AutoMigrate(&models.DriveNoteDraft{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.DriveNoteDraft{}) })
+	none := models.KnowledgeTagList{}
+	draft := models.DriveNoteDraft{ID: pkg.NewUUID(), TenantID: tenant, UserID: manager, Status: models.NoteDraft, Code: "4821",
+		TagsBefore: none, Tags: none, Done: none, Skipped: none, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
+	insert(&draft)
+	for text, answers := range map[string]bool{"Ok lưu 4821": false, "ok lưu 4821\nkhoan đã": false, "Ok lưu 9999": false, "ok 4821": true, "đồng ý": true} {
+		if req.Text = text; personalZaloSalesManagerReply(ctx, req, identity).Handled != answers {
+			t.Errorf("%q answers the sales question: %v", text, !answers)
+		}
+	}
 	identity.StaffUserID = ""
 	if personalZaloSalesManagerReply(ctx, req, identity).Handled {
 		t.Fatal("staff without a CQA user answered a question")

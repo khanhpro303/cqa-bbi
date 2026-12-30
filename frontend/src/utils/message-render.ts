@@ -1,3 +1,5 @@
+import { isVideoFile, isVideoName } from '../components/messages/messageFiles'
+
 export interface ReminderMessageView {
   title?: string
   description?: string
@@ -121,7 +123,7 @@ function isLikelyImageUrl(url: string): boolean {
 }
 
 export function archivedMediaCaption(content: string, contentType: string, attachments: string): string | undefined {
-  if (contentType !== 'image' && contentType !== 'file') return undefined
+  if (contentType !== 'image' && contentType !== 'file' && contentType !== 'video') return undefined
   const payload = parseJsonObject(content)
   if (!payload) return undefined
 
@@ -131,7 +133,16 @@ export function archivedMediaCaption(content: string, contentType: string, attac
   } catch {
     return undefined
   }
-  if (!Array.isArray(files) || !files.some(file =>
+  if (!Array.isArray(files)) return undefined
+
+  // A video plays from the channel's address too, so it needs no copy of ours.
+  if (contentType !== 'image' && files.some(file => isRecord(file) && isVideoFile(file))) {
+    // Zalo titles a video sent as a file with its name, which is no caption.
+    const caption = parseString(payload.description) || (contentType === 'video' ? parseString(payload.title) : '')
+    return parseHttpUrl(caption) || isVideoName(caption) ? '' : caption
+  }
+
+  if (contentType === 'video' || !files.some(file =>
     isRecord(file) && file.type === contentType && parseString(file.local_path).split('/')[2] === 'personal-zalo',
   )) {
     return undefined
@@ -140,6 +151,22 @@ export function archivedMediaCaption(content: string, contentType: string, attac
   if (contentType === 'file') return ''
   const caption = parseString(payload.description) || parseString(payload.title)
   return parseHttpUrl(caption) ? '' : caption
+}
+
+/**
+ * A message taken back on Zalo. The channel then holds what Zalo tells about it, the ids of
+ * the message and nothing a person wrote (personal-zalo-gateway, listener `undo`).
+ */
+export function isRecalledMessage(content: string): boolean {
+  if (!content.includes('"deleteMsg"')) return false
+  const root = parseJsonObject(content)
+  return !!root && 'globalMsgId' in root && 'cliMsgId' in root && 'deleteMsg' in root
+}
+
+/** The still picture Zalo sends with a video, when it sends one. */
+export function videoPoster(content: string): string {
+  const url = parseHttpUrl(parseJsonObject(content)?.thumb)
+  return url.startsWith('https:') ? url : ''
 }
 
 export function parseImageMessagePayload(content: string): ImageMessageView | null {

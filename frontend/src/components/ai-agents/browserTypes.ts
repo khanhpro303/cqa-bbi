@@ -1,10 +1,5 @@
-export const BROWSER_ACTIONS = [
-  { value: 'browser_click', title: 'Nhấn nút hoặc liên kết' },
-  { value: 'browser_type', title: 'Nhập văn bản' },
-  { value: 'browser_fill_form', title: 'Điền biểu mẫu' },
-  { value: 'browser_select_option', title: 'Chọn tùy chọn' },
-  { value: 'browser_press_key', title: 'Nhấn phím' },
-] as const
+// What an agent may do on a page besides reading it. Names: bw_act_<value>.
+export const BROWSER_ACTIONS = ['browser_click', 'browser_type', 'browser_fill_form', 'browser_select_option', 'browser_press_key'] as const
 
 export interface BrowserHealth {
   active: number
@@ -27,6 +22,19 @@ export interface BrowserTenantSettings {
   open_sites?: boolean
   sites: BrowserSite[]
   health?: BrowserHealth | null
+  // Absent when the server can't use Steel browsers.
+  steel?: { has_key: boolean; required: boolean } | null
+}
+
+/** A website sign-in kept at Steel. Agents reuse it without seeing a password. */
+export interface BrowserLogin {
+  id: string
+  name: string
+  site: string
+  state: 'needed' | 'signing_in' | 'saving' | 'ready'
+  // This person opened the last sign-in window. Nobody else can use it.
+  mine?: boolean
+  signed_in_at?: string | null
 }
 
 export interface BrowserAgentGrant {
@@ -36,14 +44,25 @@ export interface BrowserAgentGrant {
   entries: string[]
   tools: string[]
   flow_id: string
+  logins?: string[]
+  login_options?: BrowserLogin[]
   sites?: BrowserSite[]
   tenant_enabled?: boolean
   open_sites?: boolean
 }
 
+// The server explains what a person can fix in `message`; its codes are not for them.
 export function browserError(error: any, fallback: string): string {
-  if (error?.response?.status === 404) return 'Browser MCP chưa được bật trên máy chủ.'
-  return error?.response?.data?.message || error?.response?.data?.error || fallback
+  return error?.response?.data?.message || fallback
+}
+
+// Without a browser service on the server these routes do not exist.
+export function browserMissing(error: any): boolean {
+  return error?.response?.status === 404 && !error.response.data?.message
+}
+
+export function siteHost(site: string): string {
+  return site.replace(/^https:\/\//, '')
 }
 
 export function isExactHTTPSURL(value: string): boolean {

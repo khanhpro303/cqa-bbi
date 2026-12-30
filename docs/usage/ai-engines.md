@@ -6,8 +6,8 @@ Trang **AI Engines** gom các kết nối và hướng dẫn mà chatbot, agent 
 
 - Cần quyền **AI Engines — Xem** để mở trang.
 - Cần quyền **AI Engines — Sửa** để lưu prompt và các cấu hình được phép.
-- Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser và Firecrawl, đồng thời chạy kiểm tra kết nối Langflow.
-- **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Browser MCP.
+- Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser, Firecrawl và Steel, đồng thời chạy kiểm tra kết nối Langflow.
+- **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Trình duyệt MCP (Steel).
 
 Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công ty đang mở](../admin/users.md) trước khi yêu cầu thay đổi.
 
@@ -18,10 +18,35 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 | Mục | Dùng để làm gì | Kiểm tra sau khi đổi |
 | --- | --- | --- |
 | **Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ trạng thái phía trên cho biết chatbot đang sẵn sàng hay thiếu cấu hình. | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
-| **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ. Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
-| **Browser MCP** | Cấu hình trình duyệt dùng chung khi người quản lý chỉ có quyền AI Engines. Nếu có quyền sửa AI Agents, cấu hình và cấp quyền cho từng agent nằm ở **Agents AI**. | Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
+| **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ, và [lời dặn bot về từng công cụ](#loi-dan-ve-cong-cu). Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
+| **Trình duyệt MCP (Steel)** | API key Steel, website agent được mở, đăng nhập website đã lưu, công tắc bật và giới hạn mỗi tác vụ. Dùng chung cho mọi agent. Quyền của từng agent nằm ở **Agents AI**. | Trang ghi **Đã thiết lập xong** khi đủ bước. Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 
 Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent Native nằm ở [Agents AI](../admin/agents.md).
+
+#### Lời dặn về công cụ của bot {#loi-dan-ve-cong-cu}
+
+Nhóm **Công cụ của bot** có lời dặn của các công cụ mà CQA đưa cho bot: khi nào gọi, trả lời ra sao. Các mục xếp theo loại công cụ (sản phẩm, đơn hàng, công nợ, việc nội bộ, SePay...). Tìm được bằng tên, nội dung hoặc mã công cụ, ví dụ `lookup_order`.
+
+- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo. Riêng flow Langflow cũ chạy không theo agent vẫn dùng bảng công cụ lưu trong flow, nên cần làm mới danh sách trên node MCP Tools.
+- **Quy tắc và lời dặn**: tra sản phẩm, đơn hàng, công nợ có thêm các mục **Quy tắc chung khi tra...** và quy tắc theo người hỏi (khách, nhân viên, Internbot, việc được giao). Khi quy tắc và lời dặn của một công cụ trái nhau thì bot theo quy tắc, nên hãy sửa cả hai nếu bạn đổi cách làm.
+- **Quy tắc nằm trong prompt khác**: tư vấn sản phẩm, khách hỏi qua ảnh, tra không ra hàng, đặt hàng khi chưa chốt được mã, gom hàng và chốt giỏ, báo tin nội bộ. Mở prompt chứa quy tắc đó, dưới **Phần cố định** có nút dẫn tới đúng mục để sửa.
+- **Ô trong ngoặc nhọn** như `{gioi_han_ngay}` là phần hệ thống tự điền: tham số, giới hạn, quy tắc an toàn mà công cụ đang chạy theo. Đặt ô ở đâu trong câu cũng được, nhưng phải giữ đủ các ô thì mới lưu được. Phần **Bot sẽ đọc** hiện câu hoàn chỉnh; phần hệ thống điền có thể khác theo người hỏi, kênh và quyền của lượt chat.
+- Vài công cụ có nhiều lời dặn: cho khách, cho nhân viên, cho chat Zalo, cho Hỏi CQA hoặc cho việc được giao. Tên mục hoặc dòng mô tả ghi rõ dùng ở đâu.
+- Lời dặn của công cụ giao hàng, vận chuyển, tìm tài liệu, gợi ý sản phẩm, lịch sử nhập hàng, số tài khoản nhận tiền, cách viết mail cho khách và cách tra khuyến mãi vẫn ở nhóm cũ. Nhóm **Công cụ của bot** có dòng dẫn tới từng mục đó.
+- Công cụ của [trình duyệt MCP](../admin/browser-tasks.md) do bên cung cấp trình duyệt mô tả, nên không sửa ở đây. Cổng MCP cho [AI bên ngoài](../admin/mcp.md) dùng mô tả riêng.
+- Sau khi bạn sửa một lời dặn, AI [tự gắn lại công cụ](../admin/agents.md#ai-tu-gan-cong-cu-cho-chu-đe) cho các hướng dẫn nghiệp vụ có liên quan ở **Agents AI**, chạy nền ở lượt chat kế tiếp. Chủ đề bạn đã tự chọn công cụ thì giữ nguyên.
+- Lời dặn chỉ thay đổi cách bot dùng công cụ, không mở thêm quyền: bot vẫn chỉ đọc được dữ liệu mà lượt chat được phép.
+
+#### Khi có bản mặc định mới {#ban-mac-dinh-moi}
+
+Prompt bạn đã chỉnh luôn được giữ nguyên khi app cập nhật. Nếu bản cập nhật đổi bản mặc định của prompt đó, trang hiện thông báo và nhãn **Có bản mặc định mới**. Mở prompt để xem câu nào đã đổi, rồi chọn:
+
+- **Giữ bản của tôi**: hệ thống tiếp tục dùng bản của bạn, thông báo tắt cho tới lần đổi sau.
+- **Dùng bản mặc định mới**: đưa bản mặc định mới vào ô soạn, bấm **Lưu** để áp dụng. Đổi ý thì bấm **Quay lại bản của tôi**.
+
+Bạn chưa chọn thì hệ thống vẫn dùng bản của bạn. Bản mặc định mới có thêm phần hệ thống tự điền thì bot đọc phần đó ở cuối bản của bạn, cho tới khi bạn chèn ô vào chỗ mong muốn. Riêng prompt có mã bắt buộc, như mã chuyển nhân viên: bản của bạn thiếu mã mới thì hệ thống đọc bản mặc định, cho tới khi bạn chèn mã rồi lưu. Trang ghi rõ mã còn thiếu.
+
+Prompt chỉnh từ trước ngày 29/12/2026 được so với bản mặc định của ngày đó trở đi, nên không báo các thay đổi cũ hơn. Hai prompt hệ thống của CRM chưa có thông báo này.
 
 ### Dữ liệu
 
@@ -55,7 +80,7 @@ Tài liệu chatbot, Google Drive và quyền đọc tài liệu được quản
 
 - Kiểm tra đang ở đúng công ty.
 - Kiểm tra quyền **AI Engines** và vai trò Owner/Admin trong **Người dùng**.
-- **Browser MCP** có thể chuyển sang trang **Agents AI** khi người dùng có quyền sửa AI Agents.
+- **Trình duyệt MCP (Steel)** chỉ hiện cho Owner và Admin có quyền xem AI Engines.
 - KiotViet và SePay không hiện cho thành viên thường.
 - Nút mở **Agents AI** chỉ hiện khi người dùng có quyền xem AI Agents.
 

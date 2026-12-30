@@ -74,9 +74,14 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 		FolderID: folder.ID, FolderName: truncateRunes(folder.Name, 255), SharedDriveID: folder.DriveID, Enabled: true,
 		MaxFileKB: settings.MaxFileKB, LoadFromHour: settings.LoadFromHour, LoadToHour: settings.LoadToHour,
 	}
+	author, err := GetAuthor(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	moved := false
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Read under the lock: the guard may have been switched on, or another
 		// folder connected, meanwhile.
 		var held []models.DriveKnowledgeSource
@@ -101,10 +106,19 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 		if len(held) == 0 || held[0].FolderID == folder.ID {
 			return nil
 		}
+		// The account for new notes was let into the previous folder only.
+		moved = true
+		if err := tx.Delete(&models.DriveNoteAuthor{}, "tenant_id = ? AND folder_id <> ?", tenantID, folder.ID).Error; err != nil {
+			return err
+		}
 		// Notes of the previous folder close now, not when the new one has
 		// been listed. Those found in both come back with that listing.
 		return markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
 	})
+	if err == nil && moved && author != nil && author.FolderID != folder.ID {
+		s.forget(ctx, *author)
+	}
+	return err
 }
 
 // SaveSettings changes the limits only.
@@ -131,19 +145,55 @@ func updateConnected(ctx context.Context, tenantID string, values map[string]any
 		Where("tenant_id = ? AND enabled = ?", tenantID, true).Updates(values).Error
 }
 
-// Disconnect forgets the key file and hides every note at once. The copies
-// are purged after the same grace period as a deleted note.
+// Disconnect forgets the key file and the account for new notes, and hides
+// every note at once. The copies are purged after the same grace period as a
+// deleted note.
 func (s *Service) Disconnect(ctx context.Context, tenantID string) error {
-	now := s.now()
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := updateSource(tx, tenantID, map[string]any{
-			"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,
-			"sync_requested_at": nil, "next_check_at": nil, "error": "", "error_count": 0,
-		}); err != nil {
-			return err
-		}
-		return markRemoved(tx, tenantID, now, "removed_at IS NULL")
+	var author *models.DriveNoteAuthor
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		author, err = s.disconnect(tx, tenantID)
+		return err
 	})
+	if err == nil && author != nil {
+		s.forget(ctx, *author)
+	}
+	return err
+}
+
+// disconnect returns the account that was removed, if any: its access ends
+// (forget) once tx is committed.
+func (s *Service) disconnect(tx *gorm.DB, tenantID string) (*models.DriveNoteAuthor, error) {
+	// The source first: ConnectAuthor holds it while it keeps an account.
+	if err := updateSource(tx, tenantID, map[string]any{
+		"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,
+		"sync_requested_at": nil, "next_check_at": nil, "error": "", "error_count": 0,
+	}); err != nil {
+		return nil, err
+	}
+	// As it is now, whatever tx has read before.
+	author, err := authorOf(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(&models.DriveNoteAuthor{}, "tenant_id = ?", tenantID).Error; err != nil {
+		return nil, err
+	}
+	return author, markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
+}
+
+// DeleteTenant forgets the folder of a company that is deleted in tx, with the
+// drafts. The caller runs endAccess once tx is committed: Google cannot be told
+// that an access did not end after all.
+func (s *Service) DeleteTenant(tx *gorm.DB, tenantID string) (endAccess func(context.Context), err error) {
+	author, err := s.disconnect(tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) {
+		if author != nil {
+			s.forget(ctx, *author)
+		}
+	}, tx.Delete(&models.DriveNoteDraft{}, "tenant_id = ?", tenantID).Error
 }
 
 func markRemoved(tx *gorm.DB, tenantID string, at time.Time, where string, args ...any) error {

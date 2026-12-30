@@ -10,7 +10,7 @@ import (
 )
 
 // Every task prompt in the AI Engine registry (engine.TaskPrompts) falls in
-// one of four kinds, and a test keeps the lists below complete:
+// one of five kinds, and a test keeps the lists below complete:
 //
 //   - standalonePrompts run their own AI call (classifiers, summaries,
 //     matchers). Agents do not change them.
@@ -19,6 +19,8 @@ import (
 //     (handover, group, customer card, session), not about a tool.
 //   - toolRules are added only when the answering agent has a tool they
 //     are about, so a debt agent is not taught stock rules it cannot use.
+//   - tool texts (engine.TaskKindTool) word an MCP tool in a tool list, for
+//     the agents that have it. Each names its tools itself (toolNeed).
 //   - messageTemplates are not prompts: the code sends them to people as is
 //     (engine.TaskKindMessage), so agents never add them to a prompt.
 
@@ -70,6 +72,8 @@ var toolRules = map[string]ruleNeed{
 	// The search_knowledge tool description: the MCP server lists the tool
 	// only to agents that have it.
 	engine.PromptKnowledgeTool: needKnowledge,
+	// Comes in the answer of second_brain_read, not in a bot's prompt.
+	engine.PromptSecondBrainSkill: {tools: []string{ToolSecondBrainRead, ToolSecondBrainDraft}},
 	// Tool descriptions of the recommender: listed only to agents that
 	// have the tool.
 	engine.PromptRecommendTool:       {tools: []string{ToolRecommendProducts}},
@@ -82,6 +86,8 @@ var toolRules = map[string]ruleNeed{
 	// The staff shipment tools' descriptions.
 	engine.PromptShipmentAssignTool: {tools: []string{ToolAssignShipment}},
 	engine.PromptShipmentDraftTool:  {tools: []string{ToolDraftShipment}},
+	// How the email_customer tool writes to a customer.
+	engine.PromptCustomerEmailTool: {tools: []string{ToolEmailCustomer}},
 	// The lookup_payment_account tool description.
 	engine.PromptPaymentAccountTool: {tools: []string{ToolLookupPaymentAccount}},
 
@@ -113,6 +119,8 @@ var sharedRules = []string{
 	engine.PromptMyAssistantSchedules,
 	// Files, web and tagged agents: added in the in-app chat alone.
 	engine.PromptAppChatAbilities,
+	// The customer conversation a chat was opened beside, there alone.
+	engine.PromptAppChatConversation,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
@@ -136,6 +144,8 @@ var messageTemplates = []string{
 	engine.PromptMyAssistantAsks,
 	engine.PromptMyAssistantDone,
 	engine.PromptMyAssistantCustomerDraft,
+	engine.PromptCustomerEmailFrame,
+	engine.PromptCustomerEmailReadBack,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
@@ -171,6 +181,7 @@ var standalonePrompts = []string{
 	engine.PromptIntentClassifier,
 	engine.PromptBusinessScope,      // added to the classifiers' prompts
 	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
+	engine.PromptSecondBrainIntent,  // likewise
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,
@@ -212,11 +223,21 @@ var standalonePrompts = []string{
 	engine.PromptAgentMemoryGuard,
 }
 
+// toolNeed is the tools that make a task prompt relevant: a tool rule's, or
+// the tools a tool text describes.
+func toolNeed(prompt engine.TaskPrompt) (ruleNeed, bool) {
+	if prompt.Kind == engine.TaskKindTool {
+		return ruleNeed{tools: prompt.DescribesTools}, true
+	}
+	need, ok := toolRules[prompt.Key]
+	return need, ok
+}
+
 // TaskPromptRunWhen describes the task's existing runtime conditions for the
 // AI Engine prompt editor, using the same tool requirements as Plan.UsesRule.
 func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
-	need, ok := toolRules[prompt.Key]
-	if !ok {
+	need, ok := toolNeed(prompt)
+	if !ok || prompt.Kind == engine.TaskKindTool { // its own words say who reads it
 		return prompt.Description
 	}
 	names := slices.Concat(need.tools, need.groups)
@@ -417,7 +438,8 @@ func ruleTools(need ruleNeed) []string {
 // agent has one of tools), "standalone" (its own AI call) or "message"
 // (text sent to people as is).
 func TaskPromptScope(key string) (scope string, tools []string) {
-	if need, ok := toolRules[key]; ok {
+	prompt, _ := engine.LookupTaskPrompt(key)
+	if need, ok := toolNeed(prompt); ok {
 		return "tool", ruleTools(need)
 	}
 	switch {
@@ -430,12 +452,15 @@ func TaskPromptScope(key string) (scope string, tools []string) {
 }
 
 // ToolRules maps each tool to the AI Engine rules it adds to an agent's
-// prompt, for the agent editor.
+// prompt, for the agent editor. The texts that word the tool itself are not
+// among them.
 func ToolRules() map[string][]string {
 	out := map[string][]string{}
-	for key, need := range toolRules {
-		for _, t := range ruleTools(need) {
-			out[t] = append(out[t], key)
+	for _, prompt := range engine.TaskPrompts() {
+		if need, ok := toolRules[prompt.Key]; ok {
+			for _, t := range ruleTools(need) {
+				out[t] = append(out[t], prompt.Key)
+			}
 		}
 	}
 	for t := range out {
@@ -521,7 +546,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			out.Rules.Prompt += "\n\n" + read(engine.PromptProductAdvice)
 		}
 	case g.Complaints:
-		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt
+		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt(g.TenantID)
 		rules = append(rules, PromptPart{Key: "guest_complaint_only", Title: "Chỉ tiếp nhận khiếu nại (agent không có tài liệu)", Source: "shared", Text: out.Rules.Prompt})
 	}
 	if g.Complaints {
@@ -538,7 +563,7 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 			images = engine.PromptPZKnowledgeImages
 		}
 		out.Rules.Images = read(images)
-		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide()})
+		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide(g.TenantID)})
 	}
 	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, rules)
 	out.Setup.Guest = true

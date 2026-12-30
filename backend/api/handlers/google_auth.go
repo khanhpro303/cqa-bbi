@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -38,6 +39,7 @@ const (
 	// cookie is gone still returns to the page it came from.
 	googleSignInState = "signin_"
 	googleLinkState   = "link_"
+	googleDriveState  = "drive_" // knowledge_drive_training.go
 )
 
 var (
@@ -57,6 +59,8 @@ type GoogleAuthHandler struct {
 	tokenURL     string
 	httpClient   *http.Client
 	now          func() time.Time
+	// connectAuthor keeps the account that makes new notes on Google Drive.
+	connectAuthor func(ctx context.Context, tenantID string, who drivekb.NewAuthor) error
 }
 
 // googleFlow is one trip to Google. It travels in a sealed cookie, which binds
@@ -71,6 +75,21 @@ type googleFlow struct {
 	UserID         string `json:"user_id,omitempty"`
 	CredentialHash string `json:"credential_hash,omitempty"`
 	ReturnPath     string `json:"return_path,omitempty"`
+	// Set when an admin lets the app make notes in the company's folder.
+	TenantID string `json:"tenant_id,omitempty"`
+	FolderID string `json:"folder_id,omitempty"`
+	Scope    string `json:"scope,omitempty"` // asked besides who they are
+}
+
+// purpose is what the state of f starts with.
+func (f googleFlow) purpose() string {
+	switch {
+	case f.TenantID != "":
+		return googleDriveState
+	case f.UserID != "":
+		return googleLinkState
+	}
+	return googleSignInState
 }
 
 type googleClaims struct {
@@ -78,6 +97,14 @@ type googleClaims struct {
 	EmailVerified bool   `json:"email_verified"`
 	Nonce         string `json:"nonce"`
 	jwt.RegisteredClaims
+}
+
+// googleGrant is what Google gave for a code: who they are, and what else they
+// allowed.
+type googleGrant struct {
+	googleClaims
+	RefreshToken string
+	Scopes       []string
 }
 
 func NewGoogleAuthHandler(cfg *config.Config) *GoogleAuthHandler {
@@ -93,7 +120,8 @@ func NewGoogleAuthHandler(cfg *config.Config) *GoogleAuthHandler {
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now: time.Now,
+		now:           time.Now,
+		connectAuthor: drivekb.New(cfg).ConnectAuthor,
 	}
 }
 
@@ -107,7 +135,7 @@ func (h *GoogleAuthHandler) PublicConfig(c *gin.Context) {
 
 // StartSignIn returns the Google address to continue at.
 func (h *GoogleAuthHandler) StartSignIn(c *gin.Context) {
-	h.start(c, googleSignInState, googleFlow{})
+	h.start(c, googleFlow{})
 }
 
 // StartLink does the same for a signed-in user who confirmed their password.
@@ -124,12 +152,12 @@ func (h *GoogleAuthHandler) StartLink(c *gin.Context) {
 	if !ok {
 		return
 	}
-	h.start(c, googleLinkState, googleFlow{
+	h.start(c, googleFlow{
 		UserID: user.ID, CredentialHash: hashFacebookOAuthSecret(user.PasswordHash), ReturnPath: safeFacebookAccountReturnPath(req.ReturnPath),
 	})
 }
 
-func (h *GoogleAuthHandler) start(c *gin.Context, purpose string, flow googleFlow) {
+func (h *GoogleAuthHandler) start(c *gin.Context, flow googleFlow) {
 	c.Header("Cache-Control", "no-store")
 	if !h.enabled() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "google_login_not_configured"})
@@ -148,7 +176,7 @@ func (h *GoogleAuthHandler) start(c *gin.Context, purpose string, flow googleFlo
 	if origin == "" {
 		origin = getBaseURL(c)
 	}
-	flow.State, flow.Nonce, flow.Verifier = purpose+secrets[0], secrets[1], secrets[2]
+	flow.State, flow.Nonce, flow.Verifier = flow.purpose()+secrets[0], secrets[1], secrets[2]
 	flow.RedirectURI, flow.ExpiresAt = origin+googleCallbackPath, h.now().Add(googleFlowTTL).Unix()
 	raw, err := json.Marshal(flow)
 	if err == nil {
@@ -165,6 +193,12 @@ func (h *GoogleAuthHandler) start(c *gin.Context, purpose string, flow googleFlo
 		"client_id": {h.clientID}, "redirect_uri": {flow.RedirectURI}, "response_type": {"code"}, "scope": {"openid email"},
 		"state": {flow.State}, "nonce": {flow.Nonce}, "prompt": {"select_account"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
+	}
+	if flow.Scope != "" {
+		// A token that outlives the visit comes only with a fresh consent.
+		query.Set("scope", "openid email "+flow.Scope)
+		query.Set("access_type", "offline")
+		query.Set("prompt", "select_account consent")
 	}
 	c.JSON(http.StatusOK, gin.H{"redirect_url": googleAuthorizeURL + "?" + query.Encode()})
 }
@@ -192,10 +226,10 @@ func (h *GoogleAuthHandler) openFlow(c *gin.Context, state string) (googleFlow, 
 		return flow, false
 	}
 	return flow, flow.State != "" && subtle.ConstantTimeCompare([]byte(flow.State), []byte(state)) == 1 &&
-		h.now().Unix() < flow.ExpiresAt && strings.HasPrefix(state, googleLinkState) == (flow.UserID != "")
+		h.now().Unix() < flow.ExpiresAt && strings.HasPrefix(state, flow.purpose())
 }
 
-// Callback is where Google returns to, for both signing in and linking.
+// Callback is where Google returns to, whatever the flow is for.
 func (h *GoogleAuthHandler) Callback(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	state := c.Query("state")
@@ -203,6 +237,10 @@ func (h *GoogleAuthHandler) Callback(c *gin.Context) {
 	finish := func(result string) {
 		if strings.HasPrefix(state, googleLinkState) {
 			c.Redirect(http.StatusFound, safeFacebookAccountReturnPath(flow.ReturnPath)+"?google_link="+url.QueryEscape(result))
+			return
+		}
+		if strings.HasPrefix(state, googleDriveState) {
+			c.Redirect(http.StatusFound, driveAuthorReturn(flow, result))
 			return
 		}
 		c.Redirect(http.StatusFound, "/login?google_login="+url.QueryEscape(result))
@@ -223,7 +261,7 @@ func (h *GoogleAuthHandler) Callback(c *gin.Context) {
 		finish("oauth_denied")
 		return
 	}
-	claims, err := h.exchange(c.Request.Context(), code, flow)
+	grant, err := h.exchange(c.Request.Context(), code, flow)
 	if err != nil {
 		log.Printf("[google-auth] verification failed: ip=%s error=%v", c.ClientIP(), err)
 		if errors.Is(err, errGoogleUnavailable) {
@@ -233,60 +271,66 @@ func (h *GoogleAuthHandler) Callback(c *gin.Context) {
 		}
 		return
 	}
-	account := models.GoogleIdentity{Subject: claims.Subject, Email: strings.ToLower(strings.TrimSpace(claims.Email))}
-	if flow.UserID != "" {
+	account := models.GoogleIdentity{Subject: grant.Subject, Email: strings.ToLower(strings.TrimSpace(grant.Email))}
+	switch flow.purpose() {
+	case googleDriveState:
+		finish(h.keepDriveAuthor(c, flow, grant, account.Email))
+	case googleLinkState:
 		finish(h.link(c, flow, account))
-		return
+	default:
+		finish(h.signIn(c, account))
 	}
-	finish(h.signIn(c, account))
 }
 
 // exchange trades the code for the ID token and checks that it was issued by
 // Google, to this app, for this flow. The token comes straight from Google
 // over TLS, which stands in for checking its signature:
 // https://developers.google.com/identity/openid-connect/openid-connect#obtainuserinfo
-func (h *GoogleAuthHandler) exchange(ctx context.Context, code string, flow googleFlow) (googleClaims, error) {
-	var claims googleClaims
+func (h *GoogleAuthHandler) exchange(ctx context.Context, code string, flow googleFlow) (googleGrant, error) {
+	var grant googleGrant
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "client_id": {h.clientID}, "client_secret": {h.clientSecret},
 		"redirect_uri": {flow.RedirectURI}, "code_verifier": {flow.Verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return claims, err
+		return grant, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
-		return claims, fmt.Errorf("%w: %v", errGoogleUnavailable, err)
+		return grant, fmt.Errorf("%w: %v", errGoogleUnavailable, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil || resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
-		return claims, fmt.Errorf("%w: token status %d", errGoogleUnavailable, resp.StatusCode)
+		return grant, fmt.Errorf("%w: token status %d", errGoogleUnavailable, resp.StatusCode)
 	}
 	var out struct {
-		IDToken string `json:"id_token"`
+		IDToken      string `json:"id_token"`
+		RefreshToken string `json:"refresh_token"`
+		Scope        string `json:"scope"`
 	}
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &out) != nil || out.IDToken == "" {
-		return claims, fmt.Errorf("%w: token status %d", errGoogleRejected, resp.StatusCode)
+		return grant, fmt.Errorf("%w: token status %d", errGoogleRejected, resp.StatusCode)
 	}
-	if _, _, err := jwt.NewParser().ParseUnverified(out.IDToken, &claims); err != nil {
-		return claims, fmt.Errorf("%w: unreadable ID token", errGoogleRejected)
+	grant.RefreshToken, grant.Scopes = out.RefreshToken, strings.Fields(out.Scope)
+	if _, _, err := jwt.NewParser().ParseUnverified(out.IDToken, &grant.googleClaims); err != nil {
+		return grant, fmt.Errorf("%w: unreadable ID token", errGoogleRejected)
 	}
 	validator := jwt.NewValidator(jwt.WithAudience(h.clientID), jwt.WithExpirationRequired(), jwt.WithLeeway(time.Minute), jwt.WithTimeFunc(h.now))
-	if err := validator.Validate(claims); err != nil {
-		return claims, fmt.Errorf("%w: %v", errGoogleRejected, err)
+	if err := validator.Validate(grant.googleClaims); err != nil {
+		return grant, fmt.Errorf("%w: %v", errGoogleRejected, err)
 	}
 	switch {
-	case claims.Issuer != "https://accounts.google.com" && claims.Issuer != "accounts.google.com":
-		return claims, fmt.Errorf("%w: issuer", errGoogleRejected)
-	case subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(flow.Nonce)) != 1:
-		return claims, fmt.Errorf("%w: nonce", errGoogleRejected)
-	case claims.Subject == "" || claims.Email == "" || !claims.EmailVerified:
-		return claims, fmt.Errorf("%w: no verified account", errGoogleRejected)
+	case grant.Issuer != "https://accounts.google.com" && grant.Issuer != "accounts.google.com":
+		return grant, fmt.Errorf("%w: issuer", errGoogleRejected)
+	case subtle.ConstantTimeCompare([]byte(grant.Nonce), []byte(flow.Nonce)) != 1:
+		return grant, fmt.Errorf("%w: nonce", errGoogleRejected)
+	case grant.Subject == "" || grant.Email == "" || !grant.EmailVerified:
+		return grant, fmt.Errorf("%w: no verified account", errGoogleRejected)
 	}
-	return claims, nil
+	return grant, nil
 }
 
 // signIn starts a session for the user who linked this Google account.

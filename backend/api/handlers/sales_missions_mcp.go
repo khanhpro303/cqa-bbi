@@ -33,11 +33,8 @@ func salesMissionMCPTools() []erpMCPTool {
 	price := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []erpMCPTool{
-		{
+		worded(toolWords(engine.PromptToolSalesOffer, nil), erpMCPTool{
 			Name: agents.ToolSalesMissionOffer,
-			Description: "Nhiệm vụ bán hàng: hỏi hệ thống trước khi chào khách một mức giá thấp hơn giá đang chào, và ghi lại giá khách trả. " +
-				"price là giá mỗi đơn vị bạn định chào (VNĐ, ví dụ 1650000). customer_price là giá mỗi đơn vị khách vừa trả. " +
-				"allowed=true thì được nói giá đó với khách; allowed=false thì không nói giá đó và làm theo message.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -49,13 +46,9 @@ func salesMissionMCPTools() []erpMCPTool {
 				"required":             []string{"mission_id"},
 				"additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolSalesClose, nil), erpMCPTool{
 			Name: agents.ToolSalesMissionClose,
-			Description: "Kết thúc nhiệm vụ bán hàng khi đã rõ kết quả. outcome=agreed khi khách đồng ý rõ ràng giá (price, VNĐ mỗi đơn vị) và số lượng (quantity): " +
-				"hệ thống tự gửi bản xác nhận đơn cho khách hoặc báo quản lý. Lô theo cả dòng mà khách chỉ lấy một phần thì truyền items (từng mã và số lượng khách lấy); lấy cả lô thì bỏ items. " +
-				"outcome=declined khi khách từ chối dứt khoát. " +
-				"outcome=needs_manager khi cần người phụ trách. note là tóm tắt ngắn cho quản lý." + cartRichMessageNote,
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -83,12 +76,9 @@ func salesMissionMCPTools() []erpMCPTool {
 				"required":             []string{"mission_id", "outcome"},
 				"additionalProperties": false,
 			},
-		},
-		{
+		}),
+		worded(toolWords(engine.PromptToolSalesAsk, nil), erpMCPTool{
 			Name: agents.ToolSalesMissionAsk,
-			Description: "Nhiệm vụ bán hàng: nhắn người phụ trách xin ý kiến khi khách đòi giá hoặc điều kiện bạn không được tự quyết. " +
-				"question là câu hỏi ngắn, đủ ý (khách muốn gì, đổi lại khách cam kết gì). price là giá mỗi đơn vị khách đòi nếu có (VNĐ). " +
-				"Sau khi hỏi, nói khách chờ một chút; khi người phụ trách trả lời, hệ thống tự nhắn tiếp cho khách. Mỗi lúc chỉ một câu hỏi chờ.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -99,7 +89,7 @@ func salesMissionMCPTools() []erpMCPTool {
 				"required":             []string{"mission_id", "question"},
 				"additionalProperties": false,
 			},
-		},
+		}),
 	}
 }
 

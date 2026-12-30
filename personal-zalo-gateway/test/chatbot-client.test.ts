@@ -99,7 +99,7 @@ test('chatbot eligibility rejects replay-prone and non-customer events', () => {
     { ...eligible, threadId: '99999' },
     { ...eligible, msgId: '' },
     { ...eligible, timestamp: now - 120_001 },
-    { ...eligible, content: 'x'.repeat(2_001) },
+    { ...eligible, threadType: 'group' as const, threadId: '99999', content: 'x'.repeat(2_001) },
     { ...eligible, content: 'Bạn và An đã trở thành bạn bè' },
     { ...eligible, rawData: { message_type: 'chat.photo' } },
     { ...eligible, sourceContentIsString: false },
@@ -123,6 +123,22 @@ test('chatbot eligibility rejects replay-prone and non-customer events', () => {
     ...photo,
     attachments: [{ type: 'image', url: 'http://photo.zdn.vn/order.jpg' }],
   }, now), false);
+});
+
+test('a 1:1 text that is too long goes to CQA cut and marked, a group one does not', () => {
+  const now = Date.now();
+  const long = { ...message(now), content: `  ${'x'.repeat(1_999)}😀 phần cuối` };
+  assert.equal(isChatbotEligibleMessage(long, now), true);
+  const request = buildChatbotRequest(account, long, deployment, now);
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.equal(payload.text, `${'x'.repeat(1_999)}……`);
+  assert.ok(payload.text.length > 2_000);
+  assert.equal(payload.text_too_long, true);
+  const short = buildChatbotRequest(account, { ...long, content: 'x'.repeat(2_000) }, deployment, now);
+  assert.ok(short);
+  assert.equal('text_too_long' in JSON.parse(short.body), false);
+  assert.equal(buildChatbotRequest(account, { ...long, threadType: 'group', threadId: '99999' }, deployment, now), null);
 });
 
 test('an image-only turn sends bounded signed image references without fake text', () => {

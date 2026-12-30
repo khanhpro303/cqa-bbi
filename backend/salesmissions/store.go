@@ -492,7 +492,7 @@ func Refresh(ctx context.Context, m *models.SalesMission) {
 				notify(ctx, *m, "Đã lên đơn trên Cloudify", "")
 			}
 		case action.Status == orderactions.StatusFailed || action.Status == orderactions.StatusUnknown ||
-			action.Status == orderactions.StatusFamilyChanged || action.Status == orderactions.StatusFamilyPending:
+			action.Status == orderactions.StatusFamilyChanged:
 			note := "Cloudify chưa ghi được đơn (" + action.Status + "). Cần nhân viên kiểm tra và lên đơn."
 			if transition(ctx, m, map[string]any{"status": StatusNeedsManager, "outcome": note},
 				models.SalesMissionEvent{Kind: EventOrderFailed, Actor: ActorSystem, Text: note}) {

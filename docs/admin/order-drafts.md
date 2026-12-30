@@ -48,13 +48,13 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
 
 Mỗi tài khoản ERP có một mã cha cho các đơn chatbot tạo tự động trong ngày, tính theo giờ Việt Nam. Đơn đầu dùng mã cha, ví dụ `DH0001`. Lần thứ hai dùng `DH0001-2`, sau đó là `DH0001-3`. Khách khác và ngày mới nhận mã cha tiếp theo từ cùng dãy số. Quy tắc áp dụng cho giỏ hàng, nháp tạo trực tiếp và nhiệm vụ bán hàng.
 
-Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm tra đúng nhóm đơn đó trên Cloudify. Mã con mới chỉ được cấp khi các đơn còn hiệu lực trước đó đã được duyệt. Hậu tố của đơn đã hủy vẫn được tính khi chọn số tiếp theo.
+Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm tra nhóm đơn đó trên Cloudify có đúng của khách không. Khách chốt đơn mới thì bot tạo đơn mới với mã con tiếp theo, dù đơn trước đang chờ duyệt, đã duyệt hay đã hủy. Số của đơn bot đã tạo không được dùng lại, kể cả khi đơn đó đã hủy hoặc đã xóa. Nếu lần ghi trước chưa rõ kết quả và Cloudify chưa thấy đơn đó, chatbot chưa cấp mã mới để tránh ghi hai lần.
 
 ### Sửa cách bot lên đơn
 
-AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
+AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Lời dặn của từng công cụ giỏ hàng, tạo, sửa và huỷ đơn nằm ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu). Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
 
-Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
+Lượt chạy theo agent tự nhận danh sách mới. Với flow Langflow cũ chạy không theo agent, mở node MCP Tools trong các flow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
 
 ## Luồng xử lý (bản nháp sửa, huỷ đơn)
 
@@ -117,4 +117,4 @@ Ba quyền mới, **mặc định tắt**: `order_create`, `order_update`, `orde
 - Nhân viên (bot nội bộ): AI Engines → phân quyền bot nội bộ → bật "Tạo đơn / Sửa đơn / Huỷ đơn (chatbot)". Khác với quyền đọc, bot nội bộ chưa cấu hình thì **không** có quyền ghi.
 - Khách hàng: CRM → nhóm → phân quyền ERP → bật các quyền trên cho nhóm.
 
-Sau khi deploy, mở node MCP Tools trong flow Langflow và làm mới danh sách tool, để agent thấy ba tool `draft_order_*`.
+Lượt chạy theo agent tự nhận danh sách mới. Với flow Langflow cũ chạy không theo agent, mở node MCP Tools và làm mới danh sách tool, để agent thấy ba tool `draft_order_*`.

@@ -92,15 +92,21 @@ function decodeMedia(filename: string, contentType: string, data: Buffer): Inter
     return { filename, data };
   }
   if (data.length > maxImageBytes) return undefined;
-  const dimensions = contentType === 'image/png' && /\.png$/i.test(filename) && data.length >= 24 &&
-    data.subarray(0, pngSignature.length).equals(pngSignature) && data.readUInt32BE(8) === 13 && data.toString('ascii', 12, 16) === 'IHDR'
-    ? { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
+  const dimensions = contentType === 'image/png' && /\.png$/i.test(filename)
+    ? pngDimensions(data)
     : contentType === 'image/jpeg' && /\.jpe?g$/i.test(filename) ? jpegDimensions(data) : undefined;
   if (!dimensions || !dimensions.width || !dimensions.height || dimensions.width * dimensions.height > 20_000_000) return undefined;
   return { filename, data, ...dimensions };
 }
 
-function jpegDimensions(data: Buffer): { width: number; height: number } | undefined {
+export function pngDimensions(data: Buffer): { width: number; height: number } | undefined {
+  return data.length >= 24 && data.subarray(0, pngSignature.length).equals(pngSignature) &&
+    data.readUInt32BE(8) === 13 && data.toString('ascii', 12, 16) === 'IHDR'
+    ? { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
+    : undefined;
+}
+
+export function jpegDimensions(data: Buffer): { width: number; height: number } | undefined {
   if (data[0] !== 0xff || data[1] !== 0xd8) return undefined;
   let offset = 2;
   while (offset + 3 < data.length && data[offset++] === 0xff) {

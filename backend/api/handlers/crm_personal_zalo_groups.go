@@ -135,7 +135,7 @@ func personalZaloGroupMode(channel models.Channel) string {
 	return personalZaloChatbotMode
 }
 
-// loadPersonalZaloAccounts reads the tenant's active personal accounts. With
+// loadPersonalZaloAccounts reads the company's active personal accounts. With
 // only, it reads that channel and what it knows about that one group.
 func loadPersonalZaloAccounts(tx *gorm.DB, tenantID string, only *personalZaloGroupBot) ([]*personalZaloAccount, error) {
 	var channels []models.Channel
@@ -144,8 +144,12 @@ func loadPersonalZaloAccounts(tx *gorm.DB, tenantID string, only *personalZaloGr
 	if only != nil {
 		query = query.Where("id = ?", only.ChannelID)
 	}
-	if err := query.Order("name, id").Find(&channels).Error; err != nil || len(channels) == 0 {
+	if err := query.Order("name, id").Find(&channels).Error; err != nil {
 		return nil, err
+	}
+	// A staff member's own Zalo serves no CRM group, and its groups are theirs.
+	if channels = slices.DeleteFunc(channels, models.Channel.StaffZalo); len(channels) == 0 {
+		return nil, nil
 	}
 	accounts := make([]*personalZaloAccount, len(channels))
 	byChannel := make(map[string]*personalZaloAccount, len(channels))

@@ -74,7 +74,11 @@
                 </v-alert>
               </section>
               <template v-if="editChannelType === 'personal_zalo_import'">
-                <section class="settings-section">
+                <section v-if="initialChannel?.staff_account" class="settings-section staff-zalo" data-testid="edit-staff-zalo">
+                  <img :src="ZALO_LOGO_URL" alt="" width="20" height="20" />
+                  <p class="text-body-2 text-medium-emphasis mb-0">{{ $t('channel_staff_no_bot') }}</p>
+                </section>
+                <section v-else class="settings-section">
                   <PersonalZaloBotModePicker
                     :model-value="editBotSettings.chatbot_mode"
                     :disabled="!canManageBotMode || saving"
@@ -100,6 +104,14 @@
                   </template>
                 </section>
               </template>
+              <section v-if="pancakePagePrefix(editChannelType)" class="settings-section">
+                <div class="settings-section__heading">
+                  <v-icon icon="mdi-key-outline" size="20" />
+                  <span>{{ $t('pancake_connection') }}</span>
+                </div>
+                <v-text-field :model-value="initialChannel?.external_id" :label="$t('pancake_page_id')" readonly density="compact" class="mb-3" hide-details />
+                <v-text-field v-model="pageToken" :label="$t('pancake_page_token_new')" type="password" autocomplete="off" density="compact" :hint="$t('pancake_page_token_new_hint')" persistent-hint data-testid="pancake-page-token" />
+              </section>
               <section class="settings-section">
                 <div class="settings-section__heading">
                   <v-icon icon="mdi-sync-circle" size="20" />
@@ -273,7 +285,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useChannelStore, type Channel } from '../../stores/channels'
 import { useChatbotStore } from '../../stores/chatbot'
-import { channelTypeLabel } from '../../utils/channel'
+import { PANCAKE_ERRORS, ZALO_LOGO_URL, channelTypeLabel, pancakePagePrefix } from '../../utils/channel'
 import ChannelAvatar from './ChannelAvatar.vue'
 import ComplaintCaseSettings from './ComplaintCaseSettings.vue'
 import InternalWorkAlertSettings from './InternalWorkAlertSettings.vue'
@@ -318,6 +330,8 @@ const casualQuietRule = (v: unknown) => {
 
 const saving = ref(false)
 const saveError = ref('')
+/** A new Pancake Page token, for the channels reached through Pancake. */
+const pageToken = ref('')
 const editTab = ref('general')
 const editorBody = ref<HTMLElement>()
 watch(editTab, () => {
@@ -443,6 +457,7 @@ watch(open, (isOpen, _, onCleanup) => {
   const metadata = readMetadata(channel.metadata)
   editTab.value = 'general'
   saveError.value = ''
+  pageToken.value = ''
   initialChannel.value = { ...channel }
   personalAlertGroups.value = { groups: [], status: 'ready' }
   personalGroupsStaffOnly.value = false
@@ -595,6 +610,7 @@ async function saveEdit() {
   const payload: Record<string, unknown> = {}
   if (editForm.name && editForm.name !== channel.name) payload.name = editForm.name
   if (editForm.is_active !== channel.is_active) payload.is_active = editForm.is_active
+  if (pageToken.value.trim()) payload.page_access_token = pageToken.value.trim()
   if (Object.keys(changes).length) {
     // Zalo accepts a patch. Facebook replaces the full metadata object.
     payload.metadata = JSON.stringify(isZaloChatbotChannel.value ? changes : { ...editOriginalMeta, ...settings })
@@ -614,6 +630,7 @@ async function saveEdit() {
     const response = isAxiosError<{ error?: string; details?: string }>(error) ? error.response?.data : undefined
     const errorLabels = {
       ai_agents_off: 'ag_off_error',
+      staff_account_no_bot: 'channel_staff_no_bot',
       internbot_enable_separately: 'personal_zalo_internbot_save_mode_first',
       internbot_supervisor_unavailable: 'personal_zalo_internbot_group_unavailable',
       personal_zalo_roster_unavailable: 'personal_zalo_internbot_groups_unavailable',
@@ -621,7 +638,7 @@ async function saveEdit() {
       personal_zalo_alert_confirmation_required: 'personal_zalo_alert_confirmation_required',
       personal_zalo_alert_confirmation_forbidden: 'personal_zalo_alert_confirmation_forbidden',
     } as const
-    const label = response?.error && errorLabels[response.error as keyof typeof errorLabels]
+    const label = response?.error && (errorLabels[response.error as keyof typeof errorLabels] || (pageToken.value && PANCAKE_ERRORS[response.error]))
     saveError.value = label ? t(label) : response?.details || t('error')
   } finally {
     saving.value = false
@@ -761,6 +778,8 @@ async function saveEdit() {
 .editor-content { padding: 18px 20px; }
 .channel-editor__panel { min-width: 0; padding: 6px 2px 0; }
 .general-panel { display: grid; gap: 12px; padding: 0; }
+.staff-zalo { display: flex; align-items: center; gap: 10px; }
+.staff-zalo img { flex: none; border-radius: 5px; }
 .settings-section {
   min-width: 0;
   padding: 16px;

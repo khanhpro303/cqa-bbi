@@ -36,9 +36,28 @@ Khi mục có hội thoại tương ứng, bấm vào mục đó để mở chi 
 
 ## Biểu đồ và chi phí
 
-Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và số tin trả lời của nhân viên theo ngày. Biểu đồ chi phí thể hiện xu hướng chi phí AI theo ngày.
+Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và số tin trả lời của nhân viên theo ngày.
 
-Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Chi phí AI](/usage/cost-logs).
+Biểu đồ **Chi phí AI theo ngày** dành cho người có quyền **Nhật ký**. Mỗi cột tách 5 khoản lớn nhất và **Khác**, theo đúng khoảng ngày đang chọn. Bấm một khoản hoặc một cột để xem sâu hơn ngay trên thẻ, đổi cách chia ở nút **Theo nhóm việc**. Nút **Nhật ký chi phí** mở trang đầy đủ ở đúng chỗ đang xem.
+
+Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Nhật ký chi phí](/usage/cost-logs).
+
+## Trạng thái dịch vụ
+
+Thẻ này kiểm tra những phần CQA đang chạy trên đó, mỗi phút một lần khi bạn mở Trang chủ. Bấm nút làm mới để kiểm tra ngay.
+
+| Dòng | Kiểm tra gì |
+| --- | --- |
+| API Server | Máy chủ có trả lời không |
+| Database | Kết nối cơ sở dữ liệu |
+| Hàng đợi tin nhắn | Kết nối hàng đợi nhận tin từ kênh chat |
+| Bộ xử lý tin nhắn | Tiến trình trả lời có đang chạy, tin có bị dồn hay đang thử lại không |
+| Lịch chạy tự động | Bộ lập lịch đồng bộ và tác vụ định kỳ |
+| Đồng bộ kênh chat | Kết quả lần đồng bộ gần nhất của các kênh đang bật trong công ty, trừ Zalo cá nhân (tin được đẩy vào, không đồng bộ theo lịch) |
+
+Mọi thành viên đều thấy trạng thái. Người có quyền **AI Engines · Xem** thấy thêm số kênh đang lỗi. Thẻ không gọi thử Langflow, ERP hay nền tảng chat. Muốn kiểm tra chatbot đầy đủ, mở trang [AI Engines](/usage/ai-engines).
+
+Nếu không lấy được kết quả, thẻ báo không kiểm tra được thay vì giữ trạng thái cũ.
 
 ## Ảnh công ty
 

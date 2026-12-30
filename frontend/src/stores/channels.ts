@@ -23,6 +23,9 @@ export interface Channel {
   import_secret?: string
   import_secret_masked?: string
   account_owners?: PersonalZaloAccountOwner[]
+  /** The account is a staff member's own Zalo: that of `staff_owner` in the list, '' while it has no owner. */
+  staff_account?: boolean
+  staff_owner?: string
   created_at: string
 }
 
@@ -146,6 +149,7 @@ export const useChannelStore = defineStore('channels', () => {
     for (const channel of new Set([listedChannel, detailedChannel])) {
       if (!channel) continue
       const changes = { ...payload }
+      delete changes.page_access_token // written, never shown
       const mergesMetadata = channel.channel_type === 'zalo_oa' || channel.channel_type === 'personal_zalo_import'
       if (mergesMetadata && typeof payload.metadata === 'string' && payload.metadata) {
         try {
@@ -200,15 +204,17 @@ export const useChannelStore = defineStore('channels', () => {
   async function fetchAccountOwners(tenantId: string, channelId: string) {
     const { data } = await api.get(`/tenants/${tenantId}/channels/${channelId}/account-owners`)
     accountOwners.value = data.account_owners || []
-    return accountOwners.value
+    return { owners: accountOwners.value, staff: data.staff_account === true, account: (data.account_external_id || '') as string }
   }
 
-  async function updateAccountOwners(tenantId: string, channelId: string, owners: PersonalZaloAccountOwner[]) {
-    const { data } = await api.put(`/tenants/${tenantId}/channels/${channelId}/account-owners`, { account_owners: owners })
+  /** `staff`: the account is its owner's own Zalo, not the company's. */
+  async function updateAccountOwners(tenantId: string, channelId: string, owners: PersonalZaloAccountOwner[], staff: boolean) {
+    const { data } = await api.put(`/tenants/${tenantId}/channels/${channelId}/account-owners`, { account_owners: owners, staff_account: staff })
     accountOwners.value = data.account_owners || []
     const channel = currentChannel.value
     if (channel?.id === channelId && channel.tenant_id === tenantId) {
       channel.account_owners = accountOwners.value
+      channel.staff_account = data.staff_account === true
     }
     return accountOwners.value
   }

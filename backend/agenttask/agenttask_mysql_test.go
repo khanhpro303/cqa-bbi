@@ -46,7 +46,7 @@ func mysqlFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sql.Close() })
-	if err := gdb.AutoMigrate(&models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.AIAgent{},
+	if err := gdb.AutoMigrate(&models.AppSetting{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.AIAgent{},
 		&models.AppSetting{}, &models.Tenant{}, &models.User{}, &models.UserTenant{}); err != nil {
 		t.Fatal(err)
 	}

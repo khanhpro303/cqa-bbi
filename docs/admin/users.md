@@ -18,6 +18,8 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
 - [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây. Ai dùng được chat cũng gửi được file cho trợ lý đọc; tra web theo công tắc của Owner; tag agent để giao việc cần quyền sửa **Trợ lý cá nhân** (trợ lý riêng) hoặc **AI Agents** (agent của công ty).
 - Quyền **Hỏi CQA qua Telegram** mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin; người đó tự nối bot của mình, xem [Dùng qua Telegram](./app-chat.md#telegram).
+- Quyền **Train second brain** cũng mặc định tắt, trừ Owner, và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin, xem [Train bằng chat](./drive-knowledge.md#train-bang-chat).
+- Quyền **Nhắn bằng Zalo công ty** cho người có Sửa **Hội thoại** tự nhắn khách bằng bot Zalo và Zalo OA của công ty, ở trang **Tin nhắn** và qua Hỏi CQA. Owner, Admin luôn có. Chiến dịch và nhiệm vụ bán hàng theo quyền **CRM** và quyền nhiệm vụ như trước. Member đang trả lời được khách khi tính năng này ra mắt thì được giữ quyền; bỏ của ai thì chỉnh ở đây. Nhắn bằng [Zalo của chính mình](/usage/messages#nhan-bang-zalo-nao) không cần quyền này.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu
@@ -26,7 +28,7 @@ Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trư�
 
 | Màn hình | Quyền cần xem lại |
 | --- | --- |
-| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại** |
+| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại**. Xem: đọc hội thoại. Sửa: [trả lời khách](/usage/messages#tra-loi-khach) từ CQA và xuất nhiều hội thoại. Trả lời bằng bot Zalo, Zalo OA cần thêm **Nhắn bằng Zalo công ty**. |
 | [Chất lượng CSKH](/usage/service-quality) | **Chất lượng CSKH**. Xem tin gốc cần thêm Hội thoại. |
 | [Tác vụ AI](/usage/jobs) và kết quả | **Công việc**. Một số tác vụ cần thêm quyền đối với nguồn dữ liệu. |
 | [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn và [Dropship](/usage/dropship) |
@@ -57,6 +59,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 | **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
 | **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
 | **Hỏi CQA qua Telegram** | Cần Sửa. Tự nối bot Telegram riêng để chat với [Hỏi CQA](./app-chat.md#telegram) theo đúng quyền của mình. Nội dung đi qua máy chủ Telegram. |
+| **Train second brain** | Cần Sửa. Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong [kho Google Drive](./drive-knowledge.md#train-bang-chat), kể cả [nạp từ file](./drive-knowledge.md#train-file). Bot chỉ ghi khi người đó xác nhận. |
 | **Sales agent** | Agent và bộ điều phối bán hàng. Quyền **Nhiệm vụ bán hàng** tiếp tục dùng để vận hành nhiệm vụ. |
 
 Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Langflow, Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.

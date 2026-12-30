@@ -378,8 +378,8 @@ describe('ConfirmZaloDialog', () => {
     expect(wrapper.find('[data-testid="zalo-confirm"]').exists()).toBe(false)
   })
 
-  it('says to sign in with the right account when the link is not theirs', async () => {
-    mocks.get.mockRejectedValue({ response: { status: 404 } })
+  it.each([403, 404])('says to sign in with the right account when the link is not theirs (%i)', async (status) => {
+    mocks.get.mockRejectedValue({ response: { status } })
     const wrapper = open()
     await flushPromises()
     expect(wrapper.find('[data-testid="zalo-error"]').text()).toBe('ma_zalo_not_found')

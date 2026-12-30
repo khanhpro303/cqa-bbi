@@ -2,9 +2,12 @@ package agenttask
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/fileread"
@@ -155,6 +158,23 @@ func (b Toolbox) readFile(ctx context.Context, t models.AgentTask, c Caller, id 
 	return b.reader(t, c, f).Read(ctx, f.Name, f.Data, q, page, question)
 }
 
+// fileQuery is which part of a file a call asks for.
+func fileQuery(args map[string]json.RawMessage) (q fileread.Query, page int, question string) {
+	str := func(key string) (v string) {
+		_ = json.Unmarshal(args[key], &v)
+		return v
+	}
+	number := func(key string) int {
+		n, _ := strconv.Atoi(strings.Trim(string(args[key]), `"`))
+		return n
+	}
+	q = fileread.Query{Find: strings.TrimSpace(str("find")), From: number("from")}
+	if sheet := str("sheet"); strings.TrimSpace(sheet) != "" {
+		q.Sheet = sheet // as it is: "Tháng 1" and "Tháng 1 " may both be there
+	}
+	return q, number("page"), strings.TrimSpace(str("question"))
+}
+
 // reader reads f for the run c of task t.
 func (b Toolbox) reader(t models.AgentTask, c Caller, f models.AgentTaskFile) FileReader {
 	r := FileReader{
@@ -167,12 +187,19 @@ func (b Toolbox) reader(t models.AgentTask, c Caller, f models.AgentTaskFile) Fi
 		},
 		Keep: func(ctx context.Context, page int, seen Seen) { b.Store.keepReading(ctx, f, page, seen) },
 	}
-	if b.Look != nil {
-		r.Look = func(ctx context.Context, p fileread.Picture, question string) (Seen, error) {
-			return b.Look(ctx, t, c, p, question)
-		}
-	}
+	r.Look = b.lookFor(t, c)
 	return r
+}
+
+// lookFor has a model that sees read pictures for the run c of task t; nil when
+// the server has none.
+func (b Toolbox) lookFor(t models.AgentTask, c Caller) func(ctx context.Context, p fileread.Picture, question string) (Seen, error) {
+	if b.Look == nil {
+		return nil
+	}
+	return func(ctx context.Context, p fileread.Picture, question string) (Seen, error) {
+		return b.Look(ctx, t, c, p, question)
+	}
 }
 
 // FileReader answers read_file with one file, wherever it is kept: with a task,
@@ -180,7 +207,8 @@ func (b Toolbox) reader(t models.AgentTask, c Caller, f models.AgentTaskFile) Fi
 type FileReader struct {
 	// Look has a model that sees read a picture; nil when the server has none.
 	Look func(ctx context.Context, p fileread.Picture, question string) (Seen, error)
-	// Kept are the pages copied out before; Keep keeps one more.
+	// Kept are the pages copied out before; Keep keeps one more. Both are nil
+	// for a file whose pages are not kept.
 	Kept func(ctx context.Context) (map[int]Seen, error)
 	Keep func(ctx context.Context, page int, seen Seen)
 }

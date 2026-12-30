@@ -350,8 +350,10 @@ describe('Cloudify order watch card', () => {
     expect(wrapper.get('[data-testid="delivery-template-preview"]').text()).toContain('đang')
     expect(wrapper.get('[data-testid="delivery-completed-preview"]').text()).toContain('đã được giao')
     expect(wrapper.get('[data-testid="delivery-carrier-preview"]').text()).toContain('{ma_van_don}')
-    expect(wrapper.get('select[aria-label="Sự kiện báo giao hàng"]').text()).toContain('Bảng kê hoàn thành (đã giao)')
-    expect(wrapper.get('select[aria-label="Sự kiện báo giao hàng"]').text()).toContain('ĐVVC đã lấy hàng (đơn không có bảng kê)')
+    for (const kind of snapshot.settings.delivery_notify_kinds) {
+      expect(wrapper.get<HTMLInputElement>(`input[data-testid="notice-switch-${kind}"]`).element.checked).toBe(true)
+    }
+    expect(wrapper.get<HTMLInputElement>('input[data-testid="notice-switch-delivery_status"]').element.checked).toBe(false)
     const events = wrapper.get('[data-testid="watch-events"]').text()
     expect(events).toContain('Lên bảng kê giao')
     expect(events).toContain('Đã giao')
@@ -371,6 +373,115 @@ describe('Cloudify order watch card', () => {
       template_delivery_carrier: 'Đơn {ma_don}: mã vận đơn {ma_van_don}',
       template_delivery_completed: 'Đơn {ma_don} đã được giao ạ', delivery_endpoint: '',
     })
+  })
+
+  it('turns a milestone on beside its template and keeps it a draft until saved', async () => {
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const unsaved = () => wrapper!.get('[data-testid="unsaved-sections"]').text()
+    expect(unsaved()).toBe('')
+
+    await wrapper.get('input[data-testid="notice-switch-delivery_carrier"]').setValue(true)
+    await wrapper.get('input[aria-label="Mẫu tin: đơn mới"]').setValue('Đơn {ma_don} đã được tạo')
+    await wrapper.get('input[aria-label="Tin riêng cho chủ nhóm (có giá): đơn mới"]').setValue('Đơn {ma_don} của nhóm {nhom}')
+    await wrapper.get('input[aria-label="API bảng kê (không bắt buộc)"]').setValue('giao_hang_bang_ke/search')
+    expect(puts).toHaveLength(0)
+    expect(unsaved()).toBe('Chưa lưu: Đơn hàng, Giao hàng, Nhóm có chủ nhóm, Quét và webhook')
+    expect(wrapper.get('[data-testid="cloudify-section-delivery"]').text()).toContain('2/4')
+
+    await wrapper.get('[data-testid="save-watch"]').trigger('click')
+    await flushPromises()
+    expect(puts).toHaveLength(1)
+    expect(puts[0]).toMatchObject({
+      notify_kinds: ['created', 'status_changed'],
+      delivery_notify_kinds: ['delivery_started', 'delivery_carrier'],
+      template_created: 'Đơn {ma_don} đã được tạo',
+      template_owner_created: 'Đơn {ma_don} của nhóm {nhom}',
+      delivery_endpoint: 'giao_hang_bang_ke/search',
+    })
+    expect(unsaved()).toBe('')
+
+    // Off and on again is the same choice, whatever the order it was picked in.
+    await wrapper.get('input[data-testid="notice-switch-created"]').setValue(false)
+    expect(unsaved()).toBe('Chưa lưu: Đơn hàng')
+    await wrapper.get('input[data-testid="notice-switch-created"]').setValue(true)
+    expect(unsaved()).toBe('')
+  })
+
+  it('shows one section at a time and saves the debt hold with its own button', async () => {
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('Cấu hình chi tiết'))!.trigger('click')
+    await flushPromises()
+    const shown = () => wrapper!.findAll<HTMLElement>('.settings-section').filter(node => node.element.style.display !== 'none').map(node => node.get('h3').text())
+    const visible = (id: string) => wrapper!.get<HTMLElement>(`[data-testid="${id}"]`).element.style.display !== 'none'
+    expect(shown()).toEqual(['Báo tiến độ đơn hàng'])
+
+    const titles: Record<string, string> = {
+      delivery: 'Báo tiến độ giao hàng', owners: 'Nhóm có chủ nhóm', payment: 'VietQR thanh toán',
+      connection: 'Chu kỳ và phạm vi quét', events: 'Thay đổi gần đây', debt: 'Giữ đơn khi nợ quá hạn',
+    }
+    for (const [key, title] of Object.entries(titles)) {
+      await wrapper.get(`[data-testid="cloudify-section-${key}"]`).trigger('click')
+      expect(shown()).toEqual([title])
+      expect(wrapper.get(`[data-testid="cloudify-section-${key}"]`).attributes('aria-current')).toBe('true')
+    }
+    expect(visible('save-debt-hold')).toBe(true)
+    expect(visible('save-watch')).toBe(false)
+    await wrapper.get('input[aria-label="Mã KH miễn cảnh báo"]').setValue('S001')
+    expect(wrapper.get('[data-testid="unsaved-sections"]').text()).toBe('Chưa lưu: Giữ đơn khi nợ quá hạn')
+    await wrapper.get('[data-testid="save-debt-hold"]').trigger('click')
+    await flushPromises()
+    expect(debtHoldPuts).toHaveLength(1)
+    expect(puts).toHaveLength(0)
+    expect(wrapper.get('[data-testid="unsaved-sections"]').text()).toBe('')
+
+    await wrapper.get('select[data-testid="cloudify-section-select"]').setValue('delivery')
+    expect(shown()).toEqual(['Báo tiến độ giao hàng'])
+    expect(visible('save-watch')).toBe(true)
+  })
+
+  it('says which switch outside the dialog holds the notices back', async () => {
+    const texts = async (settings: Record<string, boolean>) => {
+      wrapper?.unmount()
+      snapshot = payload()
+      Object.assign(snapshot.settings, { watch_enabled: true, notify_enabled: true, owner_notify_enabled: true, delivery_watch_enabled: true, delivery_notify_enabled: true }, settings)
+      wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+      await flushPromises()
+      return ['orders', 'delivery', 'owners'].map(key => {
+        const alert = wrapper!.find(`[data-testid="${key}-off"]`)
+        return alert.exists() ? alert.text() : ''
+      })
+    }
+    expect(await texts({})).toEqual(['', '', ''])
+    const [orders, delivery, owners] = await texts({ notify_enabled: false, delivery_watch_enabled: false })
+    expect(orders).toContain('“Nhắn Zalo cho khách khi có thay đổi”')
+    expect(orders).toContain('Chủ nhóm vẫn nhận tin riêng khi có đơn mới')
+    expect(delivery).toContain('“Theo dõi bảng kê giao hàng”')
+    expect(owners).toContain('chỉ gửi tin riêng cho chủ nhóm khi có đơn mới')
+    const both = await texts({ notify_enabled: false, owner_notify_enabled: false, delivery_notify_enabled: false })
+    expect(both[0]).not.toContain('Chủ nhóm vẫn nhận')
+    expect(both[1]).toContain('“Nhắn khách theo tiến độ bảng kê”')
+    expect(both[2]).toContain('“Gửi đơn có giá riêng cho chủ nhóm”')
+    const watchOff = await texts({ watch_enabled: false })
+    expect(watchOff[0]).toContain('“Theo dõi đơn hàng Cloudify”')
+    expect(watchOff[2]).toContain('“Theo dõi đơn hàng Cloudify”')
+  })
+
+  it('lets a person without edit rights read every section and change nothing', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { settings: 'r' } }
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant', readonly: true }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    for (const id of ['save-watch', 'save-debt-hold', 'cloudify-section-debt', 'debt-hold-settings']) {
+      expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    }
+    const switches = wrapper.findAll<HTMLInputElement>('input[data-testid^="notice-switch-"]')
+    expect(switches).toHaveLength(9)
+    expect(switches.every(node => node.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.findAll('[data-testid="notice-row"] input[aria-label]').filter(node => node.attributes('type') !== 'checkbox'))
+      .toHaveLength(13)
+    expect(wrapper.find('button[data-testid="cloudify-section-connection"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid^="order-notify-kind-"]').every(chip => chip.attributes('disabled') === 'true')).toBe(true)
   })
 
   it('previews unsaved account details and saves named profiles with a receipt choice', async () => {

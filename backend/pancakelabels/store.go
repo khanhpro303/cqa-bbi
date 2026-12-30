@@ -99,7 +99,33 @@ func SavePageToken(database *gorm.DB, channel models.Channel, token, key string)
 		return err
 	}
 	return database.Model(&models.PancakeLabelState{}).Where("channel_id = ? AND tenant_id = ?", channel.ID, channel.TenantID).
-		Updates(map[string]any{"page_token_encrypted": encrypted, "pancake_page_id": channel.ExternalID}).Error
+		Updates(map[string]any{"page_token_encrypted": encrypted, "pancake_page_id": channel.ExternalID, "inbox_checked_at": nil}).Error
+}
+
+// ConnectPage has the messages of a Page that CQA knows only through Pancake
+// come in from now on, also after its token changed. Its token is with the
+// channel's own credentials.
+func ConnectPage(database *gorm.DB, channel models.Channel) error {
+	if err := ensureState(database, channel); err != nil {
+		return err
+	}
+	return database.Model(&models.PancakeLabelState{}).Where("channel_id = ? AND tenant_id = ?", channel.ID, channel.TenantID).
+		Update("inbox_checked_at", nil).Error
+}
+
+// PageAccess is a channel's Page in Pancake and the token to it, "" without.
+func PageAccess(channel models.Channel, state models.PancakeLabelState, key string) (pageID, token string) {
+	if !channels.IsPancake(channel.ChannelType) {
+		if pageID = state.PancakePageID; pageID == "" {
+			pageID = channel.ExternalID
+		}
+		return pageID, PageToken(state, key)
+	}
+	creds, err := channels.ParsePancakeCredentials(channel.ChannelType, []byte(decrypt(channel.CredentialsEncrypted, key)))
+	if err != nil {
+		return "", ""
+	}
+	return creds.PageID, creds.PageToken
 }
 
 // SaveUserToken stores the encrypted Pancake user token used by the socket.

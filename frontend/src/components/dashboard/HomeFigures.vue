@@ -24,8 +24,8 @@
           <template v-else>
             <li v-for="channel in channels" :key="channel.channel_type" class="channel">
               <img v-if="isZaloOaChannel(channel.channel_type)" :src="ZALO_LOGO_URL" alt="" width="20" height="20" />
-              <v-icon v-else :color="channel.channel_type === 'facebook' ? 'blue' : 'teal'" size="20" aria-hidden="true">
-                {{ channel.channel_type === 'facebook' ? 'mdi-facebook-messenger' : 'mdi-cellphone-link' }}
+              <v-icon v-else :color="channelTypeColor(channel.channel_type)" size="20" aria-hidden="true">
+                {{ channelTypeIcon(channel.channel_type) }}
               </v-icon>
               <span class="channel__name">{{ channelName(channel.channel_type) }}</span>
               <span class="channel__bar" aria-hidden="true" :style="{ '--share': channel.count / channelTotal }" />
@@ -42,8 +42,7 @@
 /** The numbers at the top of the home page: conversations and where they came from, then the rest. */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ZALO_LOGO_URL, isZaloOaChannel } from '../../utils/channel'
-import './dashboard-skeleton.css'
+import { ZALO_LOGO_URL, channelTypeColor, channelTypeIcon, channelTypeLabel, isZaloOaChannel } from '../../utils/channel'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 interface Stat { label: string; value: number; icon: string; color: string }
@@ -77,7 +76,7 @@ const figures = computed(() => {
 
 function channelName(type: string) {
   if (type === 'facebook') return 'Facebook'
-  return type === 'personal_zalo_import' ? t('channel_personal_zalo') : 'Zalo OA'
+  return isZaloOaChannel(type) ? 'Zalo OA' : channelTypeLabel(type, t)
 }
 </script>
 

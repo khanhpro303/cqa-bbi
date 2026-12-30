@@ -67,7 +67,7 @@ const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const draft = reactive({ agent_id: '', entry_url: '', goal: '' })
 const creating = ref(false)
 
@@ -103,7 +103,9 @@ async function submit() {
     emit('notify', t('as_create_done'), 'success')
     if (data?.id) emit('created', String(data.id))
   } catch (e: any) {
-    emit('notify', t(e?.response?.data?.error === 'ai_agents_off' ? 'ag_off_error' : 'as_create_failed'), 'error')
+    const code = e?.response?.data?.error
+    const reason = `as_err_${code}`
+    emit('notify', t(code === 'ai_agents_off' ? 'ag_off_error' : te(reason) ? reason : 'as_create_failed'), 'error')
   } finally {
     creating.value = false
   }

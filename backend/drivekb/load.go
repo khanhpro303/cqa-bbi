@@ -25,7 +25,8 @@ const (
 	loadBatch = 50
 	// passageBatch bounds what a long note holds in memory at a time.
 	passageBatch = 50
-	// giveUpAfter stops a run when this many notes in a row fail to embed:
+	// giveUpAfter stops a run when this many notes in a row fail to embed, or
+	// are refused by Google without a reason:
 	// the service behind it is down, not the notes.
 	giveUpAfter = 5
 )
@@ -84,7 +85,7 @@ func (s *Service) load(ctx context.Context, src *models.DriveKnowledgeSource, cl
 			if saveErr := s.fileFailed(ctx, *src, f, err); saveErr != nil {
 				return saveErr
 			}
-			if code := CodeOf(err); code == ErrEmbedding || code == ErrVectorStore {
+			if code := CodeOf(err); code == ErrEmbedding || code == ErrVectorStore || errors.Is(err, errUnexplained) {
 				if failures++; failures >= giveUpAfter {
 					return err
 				}

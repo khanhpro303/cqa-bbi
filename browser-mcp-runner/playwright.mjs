@@ -4,21 +4,37 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const cli = join(dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js')
+const remoteGuard = fileURLToPath(new URL('./remote-guard.cjs', import.meta.url))
 
 export class BrowserCleanupError extends Error {}
+
+// Arguments for a Chromium that runs beside this process.
+function localBrowser(config, profile) {
+  const args = [
+    '--browser', 'chromium',
+    '--headless',
+    '--sandbox',
+    '--user-data-dir', profile,
+    '--allowed-origins', config.origins.join(';'),
+  ]
+  if (config.proxyURL) {
+    args.push('--proxy-server', config.proxyURL, '--proxy-bypass', '<-loopback>')
+  }
+  if (config.testExecutable) {
+    args.push('--executable-path', config.testExecutable)
+  }
+  return args
+}
 
 export async function launchPlaywright(config, { profile, output }) {
   const args = [
     cli,
     '--host', '127.0.0.1',
     '--port', '0',
-    '--browser', 'chromium',
-    '--headless',
-    '--sandbox',
-    '--user-data-dir', profile,
     '--output-dir', output,
     '--output-max-size', '16777216',
     '--ignore-roots',
@@ -31,14 +47,8 @@ export async function launchPlaywright(config, { profile, output }) {
     '--timeout-navigation', '15000',
     '--timeout-action', '5000',
     '--idle-timeout', '0',
-    '--allowed-origins', config.origins.join(';'),
+    ...(config.remote ? ['--init-page', remoteGuard] : localBrowser(config, profile)),
   ]
-  if (config.proxyURL) {
-    args.push('--proxy-server', config.proxyURL, '--proxy-bypass', '<-loopback>')
-  }
-  if (config.testExecutable) {
-    args.push('--executable-path', config.testExecutable)
-  }
 
   // Every child needs its profile and Docker's fixed browser installation. Keep
   // application credentials and launcher authentication outside its environment.
@@ -48,6 +58,13 @@ export async function launchPlaywright(config, { profile, output }) {
     ),
   )
   env.HOME = profile
+  if (config.remote) {
+    // The address grants control of the browser, so keep it out of the
+    // process list. The egress proxy can't see this browser: remote-guard.cjs
+    // applies the same websites inside it.
+    env.PLAYWRIGHT_MCP_CDP_ENDPOINT = config.remote.endpoint
+    env.BROWSER_MCP_REMOTE_ORIGINS = JSON.stringify(config.origins)
+  }
   const child = spawn(process.execPath, args, {
     cwd: output,
     detached: true,
@@ -56,7 +73,8 @@ export async function launchPlaywright(config, { profile, output }) {
   })
   const exited = new Promise((resolve) => {
     child.once('error', () => resolve(true))
-    child.once('exit', (code, signal) => resolve(code === 0 && !signal))
+    // A remote browser leaves no process or profile lock behind.
+    child.once('exit', (code, signal) => resolve(!!config.remote || code === 0 && !signal))
   })
   const killGroup = (signal) => {
     if (child.pid) {
@@ -73,6 +91,7 @@ export async function launchPlaywright(config, { profile, output }) {
     const graceful = await Promise.race([exited, delay(5000, false, { ref: false })])
     if (!graceful) {
       killGroup('SIGKILL')
+      if (config.remote) return
       throw new BrowserCleanupError('Playwright MCP did not complete browser cleanup')
     }
   })()

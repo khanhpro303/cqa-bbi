@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -131,7 +132,7 @@ func normalizeMemberPermissions(raw, current string) (string, bool) {
 	if current != "" {
 		var stored map[string]string
 		if err := json.Unmarshal([]byte(current), &stored); err == nil {
-			for _, key := range append([]string{models.PermServiceQuality}, models.ProtectedAIPermissionGroups...) {
+			for _, key := range append([]string{models.PermServiceQuality, models.PermCompanyZalo}, models.ProtectedAIPermissionGroups...) {
 				if _, supplied := perms[key]; supplied {
 					continue
 				}
@@ -496,6 +497,7 @@ func RemoveUserFromTenant(c *gin.Context) {
 	// Their personal assistants, in-app chats and Zalo staff records end with
 	// the membership: a staff record left active would keep them staff in chats
 	// and internal group notices.
+	var unsent []string
 	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&models.UserTenant{})
 		if result.Error != nil {
@@ -509,6 +511,12 @@ func RemoveUserFromTenant(c *gin.Context) {
 		}
 		if hasHandlerTable(tx, &models.AppChat{}) {
 			if err := appchat.DeleteOf(tx, tenantID, userID); err != nil {
+				return err
+			}
+		}
+		if hasHandlerTable(tx, &models.InboxOutgoing{}) {
+			var err error
+			if unsent, err = inbox.DeleteMember(tx, tenantID, userID); err != nil {
 				return err
 			}
 		}
@@ -527,8 +535,12 @@ func RemoveUserFromTenant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "user_remove_failed"})
 		return
 	}
+	if inboxSender != nil {
+		inboxSender.RemoveFiles(unsent)
+	}
 	stopPersonalWork(c.Request.Context(), tenantID, userID, currentUserID, func(models.AgentTask) bool { return true })
 	agents.ForgetOwnLinks(c.Request.Context(), tenantID, userID)
+	agents.ForgetTold(c.Request.Context(), tenantID, userID)
 	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -13,8 +14,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
@@ -203,6 +206,11 @@ func UpdateTenant(c *gin.Context) {
 
 func DeleteTenant(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
+	cfg, err := config.Load()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "tenant_delete_failed"})
+		return
+	}
 	release, err := recommend.LockTenantDeletion(c.Request.Context(), tenantID)
 	if errors.Is(err, recommend.ErrRunning) {
 		c.JSON(http.StatusConflict, gin.H{"error": "recommend_refresh_running", "message": "Tenant đang làm mới dữ liệu gợi ý. Hãy thử lại sau khi job kết thúc."})
@@ -214,6 +222,7 @@ func DeleteTenant(c *gin.Context) {
 	}
 	defer release()
 	var convIDs []string
+	var endDriveAccess func(context.Context)
 	err = db.DB.Transaction(func(tx *gorm.DB) error {
 		// Lock the tenant first. Writers (work updates, board moves) take it
 		// in share mode before their rows; locking it last, after deleting
@@ -271,7 +280,7 @@ func DeleteTenant(c *gin.Context) {
 		}
 		for _, model := range []any{
 			&models.DongNghiepSession{}, &models.InternalWorkReminderDelivery{}, &models.InternalWorkReminderSchedule{},
-			&models.InternalWorkManagerReport{}, &models.InternalWorkNotice{},
+			&models.InternalWorkManagerReport{}, &models.InternalWorkNotice{}, &models.CustomerEmail{},
 			&models.ManagedInternalWork{}, &models.InternalWorkBatch{},
 			&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{},
 			&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{},
@@ -283,12 +292,12 @@ func DeleteTenant(c *gin.Context) {
 		// Agent runs: recorded sessions and browser tasks, with their steps.
 		for _, model := range []any{
 			&models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSession{}, &models.AgentSetup{},
-			&models.BrowserTaskLog{}, &models.BrowserTaskStep{}, &models.BrowserTask{},
+			&models.BrowserTaskLog{}, &models.BrowserTaskStep{}, &models.BrowserTask{}, &models.BrowserLogin{},
 			&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTask{},
 			&models.AgentTaskNotice{}, &models.AgentTaskChat{}, &models.AssistantChat{}, &models.AssistantSchedule{},
 			&models.AppChatFile{}, &models.AppChatFileReading{}, &models.AppChatTask{},
 			&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{},
-			&models.AppChatTelegram{}, &models.AppChatTelegramItem{},
+			&models.AppChatTelegram{}, &models.AppChatTelegramItem{}, &models.InboxOutgoing{}, &models.InboxRead{},
 		} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err
@@ -299,12 +308,18 @@ func DeleteTenant(c *gin.Context) {
 				return err
 			}
 		}
+		// The Drive folder is disconnected, so its copies are purged like those
+		// of any other, after the grace period.
+		if endDriveAccess, err = drivekb.New(cfg).DeleteTenant(tx, tenantID); err != nil {
+			return err
+		}
 		return tx.Where("id = ?", tenantID).Delete(&models.Tenant{}).Error
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "tenant_delete_failed"})
 		return
 	}
+	endDriveAccess(c.Request.Context())
 	if sched := engine.GetDefaultScheduler(); sched != nil {
 		sched.ReloadJobs()
 	}

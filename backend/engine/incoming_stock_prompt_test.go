@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestIncomingStockGuardFollowsSignedGrant(t *testing.T) {
+func TestIncomingStockGuideFollowsSignedGrant(t *testing.T) {
 	p := GroupPermissionContext{
 		AgentType: "public", AgentKey: "kho", AgentTools: []string{ToolLookupIncomingStock},
 		Groups: []GroupPermission{{Resources: []ResourcePermission{{Resource: "inventory", IsEnabled: true}}}},
@@ -13,7 +13,7 @@ func TestIncomingStockGuardFollowsSignedGrant(t *testing.T) {
 	for _, base := range []string{"", "Hướng dẫn hiện hành"} {
 		input, prompt := AddERPLookupInstructions("Hàng sắp về không?", base, &p, false, "")
 		input, prompt = AddERPLookupInstructions(input, prompt, &p, false, "")
-		if strings.Count(input+prompt, IncomingStockGuard) != 1 {
+		if strings.Count(input+prompt, IncomingStockGuide(nil)) != 1 {
 			t.Fatalf("guard missing or repeated with base %q", base)
 		}
 	}

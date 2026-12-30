@@ -371,6 +371,12 @@ func (e *zaloJSONAPIError) Error() string {
 
 func (e *zaloJSONAPIError) Unwrap() error { return e.rejection }
 
+// ZaloUploadError is Zalo refusing a file. It is no ZaloAPIError: what callers
+// do on one is meant for a refused message.
+type ZaloUploadError struct{ Rejection ZaloAPIError }
+
+func (e *ZaloUploadError) Error() string { return e.Rejection.Error() }
+
 // IsZaloQuotaError reports whether err is Zalo saying the OA used up its API
 // call quota. Further calls fail the same way until the quota resets.
 func IsZaloQuotaError(err error) bool {
@@ -1310,7 +1316,7 @@ func (z *ZaloOAAdapter) doRequestMultipart(ctx context.Context, apiURL, fieldNam
 
 		if errCode, ok := result["error"].(float64); ok && errCode != 0 {
 			msg, _ := result["message"].(string)
-			return nil, fmt.Errorf("zalo api error %v: %s", errCode, msg)
+			return nil, &ZaloUploadError{ZaloAPIError{Code: int(errCode), Message: msg}}
 		}
 
 		return result, nil
@@ -1533,4 +1539,25 @@ func (z *ZaloOAAdapter) RejectGMFGroupPendingInvites(ctx context.Context, groupI
 
 	_, err := z.doRequestJSON(ctx, "POST", "https://openapi.zalo.me/v3.0/oa/group/rejectpendinginvite", payload)
 	return err
+}
+
+// FetchGMFGroupAvatar reads the photo of one GMF group, "" when it has none.
+// It goes through doRequest, whose refusals are a *ZaloAPIError, so a caller
+// can tell "out of quota" from "Zalo did not answer".
+func (z *ZaloOAAdapter) FetchGMFGroupAvatar(ctx context.Context, groupID string) (string, error) {
+	result, err := z.doRequest(ctx, "GET", "https://openapi.zalo.me/v3.0/oa/group/getgroup?"+url.Values{"group_id": {groupID}}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	data, _ := result["data"].(map[string]interface{})
+	info, ok := data["group_info"].(map[string]interface{})
+	if !ok {
+		info = data
+	}
+	for _, field := range []string{"avatar", "group_avatar"} {
+		if avatar, _ := info[field].(string); avatar != "" {
+			return avatar, nil
+		}
+	}
+	return "", nil
 }

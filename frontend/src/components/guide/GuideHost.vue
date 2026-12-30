@@ -260,8 +260,8 @@ onMounted(() => { if (guide.view !== 'home') guide.open() })
 <style scoped>
 .guide-pill {
   position: fixed;
-  /* Clear of the chat, when it is open (AppChat.vue). */
-  right: calc(var(--cqa-side, 0px) + 20px);
+  /* Clear of the chat, when it is open (AppChat.vue), and of the lane of the Messages page. */
+  right: calc(var(--cqa-side, 0px) + var(--cqa-lane, 0px) + 20px);
   bottom: calc(20px + env(safe-area-inset-bottom));
   /* Above the page, below the dialogs the person opens while trying things. */
   z-index: 1900;

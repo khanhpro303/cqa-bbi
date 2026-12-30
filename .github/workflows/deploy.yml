@@ -114,7 +114,7 @@ jobs:
           MESSENGER_LABELS_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
         run: >-
           go test -p 1 ./conversationturn ./channels ./engine ./customercases ./api/handlers ./workers ./chatmemory ./orderactions
-          -run 'Test(CheckReportedPaymentForHeldOrder|PersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL|PersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL|InternbotFF807HandoverCreatesOneWorkAssignedToMiaMySQL|MySQLDongNghiepSourceBotAndSeparateReminder|DongNghiepConfirmWithoutPlanIDMySQL|DongNghiepRetriedMessageWritesOnceMySQL|DongNghiepWorksWithERPOffMySQL|DongNghiepMergedOATurnMySQL|InternalGroupNoticeOAMySQL|InternalGroupNoticePersonalZaloMySQL|PersonalZaloAssistantsMySQL|ZaloHarnessParityMySQL|KnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL|PersonalCaseEvidenceMySQL|SessionIssuesBecomeCasesMySQL|GroupMemoryByCustomerCodeAndMessageRetentionMySQL|ZaloGroupAccessMySQL|ZaloGroupCustomerNowMySQL|CurrentZaloGroupChannelReportsDatabaseErrorsMySQL|LiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL|CurrentOAGroupOrderDraftAllowedMySQL|OAOrderDraftRechecksAuthorityAfterRevisionReadMySQL|PersonalZaloInternalWorkRechecksGroupAccessMySQL|ZaloWebhookAnswersWithAgent|StaffGroupWebhookAnswersInOpeningTurn|OAGroupChatbotReplyEndToEnd|ZaloGroupMemoryReclassificationMySQL|ZaloOASharedGroupMemoryStaysInGroupMySQL|ZaloOAGuestReadsOnlyGuestSessionsMySQL|ZaloOAGuestChatMemoryMySQL|ZaloOAChatFilesMySQL|MySQLPersonalZaloQuoteArchiveUsesExactConversation|PersonalZaloRosterApprovalLifecycleMySQL|ZaloGroupComplaintFromUnlinkedMemberMySQL|RecordRetryReplaysOnlyInScopeMySQL|GroupReportKeepsAccountOwnerStaffMySQL|ZaloOAComplaintUsesOnlyTheReceivingChannelMySQL|ComplaintToolSimulatesForInternbotMySQL|PersonalZaloFollowUpReplyChecksGroupCustomerMySQL|MySQLCloudifyReceiptConfirmationDebtReminder|ZaloProductDefectRoutesMySQL|PersonalZaloComplaintsMySQL|CRMLinksPersonalZaloGroupOnceByZaloIDMySQL|MySQLCRMGroupArchiveRestoreDelete|MySQLAddGroupCustomersPublishesCommittedMembership|PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
+          -run 'Test(CommitNumberedOrderFamily|CheckReportedPaymentForHeldOrder|PersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL|PersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL|InternbotFF807HandoverCreatesOneWorkAssignedToMiaMySQL|MySQLDongNghiepSourceBotAndSeparateReminder|DongNghiepConfirmWithoutPlanIDMySQL|DongNghiepRetriedMessageWritesOnceMySQL|DongNghiepWorksWithERPOffMySQL|DongNghiepMergedOATurnMySQL|InternalGroupNoticeOAMySQL|InternalGroupNoticePersonalZaloMySQL|PersonalZaloAssistantsMySQL|ZaloHarnessParityMySQL|KnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL|PersonalCaseEvidenceMySQL|SessionIssuesBecomeCasesMySQL|GroupMemoryByCustomerCodeAndMessageRetentionMySQL|ZaloGroupAccessMySQL|ZaloGroupCustomerNowMySQL|CurrentZaloGroupChannelReportsDatabaseErrorsMySQL|LiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL|CurrentOAGroupOrderDraftAllowedMySQL|OAOrderDraftRechecksAuthorityAfterRevisionReadMySQL|PersonalZaloInternalWorkRechecksGroupAccessMySQL|ZaloWebhookAnswersWithAgent|StaffGroupWebhookAnswersInOpeningTurn|OAGroupChatbotReplyEndToEnd|ZaloGroupMemoryReclassificationMySQL|ZaloOASharedGroupMemoryStaysInGroupMySQL|ZaloOAGuestReadsOnlyGuestSessionsMySQL|ZaloOAGuestChatMemoryMySQL|ZaloOAChatFilesMySQL|MySQLPersonalZaloQuoteArchiveUsesExactConversation|PersonalZaloRosterApprovalLifecycleMySQL|ZaloGroupComplaintFromUnlinkedMemberMySQL|RecordRetryReplaysOnlyInScopeMySQL|GroupReportKeepsAccountOwnerStaffMySQL|ZaloOAComplaintUsesOnlyTheReceivingChannelMySQL|ComplaintToolSimulatesForInternbotMySQL|PersonalZaloFollowUpReplyChecksGroupCustomerMySQL|MySQLCloudifyReceiptConfirmationDebtReminder|ZaloProductDefectRoutesMySQL|PersonalZaloComplaintsMySQL|CRMLinksPersonalZaloGroupOnceByZaloIDMySQL|MySQLCRMGroupArchiveRestoreDelete|MySQLAddGroupCustomersPublishesCommittedMembership|PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
       - name: Verify Zalo schedules, SePay notices and sales group routing
         working-directory: backend
         env:
@@ -129,13 +129,20 @@ jobs:
         run: >-
           go test -p 1 ./agentsession ./agents ./agents/native ./api/handlers
           -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|ERPMCPRecordsArtifactsMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL|BrowserTasksDeleteAndPruneMySQL|AgentSessionsDeleteRoutesMySQL|AgentSessionReviewMySQL|SectionRulesMySQL)$' -count=1
+      - name: Verify browser tasks at Steel against MySQL
+        working-directory: backend
+        env:
+          CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
+        run: >-
+          go test -p 1 ./browseragent ./api
+          -run 'Test(SteelBrowsersMySQL|SteelBrowsersDoNotStayOpenMySQL|SteelSignInIsNeverOldMySQL|TaskEndsWhenSetupIsMissingMySQL|EmbeddedRunnerNeedsSteelKeyMySQL|BrowserSteelAPIMySQL)$' -count=1
       - name: Verify agent tasks (multi-agent) against MySQL
         working-directory: backend
         env:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
-          go test -p 1 ./agenttask ./api/handlers
-          -run 'Test(DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL)$' -count=1
+          go test -p 1 ./agenttask ./mcp ./api/handlers
+          -run 'Test(ConversationsOfACustomerAcrossChannelsMySQL|LongMessagesKeepTheNewestMySQL|DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL|TaskAboutAConversationMySQL|TickedAgentPassesConversationsOnMySQL|AgentAnswers.*Conversations?MySQL|AgentSendsFilesOfMessagesMySQL|ApproverReadsWhatCameAfterADraftMySQL)$' -count=1
       - name: Verify AI memory access and campaign guard against MySQL
         working-directory: backend
         env:
@@ -143,6 +150,13 @@ jobs:
         run: |
           go test -p 1 ./agentmemory -count=1
           go test -p 1 ./api/handlers ./engine -run 'Test(RememberLooksUpTheCustomerMySQL|CampaignDebtHeldByActionGuardMySQL)$' -count=1
+      - name: Verify that edited tool texts reach the bots against MySQL
+        working-directory: backend
+        env:
+          CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
+        run: >-
+          go test -p 1 ./api/handlers
+          -run 'Test(ToolTextEditsReachTheBotsMySQL|ToolTextEditIsServedByMCPMySQL|ChangedDefaultIsShownMySQL|KiotVietRuleEditReachesTheTurnMySQL|AIAgentPromptPreviewMySQL)$' -count=1
       - name: Verify workspace AI permissions against MySQL
         working-directory: backend
         env:
@@ -185,6 +199,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: personal-zalo-gateway/package-lock.json
+      - name: Test the browser runner in the app image
+        working-directory: browser-mcp-runner
+        run: |
+          npm ci --ignore-scripts
+          npm test
       - name: Test and build Personal Zalo gateway
         working-directory: personal-zalo-gateway
         run: |

@@ -221,9 +221,11 @@ describe('ChatMemory page', () => {
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
     const vm = wrapper.vm as any
     await vm.openProfile(deletionProfile)
-    await vm.openSession(deletionSession)
     expect(wrapper.find('[data-testid="delete-chat-profile"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    for (const status of ['summarized', 'failed', 'skipped']) {
+      await vm.openSession({ ...deletionSession, status })
+      expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    }
   })
 
   it('deletes a profile only after confirming the identified profile', async () => {
@@ -253,8 +255,10 @@ describe('ChatMemory page', () => {
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
     const vm = wrapper.vm as any
     await vm.openProfile({ ...deletionProfile, channel_id: 'oa-2', subject_id: 'g2', subject_type: 'group' })
-    await vm.openSession({ ...deletionSession, status: 'open' })
-    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    for (const status of ['open', 'summarizing']) {
+      await vm.openSession({ ...deletionSession, status })
+      expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    }
 
     type DeleteResponse = { data: { vector_cleanup_pending: boolean } }
     let finishDelete!: (response: DeleteResponse) => void
@@ -280,11 +284,25 @@ describe('ChatMemory page', () => {
     expect(wrapper.getComponent({ name: 'ManagedInternalWorkBoard' }).props('deletedSessionId')).toBe('s1')
   })
 
+  it.each(['failed', 'skipped'])('deletes a %s session after confirmation', async status => {
+    mocks.messagePermission = 'rd'
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await (wrapper.vm as any).openSession({ ...deletionSession, status, summary: '' })
+    await wrapper.get('[data-testid="delete-chat-session"]').trigger('click')
+    expect(wrapper.get('#chat-memory-delete-description').text()).toBe('cm_delete_session_confirm')
+    expect(mocks.delete).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="confirm-chat-memory-delete"]').trigger('click')
+    await flushPromises()
+    expect(mocks.delete).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/chat-memory/sessions/s1')
+    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows a status conflict without clearing the retained session', async () => {
     mocks.messagePermission = 'rd'
     mocks.delete.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
-    await (wrapper.vm as any).openSession(deletionSession)
+    await (wrapper.vm as any).openSession({ ...deletionSession, status: 'failed' })
     await wrapper.get('[data-testid="delete-chat-session"]').trigger('click')
     await wrapper.get('[data-testid="confirm-chat-memory-delete"]').trigger('click')
     await flushPromises()

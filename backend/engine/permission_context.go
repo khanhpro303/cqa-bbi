@@ -92,6 +92,11 @@ type GroupPermissionContext struct {
 	// Unix milliseconds. An answer typed before a group notice was drafted
 	// does not confirm it. Old tokens omit it and cannot send a notice.
 	InternalWorkTurnAt int64 `json:"internal_work_turn_at,omitempty"`
+	// StaffMessage names the staff member and the message an Internbot answers
+	// them for in their own chat, for the tools that wait for a yes in a later
+	// message there (email_customer). It is signed only for an agent with such
+	// a tool; elsewhere the fields above and StaffUserID say the same.
+	StaffMessage *StaffMessage `json:"staff_message,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
 	// ArrivalAttemptID isolates OA image candidates even when handover tracking is disabled.
@@ -139,6 +144,9 @@ type GroupPermissionContext struct {
 	// Assistants is set when the sender may run their personal assistants
 	// from this chat (agents.OwnAssistants). Turns without it are unchanged.
 	Assistants *AssistantsGrant `json:"assistants,omitempty"`
+	// SecondBrain is set when the sender may train the company's vault of
+	// notes from this chat (agents.TurnSecondBrain).
+	SecondBrain *SecondBrainGrant `json:"second_brain,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
@@ -154,6 +162,14 @@ type GroupPermissionContext struct {
 	// recorded goes to the supervisor group with the draft.
 	Simulate bool              `json:"simulate,omitempty"`
 	Groups   []GroupPermission `json:"groups"`
+}
+
+// StaffMessage is a verified staff member's message (see InternalWorkTurnID and
+// InternalWorkTurnAt).
+type StaffMessage struct {
+	UserID string `json:"user_id"`
+	TurnID string `json:"turn_id"`
+	TurnAt int64  `json:"turn_at"`
 }
 
 // ToolAllowed reports whether the turn's agent may call the MCP tool name.
@@ -202,6 +218,27 @@ type AssistantsGrant struct {
 	// SentAt is when the last message of the turn was sent: the turn is not
 	// told of files sent after it.
 	SentAt time.Time `json:"-"`
+}
+
+// SecondBrainGrant names who trains the vault in this turn. Like
+// AssistantsGrant it is signed only for a message proven to be theirs.
+type SecondBrainGrant struct {
+	UserID string `json:"user_id"`
+	// Codes are of the drafts that they typed the order to save, in the very
+	// messages this turn answers. The model cannot add to them.
+	Codes []string `json:"codes,omitempty"`
+	// Answered is that they typed such an order, taken back or not: the agent
+	// has to tell what became of it.
+	Answered bool `json:"answered,omitempty"`
+	// OnlyNote is that they typed nothing else: it is no yes to anything but
+	// the drafts.
+	OnlyNote bool `json:"only_note,omitempty"`
+	// Turn finds the draft that this turn made, to put it under the reply.
+	Turn string `json:"turn"`
+	// At is when the first message of this turn was sent (agents.Told).
+	At time.Time `json:"at,omitzero"`
+	// Last is when the last one was: the turn does not read files sent after it.
+	Last time.Time `json:"last,omitzero"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

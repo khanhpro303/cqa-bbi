@@ -55,6 +55,9 @@ type personalZaloDirectGrant struct {
 	// the turn runs them with.
 	assistants      string
 	assistantsGrant *engine.AssistantsGrant
+	// secondBrain finds the note draft that the reply has to show
+	// (agents.ShowNoteDraft).
+	secondBrain *engine.SecondBrainGrant
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -143,7 +146,12 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// Their own chat with the bot: the long-term memory is theirs.
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
+		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && plan.Allows(agents.ToolEmailCustomer) {
+			permissions.StaffMessage = &engine.StaffMessage{UserID: identity.StaffUserID, TurnID: dongNghiepTurnID(req), TurnAt: personalZaloTurnStart(req)}
+		}
 		permissions.Assistants = personalZaloAssistants(ctx, req, identity)
+		permissions.SecondBrain = identity.SecondBrain
+		grant.secondBrain = permissions.SecondBrain
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)
@@ -270,7 +278,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 		prompt += "\n\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZDirectTurn)
 		if g.turnID == "" {
 			if g.kiotViet {
-				prompt += " Với yêu cầu đối soát KiotViet, dùng reconcile_kiotviet_invoices nếu công cụ có trong lượt này. Với các nghiệp vụ khác, chỉ tư vấn từ tài liệu được phép dùng."
+				prompt += " " + engine.TenantToolText(ctx, req.TenantID, engine.PromptToolKiotVietRule, nil)
 			} else {
 				prompt += " " + engine.TaskPromptText(req.TenantID, engine.PromptPZNoERP)
 			}
@@ -327,7 +335,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if !g.guidesOnDemand {
 		input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
 	}
-	input, prompt = promotion.AddFallback(input, prompt)
+	input, prompt = promotion.AddFallback(req.TenantID, input, prompt)
 	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
 		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,
 		Input: input, SystemPrompt: prompt, PermissionToken: g.permission, AgentToken: g.agentToken,

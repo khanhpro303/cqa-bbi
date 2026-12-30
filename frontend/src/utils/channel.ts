@@ -1,7 +1,7 @@
 // Shared helpers for rendering a conversation/channel source by its `channel_type`.
-// Valid types come from the backend Channel model: zalo_oa | facebook | personal_zalo_import.
+// Valid types come from the backend Channel model: zalo_oa | facebook | personal_zalo_import | instagram | shopee.
 
-type Translate = (key: string) => string
+type Translate = (key: string, named?: Record<string, unknown>) => string
 
 export const ZALO_LOGO_URL = '/assets/brand/zalo-logo.svg'
 
@@ -22,22 +22,50 @@ const LABEL_KEY_BY_TYPE: Record<string, string> = {
   facebook: 'channel_facebook',
   zalo_oa: 'channel_zalo',
   personal_zalo_import: 'channel_personal_zalo',
+  instagram: 'channel_instagram',
+  shopee: 'channel_shopee',
 }
 
 const COLOR_BY_TYPE: Record<string, string> = {
   facebook: 'blue',
   zalo_oa: 'green',
   personal_zalo_import: 'teal',
+  instagram: 'pink',
+  shopee: 'deep-orange',
 }
 
 const BARE_COLOR_BY_TYPE: Record<string, string> = {
   facebook: 'indigo',
   personal_zalo_import: 'teal',
+  instagram: 'pink',
+  shopee: 'deep-orange',
 }
 
 const ICON_BY_TYPE: Record<string, string> = {
   facebook: 'mdi-facebook-messenger',
   personal_zalo_import: 'mdi-cellphone-link',
+  instagram: 'mdi-instagram',
+  shopee: 'mdi-shopping-outline',
+}
+
+// Channels reached only through Pancake, with what the ID of such a Page begins with there.
+const PANCAKE_PREFIX_BY_TYPE: Record<string, string> = { instagram: 'igo_', shopee: 'spo_' }
+
+/** Those channels. */
+export const PANCAKE_TYPES = Object.keys(PANCAKE_PREFIX_BY_TYPE)
+
+/** Text keys for what the server says when such a Page cannot be connected. */
+export const PANCAKE_ERRORS: Record<string, string> = {
+  pancake_page_invalid: 'pancake_err_page',
+  pancake_page_connected: 'pancake_err_connected',
+  pancake_token_refused: 'pancake_err_refused',
+  pancake_unavailable: 'pancake_err_unavailable',
+  invalid_credentials: 'pancake_err_token',
+}
+
+/** What the Pancake Page ID of such a channel begins with, '' for a channel that has its own connection. */
+export function pancakePagePrefix(type?: string): string {
+  return PANCAKE_PREFIX_BY_TYPE[type || ''] ?? ''
 }
 
 /** Whether a channel type represents a Zalo OA channel (renders the Zalo brand logo). */
@@ -79,4 +107,19 @@ export function channelTypeBareColor(type: string): string {
 /** MDI fallback icon for a channel type's avatar. */
 export function channelTypeIcon(type: string): string {
   return ICON_BY_TYPE[type] ?? 'mdi-chat'
+}
+
+/** Whose Zalo a chat is on, for the person who looks at it: their own, a colleague's or the company's; '' on other channels. */
+export type ZaloAccount = 'mine' | 'staff' | 'company' | ''
+
+/** "Zalo của tôi", "Zalo công ty"; `owner` is the colleague's name. */
+export function zaloAccountLabel(account: ZaloAccount | undefined, owner: string | undefined, t: Translate): string {
+  if (account === 'staff') return owner ? t('msg_zalo_staff', { name: owner }) : t('msg_zalo_nobody')
+  return account ? t(`msg_zalo_${account}`) : ''
+}
+
+/** Where a chat comes from, in a word or two. A fanpage goes by the name of its chat app, a linked Zalo by whose it is. */
+export function chatSourceLabel(chat: { channel_type: string; account?: ZaloAccount; account_owner?: string }, t: Translate): string {
+  if (chat.channel_type === 'facebook') return 'Messenger'
+  return (chat.channel_type === 'personal_zalo_import' && zaloAccountLabel(chat.account, chat.account_owner, t)) || channelTypeLabel(chat.channel_type, t)
 }

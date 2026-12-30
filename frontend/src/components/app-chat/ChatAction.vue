@@ -27,14 +27,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppChatStore } from '../../stores/appChat'
+import { useChatHere } from '../../stores/appChat'
 import type { ActionStatus, ChatAction } from './types'
 import { chatError, chatToolLabel, clock } from './words'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ action: ChatAction }>()
 const { t, te, locale } = useI18n()
-const chat = useAppChatStore()
+const chat = useChatHere()
 const working = ref(false)
 const problem = ref('')
 

@@ -27,7 +27,7 @@ Mỗi phần cần đúng quyền của trang tương ứng, kiểm tra lại �
 | Chiến dịch | Theo trạng thái, tin đã gửi, lỗi, sắp gửi | CRM |
 | Nhiệm vụ bán hàng | Theo trạng thái, đang đàm phán, đã chốt, cần quản lý | Nhiệm vụ bán hàng |
 | Theo dõi đơn hàng | Đơn đã gửi khách, khách đã xác nhận, chờ xác nhận | Đơn hàng |
-| Nhật ký chi phí | Chi phí trong kỳ, hôm nay, tháng này, theo tác vụ và kênh | Nhật ký |
+| Nhật ký chi phí | Chi phí trong kỳ, hôm nay, tháng này, theo nhóm việc, tác vụ và kênh | Nhật ký |
 | Lịch sử thông báo | Đã gửi, lỗi, chưa xác nhận, theo nguồn | Công việc hoặc Nhật ký |
 | Tài liệu chatbot | Tài liệu sẵn sàng, đang xử lý, lỗi, đã tắt | Knowledge |
 

@@ -290,10 +290,7 @@ func (a assistantProposals) carryOrder(ctx context.Context, t models.AgentTask, 
 		}
 		return "", notDone("ERP từ chối, đơn chưa được ghi.%s", reason)
 	case orderactions.StatusFamilyChanged:
-		return "", notDone("chưa lấy được mã cho đơn mới trên ERP. Soạn lại đơn sau ít phút.")
-	case orderactions.StatusFamilyPending:
-		// The orders of one customer in a day share a code.
-		return "", notDone("khách %s còn đơn trước đó chờ duyệt trên ERP. Chờ duyệt xong, hoặc soạn sửa đúng đơn đang mở.", action.CustomerCode)
+		return "", notDone("chưa lấy được mã cho đơn mới trên ERP. Soạn lại đơn sau ít phút, nếu vẫn vậy thì kiểm tra các đơn hôm nay của khách trên ERP.")
 	}
 	return "", errOrderUnsure
 }

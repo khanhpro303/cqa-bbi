@@ -2,13 +2,13 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +41,9 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	}
 
 	log.Printf("[sync] starting sync for channel %s (%s)", channel.Name, channel.ChannelType)
+	running := channelSyncLock(channel.ID)
+	running.RLock()
+	defer running.RUnlock()
 
 	// Decrypt credentials
 	credBytes, err := pkg.Decrypt(channel.CredentialsEncrypted, s.cfg.EncryptionKey)
@@ -72,7 +75,7 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	// Zalo pages are 10 conversations, so its cap bounds API quota on a long
 	// window (a new channel reads 7 days).
 	conversationLimit := zaloConversationLimit
-	if channel.ChannelType == "facebook" {
+	if channel.ChannelType == "facebook" || channels.IsPancake(channel.ChannelType) {
 		conversationLimit = 0
 	}
 	startedAt := time.Now()
@@ -87,15 +90,7 @@ func (s *SyncEngine) SyncChannel(ctx context.Context, channel models.Channel) er
 	log.Printf("[sync] channel %s: found %d conversations", channel.Name, len(conversations))
 
 	// Check if file sync is enabled for this channel
-	syncFiles := false
-	if channel.Metadata != "" {
-		var meta map[string]interface{}
-		if json.Unmarshal([]byte(channel.Metadata), &meta) == nil {
-			if sf, ok := meta["sync_files"]; ok {
-				syncFiles, _ = sf.(bool)
-			}
-		}
-	}
+	syncFiles := syncsFiles(channel)
 	log.Printf("[sync] channel %s: sync_files=%v, metadata=%s", channel.Name, syncFiles, channel.Metadata)
 
 	retries := parseSyncRetryState(channel.SyncRetryState)
@@ -233,6 +228,8 @@ func (s *SyncEngine) syncConversation(ctx context.Context, channel models.Channe
 	if err != nil {
 		return 0, 0, fmt.Errorf("fetch messages: %w", err)
 	}
+	// Oldest first: a message sent from CQA settles with the first copy that fits.
+	slices.SortStableFunc(messages, func(a, b channels.SyncedMessage) int { return a.SentAt.Compare(b.SentAt) })
 	for _, msg := range messages {
 		if syncFiles {
 			s.downloadAttachments(channel.TenantID, convID, &msg)

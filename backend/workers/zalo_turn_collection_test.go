@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vietbui/chat-quality-agent/caselink"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -214,12 +216,12 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	key := zaloTurnCollectionKey("tenant-test", "channel-test", "group-test", first.Sender.ID, "session-1")
 	t.Cleanup(func() { redisClient.Del(ctx, key) })
 	classifierCalls := 0
-	initialWait := conversationturn.ShortWait
+	initialWait, last := conversationturn.ShortWait, false
 	collect := func(payload ZaloWebhookPayload) (bool, error) {
 		return collectZaloTextTurn(ctx, asynqClient, payload, "tenant-test", "channel-test", "group-test", "session-1", func() time.Duration {
 			classifierCalls++
 			return initialWait
-		})
+		}, func() bool { return last })
 	}
 	assertDelay := func(state zaloTurnState, want time.Duration) {
 		t.Helper()
@@ -232,6 +234,12 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	if collected, err := collect(human); err != nil || collected || classifierCalls != 0 {
 		t.Fatalf("explicit staff request collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
 	}
+	// Nothing to wait for: it is answered now and starts no batch.
+	last = true
+	if collected, err := collect(first); err != nil || collected || classifierCalls != 0 || redisClient.Exists(ctx, key).Val() != 0 {
+		t.Fatalf("without a wait collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
+	}
+	last = false
 	collected, err := collect(first)
 	if err != nil || !collected {
 		t.Fatalf("first collect = %v, %v", collected, err)
@@ -331,4 +339,58 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 		t.Fatalf("latest seal = messages:%d sealed:%v err:%v", len(sealedState.Messages), sealed, err)
 	}
 	t.Cleanup(func() { redisClient.Del(ctx, latestSealedKey) })
+}
+
+// A merged turn runs again as often as a single message: with the queue's
+// default the customer would not hear about a failure within the session.
+func TestZaloTurnFlushQueuesTheTurnWithTheWebhookRetryLimit(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	redisClient := redis.NewClient(&redis.Options{Addr: addr})
+	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: addr})
+	previous := db.RedisClient
+	db.RedisClient = redisClient
+	t.Cleanup(func() {
+		db.RedisClient = previous
+		_ = inspector.Close()
+		_ = redisClient.Close()
+	})
+
+	ctx := context.Background()
+	now := time.Now()
+	message := zaloTurnTestPayload("user_send_text", "customer-retry", "m1", "Bên mình còn FF805 không?", true)
+	message.Timestamp = strconv.FormatInt(now.UnixMilli(), 10)
+	state := zaloTurnState{
+		Generation: uuid.NewString(), Version: 1, SessionID: "session-1",
+		FirstAtMS: now.UnixMilli(), DueAtMS: now.Add(-time.Second).UnixMilli(), Messages: []ZaloWebhookPayload{message},
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := zaloTurnCollectionKey("tenant-test", "channel-test", "", message.Sender.ID, state.SessionID)
+	if err := redisClient.Set(ctx, key, raw, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	flush, err := newZaloTurnFlushTask(zaloTurnFlushPayload{Key: key, Generation: state.Generation, Version: state.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := "zalo-collected-" + strings.TrimPrefix(key, "zalo_turn:") + "-" + state.Generation + "-1"
+	t.Cleanup(func() {
+		redisClient.Del(ctx, key)
+		_ = inspector.DeleteTask("default", taskID)
+	})
+	if err := HandleZaloTurnFlushTask(&config.Config{RedisURL: "redis://" + addr})(ctx, flush); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := inspector.GetTaskInfo("default", taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.Type != TypeZaloWebhook || queued.MaxRetry != ZaloWebhookMaxRetry {
+		t.Fatalf("merged turn queued as %s with %d retries, want %s with %d", queued.Type, queued.MaxRetry, TypeZaloWebhook, ZaloWebhookMaxRetry)
+	}
 }

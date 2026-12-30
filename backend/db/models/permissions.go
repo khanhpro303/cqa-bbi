@@ -19,6 +19,12 @@ const (
 	PermAIAgents  = "ai_agents" // Legacy key for product recommendation operations
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
+	// PermCompanyZalo: type messages to customers as the company's Zalo, that is
+	// a Zalo OA or a personal account that is not a staff member's own (w), on the
+	// Messages page and through the app's own chat. It adds to messages:w, which
+	// is enough for one's own Zalo and the other channels. Campaigns and sales
+	// missions, which also reach customers from there, have rights of their own.
+	PermCompanyZalo = "company_zalo"
 	// PermServiceQuality: báo cáo, đánh giá và hàng chờ Messenger.
 	PermServiceQuality = "service_quality"
 	// PermSalesAgents: create and edit Sales agents and the sales
@@ -40,20 +46,25 @@ const (
 	// one's own (w). What the assistant answers then leaves the company for
 	// Telegram, so the Owner grants it to each person, admins included.
 	PermAppChatTelegram = "app_chat_telegram"
+	// PermSecondBrain: train the company's vault of notes on Google Drive by
+	// chat (w). It changes files that everyone's answers come from, and shows
+	// the vault's own rules, so the Owner grants it to each person, admins
+	// included.
+	PermSecondBrain = "second_brain"
 )
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
-	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
+	PermChannels, PermMessages, PermCompanyZalo, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
 	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
-	PermAppChatTelegram,
+	PermAppChatTelegram, PermSecondBrain,
 }
 
 // ProtectedAIPermissionGroups must be explicitly granted by the workspace Owner.
 var ProtectedAIPermissionGroups = []string{
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
-	PermAppChatTelegram,
+	PermAppChatTelegram, PermSecondBrain,
 }
 
 func IsProtectedAIPermission(resource string) bool {
@@ -123,6 +134,28 @@ func ExpandServiceQualityPermission(permissions string) (string, bool) {
 		return permissions, false
 	}
 	perms[PermServiceQuality] = readWrite(perms[PermMessages])
+	out, err := json.Marshal(perms)
+	if err != nil {
+		return permissions, false
+	}
+	return string(out), true
+}
+
+// ExpandCompanyZaloPermission lets the members who answer customers go on
+// writing as the company's Zalo. An explicit value, including "", takes
+// precedence.
+func ExpandCompanyZaloPermission(permissions string) (string, bool) {
+	var perms map[string]string
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
+		return permissions, false
+	}
+	if _, ok := perms[PermCompanyZalo]; ok {
+		return permissions, false
+	}
+	perms[PermCompanyZalo] = ""
+	if hasLetter(perms[PermMessages], 'w') {
+		perms[PermCompanyZalo] = "rw"
+	}
 	out, err := json.Marshal(perms)
 	if err != nil {
 		return permissions, false

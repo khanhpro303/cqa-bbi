@@ -92,6 +92,11 @@ func (q *BrowserQueue) poll(ctx context.Context) error {
 	if err := q.runner.Store.ExpireApprovals(ctx, now); err != nil {
 		return err
 	}
+	if q.runner.Sweep != nil {
+		if err := q.runner.Sweep(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[browser-tasks] closing leftover browsers: %v", err)
+		}
+	}
 	var tasks []models.BrowserTask
 	err := q.runner.Store.DB.WithContext(ctx).Select("tenant_id", "id").
 		Where("status = ? OR (status = ? AND lease_until <= ?)", browseragent.Queued, browseragent.Running, now).

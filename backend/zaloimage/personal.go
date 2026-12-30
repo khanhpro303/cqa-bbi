@@ -56,6 +56,24 @@ func PersonalPhotoPreviewURL(content string) string {
 	return ""
 }
 
+// Caption is what people wrote with a picture or file of personal Zalo, whose
+// message keeps Zalo's own object as its content; "" when they wrote nothing.
+func Caption(content string) string {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(content), &payload); err != nil {
+		return content
+	}
+	for _, key := range []string{"description", "title"} {
+		var value string
+		_ = json.Unmarshal(payload[key], &value)
+		value = strings.TrimSpace(value)
+		if value != "" && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://") {
+			return value
+		}
+	}
+	return ""
+}
+
 // DescribePersonal returns descriptions in input order. An unreadable image
 // leaves its slot empty so text handling can continue. The caller sets the
 // total time budget and selects relevant photos before calling.

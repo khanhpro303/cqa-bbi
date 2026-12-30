@@ -12,6 +12,7 @@ import { useChatNews } from '../composables/useChatNews'
 import i18n from '../i18n'
 import { useAppChatStore } from '../stores/appChat'
 import { useArtifactPanelStore } from '../stores/artifactPanel'
+import { useAuthStore } from '../stores/auth'
 
 type Emit = (name: string, data: unknown) => void
 const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, stream: vi.fn() }))
@@ -267,6 +268,49 @@ describe('reports of agents', () => {
     expect(answered!.text()).toContain('Không còn chờ')
     expect(hidden!.text()).toContain('không còn quyền xem')
     expect(hidden!.find(find('chat-report-open')).exists()).toBe(false)
+  })
+})
+
+describe('answering an agent in the chat', () => {
+  const asks = report({ kind: 'approval', open: true, task_id: 't10' })
+  const held = { id: 't10', root_id: 't9', status: 'waiting_human', can_decide: true, can_answer: true, spent_usd: 0, budget_usd: 2, agent: { kind: 'agent', id: 'g1', name: mine.name },
+    question: { kind: 'approval', text: 'Trả lời khách', at, action: { id: 'ap1', tool: 'propose_reply', summary: 'Trả lời chị Lan',
+      items: [{ key: '1', conversation_id: 'c1', name: 'Chị Lan', channel: 'Shopee', channel_type: 'shopee', text: 'Dạ còn hàng ạ', max_text: 500, last_id: 'm1' }] } } }
+  function tree(tasks: unknown[]) {
+    const others = mocks.api.get.getMockImplementation()!
+    mocks.api.get.mockImplementation((path: string, ...rest: unknown[]) => (path.endsWith('/agent-tasks/t9') ? (tasks.length ? Promise.resolve({ data: { root_id: 't9', tasks, events: [], files: [] } }) : Promise.reject(new Error('gone'))) : others(path, ...rest)))
+  }
+
+  it('sends the approved message from the card, then stops asking', async () => {
+    useAuthStore().tenantPerms = { role: 'owner', permissions: {} }
+    tree([{ id: 't9', status: 'waiting_children' }, held])
+    messages.push(message('p1', 'report', { text: 'Trả lời khách', report: asks }))
+    const { wrapper } = await panel()
+    await flushPromises()
+    const card = wrapper.get(find('chat-report'))
+    expect(card.text()).toContain('Chị Lan')
+    expect(card.get(find('chat-report-open')).text()).toBe('Mở việc')
+    await card.get(find('task-approve')).trigger('click')
+    await flushPromises()
+    expect(mocks.api.post).toHaveBeenCalledWith('/tenants/t1/agent-tasks/t10/answer', { decision: 'approve', text: '', items: [{ key: '1', text: 'Dạ còn hàng ạ', last_id: 'm1' }], approval_id: 'ap1' })
+    expect(card.text()).toContain('Đã ghi nhận phê duyệt')
+    expect(card.find(find('task-approve')).exists()).toBe(false)
+  })
+
+  it('leads to the work when it cannot be read here, or the person may not answer', async () => {
+    tree([held])
+    messages.push(message('p1', 'report', { text: 'Trả lời khách', report: asks }))
+    const { wrapper } = await panel()
+    expect(mocks.api.get.mock.calls.some(([path]) => (path as string).includes('/agent-tasks/t9'))).toBe(false)
+    expect(wrapper.get(find('chat-report-open')).text()).toBe('Xem và duyệt')
+    wrapper.unmount()
+    useAuthStore().tenantPerms = { role: 'owner', permissions: {} }
+    tree([])
+    const again = (await panel()).wrapper
+    await flushPromises()
+    expect(mocks.api.get.mock.calls.some(([path]) => (path as string).includes('/agent-tasks/t9'))).toBe(true)
+    expect(again.get(find('chat-report')).text()).toContain('Trả lời khách')
+    expect(again.get(find('chat-report-open')).text()).toBe('Xem và duyệt')
   })
 })
 

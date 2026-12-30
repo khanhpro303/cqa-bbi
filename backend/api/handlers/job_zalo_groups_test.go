@@ -124,6 +124,12 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	if notifications.ValidateZaloOutputs(ctx, pkg.NewUUID(), string(raw)) == nil {
 		t.Fatal("foreign tenant accepted")
 	}
+	// The company sends no notices from a staff member's own Zalo.
+	must(db.DB.Model(&models.Channel{}).Where("id = ?", ch.ID).Update("metadata", strings.Replace(ch.Metadata, "{", `{"staff_account":true,`, 1)).Error)
+	if notifications.ValidateZaloOutputs(ctx, tenant, string(raw)) == nil {
+		t.Fatal("a staff member's own Zalo accepted")
+	}
+	must(db.DB.Model(&models.Channel{}).Where("id = ?", ch.ID).Update("metadata", ch.Metadata).Error)
 	must(db.DB.Model(&job).Update("outputs", string(raw)).Error)
 	d := jobevents.NewDispatcher(db.DB)
 	d.Send = jobevents.DefaultSender

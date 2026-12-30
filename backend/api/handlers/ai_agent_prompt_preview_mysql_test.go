@@ -66,6 +66,18 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	stock := preview(map[string]any{"audience": "customer", "system_prompt": "Bạn tư vấn hàng.",
 		"tools": []string{"search_products", "search_product_variants", "inventory_by_sku", "not_a_tool"}})
 	got = keys(stock.Parts)
+	// The preview reads the company's own words, the rule in the agent's core
+	// prompt included.
+	rule, _ := engine.LookupTaskPrompt(engine.PromptToolKnowledgeRule)
+	if err := engine.SaveTaskPromptEdit(t.Context(), tenant, rule, "Luôn tra tài liệu [của công ty]."); err != nil {
+		t.Fatal(err)
+	}
+	if edited := preview(map[string]any{"audience": "customer", "system_prompt": "Bạn tư vấn hàng.", "tools": []string{"search_products"}}); !strings.Contains(edited.Parts[0].Text, "Luôn tra tài liệu [của công ty].") {
+		t.Fatalf("the preview does not read the edit: %s", edited.Parts[0].Text)
+	}
+	if err := engine.SaveTaskPromptEdit(t.Context(), tenant, rule, ""); err != nil {
+		t.Fatal(err)
+	}
 	// The stock agent reads its rules on demand: the prompt lists them and
 	// the preview shows each guide apart, as read through MCP.
 	if !slices.Contains(got, agents.GuideIndexKey) {

@@ -123,13 +123,16 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 		draft, err = prepareAppChatAssistantWork(ctx, person, chatID, args)
 		return draft, nil, err
 	case agents.ToolGiveAgentWork:
-		draft, err = prepareAppChatAgentWork(ctx, person, args)
+		draft, err = prepareAppChatAgentWork(ctx, person, chatID, args)
 		return draft, nil, err
 	case agents.ToolAppDo:
 		draft, err = pages.prepareAppPageAction(ctx, person, args)
 		return draft, nil, err
 	case agents.ToolAssignShipment:
 		return prepareAppChatShipment(ctx, person, scope, args)
+	case agents.ToolSecondBrainDraft:
+		draft, err = prepareAppChatNote(ctx, person, args)
+		return draft, nil, err
 	}
 	return draft, nil, appChatRefusal{"tool_not_allowed", "Công cụ này chưa dùng được trong chat của ứng dụng."}
 }
@@ -157,6 +160,8 @@ func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolSe
 		return pages.runAppPageAction(ctx, person, action)
 	case agents.ToolSaveMyAssistant, agents.ToolMyAssistantWork:
 		return runAppChatAssistant(ctx, person, action)
+	case agents.ToolSecondBrainDraft:
+		return runAppChatNote(ctx, person, action)
 	}
 	return appChatRefused("Thao tác này không còn được hỗ trợ.")
 }
@@ -426,6 +431,8 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ch
 		Question *time.Time `json:"question,omitempty"`
 
 		Files []string `json:"files,omitempty"`
+		// ConversationID is the conversation new work is about.
+		ConversationID string `json:"conversation_id,omitempty"`
 	}
 	if !decodeToolArgs(args, &in) || !slices.Contains([]string{"give", "answer", "raise_budget", "reject", "stop"}, in.Action) {
 		return appChatDraft{}, errAssistantArguments
@@ -454,7 +461,20 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ch
 		in.Assistant, card.Subject = mate.ID, mate.Name
 		card.add("assistant", mate.Name)
 		card.add("title", in.Title)
+		conversation, err := appChatWorkConversation(ctx, person, chatID, in.ConversationID)
+		if err != nil {
+			return appChatDraft{}, err
+		}
+		if conversation.ID != "" && strings.TrimSpace(in.ConversationID) == "" && team.searchesWeb(mate) {
+			// Work about a customer may not go to the web, which this one could
+			// be for: the model says which it is.
+			return appChatDraft{}, assistantRefusal{"which_conversation", "Trợ lý này (hoặc trợ lý được nó giao việc) có công cụ tra web, mà việc gắn với hội thoại khách thì không ra web được. " +
+				"Việc cần đọc hay trả lời hội thoại đang mở thì gọi lại với conversation_id \"" + conversation.ID + "\". Việc cần tra web thì gọi lại với conversation_id \"" + noConversation + "\"."}
+		}
+		in.ConversationID = conversation.ID
+		card.addConversation(conversation)
 	} else {
+		in.ConversationID = ""
 		task, err := assistantChat{person: person}.own(ctx, in.TaskID)
 		if err != nil {
 			return appChatDraft{}, err
@@ -562,6 +582,7 @@ var appChatActionNames = map[string]string{
 	agents.ToolRemember: "lưu ghi nhớ", agents.ToolForgetMemory: "bỏ ghi nhớ",
 	agents.ToolSaveMyAssistant: "lưu trợ lý riêng", agents.ToolMyAssistantWork: "việc của trợ lý riêng",
 	agents.ToolGiveAgentWork: "giao việc cho agent của công ty", agents.ToolAppDo: "thao tác trong ứng dụng",
+	agents.ToolSecondBrainDraft: "ghi vào second brain",
 }
 
 func appChatActionTitle(action models.AppChatAction) string {

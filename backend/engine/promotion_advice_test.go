@@ -22,10 +22,10 @@ func TestPromotionAdviceUsesSharedRulesAndSafeTierSuffix(t *testing.T) {
 			}
 		}
 		if tier == "private" {
-			if !strings.Contains(got, promotionAdvicePrivate) || strings.Contains(got, promotionAdvicePublic) {
+			if !strings.Contains(got, DefaultToolText(PromptToolPromotionsStaff, nil)) || strings.Contains(got, DefaultToolText(PromptToolPromotionsPublic, nil)) {
 				t.Errorf("private advice has wrong suffix: %q", got)
 			}
-		} else if !strings.Contains(got, promotionAdvicePublic) || strings.Contains(got, promotionAdvicePrivate) {
+		} else if !strings.Contains(got, DefaultToolText(PromptToolPromotionsPublic, nil)) || strings.Contains(got, DefaultToolText(PromptToolPromotionsStaff, nil)) {
 			t.Errorf("tier %q must use only the public suffix: %q", tier, got)
 		}
 	}

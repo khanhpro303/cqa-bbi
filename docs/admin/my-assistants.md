@@ -173,13 +173,19 @@ Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_
 
 Ba công cụ tick riêng cho từng trợ lý. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc
 nguyên văn trên trang rồi bấm **Duyệt và thực hiện** hoặc **Từ chối**. Chưa duyệt thì chưa có gì được ghi hay
-gửi. Chỉ người giao duyệt được, và chỉ trên trang.
+gửi. Chỉ người giao duyệt được, trên trang hoặc ngay trên báo cáo trong [Hỏi CQA](./app-chat.md#giao-viec-cho-agent).
 
 | Công cụ | Người giao cần quyền | Duyệt xong thì |
 | --- | --- | --- |
 | **Soạn đơn hàng** (`propose_order`) | Đơn hàng: sửa. CRM: xem | Tạo, sửa hoặc hủy một đơn trên ERP |
 | **Soạn ghi nhận khiếu nại** (`propose_complaint`) | Khiếu nại: sửa. CRM: xem | Lưu vào khiếu nại của nhóm khách rồi báo nhân viên phụ trách, như khi bot ghi trong nhóm. Khách không nhận tin nào |
 | **Soạn tin cho khách** (`propose_customer_message`) | CRM: sửa | Gửi đúng nguyên văn vào nhóm Zalo của khách |
+
+Trợ lý còn tick được **Soạn và gửi mail cho khách** (`email_customer`), duyệt cùng cách này: xem [Soạn và gửi mail cho khách](./customer-email.md).
+
+Để trợ lý đọc và trả lời khách trên mọi kênh (Zalo OA, Zalo cá nhân, Messenger, Instagram, Shopee), tick **Đọc hội thoại mọi kênh** và
+**Soạn tin trả lời mọi kênh**: xem [Hội thoại mọi kênh](./agent-tasks.md#hoi-thoai-moi-kenh). Khác với **Soạn tin cho khách**: tin trả lời đi
+dưới tên bạn từ chính hội thoại đó, còn **Soạn tin cho khách** nhờ bot nhắn vào nhóm Zalo theo mã khách.
 
 Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
 trợ lý riêng soạn.
@@ -193,7 +199,7 @@ trợ lý riêng soạn.
   chưa kiểm tra được công nợ, thì cảnh báo nằm ngay đầu bản nháp, không ghi số tiền; không có tin báo riêng cho nhân viên.
 - Lúc duyệt, app đọc lại ERP. Đơn đã bị sửa, giá đã đổi, kho không còn đủ, người giao hoặc bot đã mất quyền thì
   không ghi gì và trợ lý được báo lý do để soạn lại.
-- Khách còn đơn trong ngày chờ duyệt trên ERP thì chưa tạo thêm được, như khi đặt qua bot.
+- Khách còn đơn trong ngày chờ duyệt trên ERP vẫn tạo thêm đơn mới được, như khi đặt qua bot.
 - ERP không trả lời rõ sau khi đã gửi lệnh thì trang ghi "Không xác nhận được thao tác": đơn có thể đã được ghi.
   Kiểm tra trên ERP trước. Việc đó không tạo thêm đơn cho khách này nữa; còn cần thì giao việc mới.
 - Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. App không tự nhắn khách về
@@ -303,12 +309,15 @@ Xác nhận Zalo một lần:
 2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
 3. Quay lại Zalo và nhắn lại yêu cầu.
 
+Xác nhận này dùng chung với [Train second brain](./drive-knowledge.md#train-bang-chat): làm một lần là Zalo đó dùng được cả hai phần, theo
+quyền người đó đang có. Liên kết do second brain gửi mở ngay trên trang chủ, nên người không có quyền **Trợ lý cá nhân** cũng xác nhận được.
+
 Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
 của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
 Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
 nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
 tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
-mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **URL ứng dụng** trong Cài
 đặt để bot có liên kết mà gửi.
 
 Cách hoạt động:
@@ -336,7 +345,7 @@ Cách hoạt động:
   lại bản đó khi người dùng muốn.
 - Đặt lịch qua chat ("mỗi sáng thứ 2 tới thứ 6 lúc 8 giờ nhờ Mai báo tồn kho") thì lịch chạy ngay, không cần duyệt; bot nhắc
   lại giờ và lần chạy tới để người nhắn kiểm tra. Sửa, tắt, bật lại lịch qua chat cũng được.
-- Xóa trợ lý, xóa lịch và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) chỉ làm trên trang; bot đưa liên kết.
+- Xóa trợ lý, xóa lịch và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) không làm được qua chat Zalo; bot đưa liên kết tới trang.
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
@@ -346,7 +355,7 @@ Cách hoạt động:
 Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". File phải
 tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nhau được bot đọc chung một lượt).
 
-- Bot nhớ 10 file mới nhất trong 24 giờ. Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
+- Bot nhớ 10 file mới nhất trong 24 giờ, dùng chung với [nạp file vào second brain](./drive-knowledge.md#train-file). Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
   cái sau có thể không tới bot: hãy gửi từng đợt. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
   gì thì bot không tự giao việc.
 - Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc
@@ -457,6 +466,6 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
   nhật là 0; `month_day` từ 1 đến 28, 0 là ngày cuối tháng. Lỗi `too_many_schedules` khi đủ số lịch, `schedules_off` khi quản trị viên đang tắt.
 - `GET /chats`: các Zalo người đó đã xác nhận, để chọn nơi báo kết quả của lịch.
 - `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
-  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
+  xác nhận, mở cho cả người chỉ có quyền **Train second brain** (Sửa); `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 
 Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

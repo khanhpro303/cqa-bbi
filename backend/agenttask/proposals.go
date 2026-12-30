@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -11,10 +12,13 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/notifications"
 )
 
-// A proposal is a change outside the task that a personal assistant only
-// prepares: an order, a complaint, a message to a customer. Like an email
+// A proposal is a change outside the task that an agent only prepares: an
+// order, a complaint, a message to a customer (personal assistants), an email
+// to a customer or answers to conversations (any agent with the tool). Like an email
 // (draftEmail), it waits until a person approves it on the app, and is then
 // carried out once.
 
@@ -24,6 +28,8 @@ type Proposal struct {
 	Args any
 	// Summary says it in a line, Text in full.
 	Summary, Text string
+	// Items are its parts, when the approver decides on each.
+	Items []ActionItem
 }
 
 // ProposalRefused is why a change is not proposed or, once approved, not
@@ -51,13 +57,20 @@ var (
 	errProposeLater = errors.New("chưa kiểm tra được dữ liệu lúc này, thử lại sau; vẫn không được thì nói rõ với người giao")
 )
 
-var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage}
+var proposingTools = []string{agents.ToolProposeOrder, agents.ToolProposeComplaint, agents.ToolProposeCustomerMessage, agents.ToolEmailCustomer, agents.ToolProposeReply}
 
 func proposes(tool string) bool { return slices.Contains(proposingTools, tool) }
 
+// proposalOff reports a proposing tool that t may not use: the personal ones
+// belong to personal assistants, the others also to the company's agents.
+func proposalOff(t models.AgentTask, tool string) bool {
+	info, ok := agents.LookupTool(tool)
+	return !ok || (info.Personal && t.OwnerUserID == "")
+}
+
 // propose checks a change and parks the task until a person approves it.
 func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool string, args map[string]json.RawMessage) Result {
-	if b.Proposer == nil || t.OwnerUserID == "" {
+	if b.Proposer == nil || proposalOff(t, tool) {
 		return refuse("unavailable", errProposeOff)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, proposeTimeout)
@@ -76,7 +89,7 @@ func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool st
 		return refuse("unavailable", errProposeLater)
 	}
 	limits, _, _ := LoadLimits(ctx, b.Store.DB, t.TenantID)
-	q := Question{Kind: AskApproval, Text: strings.TrimSpace(p.Summary + "\n\n" + p.Text), Action: &Action{Tool: tool, Args: data, Summary: p.Summary}}
+	q := Question{Kind: AskApproval, Text: strings.TrimSpace(p.Summary + "\n\n" + p.Text), Action: &Action{Tool: tool, Args: data, Summary: p.Summary, Items: p.Items}}
 	if _, err := b.Store.Ask(ctx, t.TenantID, t.ID, actor, q, limits.HumanWait()); err != nil {
 		return refuse("task_unavailable", err)
 	}
@@ -85,7 +98,7 @@ func (b Toolbox) propose(ctx context.Context, t models.AgentTask, actor, tool st
 
 // carry does an approved change and says what it did.
 func (b Toolbox) carry(ctx context.Context, t models.AgentTask, a Action) (string, error) {
-	if b.Proposer == nil || t.OwnerUserID == "" {
+	if b.Proposer == nil || proposalOff(t, a.Tool) {
 		return "", errProposeOff
 	}
 	outcome, err := b.Proposer.Carry(ctx, t, a)
@@ -98,15 +111,10 @@ func (b Toolbox) carry(ctx context.Context, t models.AgentTask, a Action) (strin
 
 // proposalSpecs are the proposing tools.
 func proposalSpecs() []ToolSpec {
-	const waits = " Chỉ là BẢN NHÁP: người giao việc xem và duyệt trên trang thì hệ thống mới làm. Sau khi gọi, dừng lượt; đừng nói là đã làm khi chưa có kết quả."
 	customer := field("string", "Mã khách hàng trên ERP, đúng mã (tra bằng find_customer nếu chưa chắc).")
 	group := field("string", "Mã nhóm Zalo của khách, chỉ khi công cụ trả về nhiều nhóm để chọn.")
 	return []ToolSpec{
-		{agents.ToolProposeOrder, "Soạn tạo, sửa hoặc huỷ một đơn đặt hàng trên ERP theo yêu cầu của người giao việc." + waits +
-			" Mỗi lần gọi một đơn. Hệ thống tự lấy giá bán và kiểm tra tồn kho, công nợ; không tự nêu giá. " +
-			"action=create: customer_code và items, SKU đã tra đúng màu, size bằng search_product_variants; đặt thêm cho một đơn đã có thì thêm parent_order_code. " +
-			"action=update: order_code và phần cần đổi: items chỉ gồm dòng đổi, quantity là số lượng mới (0 để bỏ dòng). action=cancel: order_code. " +
-			"Số lượng, mã hàng hay mã khách chưa rõ thì hỏi bằng ask_assigner, không đoán.",
+		{agents.ToolProposeOrder, worded(engine.PromptToolProposeOrder),
 			schema([]string{"action"}, map[string]any{
 				"action":            map[string]any{"type": "string", "enum": []string{"create", "update", "cancel"}},
 				"customer_code":     customer,
@@ -121,8 +129,7 @@ func proposalSpecs() []ToolSpec {
 				"status":    map[string]any{"type": "string", "enum": []string{"0", "1", "2", "4", "5"}, "description": "Khi sửa đơn: 0 Chưa thực hiện, 1 Đang thực hiện, 2 Hoàn thành, 4 Chờ giao, 5 Đang giao."},
 				"reason":    field("string", "Lý do huỷ, nếu có."),
 			})},
-		{agents.ToolProposeComplaint, "Soạn ghi nhận một khiếu nại hoặc vấn đề của khách vào nhóm Zalo của khách trong CRM." + waits +
-			" Duyệt xong, hệ thống tự ghép vào khiếu nại cũ hoặc mở khiếu nại mới, rồi báo nhân viên phụ trách; khách không nhận tin nào.",
+		{agents.ToolProposeComplaint, worded(engine.PromptToolProposeCase),
 			schema([]string{"customer_code", "title", "detail"}, map[string]any{
 				"customer_code": customer,
 				"title":         field("string", "Một câu ngắn nêu vấn đề."),
@@ -132,12 +139,30 @@ func proposalSpecs() []ToolSpec {
 				"evidence":      field("string", "Nguyên văn lời khách, nếu có."),
 				"group":         group,
 			})},
-		{agents.ToolProposeCustomerMessage, "Soạn một tin nhắn văn bản gửi vào nhóm Zalo của một khách." + waits +
-			" Mỗi lần gọi một khách, một nhóm. Kênh chạy Internbot thì tin vào nhóm giám thị dưới dạng bản nháp để nhân viên chuyển tiếp, không tới thẳng khách.",
+		{agents.ToolProposeCustomerMessage, worded(engine.PromptToolProposeMessage),
 			schema([]string{"customer_code", "text"}, map[string]any{
 				"customer_code": customer,
 				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 1800 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
 				"group":         group,
+			})},
+		{agents.ToolEmailCustomer, worded(engine.PromptToolEmailCustomerTask),
+			schema(nil, map[string]any{
+				"action":        map[string]any{"type": "string", "enum": []string{"draft", "drive"}, "description": "draft (mặc định): soạn email. drive: tìm file trên Google Drive."},
+				"query":         field("string", "Khi drive: vài từ trong tên hoặc nội dung file cần tìm, ví dụ catalogue LS2 2026."),
+				"customer_code": customer,
+				"subject":       field("string", "Tiêu đề email, một dòng, tối đa 200 ký tự."),
+				"body":          field("string", "Nguyên văn nội dung email, tối đa 5000 ký tự, văn bản thường (không Markdown, không HTML), chưa gồm phần ký tên."),
+				"file_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": notifications.MaxEmailAttachments,
+					"description": fmt.Sprintf("File kèm: file_id của file trong việc này hoặc file tìm bằng action=drive, hay nguyên link Google Drive người giao đưa (tối đa %d file, tổng %d MB).", notifications.MaxEmailAttachments, notifications.MaxEmailAttachmentBytes>>20)},
+			})},
+		{agents.ToolProposeReply, worded(engine.PromptToolProposeReply),
+			schema([]string{"replies"}, map[string]any{
+				"replies": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxReplies, "items": schema(nil, map[string]any{
+					"conversation_id": field("string", "Mã hội thoại nhận tin. Để trống là hội thoại gắn với việc này."),
+					"last_message_id": field("string", "id của tin mới nhất bạn đã đọc trong hội thoại đó: tin cuối trong messages của action=read, hoặc trong latest_messages của action=list. Có tin mới hơn thì phải đọc lại rồi mới soạn được."),
+					"text":            field("string", "Nguyên văn tin khách sẽ đọc, văn bản thường, không Markdown, dài tối đa max_text trong reply của read_conversations. Để trống nếu chỉ gửi file."),
+					"file_ids":        stringList("File gửi kèm: file_id của file trong việc này, hoặc file_id trong files của tin nhắn. Loại và cỡ file theo reply của read_conversations."),
+				})},
 			})},
 	}
 }

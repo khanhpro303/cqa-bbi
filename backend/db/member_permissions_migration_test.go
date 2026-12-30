@@ -90,4 +90,30 @@ func TestMigrateMemberPermissionGroupsRunsOnce(t *testing.T) {
 	if got.Permissions != changedPermissions {
 		t.Fatalf("second run changed permissions: %s", got.Permissions)
 	}
+
+	// Whoever answers customers goes on writing as the company's Zalo, until the
+	// Owner says otherwise; starting again does not give it back. An admin's is
+	// kept for the day they are a member again.
+	if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).Update("role", "admin").Error; err != nil {
+		t.Fatal(err)
+	}
+	const answers = `{"messages":"rw","service_quality":""}`
+	set := func(permissions string) {
+		t.Helper()
+		if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).Update("permissions", permissions).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := migrateMemberPermissionGroups(companyZaloPermissionMigrationKey, models.ExpandCompanyZaloPermission, "owner", "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Where("user_id = ?", member.UserID).First(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if set(answers); got.Permissions != `{"company_zalo":"rw","messages":"rw","service_quality":""}` {
+		t.Errorf("may write as the company = %s", got.Permissions)
+	}
+	if set(answers); got.Permissions != answers {
+		t.Errorf("second run changed permissions: %s", got.Permissions)
+	}
 }

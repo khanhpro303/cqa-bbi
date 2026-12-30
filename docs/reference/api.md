@@ -90,12 +90,19 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/channels` | `channels:r` |
 | `POST` | `/tenants/:tenantId/channels` | `channels:w` |
 | `GET` | `/tenants/:tenantId/channels/:channelId` | `channels:r` |
-| `PUT` | `/tenants/:tenantId/channels/:channelId` | `channels:w` |
+| `PUT` | `/tenants/:tenantId/channels/:channelId` | `channels:w`. Từ chối `account_owners` và `staff_account` trong `metadata`; dùng route `account-owners` |
 | `DELETE` | `/tenants/:tenantId/channels/:channelId` | `channels:d` |
+| `GET` | `/tenants/:tenantId/channels/:channelId/account-owners` | `channels:r` |
+| `PUT` | `/tenants/:tenantId/channels/:channelId/account-owners` | Owner hoặc Admin |
 | `POST` | `/tenants/:tenantId/channels/:channelId/sync` | `channels:w` |
 | `POST` | `/tenants/:tenantId/channels/:channelId/test` | `channels:r` |
 | `GET` | `/tenants/:tenantId/conversations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:r` |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được |
+| `GET` | `/tenants/:tenantId/conversations/:conversationId/accounts` | `messages:r` |
+| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w` |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/read` | `messages:r` |
+| `GET` | `/tenants/:tenantId/conversations/:conversationId/threads` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/evaluations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/export` | `messages:w` |
 
@@ -119,8 +126,10 @@ Các lỗi quyền thường gặp:
 | Method | Path | Quyền chính |
 |---|---|---|
 | `GET` | `/tenants/:tenantId/dashboard` | Thành viên workspace |
+| `GET` | `/tenants/:tenantId/dashboard/services` | Thành viên workspace; số kênh lỗi cần **AI Engines · Xem** |
 | `GET` | `/tenants/:tenantId/activity-logs` | `logs:r` |
 | `GET` | `/tenants/:tenantId/cost-logs` | `logs:r` |
+| `GET` | `/tenants/:tenantId/analytics/ai-cost` | `logs:r` |
 | `GET` | `/tenants/:tenantId/settings` | Quyền đọc phù hợp theo handler |
 | `PUT` | `/tenants/:tenantId/settings/general` | `settings:w` |
 | `PUT` | `/tenants/:tenantId/settings/ai` | `ai_configuration:w` |
@@ -141,7 +150,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/crm/order-tracking`, `/dropship/shipments` | `orders:r` |
 | `/sales-missions` | `sales_missions:r` |
 | `/ops-reports` | `reports:r` |
-| `/knowledge` | `knowledge:r`. Riêng `/knowledge/drive` cần thêm Owner hoặc Admin |
+| `/knowledge` | `knowledge:r`. Riêng `/knowledge/drive` cần thêm Owner hoặc Admin; nối, gỡ tài khoản Google cho ghi chú mới (`/knowledge/drive/author`) cần `knowledge:w` |
 | `/settings/ai/tasks` | `ai_configuration:r` |
 | `/agent-sessions` | Owner hoặc Admin có `ai_agent_management:r`. Một số phiên có thêm giới hạn. |
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |

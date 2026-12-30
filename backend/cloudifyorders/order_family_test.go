@@ -41,8 +41,9 @@ func TestNextSupplementOrderCode(t *testing.T) {
 		{name: "first daily order", managed: true, want: "DH0001"},
 		{name: "missing explicit family", wantErr: ErrOrderFamilyNotFound},
 		{name: "second after the approved base", rows: []map[string]any{base}, want: "DH0001-2"},
-		{name: "older pending child prevents split", rows: []map[string]any{base, pending, approved}, wantErr: ErrOrderFamilyPending},
-		{name: "base returned to pending", rows: []map[string]any{row("DH0001", 62, "1", "1"), approved}, wantErr: ErrOrderFamilyPending},
+		{name: "older orders still pending approval", rows: []map[string]any{base, pending, approved}, want: "DH0001-4"},
+		{name: "order without a status", rows: []map[string]any{row("DH0001", 62, "", "")}, managed: true, want: "DH0001-2"},
+		{name: "named order was cancelled", rows: []map[string]any{row("DH0001", 62, "3", "1")}, want: "DH0001-2"},
 		{name: "cancelled child reserves its suffix", rows: []map[string]any{base, approved, row("DH0001-10", 62, "3", "")}, want: "DH0001-11"},
 		{name: "same leading customer with different ERP ID", rows: []map[string]any{approved, row("DH0001-3", 63, "1", "2")}, wantErr: ErrOrderFamilyNotFound},
 		{name: "another order family is excluded", rows: []map[string]any{base, row("DH00010-8", 84, "1", "1")}, want: "DH0001-2"},
@@ -54,7 +55,7 @@ func TestNextSupplementOrderCode(t *testing.T) {
 			}
 		})
 	}
-	if _, err := nextSupplementOrderCode([]map[string]any{row("DH0001-2", 62, "1", "")}, 62, "DH0001", true); err == nil {
-		t.Fatal("an unknown approval state allowed another child")
+	if _, err := nextSupplementOrderCode([]map[string]any{approved, approved}, 62, "DH0001", true); err == nil {
+		t.Fatal("two orders with one code allowed another child")
 	}
 }

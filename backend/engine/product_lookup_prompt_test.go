@@ -14,11 +14,11 @@ func TestProductLookupPromptRespectsToolAndResourceGrants(t *testing.T) {
 		dryRun, draft   bool
 		want, absent    string
 	}{
-		{name: "draft without an agent", role: "public", products: true, stock: true, draft: true, want: productDraftPolicy, absent: productOAPolicy},
-		{name: "price only", role: "public", agent: true, tools: []string{"search_products"}, products: true, want: productSearchPolicy, absent: productSKUStockPolicy},
-		{name: "variant without inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, want: productVariantPolicy, absent: productVariantStockPolicy},
-		{name: "variant with inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, stock: true, want: productVariantStockPolicy, absent: productSKUStockPolicy},
-		{name: "staff SKU stock", role: "private", agent: true, tools: []string{"inventory_by_sku"}, stock: true, want: productSKUStockPolicy, absent: productPublicStockPolicy},
+		{name: "draft without an agent", role: "public", products: true, stock: true, draft: true, want: PromptToolProductDraftRules, absent: PromptToolProductOARules},
+		{name: "price only", role: "public", agent: true, tools: []string{"search_products"}, products: true, want: PromptToolProductSearchRule, absent: PromptToolSKUStockRule},
+		{name: "variant without inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, want: PromptToolVariantRule, absent: PromptToolVariantStockRule},
+		{name: "variant with inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, stock: true, want: PromptToolVariantStockRule, absent: PromptToolSKUStockRule},
+		{name: "staff SKU stock", role: "private", agent: true, tools: []string{"inventory_by_sku"}, stock: true, want: PromptToolSKUStockRule, absent: PromptToolPublicStockRules},
 		{name: "image and promotion tools", role: "public", agent: true, tools: []string{"search_product_by_image", "lookup_b2b_promotions"}, products: true, stock: true},
 		{name: "inventory tool without inventory grant", role: "public", agent: true, tools: []string{"inventory_by_sku"}, products: true},
 		{name: "sandbox turn", role: "public", products: true, stock: true, dryRun: true},
@@ -38,7 +38,7 @@ func TestProductLookupPromptRespectsToolAndResourceGrants(t *testing.T) {
 				}
 				return
 			}
-			if input != "question" || strings.Count(prompt, productLookupHeading) != 1 || !strings.Contains(prompt, tc.want) || strings.Contains(prompt, tc.absent) {
+			if input != "question" || strings.Count(prompt, productLookupHeading) != 1 || !strings.Contains(prompt, DefaultToolText(tc.want, nil)) || strings.Contains(prompt, DefaultToolText(tc.absent, nil)) {
 				t.Fatalf("incorrect rules in %q", prompt)
 			}
 		})

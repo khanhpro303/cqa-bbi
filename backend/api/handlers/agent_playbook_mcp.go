@@ -18,10 +18,8 @@ import (
 // agentPlaybookMCPTool is the guide tool of an agent that reads its business
 // rules on demand (agents.Plan.Guides). The prompt lists only the topics.
 func agentPlaybookMCPTool() erpMCPTool {
-	return erpMCPTool{
+	return worded(toolWords(engine.PromptToolPlaybook, nil), erpMCPTool{
 		Name: agents.ToolReadAgentPlaybook,
-		Description: "Đọc hướng dẫn nghiệp vụ (quy trình, quy tắc, cách dùng công cụ) của trợ lý đang trả lời, đúng phạm vi quyền của lượt này. " +
-			"Gọi trước khi xử lý việc thuộc một chủ đề trong mục HƯỚNG DẪN NGHIỆP VỤ của prompt. Mỗi lần truyền một topic; đã đọc trong lượt thì dùng lại.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -29,7 +27,7 @@ func agentPlaybookMCPTool() erpMCPTool {
 			},
 			"required": []string{"topic"}, "additionalProperties": false,
 		},
-	}
+	})
 }
 
 // turnGuides are the guides of a signed agent turn and what they render for.

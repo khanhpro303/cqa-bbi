@@ -269,3 +269,14 @@ func TestPrepareSectionRuleTools(t *testing.T) {
 		t.Fatalf("a failed remap lost the stored mapping: %+v", kept)
 	}
 }
+
+// Chats never list the tools for conversations, so no guide is tied to one:
+// ticking them on an agent leaves what its chats read as it was.
+func TestGuidesAreNotTiedToConversationTools(t *testing.T) {
+	agent := Agent{Tools: []string{"lookup_order", ToolReadConversations, ToolProposeReply}}
+	for name, tools := range map[string][]guideTool{"playbooks": agentGuideTools("tenant", agent), "section rules": sectionGuideTools("tenant")} {
+		if len(tools) == 0 || slices.ContainsFunc(tools, func(t guideTool) bool { return t.Name == ToolReadConversations || t.Name == ToolProposeReply }) {
+			t.Errorf("%s may be tied to %v", name, tools)
+		}
+	}
+}

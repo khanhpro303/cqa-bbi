@@ -1,6 +1,8 @@
 // Member permission groups and job-title presets. Keys must match
 // backend/db/models/permissions.go. Values: '' (none), 'r' (view), 'rw' (view + edit).
 
+import { ZALO_LOGO_URL } from './channel'
+
 /** How the groups are laid out on screen, in this order. */
 export const PERMISSION_AREAS = ['customers', 'sales', 'operations', 'system', 'ai'] as const
 
@@ -9,13 +11,16 @@ export interface PermissionGroup {
   label: string
   hint: string
   icon: string
+  /** The mark of the provider it is about, in place of the icon. */
+  logo?: string
   area: (typeof PERMISSION_AREAS)[number]
   protected?: boolean
 }
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'channels', label: 'Kênh chat', icon: 'mdi-message-processing-outline', area: 'operations', hint: 'Danh sách kênh, kết nối, đồng bộ' },
-  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat' },
+  { key: 'messages', label: 'Hội thoại', icon: 'mdi-forum-outline', area: 'customers', hint: 'Tin nhắn, hồ sơ và phiên chat (sửa = trả lời khách từ CQA bằng Zalo của chính mình và các kênh ngoài Zalo, xuất hội thoại, duyệt tin agent soạn để trả lời khách)' },
+  { key: 'company_zalo', label: 'Nhắn bằng Zalo công ty', icon: 'mdi-message-reply-text-outline', logo: ZALO_LOGO_URL, area: 'customers', hint: 'Tự nhắn khách bằng bot Zalo và Zalo OA của công ty từ trang Tin nhắn, Hỏi CQA, kể cả tin agent soạn mà mình duyệt (cần Sửa ở đây và ở Hội thoại). Zalo của chính mình không cần quyền này. Chiến dịch và nhiệm vụ bán hàng theo quyền riêng.' },
   { key: 'service_quality', label: 'Chất lượng CSKH', icon: 'mdi-star-check-outline', area: 'customers', hint: 'Báo cáo, đánh giá và hàng chờ Messenger. Sửa để đánh dấu đã xử lý và đồng bộ nhãn.' },
   { key: 'cases', label: 'Khiếu nại', icon: 'mdi-alert-circle-outline', area: 'customers', hint: 'Ca khiếu nại trong Insights khách (sửa = xử lý ca, duyệt khiếu nại do trợ lý riêng soạn)' },
   { key: 'reports', label: 'Báo cáo vận hành', icon: 'mdi-chart-box-outline', area: 'operations', hint: 'Xem báo cáo vận hành hằng ngày' },
@@ -33,6 +38,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'sales_agent_management', label: 'Sales agent', icon: 'mdi-robot-happy-outline', area: 'ai', hint: 'Agent và bộ điều phối bán hàng', protected: true },
   { key: 'personal_assistants', label: 'Trợ lý cá nhân', icon: 'mdi-account-star-outline', area: 'ai', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc, gửi file cho trợ lý đọc). Có tốn chi phí AI.', protected: true },
   { key: 'app_chat_telegram', label: 'Hỏi CQA qua Telegram', icon: 'mdi-send-circle-outline', area: 'ai', hint: 'Tự kết nối bot Telegram riêng để chat với Hỏi CQA (cần Sửa). Trả lời theo đúng quyền của người đó, nhưng nội dung đi qua Telegram.', protected: true },
+  { key: 'second_brain', label: 'Train second brain', icon: 'mdi-brain', area: 'ai', hint: 'Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong kho Google Drive của công ty, kể cả nạp từ file (cần Sửa). Đọc được AGENTS, MEMORY và phần mục lục người đó được xem. Bot chỉ ghi khi người đó xác nhận.', protected: true },
 ]
 
 export interface PermissionPreset {
@@ -47,13 +53,13 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
     key: 'sales_cs_head',
     label: 'Trưởng phòng Sales/CS',
     icon: 'mdi-account-tie-outline',
-    permissions: { channels: 'r', messages: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
+    permissions: { channels: 'r', messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
   },
   {
     key: 'cs_staff',
     label: 'Nhân viên CS',
     icon: 'mdi-headset',
-    permissions: { messages: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
+    permissions: { messages: 'rw', company_zalo: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
   },
   {
     key: 'sales_staff',

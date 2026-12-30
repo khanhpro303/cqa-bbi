@@ -452,6 +452,8 @@ var appPageProblems = map[string]string{
 	"content_not_editable": "Nội dung tài liệu này không sửa trực tiếp được.", "archived": "Tài liệu đang ở kho lưu trữ. Khôi phục trước.",
 	"invalid_url": "Địa chỉ trang web không hợp lệ.", "ai_agents_off": "Agents AI của công ty đang tắt.",
 	"personal_zalo_approval_changed": appPageChanged,
+	"cannot_send":                    "Hội thoại này hiện chưa gửi tin từ ứng dụng được. Mở trang Tin nhắn để xem lý do.",
+	"invalid_message":                "Tin trống hoặc dài quá mức kênh này cho gửi.",
 }
 
 func appPageProblem(said appPageRow) string {
@@ -474,14 +476,18 @@ func appPageProblem(said appPageRow) string {
 // supersede takes back the member's earlier cards for the same action on the
 // same thing: one press must not be followed by another of an older wish.
 func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, action models.AppChatAction) {
-	stored, _, ok := readAppPageStored(action.Arguments)
-	if action.Tool != agents.ToolAppDo || !ok || stored.ID == "" {
+	same := db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ? AND tool = ? AND status = ? AND id <> ?", person.tenantID, person.userID, action.Tool, appchat.Pending, action.ID)
+	switch stored, _, ok := readAppPageStored(action.Arguments); {
+	case action.Tool == agents.ToolSecondBrainDraft:
+		same = same.Where("ref_id IN (?)", db.DB.Model(&models.DriveNoteDraft{}).Select("id").
+			Where("tenant_id = ? AND user_id = ? AND status = ?", person.tenantID, person.userID, models.NoteReplaced))
+	case action.Tool != agents.ToolAppDo || !ok || stored.ID == "":
 		return
+	default:
+		same = same.Where("JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.action')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.id')) = ?", stored.Action, stored.ID)
 	}
 	var older []models.AppChatAction
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ? AND tool = ? AND status = ? AND id <> ?", person.tenantID, person.userID, action.Tool, appchat.Pending, action.ID).
-		Where("JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.action')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.id')) = ?", stored.Action, stored.ID).
-		Find(&older).Error; err != nil {
+	if err := same.Find(&older).Error; err != nil {
 		log.Printf("[app-chat] earlier cards of %s: %v", action.ID, err)
 		return
 	}
@@ -493,15 +499,14 @@ func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, ac
 	}
 }
 
-func appPageFindTool(modules []appPageModule) ai.ToolSpec {
+func appPageFindTool(texts engine.ToolTexts, modules []appPageModule) ai.ToolSpec {
 	names, about := make([]string, len(modules)), make([]string, len(modules))
 	for i, module := range modules {
 		names[i], about[i] = module.Name, module.Name+": "+module.What
 	}
 	return ai.ToolSpec{
-		Name: agents.ToolAppFind,
-		Description: "Tìm một mục trong các trang của ứng dụng (kèm id) và xem ở phân hệ đó người dùng làm được thao tác nào, cần trường nào. " +
-			"Luôn gọi công cụ này trước app_do. Để xem số liệu tổng hợp thì dùng app_read. Các phân hệ: " + strings.Join(about, "; ") + ".",
+		Name:        agents.ToolAppFind,
+		Description: texts.Text(engine.PromptToolAppFind, map[string]string{"phan_he": "Các phân hệ: " + strings.Join(about, "; ") + "."}),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -516,15 +521,14 @@ func appPageFindTool(modules []appPageModule) ai.ToolSpec {
 	}
 }
 
-func appPageDoTool(offers []appPageAction) ai.ToolSpec {
+func appPageDoTool(texts engine.ToolTexts, offers []appPageAction) ai.ToolSpec {
 	names := make([]string, len(offers))
 	for i, action := range offers {
 		names[i] = action.Name
 	}
 	return ai.ToolSpec{
-		Name: agents.ToolAppDo,
-		Description: "Làm một thao tác của ứng dụng thay người dùng, như khi họ bấm trên trang đó. Gọi app_find trước để có id và biết các trường của thao tác. " +
-			"Đơn hàng, vận đơn, việc nội bộ, ghi nhớ và giao việc cho trợ lý có công cụ riêng." + appChatCardSuffix,
+		Name:        agents.ToolAppDo,
+		Description: texts.Text(engine.PromptToolAppDo, nil),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

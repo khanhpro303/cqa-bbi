@@ -70,7 +70,7 @@ func newCollectedZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error
 	if err != nil {
 		return nil, err
 	}
-	return asynq.NewTask(TypeZaloWebhook, raw), nil
+	return asynq.NewTask(TypeZaloWebhook, raw, asynq.MaxRetry(ZaloWebhookMaxRetry)), nil
 }
 
 func eligibleZaloTurnText(payload ZaloWebhookPayload) bool {
@@ -132,8 +132,11 @@ func zaloOACollectionWait(ctx context.Context, tenantID, sessionID, groupID stri
 
 var errZaloCollectionNeedsWait = errors.New("first Zalo message needs a collection wait")
 
+// collectZaloTextTurn adds payload to the turn its sender is writing. After a
+// message that isLast nothing is waited for, as after a call for staff: it ends
+// the turn that is being collected, or is answered now without one.
 func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload ZaloWebhookPayload, tenantID, channelID, groupID, sessionID string,
-	chooseInitialWait func() time.Duration,
+	chooseInitialWait func() time.Duration, isLast func() bool,
 ) (bool, error) {
 	if client == nil || db.RedisClient == nil || !eligibleZaloTurnText(payload) {
 		return false, nil
@@ -152,7 +155,7 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 	}
 	key := zaloTurnCollectionKey(tenantID, channelID, groupID, payload.Sender.ID, sessionID)
 	firstAt := time.Now()
-	humanRequested := conversationturn.HumanRequested(payload.Message.Text)
+	last := conversationturn.HumanRequested(payload.Message.Text) || isLast()
 	var initialWait time.Duration
 	var state zaloTurnState
 	accepted := true
@@ -164,7 +167,7 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 		}
 		now := time.Now()
 		wait := conversationturn.ContinuationWait
-		if humanRequested {
+		if last {
 			wait = 0
 		}
 		if continuing {
@@ -191,7 +194,7 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 				state.Version++
 			}
 		} else {
-			if humanRequested {
+			if last {
 				return redis.Nil
 			}
 			if initialWait == 0 {

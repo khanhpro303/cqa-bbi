@@ -38,8 +38,8 @@ func TestBuildSupplementOrderDraft(t *testing.T) {
 	if err := json.Unmarshal([]byte(action.Payload), &body); err != nil || string(body[orderactions.SupplementOrderParentField]) != `"DH0001"` || body["MA_HOA_DON"] != nil {
 		t.Fatalf("expected an exact parent without a preallocated child: %s", action.Payload)
 	}
-	checkErr = cloudifyorders.ErrOrderFamilyPending
-	if action, err = buildOrderDraft(t.Context(), permissions, createTool(), args, orderDraftDeps{checkOrderFamily: check}); action != nil || err == nil || !strings.Contains(err.Error(), "chờ duyệt") {
-		t.Fatalf("a pending sibling should prevent a supplemental draft: %+v, %v", action, err)
+	checkErr = cloudifyorders.ErrOrderFamilyNotFound
+	if action, err = buildOrderDraft(t.Context(), permissions, createTool(), args, orderDraftDeps{checkOrderFamily: check}); action != nil || err == nil || !strings.Contains(err.Error(), "chưa tìm được đơn gốc DH0001") {
+		t.Fatalf("an order of another account should prevent a supplemental draft: %+v, %v", action, err)
 	}
 }

@@ -275,7 +275,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
 		var sessionProviders []agentsession.Provider
+		var forgetBrowsers *handlers.BrowserTaskAPI
 		if len(browser) > 0 && browser[0] != nil {
+			forgetBrowsers = browser[0]
 			browser[0].Register(tenant)
 			sessionProviders = append(sessionProviders, browser[0].SessionProvider())
 		}
@@ -284,13 +286,14 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		sessions.Register(tenant)
 		handlers.AgentTasksAPI{Sessions: sessions.Hub}.Register(tenant)
 		handlers.RegisterPersonalAssistantRoutes(tenant, cfg)
+		handlers.RegisterSecondBrainRoutes(tenant)
 		appChat.Register(tenant)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)
 			tenant.GET("/me", handlers.GetTenantMe)
 			tenant.PUT("", middleware.RequireRole("owner", "admin"), handlers.UpdateTenant)
-			tenant.DELETE("", middleware.RequireRole("owner"), handlers.DeleteTenant)
+			tenant.DELETE("", middleware.RequireRole("owner"), forgetBrowsers.ForgetTenant, handlers.DeleteTenant)
 
 			// Banner photos: every member sees them, settings editors change them
 			tenant.GET("/banners/:bannerId/:size", handlers.GetTenantBannerImage)
@@ -310,7 +313,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/channels/:channelId", middleware.RequirePermission("channels", "w"), handlers.UpdateChannel)
 			tenant.DELETE("/channels/:channelId", middleware.RequirePermission("channels", "d"), handlers.DeleteChannel)
 			tenant.GET("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "r"), handlers.GetPersonalZaloAccountOwners)
-			tenant.PUT("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "w"), handlers.PutPersonalZaloAccountOwners)
+			tenant.PUT("/channels/:channelId/account-owners", middleware.RequireRole("owner", "admin"), handlers.PutPersonalZaloAccountOwners)
 			tenant.GET("/channels/:channelId/sales-assignment-session", middleware.RequirePermission("channels", "r"), middleware.RequireAnyPermission("sales_missions:r", models.PermSalesAgentManagement+":r"), handlers.GetPersonalZaloSalesAssignmentSession)
 			tenant.PATCH("/channels/:channelId/sales-assignment-session", middleware.RequirePermission("channels", "w"), middleware.RequireAnyPermission("sales_missions:w", models.PermSalesAgentManagement+":w"), handlers.PatchPersonalZaloSalesAssignmentSession)
 			tenant.GET("/channels/:channelId/internal-work-assignees", middleware.RequireRole("owner", "admin"), handlers.GetInternalWorkAssignees)
@@ -347,7 +350,13 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/conversations", middleware.RequirePermission("messages", "r"), handlers.ListConversations)
 			tenant.GET("/conversations/export", middleware.RequirePermission("messages", "w"), handlers.ExportMessages)
 			tenant.GET("/conversations/evaluated", middleware.RequirePermission("messages", "r"), handlers.ListEvaluatedConversations)
+			tenant.GET("/conversations/avatars", middleware.RequirePermission("messages", "r"), handlers.GetConversationAvatars(cfg))
 			tenant.GET("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "r"), handlers.GetConversationMessages)
+			tenant.POST("/conversations/:conversationId/messages", middleware.RequirePermission("messages", "w"), middleware.RateLimit(60), handlers.SendConversationMessage)
+			tenant.DELETE("/conversations/:conversationId/outgoing/:outgoingId", middleware.RequirePermission("messages", "w"), handlers.DiscardConversationMessage)
+			tenant.POST("/conversations/:conversationId/read", middleware.RequirePermission("messages", "r"), handlers.ReadConversation)
+			tenant.GET("/conversations/:conversationId/accounts", middleware.RequirePermission("messages", "r"), handlers.ListConversationAccounts)
+			tenant.GET("/conversations/:conversationId/threads", middleware.RequirePermission("messages", "r"), handlers.ListConversationThreads)
 			tenant.GET("/message-files/*filepath", middleware.RequirePermission("messages", "r"), handlers.GetMessageFile)
 			tenant.GET("/conversations/:conversationId/evaluations", middleware.RequirePermission("messages", "r"), handlers.GetConversationEvaluations)
 			tenant.GET("/conversations/:conversationId/page", middleware.RequirePermission("messages", "r"), handlers.GetConversationPage)
@@ -376,6 +385,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 
 			tenant.GET("/messenger-intake/:channelId", middleware.RequirePermission("messages", "r"), handlers.GetMessengerIntakeAttributions)
 			tenant.GET("/dashboard", handlers.GetDashboard)
+			tenant.GET("/dashboard/services", handlers.GetServiceStatus)
 			tenant.GET("/dashboard/sepay", middleware.RequirePermission("jobs", "r"), handlers.GetSePayDashboard(cfg))
 			tenant.GET("/analytics/ai-cost", middleware.RequirePermission("logs", "r"), handlers.GetAICostAnalytics)
 
@@ -646,6 +656,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Save)
 			tenant.DELETE("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.Disconnect)
 			tenant.PUT("/knowledge/drive/google-guard", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.SaveGoogleGuard)
+			tenant.GET("/knowledge/drive/training", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Training)
+			tenant.POST("/knowledge/drive/author/start", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), googleAuth.StartDriveAuthor)
+			tenant.DELETE("/knowledge/drive/author", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.RemoveAuthor)
 			tenant.POST("/knowledge/drive/sync", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Sync)
 			tenant.GET("/knowledge/drive/files", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Files)
 			tenant.POST("/knowledge/drive/search", driveAdmin, middleware.RequirePermission("knowledge", "r"), middleware.RateLimit(30), driveKnowledge.Search)
@@ -900,7 +913,7 @@ func securityHeaders() gin.HandlerFunc {
 		c.Header("X-XSS-Protection", "1; mode=block")
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
 		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'")
+		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'")
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		c.Next()
 	}

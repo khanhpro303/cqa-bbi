@@ -104,7 +104,7 @@ var appPageModules = []appPageModule{
 	},
 	{
 		Name: "channels", What: "kênh chat", Path: "/channels", Read: readAppPageChannels,
-		Shows: []string{"name", "channel_type", "is_active", "supports_auto_reply", "auto_reply_enabled", "last_sync_at", "last_sync_status"},
+		Shows: []string{"name", "channel_type", "is_active", "supports_auto_reply", "staff_account", "auto_reply_enabled", "last_sync_at", "last_sync_status"},
 	},
 	{
 		Name: "jobs", What: "tác vụ AI", Path: "/jobs", State: "last_run_status",
@@ -120,6 +120,21 @@ var appPageModules = []appPageModule{
 		},
 		Shows: []string{"title", "detail", "status", "severity", "type", "stream", "receipt_code", "customer_name", "customer_code", "assignee_name",
 			"complaint_due_at", "customer_update", "resolution", "created_at"},
+	},
+	{
+		Name: "conversations", What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách đang chờ trả lời, internal là nhóm Zalo nội bộ, crm là nhóm Zalo đã gắn mã khách trong CRM, other là nhóm Zalo chưa phân loại trong CRM). Đọc nội dung bằng công cụ tra cứu tin nhắn",
+		Path: "/conversations", Rows: "data", Title: "customer_name", Finds: true, State: appPageAsked,
+		Ask: func(look appPageLook) url.Values {
+			ask := url.Values{"conversation_id": {look.ID}, "search": {look.Query}}
+			switch look.Status {
+			case inboxGroupInternal, inboxGroupCRM, inboxGroupOther:
+				ask.Set("group", look.Status)
+			default:
+				ask.Set("view", look.Status)
+			}
+			return ask
+		},
+		Shows: []string{"customer_name", "channel_name", "channel_type", "thread_type", "last_message_at", "last_message.sender_type", "last_message.sender_name", "last_message.content_type", "last_message.text", "unread_count"},
 	},
 	{
 		Name: "service_quality", What: "hội thoại Messenger đang chờ trả lời (Chất lượng CSKH)", Path: "/service-quality", Rows: "rows", Next: "next_cursor", Title: "customer_name",
@@ -229,7 +244,7 @@ func readAppPageChannels(ctx context.Context, tenantID string, look appPageLook)
 	for i, channel := range channels {
 		view := channelToResponse(channel)
 		rows[i] = gin.H{"id": view.ID, "name": view.Name, "channel_type": view.ChannelType, "is_active": view.IsActive,
-			"supports_auto_reply": view.SupportsAutoReply, "auto_reply_enabled": view.AutoReplyEnabled,
+			"supports_auto_reply": view.SupportsAutoReply, "staff_account": view.StaffAccount, "auto_reply_enabled": view.AutoReplyEnabled,
 			"last_sync_at": view.LastSyncAt, "last_sync_status": view.LastSyncStatus}
 	}
 	return rows, nil

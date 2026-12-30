@@ -27,8 +27,8 @@ import (
 // (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
 // the same tools, the same wait for a turn written in several bubbles, and
 // the same simulation: order and complaint writes are only simulated, cancel
-// stays refused. What they have their personal assistants do is real. Staff
-// in group chats stay silent.
+// stays refused. What they have their personal assistants do is real, and so
+// is an email to a customer they approve. Staff in group chats stay silent.
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
 // and answers them in the same chat. The gateway sends it like a Chatbot
@@ -43,13 +43,14 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: agents.TierPrivate}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
-	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 {
+	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 && !personalZaloSavesNoteNow(ctx, req, identity) {
 		// Staff write in several bubbles like customers: wait for the turn
 		// as Internbot does for a customer. The gateway collects it in
 		// "chatbot" mode, whose collected turn may get a direct reply.
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 			"mode": "chatbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
-			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
+			"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
+			"immediate_keywords": agents.SaveOrders(ctx, req.TenantID, personalZaloSecondBrain(ctx, req, identity)),
 		}})
 		return http.StatusAccepted
 	}
@@ -65,6 +66,8 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
+	identity.SecondBrain = personalZaloSecondBrain(ctx, req, identity)
+	notePersonalZaloTold(ctx, req, identity.SecondBrain)
 	if smallTalk := personalZaloDirectSmallTalk(ctx, channel, session, req, identity, personalZaloSenderRule(ctx, req, identity)); smallTalk.Quiet {
 		return http.StatusNoContent
 	} else if smallTalk.Reply != "" {
@@ -74,7 +77,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, gin.H{"reply": clipPersonalZaloInternbotText(smallTalk.Reply, personalZaloTextLimit)}, identity, personalZaloDirectGrant{})
 		return c.Writer.Status()
 	}
-	plan := ai.routeDraftAgent(ctx, channel, req, personalZaloAgentPlan(ctx, req, identity))
+	plan := ai.routeDraftAgent(ctx, channel, req, identity.AgentType, personalZaloAgentPlan(ctx, req, identity))
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
@@ -105,7 +108,14 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	if err != nil {
 		reportPersonalZaloAIFailure(ctx, req, err)
-		return http.StatusBadGateway
+		if identity.SecondBrain == nil {
+			return http.StatusBadGateway
+		}
+		// As in Chatbot mode: the draft that was made in time, or a word.
+		result.reply, result.images, result.handover = "", personalZaloImageSelection{}, false
+		if agents.NoteDraftText(ctx, req.TenantID, identity.SecondBrain) == "" {
+			result.reply = agents.NoteTurnFailed(identity.SecondBrain)
+		}
 	}
 	var simulated string
 	if complaints {
@@ -139,10 +149,18 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if simulated != "" {
 		reply = strings.TrimSpace(reply + "\n\n" + simulated)
 	}
-	if reply == "" || engine.IsZaloQuietReply(reply) {
+	if engine.IsZaloQuietReply(reply) {
+		reply = ""
+	}
+	noteDraft := agents.NoteDraftText(ctx, req.TenantID, result.grant.secondBrain)
+	var emailDrafts workers.CustomerEmailDrafts
+	if noteDraft == "" { // else the email is shown under the next answer
+		emailDrafts = personalZaloCustomerEmails(req).Drafted(ctx, dongNghiepTurnID(req))
+	}
+	if reply == "" && noteDraft == "" && emailDrafts.None() {
 		return http.StatusNoContent
 	}
-	reply = clipPersonalZaloInternbotText(reply, personalZaloTextLimit)
+	reply = agents.AddNoteDraft(clipPersonalZaloInternbotText(emailDrafts.Under(reply), personalZaloTextLimit), noteDraft)
 
 	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
 		return status
@@ -166,6 +184,9 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 				response["images"] = images
 			}
 		}
+	}
+	if receipt := stageCustomerEmails(ctx, req, emailDrafts); receipt != "" {
+		response["delivery_receipt"] = receipt
 	}
 	writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, response, identity, result.grant)
 	return c.Writer.Status()

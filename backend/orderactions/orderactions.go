@@ -65,7 +65,6 @@ const (
 	StatusDebtHold       = "debt_hold"
 	StatusDebtUnverified = "debt_unverified"
 	StatusFamilyChanged  = "family_changed"
-	StatusFamilyPending  = "family_pending"
 )
 
 // Cloudify TRANG_THAI codes (see cloudifyorders.StatusName and
@@ -362,12 +361,8 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 			if ok, checkErr := allowed(ctx); checkErr != nil || !ok {
 				return stopped(checkErr)
 			}
-			status, message := StatusFamilyChanged, supplementOrderChangedText
-			if errors.Is(err, cloudifyorders.ErrOrderFamilyPending) {
-				status, message = StatusFamilyPending, supplementOrderPendingText
-			}
-			finish(writeCtx, action, status, "", "", err.Error())
-			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
+			finish(writeCtx, action, StatusFamilyChanged, "", "", err.Error())
+			return Outcome{Status: StatusFamilyChanged, OrderCode: action.OrderCode, Message: supplementOrderChangedText}, nil
 		}
 		defer release()
 	}
@@ -615,8 +610,6 @@ func ConfirmedDraftReply(action models.OrderAction) string {
 		return ApprovalDebtUnavailableMessage
 	case StatusFamilyChanged:
 		return supplementOrderChangedText
-	case StatusFamilyPending:
-		return supplementOrderPendingText
 	case StatusFailed:
 		if IsApprovalKind(action.Kind) {
 			return fmt.Sprintf("Dạ ERP đã từ chối yêu cầu %s. Trạng thái duyệt của đơn %s chưa thay đổi.", kindLabel(action.Kind), action.OrderCode)

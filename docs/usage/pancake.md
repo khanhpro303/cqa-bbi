@@ -2,6 +2,10 @@
 
 CQA có thể đếm hội thoại Messenger theo tag mà nhân viên gắn trong Pancake. Tính năng này không dùng AI và không gắn, sửa hoặc xóa tag trên Pancake.
 
+::: info Token này còn dùng để trả lời khách
+Page access token đã lưu cũng cho nhân viên có quyền Sửa **Hội thoại** [trả lời khách Messenger từ CQA](./messages.md#messenger-qua-pancake), và giúp tin mới của Fanpage về CQA nhanh hơn. Xóa token thì cả hai việc này dừng theo.
+:::
+
 Mỗi Fanpage chỉ dùng một nguồn phân loại tại một thời điểm, **Meta** hoặc **Pancake**. Nguồn mặc định của workspace là nguồn đang được bật trên nhiều Fanpage hoạt động hơn. Khi bằng nhau, CQA mở Meta. Mỗi người vẫn có thể đổi nguồn đang xem trong tab trình duyệt.
 
 ## Chuẩn bị

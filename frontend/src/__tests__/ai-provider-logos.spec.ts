@@ -337,7 +337,7 @@ describe('AI provider brand logos', () => {
     ])
     expect(wrapper.find('tbody .v-chip-stub .v-icon-stub').text()).toBe('mdi-robot-outline')
 
-    const modelCellImgs = wrapper.findAll('tbody td:nth-child(3) img').map(img => img.attributes('src'))
+    const modelCellImgs = wrapper.findAll('tbody .is-model img').map(img => img.attributes('src'))
     expect(modelCellImgs).toEqual([
       '/assets/brand/openai-logo.svg',
       '/assets/brand/claude-logo.svg',
@@ -345,8 +345,8 @@ describe('AI provider brand logos', () => {
       '/assets/brand/gemini-logo.svg',
       '/assets/brand/meta-mark.svg',
     ])
-    expect(wrapper.findAll('tbody td:nth-child(3) .v-chip-stub')).toHaveLength(0)
-    expect(wrapper.find('tbody td:nth-child(3) .v-icon-stub').text()).toBe('mdi-creation-outline')
+    expect(wrapper.findAll('tbody .is-model .v-chip-stub')).toHaveLength(0)
+    expect(wrapper.find('tbody .is-model .v-icon-stub').text()).toBe('mdi-creation-outline')
   })
 
   it('renders provider logos across TaskModelsPanel dropdowns, flow selectors, subheaders, and native agent rows', async () => {

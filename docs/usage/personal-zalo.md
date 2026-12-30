@@ -2,15 +2,15 @@
 
 Kênh **Zalo cá nhân** đưa bản sao hội thoại 1:1 và nhóm vào CQA để đọc, phân tích và dùng cho các luồng được cấp quyền. Kênh nhận dữ liệu qua dịch vụ gateway riêng, vì vậy cách kết nối khác Zalo OA.
 
-::: warning Bản sao để vận hành
-Trang **Tin nhắn** chỉ đọc dữ liệu đã nhập vào CQA. Muốn trả lời khách, hãy dùng ứng dụng Zalo. Việc bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
+::: tip Trả lời khách ngay trong CQA
+Mở **Tin nhắn** để đọc và [trả lời khách](./messages.md#tra-loi-khach), chat riêng hay nhóm, bằng chính tài khoản Zalo đã kết nối. [Zalo riêng của nhân viên](#zalo-nay-cua-ai) thì chỉ người đó nhắn được. Kênh đặt ở chế độ Chatbot, Internbot hay chỉ đồng bộ đều trả lời được. Bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
 :::
 
 ## Ai có thể thao tác
 
 - Người có quyền xem **Kênh chat** mở được chi tiết và lịch sử kênh.
 - Người có quyền sửa **Kênh chat** tạo kênh, đổi cài đặt, kết nối gateway và yêu cầu lấy tin mới.
-- Owner hoặc admin duyệt truy cập, liên kết danh tính và đổi chế độ Chatbot/Internbot.
+- Owner hoặc admin duyệt truy cập, liên kết danh tính, đổi chế độ Chatbot/Internbot và chọn [Zalo này của ai](#zalo-nay-cua-ai).
 - Xóa toàn bộ hội thoại của kênh hoặc xóa cả kênh cần quyền xóa **Kênh chat**.
 
 Một số khối như giao nhiệm vụ Sales còn phụ thuộc quyền của module tương ứng. Nếu không thấy một tab hoặc nút, hãy kiểm tra vai trò và quyền trong workspace trước.
@@ -34,12 +34,35 @@ Nếu QR hết hạn, bấm **Lấy mã QR mới**. Nếu đã có phiên nhưng
 | Tab | Nội dung chính |
 | --- | --- |
 | **Chung** | Trạng thái gateway, QR, tài khoản đã kết nối, phạm vi và chu kỳ đồng bộ. |
-| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và người phụ trách. |
+| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và chọn [Zalo này của ai](#zalo-nay-cua-ai). |
 | **Duyệt truy cập** | Owner/admin duyệt hoặc từ chối chat 1:1 và nhóm được phép dùng các luồng bot. Tab chỉ hiện khi chế độ hiện tại cần duyệt. |
 | **Kỹ thuật** | Endpoint và trạng thái tích hợp dành cho người vận hành hệ thống. Không chia sẻ mã bảo mật kết nối. |
 | **Lịch sử** | Các lần nhập dữ liệu thành công hoặc lỗi, có bộ lọc chỉ xem lỗi. |
 
 Số **Tổng cuộc chat** mở thẳng trang **Tin nhắn** và lọc theo kênh hiện tại.
+
+## Zalo này của ai {#zalo-nay-cua-ai}
+
+Thẻ **Zalo này của ai?** trong tab **Nhân viên và khách** quyết định ai được nhắn khách bằng tài khoản này từ CQA. Owner hoặc admin chọn; người khác chỉ xem.
+
+| Lựa chọn | Ai nhắn được từ trang **Tin nhắn** | Bot |
+| --- | --- | --- |
+| **Zalo công ty** (mặc định) | Người có quyền Sửa **Hội thoại** và quyền **Nhắn bằng Zalo công ty** | Bật được Chatbot hoặc Internbot |
+| **Zalo riêng của nhân viên** | Chỉ người được chọn, không cần quyền **Nhắn bằng Zalo công ty** | Không bật được |
+
+Để một nhân viên nhắn bằng Zalo của họ trong CQA:
+
+1. [Tạo kênh Zalo cá nhân](#tao-va-ket-noi-kenh) cho họ và nhờ họ quét mã QR bằng điện thoại của mình. Mỗi Zalo là một kênh.
+2. Mở tab **Nhân viên và khách**, chọn **Zalo riêng của nhân viên**, chọn tên họ rồi bấm **Lưu**.
+3. Kiểm tra họ có quyền Sửa **Hội thoại**.
+
+- Zalo đang làm việc cho công ty thì dừng việc đó trước rồi mới chọn được **Zalo riêng của nhân viên**: tắt Chatbot hoặc Internbot, tắt nhận giao việc Sales, bỏ chọn các nhóm nhận thông báo trong cài đặt kênh. Sau khi chọn, bot, giao việc Sales và nhóm nhận thông báo không bật lại được trên kênh đó.
+- Người đó rời workspace hoặc kênh nối sang tài khoản Zalo khác thì không ai nhắn được bằng Zalo này cho tới khi chọn lại chủ. Kênh không tự trở thành Zalo công ty.
+- Zalo riêng của nhân viên không có trong danh sách chọn kênh của chiến dịch, nhiệm vụ bán hàng và lịch bật bot, không nhận thêm nhóm khách trong CRM. Báo cáo vận hành để mặc định lấy mọi kênh cũng bỏ qua; chọn đích danh kênh đó thì báo cáo vẫn lấy.
+- Lịch bật bot đã chọn đích danh kênh này từ trước sẽ báo lỗi ở lần chạy kế tiếp, để bạn mở lịch và bỏ chọn kênh đó.
+- Tin báo nội bộ gửi riêng cho một nhân viên được liên kết trên kênh này vẫn đi từ Zalo đó. Muốn đổi, chọn người nhận trên kênh khác.
+- Người có quyền Xem **Hội thoại** đọc được các chat đã đồng bộ. Nếu chỉ cần chat công việc, chọn phạm vi đồng bộ **Nhóm** khi tạo kênh.
+- **Mỗi lần chỉ nên thêm vài Zalo.** Mọi tài khoản dùng chung một dịch vụ gateway với bot, và gateway chậm dần theo tổng số tin đã lưu của tất cả tài khoản. Thêm xong, theo dõi vài ngày xem bot còn trả lời nhanh không rồi mới thêm tiếp.
 
 ## Liên kết nhân viên và khách
 
@@ -70,7 +93,7 @@ Mục này áp dụng như nhau cho bot trên Zalo OA, Chatbot và Internbot tr�
 | **File được đọc** | File gửi kèm tin đang trả lời và file chính người đó gửi trong 6 giờ trước, tối đa 3 file mới nhất. Trong nhóm, bot không tự đọc file của thành viên khác; muốn hỏi về file đó thì trích dẫn tin có file. |
 | **Khách OA chưa xác thực** | Mặc định bot không tự đọc file của họ, để người lạ không làm tốn chi phí AI. Riêng khi họ trích dẫn tin có file, bot vẫn xem đoạn đầu ngắn của file đó như trước. Muốn cho đọc, mở **Cài đặt kênh chat** của Zalo OA, tab **Nhóm Zalo**, bật **Đọc file của khách chưa xác thực**; khi đó bot chỉ đọc file gửi lúc phiên chat đang mở. |
 | **Loại file** | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD, HTML, ảnh JPG, PNG, WebP. Mỗi file tối đa 5 MB. |
-| **Đọc bao nhiêu** | Khoảng 8.000 ký tự đầu cho tất cả file trong một lượt. Bản scan và ảnh gửi dạng file: tối đa 2 trang một lượt, do model của mục **Đọc ảnh khách gửi** đọc và tính vào chi phí của tác vụ đó. |
+| **Đọc bao nhiêu** | Khoảng 8.000 ký tự đầu cho tất cả file trong một lượt. Bản scan và ảnh gửi dạng file: tối đa 2 trang một lượt, do model của mục **Đọc ảnh khách gửi** đọc và tính vào chi phí của tác vụ đó. Trong chat riêng, người có quyền **Train second brain** nhờ nạp file thì bot đọc được cả phần sau, xem [Nạp từ file](/admin/drive-knowledge#train-file). |
 | **Khi không đọc được** | Bot biết tên file và lý do (file có mật khẩu, quá nặng, sai định dạng) để nhờ người nhắn gửi lại. |
 
 Gửi file không làm bot trả lời khi bình thường nó im lặng: phiên chat, từ khóa và quy tắc gọi bot trong nhóm giữ nguyên. Tin đã thu hồi hoặc đã xóa thì file trong tin đó không được đọc nữa. Trên Zalo OA, bot biết các file gửi ở tin trước khi hệ thống bật trí nhớ chat. Muốn đổi cách bot dùng nội dung file, sửa mục **File khách gửi trong chat** ở [AI Engines](./ai-engines.md) → **Prompt cho các tác vụ AI**.

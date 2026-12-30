@@ -88,7 +88,7 @@ func TestPromotionFailuresForEachBotModeAndAgentState(t *testing.T) {
 						}
 						guide := PromotionPromptForTurn(t.Context(), permission)
 						input, prompt := engine.AddERPLookupInstructions("", "Prompt nền", permission, mode == "internbot", guide.Lookup)
-						_, prompt = guide.AddFallback(input, prompt)
+						_, prompt = guide.AddFallback("", input, prompt)
 						if !strings.Contains(prompt, scenario.promptPart) || guide.MissingDealerCode != (scenario.name == "missing code") {
 							t.Fatalf("wrong B2B guidance for %s: %q", scenario.name, prompt)
 						}

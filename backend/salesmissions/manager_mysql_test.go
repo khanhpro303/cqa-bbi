@@ -96,7 +96,7 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 				must(db.DB.Take(&q, "id = ?", q.ID).Error)
 				return q.Status
 			}
-			r := HandleManagerReply(t.Context(), tenant, person, "ok")
+			r := HandleManagerReply(t.Context(), tenant, person, "ok", Chat{})
 			if !c.code {
 				if !r.Handled || status() != QuestionAnswered || q.ApprovedPrice != q.Price {
 					t.Errorf("a plain ok = %+v, question %s at %v", r, q.Status, q.ApprovedPrice)
@@ -106,7 +106,7 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 			if r.Handled == c.theirs || r.Handled && !strings.Contains(r.Ack, q.Code) || status() != QuestionPending {
 				t.Errorf("an ok without the code = %+v, question %s", r, q.Status)
 			}
-			if r := HandleManagerReply(t.Context(), tenant, person, q.Code+" ok"); !r.Handled || status() != QuestionAnswered || q.ApprovedPrice != q.Price {
+			if r := HandleManagerReply(t.Context(), tenant, person, q.Code+" ok", Chat{}); !r.Handled || status() != QuestionAnswered || q.ApprovedPrice != q.Price {
 				t.Errorf("an ok with the code = %+v, question %s at %v", r, q.Status, q.ApprovedPrice)
 			}
 		})

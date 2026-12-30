@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -20,7 +19,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func pageParams(c *gin.Context) (int, int) {
@@ -93,16 +91,17 @@ func DeleteChatProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// DeleteChatSession removes one summary and queues cleanup of its indexed copy.
+// DeleteChatSession removes a terminal session and queues index cleanup when needed.
 func DeleteChatSession(cfg *config.Config) gin.HandlerFunc {
 	vectorConfigured := chatmemory.NewVectorIndex(cfg) != nil
 	return func(c *gin.Context) {
 		tenantID := middleware.GetTenantID(c)
-		auditID, vectorPending, err := chatmemory.DeleteSummarizedSession(c.Request.Context(), tenantID, c.Param("sessionId"), vectorConfigured)
+		auditID, vectorPending, err := chatmemory.DeleteClosedSession(c.Request.Context(), tenantID, c.Param("sessionId"), vectorConfigured)
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
-		case errors.Is(err, chatmemory.ErrSessionNotSummarized):
+		case errors.Is(err, chatmemory.ErrSessionNotDeletable):
+			// Keep the existing conflict code for clients of this endpoint.
 			c.JSON(http.StatusConflict, gin.H{"error": "session_not_summarized"})
 		case err != nil:
 			log.Printf("[chat-memory] delete session tenant=%s: %v", tenantID, err)
@@ -214,14 +213,19 @@ func ResummarizeChatSession(c *gin.Context) {
 
 type taskPromptView struct {
 	engine.TaskPrompt
-	Value        string `json:"value"`
-	Customized   bool   `json:"customized"`
+	Value      string `json:"value"`
+	Customized bool   `json:"customized"`
+	// ChangedBase is the default the edit was made from, when the app has a
+	// new one: the page shows it beside Default and Value.
+	ChangedBase  string `json:"changed_base,omitempty"`
 	RuleEligible bool   `json:"rule_eligible"`
 	RunWhen      string `json:"run_when"`
 	// Scope: how the prompt reaches the AI (agents.TaskPromptScope); Tools
 	// unlock a "tool" prompt.
 	Scope string   `json:"scope"`
 	Tools []string `json:"tools,omitempty"`
+	// ToolGroup files a prompt that words MCP tools under their group.
+	ToolGroup string `json:"tool_group,omitempty"`
 }
 
 func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
@@ -229,7 +233,7 @@ func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
 	return taskPromptView{
 		TaskPrompt: prompt, Value: prompt.Instructions,
 		RuleEligible: prompt.AllowsCustomRules(), RunWhen: agents.TaskPromptRunWhen(prompt),
-		Scope: scope, Tools: tools,
+		Scope: scope, Tools: tools, ToolGroup: agents.ToolTextGroup(prompt.DescribesTools),
 	}
 }
 
@@ -239,7 +243,7 @@ func ListTaskPrompts(c *gin.Context) {
 	prompts := engine.TaskPrompts()
 	keys := make([]string, 0, len(prompts))
 	for _, p := range prompts {
-		keys = append(keys, p.SettingKey())
+		keys = append(keys, p.SettingKey(), p.BaseKey())
 	}
 	var settings []models.AppSetting
 	db.DB.Where("tenant_id = ? AND setting_key IN ?", tenantID, keys).Find(&settings)
@@ -252,6 +256,9 @@ func ListTaskPrompts(c *gin.Context) {
 		v := newTaskPromptView(p)
 		if o := strings.TrimSpace(overrides[p.SettingKey()]); o != "" {
 			v.Value, v.Customized = o, true
+			if base := overrides[p.BaseKey()]; base != "" && o != strings.TrimSpace(p.Instructions) {
+				v.ChangedBase = p.ChangedBase(base)
+			}
 		}
 		out = append(out, v)
 	}
@@ -268,8 +275,14 @@ func ListTaskPrompts(c *gin.Context) {
 	})
 }
 
+// inUse reports whether value is the tenant's text for p as it stands.
+func inUse(tenantID string, p engine.TaskPrompt, value string) bool {
+	return db.DB != nil && value == strings.TrimSpace(getPlainSetting(tenantID, p.SettingKey()))
+}
+
 // SaveTaskPrompt stores the tenant's instructions for one task prompt. An
-// empty value, or the default text, removes the override.
+// empty value, or the default text, removes the override. Saving the same
+// text again keeps it over a default that has changed since.
 func SaveTaskPrompt(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	p, ok := engine.LookupTaskPrompt(c.Param("key"))
@@ -291,29 +304,29 @@ func SaveTaskPrompt(c *gin.Context) {
 	}
 	// The code reads these markers in the bot's answer: an edit without one
 	// would quietly switch off what the marker drives (handover, images...).
-	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 {
+	// A tool text in use may lack a part the app gained since: the bot reads it
+	// after the text, so the text can be kept.
+	if missing := p.MissingRequired(value); value != "" && len(missing) > 0 && !(p.Kind == engine.TaskKindTool && inUse(tenantID, p, value)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_missing_required", "missing": missing})
 		return
 	}
 	old := getPlainSetting(tenantID, p.SettingKey())
-	var err error
-	if value == "" || value == strings.TrimSpace(p.Instructions) {
+	if value == strings.TrimSpace(p.Instructions) {
 		value = ""
-		err = db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, p.SettingKey()).Delete(&models.AppSetting{}).Error
-	} else {
-		now := time.Now()
-		err = db.DB.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-			DoUpdates: clause.Assignments(map[string]interface{}{"value_plain": value, "value_encrypted": nil, "updated_at": now}),
-		}).Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: p.SettingKey(), ValuePlain: value, CreatedAt: now, UpdatedAt: now}).Error
 	}
-	if err != nil {
+	kept := value != "" && value == strings.TrimSpace(old) && p.ChangedBase(getPlainSetting(tenantID, p.BaseKey())) != ""
+	if err := engine.SaveTaskPromptEdit(c.Request.Context(), tenantID, p, value); err != nil {
+		log.Printf("[task-prompts] save tenant=%s key=%s: %v", tenantID, p.Key, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
 		return
 	}
-	if value != old {
+	change := fmt.Sprintf("Prompt %s: hash %s→%s", p.Key, shortHash(old), shortHash(value))
+	if kept {
+		change = fmt.Sprintf("Prompt %s: kept hash %s over the new default %s", p.Key, shortHash(value), shortHash(p.Instructions))
+	}
+	if value != old || kept {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "ai.task_prompt_updated", "settings", p.SettingKey(),
-			fmt.Sprintf("Prompt %s: hash %s→%s", p.Key, shortHash(old), shortHash(value)), "", c.ClientIP())
+			change, "", c.ClientIP())
 	}
 	resp := newTaskPromptView(p)
 	if value != "" {

@@ -102,7 +102,7 @@
 
           <div class="d-flex align-center justify-space-between mt-3 pt-2">
             <div v-if="report" class="text-caption text-grey">
-              Kiểm tra lúc {{ new Date(report.checked).toLocaleString() }}
+              Kiểm tra lúc {{ formatTime(report.checked, 'vi') }}
             </div>
             <v-btn
               size="small"
@@ -124,6 +124,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
+import { formatTime } from './agent-sessions/sessionFormat'
 
 const props = defineProps<{ tenantId: string }>()
 
@@ -193,8 +194,10 @@ defineExpose({ run })
   border: 0;
 }
 @media (max-width: 600px) {
-  .health-toggle > span:first-of-type { flex-basis: 70%; }
-  .health-toggle > .v-icon:last-child { margin-left: auto !important; }
+  /* The state, the name and the arrow keep one line; the counts go under them. */
+  .health-toggle > span:first-of-type { flex: 1 1 calc(100% - 88px); min-width: 0; }
+  .health-toggle > .v-icon:last-child { order: 1; }
+  .health-toggle > .v-chip { order: 2; }
 }
 
 .health-header {

@@ -29,6 +29,24 @@ export function validOrigin(raw, allowLocalTest = false) {
   return url.origin === raw && (fixture || httpsOrigin)
 }
 
+// The DevTools address of a browser that runs somewhere else. CQA creates that
+// browser and ends it: the runner only connects to it. Returns null when the
+// request is invalid.
+function remoteBrowser(raw, allowLocalTest) {
+  const { id, endpoint, expires_at: expiresAt } = raw ?? {}
+  if (typeof id !== 'string' || !identifier.test(id) || typeof endpoint !== 'string' || endpoint.length > 4096 ||
+      !Number.isSafeInteger(expiresAt) || expiresAt <= 0) return null
+  let url
+  try {
+    url = new URL(endpoint)
+  } catch {
+    return null
+  }
+  const origin = url.protocol.replace(/^ws/, 'http') + '//' + url.host
+  return /^wss?:$/.test(url.protocol) && !url.username && !url.password && validOrigin(origin, allowLocalTest)
+    ? { id, endpoint, expiresAt } : null
+}
+
 function authority(origin) {
   const url = new URL(origin)
   return url.hostname + ':' + (url.port || (url.protocol === 'https:' ? '443' : '80'))
@@ -36,6 +54,8 @@ function authority(origin) {
 
 export function readConfig(env) {
   const allowLocalTest = env.BROWSER_MCP_ALLOW_LOCAL_TEST === '1'
+  // CQA starts this mode beside itself, on loopback and without Chromium.
+  const remoteOnly = env.BROWSER_MCP_REMOTE_ONLY === '1'
   const token = env.BROWSER_MCP_RUNNER_TOKEN ?? ''
   const dataDir = env.BROWSER_MCP_DATA_DIR ?? ''
   const port = Number(env.BROWSER_MCP_RUNNER_PORT ?? 8080)
@@ -52,20 +72,20 @@ export function readConfig(env) {
   }
 
   const origins = (env.BROWSER_MCP_ALLOWED_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean)
-  if (!origins.length || origins.length > 64) throw new Error('runner requires exact allowlisted browser origins')
+  if (!origins.length && !remoteOnly || origins.length > 64) throw new Error('runner requires exact allowlisted browser origins')
   for (const raw of origins) {
     if (!validOrigin(raw, allowLocalTest)) throw new Error('invalid allowed browser origin')
   }
 
   const proxyURL = env.BROWSER_MCP_PROXY_URL ?? ''
-  if (!proxyURL && !allowLocalTest) throw new Error('runner requires a browser egress proxy')
+  if (!proxyURL && !allowLocalTest && !remoteOnly) throw new Error('runner requires a browser egress proxy')
   if (proxyURL) {
     const proxy = new URL(proxyURL)
     if (!['http:', 'https:'].includes(proxy.protocol) || proxy.origin !== proxyURL) throw new Error('invalid egress proxy origin')
   }
   const testExecutable = allowLocalTest ? env.BROWSER_MCP_TEST_EXECUTABLE_PATH : undefined
   if (testExecutable && !isAbsolute(testExecutable)) throw new Error('test executable must be an absolute path')
-  return { allowLocalTest, token, dataDir, port, maxSessions, maxParked, retentionMs: retentionHours * hourMs, origins, proxyURL, testExecutable }
+  return { allowLocalTest, remoteOnly, token, dataDir, port, maxSessions, maxParked, retentionMs: retentionHours * hourMs, origins, proxyURL, testExecutable }
 }
 
 function authorized(request, token) {
@@ -279,6 +299,9 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     const origins = sessionOrigins(body.origins)
     if (!origins) return [400, { error: 'invalid_task_origins' }]
+    const remote = body.remote === undefined ? undefined : remoteBrowser(body.remote, config.allowLocalTest)
+    if (remote === null) return [400, { error: 'invalid_remote_browser' }]
+    if (!remote && config.remoteOnly) return [400, { error: 'remote_browser_required' }]
 
     const taskKey = tenantID + '/' + taskID
     const lease = BigInt(leaseID)
@@ -292,10 +315,10 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     // A newly approved website needs a browser started with it. The profile
     // keeps the task's sign-ins across that restart.
-    if (existing?.lease === lease && !existing.closing && sameOrigins(existing.origins, origins)) {
+    if (existing?.lease === lease && !existing.closing && sameOrigins(existing.origins, origins) && existing.remote?.id === remote?.id) {
       existing.parkedAt = null
       existing.activity = Date.now()
-      return [201, { session_id: existing.id }]
+      return [201, { session_id: existing.id, remote: !!remote }]
     }
     if (!existing && bySession.size + quarantined.size >= processLimit) {
       return [429, { error: 'runner_process_capacity' }]
@@ -332,13 +355,13 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     let child
     try {
-      child = await launch({ ...config, origins, proxyURL }, { profile, output })
+      child = await launch({ ...config, origins, proxyURL, remote }, { profile, output })
     } catch (error) {
       if (error instanceof BrowserCleanupError) quarantine(taskKey)
       throw error
     }
     const session = {
-      id, proxySecret, child, taskKey, lease, origins, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
+      id, proxySecret, child, taskKey, lease, origins, remote, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
     }
     byTask.set(taskKey, session)
     bySession.set(session.id, session)
@@ -347,7 +370,7 @@ export function createRunner(config, launch = launchPlaywright) {
       if (clean === false) quarantine(taskKey)
       await finishSession(session)
     }))
-    return [201, { session_id: session.id }]
+    return [201, { session_id: session.id, remote: !!remote }]
   }
 
   function park(id) {
@@ -405,6 +428,7 @@ export function createRunner(config, launch = launchPlaywright) {
     if (request.method === 'GET' && path === '/health') {
       return respond(response, 200, {
         ...countSessions(), capacity: config.maxSessions, parked_capacity: maxParked, origins: config.origins, task_origins: true,
+        remote_browsers: true, remote_only: !!config.remoteOnly,
       })
     }
     if (request.method === 'GET' && path === '/egress') {
@@ -421,7 +445,7 @@ export function createRunner(config, launch = launchPlaywright) {
       return respond(response, 204)
     }
     if (request.method === 'POST' && path === '/sessions') {
-      const raw = await readBody(request, 4096)
+      const raw = await readBody(request, 16384)
       let body
       try {
         if (raw) body = JSON.parse(raw)
@@ -486,6 +510,7 @@ export function createRunner(config, launch = launchPlaywright) {
       const now = Date.now()
       const expired = [...bySession.values()].filter((session) => {
         if (session.closing || session.inFlight) return false
+        if (session.remote && now >= session.remote.expiresAt) return true
         return session.parkedAt === null ? now - session.activity >= idleMs : now - session.parkedAt >= parkedTTL
       })
       await Promise.all(expired.map(remove))
@@ -528,7 +553,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       void runner.close().finally(() => process.exit(1))
     },
   })
-  runner.server.listen(config.port, config.allowLocalTest ? '127.0.0.1' : '0.0.0.0')
+  runner.server.listen(config.port, config.allowLocalTest || config.remoteOnly ? '127.0.0.1' : '0.0.0.0')
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => void runner.close().catch(() => {
       process.exitCode = 1

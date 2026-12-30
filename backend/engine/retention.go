@@ -8,6 +8,18 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
+// CleanupCustomerEmails deletes what nobody can agree to any more: the files
+// kept for emails to customers that waited in a chat (half an hour), then those
+// drafts.
+func CleanupCustomerEmails(now time.Time) {
+	if err := db.DB.Where("created_at < ?", now.UTC().Add(-time.Hour)).Delete(&models.CustomerEmailFile{}).Error; err != nil {
+		log.Printf("[retention] files of unsent customer emails: %v", err)
+	}
+	if err := db.DB.Where("status = ? AND expires_at < ?", models.WorkNoticeDraft, now.UTC().Add(-24*time.Hour)).Delete(&models.CustomerEmail{}).Error; err != nil {
+		log.Printf("[retention] drafts of customer emails: %v", err)
+	}
+}
+
 // CleanupOldSyncLogs deletes sync-related activity logs older than the retention period.
 // successDays: keep successful sync logs for this many days (e.g. 90)
 // errorDays: keep error sync logs for this many days (e.g. 180)

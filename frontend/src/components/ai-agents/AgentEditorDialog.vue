@@ -336,8 +336,9 @@
                   </div>
                 </v-expansion-panel-text>
               </v-expansion-panel>
-              <!-- Browser grants have a separate scope and version. Bulk chat-tool
-                   selection never changes them, but search and navigation include them. -->
+              <!-- Browser grants have a separate scope and version, saved by the same
+                   button. Bulk chat-tool selection never changes them, but search and
+                   navigation include them. -->
               <v-expansion-panel v-if="canViewBrowserSettings" v-show="browserMatches" value="browser_mcp"
                 elevation="0" class="tool-panel" data-testid="tool-group-browser">
                 <v-expansion-panel-title class="tool-panel-title">
@@ -358,7 +359,6 @@
                     :agent-id="agentId"
                     :runtime="draft.runtime"
                     :readonly="readonly"
-                    @notify="(text, color) => emit('notify', text, color)"
                     @grant-saved="emit('grant-saved')"
                   />
                 </v-expansion-panel-text>
@@ -613,7 +613,7 @@
         <v-btn variant="text" prepend-icon="mdi-eye-outline" v-if="canPreview && draftReady" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
         <v-spacer />
         <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
-        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="!draftReady || browserSaving" data-testid="agent-save" @click="save()">{{ $t('save') }}</v-btn>
+        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="!draftReady || browserSaving || browserTesting" data-testid="agent-save" @click="save()">{{ $t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
 
@@ -654,7 +654,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
@@ -671,7 +671,7 @@ import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, ToolI
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
-  INTERNAL_FINANCE_GROUP, SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO,
+  SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO, TOOL_GROUP_ICONS,
   diffLines, diffStats, foldText, groupTools, normalizeTags, toolLabelKey, unusableTools,
 } from './agentRules'
 import { slugify } from '../../utils/slug'
@@ -726,8 +726,10 @@ const confirmDiscard = ref(false)
 const saveAfterDiscard = ref(false)
 const browserSettings = ref<InstanceType<typeof BrowserAgentSettings> | null>(null)
 const guidesEditor = ref<InstanceType<typeof AgentGuidesEditor> | null>(null)
-const browserDirty = computed(() => browserSettings.value?.browserDirty)
-const browserSaving = computed(() => browserSettings.value?.browserSaving)
+const browserDirty = computed(() => !!browserSettings.value?.grantDirty)
+const browserSaving = computed(() => !!browserSettings.value?.saving)
+// A connection test can take a minute and a half. Closing is fine meanwhile.
+const browserTesting = computed(() => !!browserSettings.value?.testing)
 const keyTouched = ref(false)
 const promptPreviewOpen = ref(false)
 const sharedRules = computed(() => props.sharedRules || [])
@@ -815,7 +817,7 @@ const visibleGroups = computed(() => {
   }).filter(g => g.tools.length > 0)
 })
 const browserMatches = computed(() => canViewBrowserSettings.value &&
-  foldText('Browser MCP Playwright trình duyệt website').includes(foldText(toolQuery.value || '')))
+  foldText('Trình duyệt MCP Browser MCP Steel Playwright website').includes(foldText(toolQuery.value || '')))
 const panelKeys = computed(() => [
   ...visibleGroups.value.map(g => g.group),
   ...(browserMatches.value ? ['browser_mcp'] : []),
@@ -828,6 +830,14 @@ const panelsModel = computed<string[]>({
 const allPanelsOpen = computed(() => panelKeys.value.length > 0 && panelKeys.value.every(key => openPanels.value.includes(key)))
 function toggleAllPanels() {
   openPanels.value = allPanelsOpen.value ? [] : [...panelKeys.value]
+}
+// The panel holds what stopped the save: open it and bring it into view.
+async function showBrowserPanel() {
+  tab.value = 'config'
+  toolQuery.value = ''
+  if (!openPanels.value.includes('browser_mcp')) openPanels.value = [...openPanels.value, 'browser_mcp']
+  await nextTick()
+  browserSettings.value?.$el?.scrollIntoView?.({ block: 'center' })
 }
 watch(() => [draft.value.kind, draft.value.tools.length] as const, () => applyKind(draft.value))
 function applyKind(a: Agent) {
@@ -942,22 +952,8 @@ function groupHint(group: string): string {
   return te(key) ? t(key) : ''
 }
 
-const GROUP_ICONS: Record<string, string> = {
-  products: 'mdi-package-variant-closed',
-  orders: 'mdi-cart-outline',
-  customers: 'mdi-account-box-outline',
-  debt: 'mdi-cash-clock',
-  [INTERNAL_FINANCE_GROUP]: 'mdi-bank-outline',
-  reconciliation: 'mdi-file-compare',
-  kiotviet: 'mdi-storefront-outline',
-  knowledge: 'mdi-book-open-page-variant-outline',
-  complaints: 'mdi-alert-circle-outline',
-  internal_work: 'mdi-clipboard-check-outline',
-  teamwork: 'mdi-account-group-outline',
-  [SALES_TOOL_GROUP]: 'mdi-handshake-outline',
-}
 function groupIcon(group: string): string {
-  return GROUP_ICONS[group] || 'mdi-toolbox-outline'
+  return TOOL_GROUP_ICONS[group] || 'mdi-toolbox-outline'
 }
 function toolsOf(group: string) {
   return toolGroups.value.find(g => g.group === group)?.tools || []
@@ -1117,25 +1113,39 @@ function payload(): Agent {
 }
 
 async function save(discardBrowser = false) {
-  if (!draftReady.value || props.readonly || saving.value || browserSaving.value) return
+  if (!draftReady.value || props.readonly || saving.value || browserSaving.value || browserTesting.value) return
   if (!validate()) {
     tab.value = 'config'
     return
   }
-  if (browserDirty.value && !discardBrowser) {
+  const browser = browserDirty.value && !discardBrowser ? browserSettings.value : null
+  // Browser access given for the old runtime cannot be saved with the new one.
+  if (browser?.runtimeChanged) {
     saveAfterDiscard.value = true
     confirmDiscard.value = true
     return
   }
+  if (browser && !browser.validate()) {
+    showBrowserPanel()
+    return
+  }
   saving.value = true
   try {
-    const body = payload()
-    const { data } = isNew.value
-      ? await api.post(`/tenants/${props.tenantId}/ai-agents`, body)
-      : await api.put(`/tenants/${props.tenantId}/ai-agents/${props.agentId}`, body)
-    snapshot.value = serialize(draft.value)
-    emit('saved', data)
-    emit('notify', t('ag_saved', { name: data.name }), 'success')
+    // Changing only the browser access makes no new version of the agent.
+    if (isNew.value || dirty.value || !browser) {
+      const body = payload()
+      const { data } = isNew.value
+        ? await api.post(`/tenants/${props.tenantId}/ai-agents`, body)
+        : await api.put(`/tenants/${props.tenantId}/ai-agents/${props.agentId}`, body)
+      snapshot.value = serialize(draft.value)
+      emit('saved', data)
+    }
+    if (browser && !await browser.save()) {
+      showBrowserPanel()
+      emit('notify', t('bw_grant_not_saved'), 'error')
+      return
+    }
+    emit('notify', t('ag_saved', { name: draft.value.name }), 'success')
     close()
   } catch (err) {
     const fe = fieldErrorOf(err)
