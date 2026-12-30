@@ -9,6 +9,7 @@
         <v-form class="staff-form" :disabled="!loaded || saving" @submit.prevent>
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
           <v-text-field v-model="form.job_title" label="Chức vụ" maxlength="100" hide-details="auto" />
+          <v-alert v-if="unreadable" type="warning" variant="tonal" density="compact" data-testid="staff-departments-unreadable">{{ $t(departments.length ? 'uo_departments_last_read' : 'uo_departments_unread') }}</v-alert>
           <v-select v-if="departments.length" v-model="form.department" :items="departments" label="Bộ phận" clearable data-testid="staff-department"
             hint="Thêm phòng ban ở file MEMORY.md trên Google Drive." hide-details="auto" persistent-hint
             :error-messages="unlisted ? `“${form.department}” không có trong danh sách phòng ban. Hãy chọn lại.` : ''" />
@@ -57,6 +58,8 @@ const emptyForm = (): StaffForm => ({ job_title: '', department: null, manager_u
 const form = ref<StaffForm>(emptyForm())
 // Departments listed in the connected Drive folder. Without a list the name is typed.
 const departments = ref<string[]>([])
+// The note with the list is broken: the list is the last one that could be read, if any.
+const unreadable = ref(false)
 // A stored name is only pointed out, never replaced: it decides what the person may read.
 const unlisted = computed(() => !!form.value.department && !departments.value.includes(form.value.department))
 
@@ -88,7 +91,7 @@ let request = 0
 async function load() {
   const mine = ++request
   if (!props.modelValue || !props.user) return
-  loaded.value = false; loading.value = true; error.value = ''; form.value = emptyForm(); departments.value = []; everyone.value = []
+  loaded.value = false; loading.value = true; error.value = ''; form.value = emptyForm(); departments.value = []; unreadable.value = false; everyone.value = []
   const url = `/tenants/${props.tenantId}/managed-internal-work/staff`
   try {
     const own = api.get(`${url}/${props.user.user_id}`)
@@ -98,6 +101,7 @@ async function load() {
     if (mine !== request) return
     everyone.value = Array.isArray(staff) ? staff : []
     departments.value = Array.isArray(data?.departments) ? data.departments : []
+    unreadable.value = data?.departments_unreadable === true
     const members = everyone.value.length ? new Set(everyone.value.map(row => row.user_id)) : null
     // Whoever has left the workspace would make the server refuse the whole form.
     const still = (id: string) => !members || members.has(id)

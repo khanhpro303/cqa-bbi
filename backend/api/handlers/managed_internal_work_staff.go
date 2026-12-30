@@ -42,7 +42,10 @@ func GetManagedInternalWorkStaff(c *gin.Context) {
 		managedWorkStaffProfile
 		// Departments are the names to choose from. None: the name is typed.
 		Departments []string `json:"departments"`
-	}{profile, departments})
+		// DepartmentsUnreadable: the note with the list is broken, and
+		// Departments is the last list that could be read.
+		DepartmentsUnreadable bool `json:"departments_unreadable"`
+	}{profile, departments.Names, departments.Unreadable})
 }
 
 type managedWorkStaffRow struct {
@@ -64,7 +67,7 @@ func ListManagedInternalWorkStaff(c *gin.Context) {
 	if err != nil {
 		log.Printf("[staff] tenant=%s departments: %v", tenantID, err)
 	}
-	c.JSON(http.StatusOK, gin.H{"staff": staff, "departments": departments})
+	c.JSON(http.StatusOK, gin.H{"staff": staff, "departments": departments.Names})
 }
 
 // listManagedStaffProfiles has one row per current member. Whoever has left

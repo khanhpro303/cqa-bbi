@@ -38,6 +38,8 @@ export default {
   uo_add_manager: 'Choose a direct manager',
   uo_add_assignee: 'Add someone to assign to',
   uo_remove_assignee: 'Stop assigning work to {name}',
+  uo_departments_last_read: 'The top of MEMORY.md on Google Drive is not formatted correctly. The departments below are the last list that could be read.',
+  uo_departments_unread: 'The top of MEMORY.md on Google Drive is not formatted correctly, so there is no list of departments to choose from. If you type one, use the exact name already in use: it decides which Drive documents this person can read.',
   uo_manager_hint: 'The direct manager can always assign work to this person.',
   uo_assignee_hint: 'Add people who are not direct reports. Leave empty if not needed.',
   uo_line_report: 'Direct report',

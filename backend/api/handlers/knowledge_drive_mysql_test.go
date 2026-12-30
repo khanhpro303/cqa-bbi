@@ -150,7 +150,14 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	if err := database.Create(&lists).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := call(staff, http.MethodGet, "", "", http.StatusOK); got["department"] != " mua  HÀNG" || !reflect.DeepEqual(got["departments"], []any{"Mua hàng", "Kho vận"}) {
+	if got := call(staff, http.MethodGet, "", "", http.StatusOK); got["department"] != " mua  HÀNG" || !reflect.DeepEqual(got["departments"], []any{"Mua hàng", "Kho vận"}) || got["departments_unreadable"] != false {
+		t.Fatalf("staff settings = %v", got)
+	}
+	// A note that can no longer be read keeps its last list, marked as such.
+	if err := database.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ? AND file_id = ?", tenant, "memory").Update("tag_error", "front_matter_invalid").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := call(staff, http.MethodGet, "", "", http.StatusOK); !reflect.DeepEqual(got["departments"], []any{"Mua hàng", "Kho vận"}) || got["departments_unreadable"] != true {
 		t.Fatalf("staff settings = %v", got)
 	}
 	if err := database.Where("file_id = ?", "memory").Where("tenant_id IN ?", []string{tenant, other}).Delete(&models.DriveKnowledgeFile{}).Error; err != nil {
