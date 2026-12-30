@@ -27,7 +27,8 @@ func TestRememberLooksUpTheCustomerMySQL(t *testing.T) {
 	if err := db.Connect(dsn, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DB.AutoMigrate(&models.AgentMemory{}, &models.CachedCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}); err != nil {
+	if err := db.DB.AutoMigrate(&models.Tenant{}, &models.User{}, &models.UserTenant{}, &models.Channel{}, &models.ZaloWhitelist{},
+		&models.AgentMemory{}, &models.CachedCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.DB = saved })

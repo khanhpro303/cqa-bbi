@@ -68,10 +68,8 @@ func Serve() {
 func serve(work Work, in io.Reader, out io.Writer) error {
 	// The collector works harder near the limit instead of running into it.
 	debug.SetMemoryLimit(memoryBytes * 3 / 4)
-	for resource, limit := range map[int]uint64{syscall.RLIMIT_DATA: memoryBytes, syscall.RLIMIT_CPU: cpuSeconds} {
-		if err := syscall.Setrlimit(resource, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
-			return err
-		}
+	if err := errors.Join(limitMemory(), syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: cpuSeconds, Max: cpuSeconds})); err != nil {
+		return err
 	}
 	if os.Geteuid() == 0 {
 		if err := errors.Join(syscall.Setgroups(nil), syscall.Setgid(nobody), syscall.Setuid(nobody)); err != nil {

@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -149,8 +150,18 @@ df() {
             purge = self.workflow[start:end].replace("/home/karien/cqa-backups", directory)
             field = directory.count("/") + 2
             purge = purge.replace("-k5,5nr", f"-k{field},{field}nr")
+            # The VPS has GNU stat; the one of macOS takes other options.
+            simulation = 'docker() { echo "$@"; }\n'
+            if sys.platform == "darwin":
+                simulation += '''
+stat() {
+  test "$1 $2" = "-c %Y" || return 1
+  "$TEST_PYTHON" -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$3"
+}
+'''
             result = subprocess.run(
-                ["bash", "-euc", 'docker() { echo "$@"; }\n' + purge], capture_output=True, text=True,
+                ["bash", "-euc", simulation + purge],
+                env={**os.environ, "TEST_PYTHON": sys.executable}, capture_output=True, text=True,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         # stdout carries the staging path back to the workflow.
