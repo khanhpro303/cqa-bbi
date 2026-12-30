@@ -233,14 +233,17 @@ type ChannelMetadata struct {
 	AstraDBCollection  string `json:"astradb_collection"`
 }
 
-// agentTurnFlow returns the Langflow flow for a turn: the answering agent's
+// FlowSourceAgent is the source of a flow that is the answering agent's own.
+const FlowSourceAgent = "agent"
+
+// AgentTurnFlow returns the Langflow flow for a turn: the answering agent's
 // own flow when it has one, else the flow of the tier. A customer turn never
 // runs on the staff flow, even if an agent was set up with it.
-func agentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flowID, source string) {
+func AgentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flowID, source string) {
 	flowID, source = lf.FlowFor(tier)
 	if tier == agents.TierPrivate {
 		if id, own := plan.Flow(flowID); own {
-			return id, "agent"
+			return id, FlowSourceAgent
 		}
 		return flowID, source
 	}
@@ -264,7 +267,7 @@ func agentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flo
 		log.Printf("[agents] customer agent %s is set to the staff flow; ignoring that flow", plan.Selection.Agent.Key)
 		return flowID, source
 	}
-	return id, "agent"
+	return id, FlowSourceAgent
 }
 
 // langflowResultFromRun reads an agent runtime's answer as the Langflow
@@ -2753,7 +2756,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			flowAgentType = "private"
 		}
-		flowIDToUse, flowSource := agentTurnFlow(agentPlan, lfCfg, flowAgentType)
+		flowIDToUse, flowSource := AgentTurnFlow(agentPlan, lfCfg, flowAgentType)
 		log.Printf("[worker] routing sender=%s agent=%s code=%s flow=%s (flow_source=%s key_source=%s) %s",
 			payload.Sender.ID, flowAgentType, customerCode, flowIDToUse, flowSource, lfCfg.APIKeySource, agentPlan.LogFields())
 
@@ -3758,7 +3761,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// key / deleted flow) must not take the whole bot down while the AI
 		// Engine settings are fine. Retry once with the tenant config.
 		if err != nil && engine.IsLangflowConfigError(err) && lfCfg.UsesChannelOverride() && !lfCfg.Equivalent(lfTenantCfg, flowAgentType) && !nativeTurn {
-			fallbackFlow, fallbackSource := agentTurnFlow(agentPlan, lfTenantCfg, flowAgentType)
+			fallbackFlow, fallbackSource := AgentTurnFlow(agentPlan, lfTenantCfg, flowAgentType)
 			log.Printf("[worker] WARNING channel %s Langflow override rejected (%v); falling back to AI Engine config flow=%s (source=%s). Clear the Langflow fields on this channel to silence this.",
 				matchedChannel.ID, err, fallbackFlow, fallbackSource)
 			if fallbackFlow != "" && lfTenantCfg.APIURL != "" {

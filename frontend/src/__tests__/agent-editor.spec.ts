@@ -181,6 +181,26 @@ describe('Agent editor: saving', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
   })
 
+  it('starts a new agent where the server says, and leaves a saved one on its runtime', async () => {
+    const newAgent = { runtime: 'native', provider: 'openai', model: 'gpt-5-mini' }
+    const { wrapper, vm } = await open({ newAgent })
+    expect(vm.draft).toMatchObject(newAgent)
+    expect(vm.dirty).toBe(false)
+    await at(wrapper, 'agent-name').get('input').setValue('Bot công nợ')
+    // It has no flow whose prompt could stand in.
+    await at(wrapper, 'agent-save').trigger('click')
+    expect(vm.errors).toEqual({ system_prompt: 'ag_field_prompt_native_required' })
+    expect(vm.section).toBe('prompt')
+    vm.draft.system_prompt = 'Chỉ trả lời công nợ.'
+    await at(wrapper, 'agent-save').trigger('click')
+    await flushPromises()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining(newAgent))
+
+    const saved = await open({ agentId: 'a3', newAgent })
+    expect(saved.vm.draft).toMatchObject({ runtime: 'langflow', provider: '', model: '' })
+    expect(saved.vm.dirty).toBe(false)
+  })
+
   it('keeps a key typed by hand when the name changes', async () => {
     const { wrapper, vm } = await open()
     await at(wrapper, 'agent-key').get('input').setValue('ke-toan')

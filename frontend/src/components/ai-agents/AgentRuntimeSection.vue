@@ -100,11 +100,11 @@ const { t } = useI18n()
 
 const hasNative = computed(() => props.runtimes.includes('native'))
 const runtimeOptions = computed(() => [
-  { value: 'langflow' as const, icon: 'mdi-sitemap-outline', title: t('ag_runtime_langflow'), hint: t('ag_runtime_langflow_hint'), testId: 'agent-runtime-langflow' },
   {
     value: 'native' as const, icon: 'mdi-lightning-bolt-outline', title: t('ag_runtime_native'),
     hint: t(hasNative.value ? 'ag_runtime_native_hint' : 'ag_runtime_native_missing'), disabled: !hasNative.value, testId: 'agent-runtime-native',
   },
+  { value: 'langflow' as const, icon: 'mdi-sitemap-outline', title: t('ag_runtime_langflow'), hint: t('ag_runtime_langflow_hint'), testId: 'agent-runtime-langflow' },
 ])
 // Same vendors as the AI task model picker in Settings; the server checks the
 // pair, so a vendor it does not know is refused there.

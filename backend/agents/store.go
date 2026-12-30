@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -64,11 +65,15 @@ func SetEnabled(ctx context.Context, tenantID, actorID string, enabled bool) err
 	if err != nil {
 		return err
 	}
+	var start NewAgentRuntime
+	if enabled {
+		start = RuntimeForNewAgent(tenantID)
+	}
 	return d.Transaction(func(tx *gorm.DB) error {
 		if !enabled {
 			return agentswitch.Set(tx, tenantID, false)
 		}
-		if _, err := ensureDefaults(tx, tenantID, actorID); err != nil {
+		if _, err := ensureDefaults(tx, tenantID, actorID, start); err != nil {
 			return err
 		}
 		return turnOn(tx, tenantID)
@@ -794,14 +799,15 @@ func EnsureDefaults(ctx context.Context, tenantID, actorID string) (created bool
 	if err != nil {
 		return false, err
 	}
+	start := RuntimeForNewAgent(tenantID)
 	err = d.Transaction(func(tx *gorm.DB) error {
-		created, err = ensureDefaults(tx, tenantID, actorID)
+		created, err = ensureDefaults(tx, tenantID, actorID, start)
 		return err
 	})
 	return created, err
 }
 
-func ensureDefaults(tx *gorm.DB, tenantID, actorID string) (created bool, err error) {
+func ensureDefaults(tx *gorm.DB, tenantID, actorID string, start NewAgentRuntime) (created bool, err error) {
 	if err := lockTenantForTeamChange(tx, tenantID); err != nil {
 		return false, err
 	}
@@ -809,14 +815,14 @@ func ensureDefaults(tx *gorm.DB, tenantID, actorID string) (created bool, err er
 	if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ? AND kind = ?", tenantID, "").Count(&count).Error; err != nil || count > 0 {
 		return false, err
 	}
-	return true, createDefaultTeam(tx, tenantID, actorID)
+	return true, createDefaultTeam(tx, tenantID, actorID, start)
 }
 
 // createDefaultTeam puts the tenant's first agent of each audience into its
 // default team. Every channel without its own team answers through that team.
 // The caller holds the tenant's team lock.
-func createDefaultTeam(tx *gorm.DB, tenantID, actorID string) error {
-	ids, err := firstAgents(tx, tenantID, actorID, []string{AudienceCustomer, AudienceStaff})
+func createDefaultTeam(tx *gorm.DB, tenantID, actorID string, start NewAgentRuntime) error {
+	ids, err := firstAgents(tx, tenantID, actorID, []string{AudienceCustomer, AudienceStaff}, start)
 	if err != nil {
 		return err
 	}
@@ -838,29 +844,30 @@ func createDefaultTeam(tx *gorm.DB, tenantID, actorID string) error {
 }
 
 // firstAgents returns the ids of the tenant's first agent of each audience,
-// made from the AI Engine prompts. One that exists already is turned on and
-// otherwise used as it is.
-func firstAgents(tx *gorm.DB, tenantID, actorID string, audiences []string) ([]string, error) {
-	prompts := map[string]string{}
+// made from the AI Engine prompts to run on start. One that exists already is
+// turned on and otherwise used as it is.
+func firstAgents(tx *gorm.DB, tenantID, actorID string, audiences []string, start NewAgentRuntime) ([]string, error) {
+	saved := map[string]string{}
 	var settings []models.AppSetting
-	if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
+	if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID,
+		append([]string{LegacyPublicPromptKey, LegacyInternalPromptKey}, engine.LangflowSettingKeys...)).Find(&settings).Error; err != nil {
 		return nil, err
 	}
 	for _, s := range settings {
-		prompts[s.SettingKey] = s.ValuePlain
+		saved[s.SettingKey] = s.ValuePlain
 	}
 	now := time.Now()
 	first := []Agent{
 		{
 			Key: LegacyCustomerAgentKey, Name: "Trợ lý khách hàng",
 			Description: "Trả lời khách hàng và mọi nhóm chat Zalo.",
-			Audience:    AudienceCustomer, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyPublicPromptKey],
+			Audience:    AudienceCustomer, SystemPrompt: saved[LegacyPublicPromptKey],
 			Tools: AllToolNames(), IsActive: true,
 		},
 		{
 			Key: LegacyStaffAgentKey, Name: "Trợ lý nội bộ",
 			Description: "Trả lời nhân viên nội bộ trong chat riêng.",
-			Audience:    AudienceStaff, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyInternalPromptKey],
+			Audience:    AudienceStaff, SystemPrompt: saved[LegacyInternalPromptKey],
 			Tools: AllToolNames(), IsActive: true,
 		},
 	}
@@ -879,6 +886,11 @@ func firstAgents(tx *gorm.DB, tenantID, actorID string, audiences []string) ([]s
 			continue
 		}
 		a.Key = row.Key
+		if a.Audience == AudienceStaff {
+			a.startOn(start, saved["ai_engine_langflow_flow_id"], firstStaffPrompt)
+		} else {
+			a.startOn(start, saved["ai_engine_langflow_public_flow_id"], firstCustomerPrompt)
+		}
 		if a, err = Normalize(a); err != nil {
 			return nil, err
 		}

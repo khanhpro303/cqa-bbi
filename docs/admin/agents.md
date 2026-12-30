@@ -101,14 +101,17 @@ Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi
 
 ## Runtime native (không qua Langflow)
 
-Mỗi agent chọn **runtime**: `langflow` (mặc định, chạy trên flow Langflow như trước) hoặc `native` (backend gọi thẳng model của agent và tự gọi công cụ MCP, không cần flow Langflow).
+Mỗi agent chọn **runtime**: `native` (backend gọi thẳng model của agent và tự gọi công cụ MCP, không cần flow Langflow) hoặc `langflow` (chạy trên flow Langflow). Cách chuyển một agent đang chạy: [Chuyển từ Langflow sang native](./langflow-to-native.md).
+
+- **Agent mới** bắt đầu ở native với [model mặc định của công ty](../usage/ai-settings.md) khi nhà cung cấp đó đã có khóa. Chưa có khóa mà công ty đang có flow Langflow thì bắt đầu ở Langflow. Đổi được ngay trong cửa sổ tạo agent (`agents.RuntimeForNewAgent`). Gọi API tạo agent mà không gửi `runtime` thì vẫn là `langflow`.
+- **Agent đang có** giữ nguyên runtime, kể cả khi tắt rồi bật lại công tắc Agents AI.
 
 - **Model**: agent native chọn nhà cung cấp và mã model như ô chọn model ở **Cài đặt → Cấu hình AI**: `claude`, `gemini`, `openai`, `openrouter`, `9router`. Khoá API và Base URL lấy từ cấu hình của tenant cho đúng nhà cung cấp đó. Agent native bắt buộc có system prompt.
 - **Một lượt chat**: prompt (giọng chung + prompt agent + ngữ cảnh như với Langflow) và hội thoại gần đây lấy từ trí nhớ chat (tối đa 20 tin, khoảng 10.000 ký tự; trong nhóm chỉ lấy tin của người đang hỏi và câu bot trả lời họ) được gửi cho model cùng danh sách công cụ của agent. Model gọi công cụ, backend chạy công cụ trên máy chủ MCP `/mcp/erp/:tenantId` ngay trong tiến trình, với đúng token agent và token quyền ký của lượt đó (nên vẫn lọc công cụ theo agent, giới hạn dữ liệu theo người nhắn, chặn công cụ ghi khi chạy thử), rồi gửi kết quả lại cho model tới khi model trả lời.
 - **Công cụ được đưa cho model**: giao của các công cụ máy chủ MCP liệt kê cho token của lượt đó và công cụ của agent, cộng các công cụ tự có theo lượt (`read_agent_playbook`, và trí nhớ dài hạn `recall_memory`, `remember`, `forget_memory` khi người nhắn là nhân viên đã xác minh, và ba công cụ [trợ lý riêng](./my-assistants.md#dung-qua-zalo) khi người nhắn có quyền Trợ lý cá nhân, công cụ [đọc nhóm nội bộ](./dong-nghiep.md) khi nhân viên đã xác minh chat riêng, công cụ báo tin cho cả nhóm khi người nhắn là chủ đơn vị hoặc quản trị viên chat với Đồng nghiệp, và [`app_read`](./app-read.md) đọc số liệu các trang trong app khi nhân viên có tài khoản app, và ba công cụ [Train second brain](./drive-knowledge.md#train-bang-chat) khi nhân viên có quyền này chat riêng và công ty đã nối kho Google Drive). Công cụ [Tìm trong kho Google Drive](./drive-knowledge.md#hoi-tren-zalo) thì phải chọn cho agent nội bộ: trong chat chỉ có khi nhân viên đã xác minh nhắn riêng, ngoài ra có khi agent [làm việc được giao](./agent-tasks.md#tool). Lượt không có token agent ERP (ví dụ tenant chưa cài token) thì model trả lời không có công cụ.
 - **Tuỳ chọn** (`options`): `max_tool_calls` (1–20, để 0 là 8) giới hạn số lần gọi công cụ trong một lượt; hết lượt thì model phải trả lời bằng thông tin đã có. `temperature` (0–2, Claude tối đa 1); model không nhận temperature (một số model suy luận) thì backend gửi lại không kèm temperature.
 - **Phần còn lại của lượt chat giữ nguyên**: xử lý `[RICH_MESSAGE_SENT]`, chuyển người hỗ trợ, ảnh tài liệu/sản phẩm, bỏ mã case, ghi chi phí AI (token cộng dồn mọi lần gọi model trong lượt, tính theo model thật của agent).
-- **Thời gian**: một lượt native (mọi lần gọi model và công cụ, kể cả thử lại) tối đa 2 phút.
+- **Thời gian**: một lượt native (mọi lần gọi model và công cụ, kể cả thử lại) tối đa 2 phút. Trên Zalo cá nhân, cả lượt xử lý tin chỉ có 45 giây.
 - **Lỗi**: thiếu khoá API, mã model sai, khoá bị từ chối thì bot trả lời câu "chưa trả lời được" ngay, không thử lại; lỗi tạm thời (quá tải, mạng) thì thử lại như với Langflow.
 - **Phạm vi**: runtime native chạy cho Zalo OA và Zalo cá nhân (chat riêng, nhóm và bản nháp Internbot). Trên Zalo cá nhân, tin gần đây nằm trong prompt, còn các lượt hỏi đáp của phiên do backend giữ.
 
@@ -213,7 +216,7 @@ Mỗi công ty có **một công tắc** cho mọi bot, đổi được ở tran
 - **Ai đổi được**: bật cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Tắt được ở trang Tổng quan với quyền Sửa AI Engines.
 - Các tính năng AI không phải bot (đánh giá chất lượng, phân tích CRM, đọc ảnh...) không phụ thuộc công tắc này.
 - **Tin soạn sẵn không dùng AI vẫn gửi** theo cài đặt của từng tính năng: nhắc việc và báo cáo cho quản lý của Đồng nghiệp, báo đơn Cloudify qua Zalo OA, nhắc nợ quá hạn kèm xác nhận đơn, báo kết quả nhiệm vụ bán hàng cho nhân viên. Báo đơn Cloudify cho khách và người phụ trách qua Zalo cá nhân dừng theo công tắc này; phiếu đơn gửi vào nhóm giám sát của Internbot vẫn gửi.
-- **Bật lần đầu** khi chưa có agent thì hệ thống tạo **Trợ lý khách hàng** (`tro-ly-khach-hang`) và **Trợ lý nội bộ** (`tro-ly-noi-bo`), cả hai có mọi công cụ, chạy theo flow Langflow của AI Engine và nằm trong Bộ điều phối **Mặc định**.
+- **Bật lần đầu** khi chưa có agent thì hệ thống tạo **Trợ lý khách hàng** (`tro-ly-khach-hang`) và **Trợ lý nội bộ** (`tro-ly-noi-bo`), cả hai có mọi công cụ, chạy native bằng model mặc định của công ty và nằm trong Bộ điều phối **Mặc định**. Chưa có khóa AI mà có flow Langflow thì chạy theo flow. Prompt lấy từ prompt AI Engine cũ nếu có. Không có prompt đó thì agent nhận một prompt ngắn để bạn sửa, trừ khi công ty đã lưu flow Langflow cho đối tượng này: agent giữ flow vì prompt nằm trong flow.
 
 Trong code, công tắc nằm ở package `agentswitch` (khoá `chatbot_active` trong `app_settings`). Mọi chỗ cần biết bot có được chạy không đều đọc qua package này.
 
@@ -255,7 +258,7 @@ gọi tên cạnh nút.
 | **Công cụ** | Mọi công cụ agent dùng được, thu gọn theo nhóm: mỗi nhóm một dòng ghi số đang chọn, bấm vào thì mở. Có ô tìm và bộ lọc **Đang chọn** |
 | **Kiến thức** | Hướng dẫn riêng theo chủ đề và nhãn tài liệu |
 | **Việc được giao** | Giao việc tiếp cho agent nào, chi phí tối đa một việc (cao nhất 100 USD). Agent bán hàng không có mục này |
-| **Chạy trên** | Langflow hay native, flow riêng, nhà cung cấp, model, nhiệt độ, số lần gọi công cụ |
+| **Chạy trên** | Native hay Langflow, nhà cung cấp, model, nhiệt độ, số lần gọi công cụ, flow riêng |
 | **Lịch sử phiên bản** | Xem và đưa bản cũ vào bản soạn. Chỉ có khi sửa agent |
 
 **Công cụ nào chọn được, công cụ nào tự có**
@@ -277,7 +280,7 @@ gọi tên cạnh nút.
 | PUT | `/settings/ai-agents` | owner/admin | `{enabled}`; bật lần đầu thì tạo hai agent đầu tiên |
 | GET | `/chatbot/status` | xem kênh, cài đặt, AI Engines hoặc AI Agents | `{active, channels}`: công tắc và các kênh đang bật bot |
 | POST | `/settings/ai-agents/migrate` | owner/admin | tạo hai agent đầu tiên mà chưa bật |
-| GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không, `tasks` chạy được khi giao việc, `tasks_only` chỉ chạy khi giao việc, `hidden` không chọn được, `comes` lúc nào tự có) và runtime cài được |
+| GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không, `tasks` chạy được khi giao việc, `tasks_only` chỉ chạy khi giao việc, `hidden` không chọn được, `comes` lúc nào tự có), runtime cài được và `new_agent` (runtime, nhà cung cấp, model mà agent mới bắt đầu) |
 | GET/POST | `/ai-agents` | settings:r / settings:w | danh sách (không kèm prompt) / tạo |
 | GET/PUT/DELETE | `/ai-agents/:agentId` | settings:r / w / w | xem (kèm prompt), lưu (gửi đủ mọi trường), xoá (chỉ khi không nằm trong Bộ điều phối nào) |
 | GET | `/ai-agents/:agentId/revisions` | settings:r | các phiên bản đã lưu |
@@ -293,6 +296,6 @@ Lỗi kiểm tra trả `400 {"error":"invalid_agent","field":...,"message":...}`
 ## Giới hạn hiện tại
 
 - Nhóm chat trên Zalo cá nhân chưa gắn khách không có quyền ERP: lượt đó được ký chỉ với `search_knowledge`.
-- Zalo cá nhân: Bộ điều phối chỉ đọc tin mới (lịch sử ở Langflow), và lượt chatbot Zalo cá nhân chưa ghi chi phí AI nên chưa có trong biểu đồ theo agent.
+- Zalo cá nhân: Bộ điều phối chỉ đọc tin mới và tin được trích, không đọc hội thoại trước đó khi chọn agent.
 - Agent chưa tự chuyển lượt giữa câu trả lời (không có mã chuyển agent trong câu trả lời); việc đổi agent do Bộ điều phối làm trước khi trả lời.
 - Các nút bấm trong tin nhắn bot đã gửi (chọn mẫu, xem tồn) vẫn được backend trả lời như trước, kể cả khi agent hiện tại không có công cụ sản phẩm.

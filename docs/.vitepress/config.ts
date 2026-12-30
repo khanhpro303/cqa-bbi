@@ -101,6 +101,7 @@ export default defineConfig({
           { text: 'Cấu hình AI và model', link: '/usage/ai-settings' },
           { text: 'AI Engines', link: '/usage/ai-engines' },
           { text: 'Agents AI và bộ điều phối', link: '/admin/agents' },
+          { text: 'Chuyển từ Langflow sang native', link: '/admin/langflow-to-native' },
           { text: 'Tài liệu chatbot và sản phẩm', link: '/admin/knowledge-base' },
           { text: 'Kho Google Drive', link: '/admin/drive-knowledge' },
           { text: 'Trợ lý trong nhóm khách', link: '/admin/group-assistant' },

@@ -123,7 +123,7 @@ import {
   sameValue, sectionOfField, selectedTools, withAgentRules,
 } from './agentDraft'
 import { draftFromRevision, revisionTime } from './revisions'
-import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
+import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, NewAgentRuntime, ToolInfo, ToolRuleRef } from './types'
 import { emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 
 const props = defineProps<{
@@ -138,6 +138,8 @@ const props = defineProps<{
   // Built-in guides a topic with the same key extends.
   builtinGuides?: BuiltinGuide[]
   runtimes: string[]
+  // Where a new agent starts; Langflow when the server does not say.
+  newAgent?: NewAgentRuntime
   readonly?: boolean
   // Names of the teams the agent is in (it cannot be deleted while > 0).
   teamNames: string[]
@@ -274,7 +276,7 @@ async function load() {
   draft.value = emptyAgent()
   loading.value = !isNew.value
   if (isNew.value) {
-    draft.value = withAgentRules({ ...emptyAgent(), kind: kindItems.value[0] }, props.catalog)
+    draft.value = withAgentRules({ ...emptyAgent(), ...props.newAgent, kind: kindItems.value[0] }, props.catalog)
     stored.value = copyAgent(draft.value)
     loadedIdentity.value = identity
     return
