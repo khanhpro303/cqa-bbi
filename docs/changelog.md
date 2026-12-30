@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Báo tiến độ việc ngay trong nhóm nội bộ
+
+- Nhân viên trích dẫn tin việc của bot, hoặc gọi bot kèm mã việc, ngay trong nhóm nội bộ: bot [cập nhật đúng việc](/admin/dong-nghiep#trong-nhom) và nhắn lại trạng thái. Có trên Zalo OA và Zalo cá nhân.
+- **Mặc định tắt.** Chủ đơn vị hoặc quản trị viên bật từng nhóm ở **CRM → Sửa nhóm**, trên máy tính, điện thoại hoặc qua Hỏi CQA. Nhóm khách không bật được.
+- Chỉ người phụ trách, người giao, quản lý trực tiếp, chủ đơn vị và quản trị viên được ghi. Người khác báo hộ thì bot nói rõ ai phụ trách.
+- Trong nhóm bot chỉ thấy việc của nhóm đó. Giao việc mới, hủy, mở lại, đổi lịch nhắc vẫn làm ở chat riêng, app hoặc web.
+- Tin nhắc trong nhóm đã bật ghi «trả lời (trích dẫn) ngay tin này». Nhóm chưa bật và nhóm khách giữ nguyên như cũ.
+
 ## 30/12/2026 · Trả lời tin giao việc, tin nhắc việc là bảng việc đổi ngay
 
 - Nhân viên trích dẫn (Trả lời) tin giao việc, tin nhắc hoặc tin báo việc trong chat riêng với bot rồi nhắn «xong rồi»: bot [cập nhật đúng việc đó](/admin/staff-alerts#tra-loi-tin-bao-viec) và nhắn lại trạng thái. Không cần từ khóa, không cần mã việc, kể cả khi có nhiều việc đang mở. Có trên Zalo cá nhân và Zalo OA.

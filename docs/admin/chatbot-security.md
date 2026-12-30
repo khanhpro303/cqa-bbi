@@ -32,7 +32,7 @@ duyệt nhóm đúng tài khoản khi dùng Chatbot.
 | Nhóm trong CRM | Bot xử lý thế nào |
 | --- | --- |
 | Có mã KH | Mọi người không phải nhân viên được phục vụ như khách của nhóm, theo các mã KH của nhóm. Nhân viên cần whitelist và được phân công trong nhóm. Zalo cá nhân chấp nhận cả nhân viên là thành viên đã đồng bộ đúng tài khoản. |
-| Đánh dấu **Nhóm nội bộ** | Chỉ nhân viên có whitelist còn hiệu lực được gọi bot. Không cấp quyền ERP hay ghi khiếu nại khách. |
+| Đánh dấu **Nhóm nội bộ** | Chỉ nhân viên có whitelist còn hiệu lực được gọi bot. Không cấp quyền ERP hay ghi khiếu nại khách. Nhóm được bật [Báo tiến độ việc ngay trong nhóm](dong-nghiep.md#trong-nhom) thì bot còn cập nhật việc nội bộ của chính nhóm đó. |
 | Chưa gắn mã và chưa đánh dấu nội bộ, chưa liên kết CRM hoặc đã lưu trữ | Bot im lặng, kể cả khi được gọi tên. Không tạo khiếu nại, đơn hay việc. |
 
 Nhóm có mã KH là phòng chăm sóc của khách đó: mã KH của nhóm quyết định phạm vi,

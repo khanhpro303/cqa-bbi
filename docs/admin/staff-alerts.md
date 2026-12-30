@@ -60,4 +60,6 @@ Nhân viên **trích dẫn (Trả lời)** tin về việc trong chat riêng v�
 
 Điều kiện: kênh đang bật bot, Zalo đã xác minh, **đã gắn với tài khoản CQA** và được cập nhật việc đó. Chưa đủ thì bot nói lý do và không ghi. Người không phụ trách mà đang nói chuyện với bot thì bot trả lời như bình thường. Tin gửi trước khi có tính năng này không nối được với việc. Tin gửi qua Internbot chỉ ghi chú vào việc.
 
-**Trong nhóm**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.
+**Trong nhóm nội bộ đã bật [Báo tiến độ việc ngay trong nhóm](./dong-nghiep.md#trong-nhom)**, trích dẫn tin việc của bot cũng đổi trạng thái đúng việc và bot trả lời ngay tại nhóm.
+
+**Trong các nhóm khác**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.
