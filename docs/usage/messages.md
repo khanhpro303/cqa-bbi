@@ -17,14 +17,22 @@ Trên điện thoại, mỗi lần hiện một phần: chọn một hội tho�
 
 Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, tin mới nhất, số tin bạn chưa đọc và luồng nào đang chạy hay đang chờ bạn. Tin mới tự hiện, không phải tải lại trang.
 
-Ảnh đại diện trên mỗi dòng và đầu hội thoại là ảnh của khách hoặc của nhóm, lấy từ kênh nguồn (Messenger, Zalo OA, Zalo cá nhân); góc dưới là biểu tượng hoặc ảnh của kênh. Ảnh hiện sau danh sách một chút. Khi kênh không cho ảnh, dòng hiện chữ cái đầu của tên:
+### Ảnh đại diện {#anh-dai-dien}
+
+Ảnh đại diện trên mỗi dòng và đầu hội thoại là ảnh của khách hoặc của nhóm, lấy từ kênh nguồn (Messenger, Zalo OA, Zalo cá nhân); góc dưới là ảnh của kênh, chưa có ảnh thì là logo ứng dụng (Zalo, Messenger, Instagram, Shopee). Trong hội thoại, cạnh mỗi tin là ảnh của người nhắn tin đó, kể cả từng người trong nhóm; nhân viên đã gắn Zalo dùng ảnh CQA đang có. Ảnh hiện sau danh sách và tin nhắn một chút. Khi kênh không cho ảnh, chỗ đó hiện chữ cái đầu của tên:
 
 - **Messenger**: Page đã lưu token Pancake lấy ảnh khách từ Pancake. Page khác lấy từ Meta, và Meta chỉ cho khi ứng dụng Facebook được duyệt quyền **Business Asset User Profile Access** (Advanced Access).
 - **Zalo OA**: khách chưa quan tâm OA hoặc gói OA không cho đọc hồ sơ thì không có ảnh. Khi OA hết hạn mức API, CQA ngừng hỏi ảnh một giờ.
 - **Zalo cá nhân**: cần tài khoản đang đăng nhập ở gateway.
+- **Instagram, Shopee**: chưa có nguồn ảnh.
+
+### Chưa đọc và chờ trả lời {#cho-tra-loi}
 
 - **Chưa đọc** là của riêng từng người: bạn đọc rồi thì đồng nghiệp vẫn thấy chưa đọc. Lần đầu bạn mở trang, mọi tin cũ được coi là đã đọc.
-- **Chờ trả lời** là hội thoại mà tin cuối cùng là của khách.
+- **Chờ trả lời** là hội thoại mà khách nhắn sau cùng và chưa ai trả lời. Bạn đã đọc rồi thì hội thoại vẫn nằm ở đây, đến khi có người trả lời. CQA bỏ qua những hội thoại không cần trả lời:
+  - khách chỉ gửi sticker, “ok”, “cảm ơn” trong vòng 30 phút sau câu trả lời, hoặc từ trước tới nay chỉ gửi sticker;
+  - hội thoại đã được **Đánh dấu đã xử lý** ở [Chất lượng CSKH](/usage/service-quality);
+  - chat riêng của nhân viên, và nhóm nội bộ trừ khi bạn đang xem mục **Nội bộ**.
 - Hai mục này chỉ tính hội thoại có tin trong 30 ngày gần nhất.
 
 ## Tìm và lọc
@@ -42,10 +50,13 @@ Hàng đầu danh sách chuyển nhanh giữa các loại nhóm Zalo, kèm số 
 | --- | --- |
 | Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
 | **Zalo của tôi** | Chỉ xem hội thoại trên Zalo của chính bạn. Nút này hiện khi bạn [có Zalo riêng trong CQA](#nhan-bang-zalo-nao). |
-| Các nút **Messenger / Zalo OA / Zalo cá nhân** | Chỉ xem một loại kênh. Bấm lần nữa để bỏ lọc. **Instagram** và **Shopee** có thêm nút khi workspace đã kết nối kênh đó. |
+| Các nút **Messenger / Zalo OA / Zalo cá nhân / Instagram / Shopee** | Chỉ xem một loại kênh. Bấm lần nữa để bỏ lọc. Hàng này cuộn ngang: vuốt, lăn chuột hoặc bấm mũi tên ở mép. |
+| Rê chuột vào nút có mũi tên **⌄** | Mở danh sách Page, OA hoặc tài khoản Zalo của loại kênh đó, kèm ảnh đại diện. Bấm một cái để chỉ xem cái đó, **Tất cả** để xem lại cả loại kênh. Trên điện thoại, chạm vào nút để mở. |
 | **Tất cả / Chưa đọc / Chờ trả lời** | Chọn nhóm hội thoại cần xem, kèm số đang có. |
 | **Bộ lọc → Kênh** | Chọn đúng một Page, OA hoặc tài khoản Zalo. Danh sách này đi theo loại kênh đang chọn. |
 | **Bộ lọc → Đánh giá** | Chọn đã/chưa đánh giá, Đạt hoặc Không đạt. |
+
+Nút viền đứt là nguồn chưa dùng được. **Instagram** và **Shopee** chưa kết nối thì bấm vào để sang trang [Kênh chat](/usage/channels). **TikTok** ghi **Sắp có** vì CQA chưa kết nối được. Danh sách Page và nút chưa kết nối chỉ hiện với người có quyền xem **Kênh chat**.
 
 Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loại kênh và từ khóa vẫn áp dụng dù không nằm trong số này.
 

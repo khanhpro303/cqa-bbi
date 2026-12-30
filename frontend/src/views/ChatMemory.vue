@@ -291,6 +291,7 @@
                   :evidence="issue.evidence"
                   :tone="issue.severity === 'high' ? 'error' : issue.severity === 'medium' ? 'warning' : 'neutral'"
                   v-bind="sessionEvidenceChannel"
+                  :photos="evidencePhotos"
                   class="mt-2"
                 />
               </li>
@@ -399,6 +400,7 @@ import CustomerMemoryCard from '../components/chat-memory/CustomerMemoryCard.vue
 import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
 import type { EvidenceMessage } from '../utils/evidence-transcript'
+import { photosByName, useSenderPhotos, type SenderMessage } from '../components/messages/useSenderPhotos'
 import {
   type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
   customerCodes, parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
@@ -527,6 +529,14 @@ const transcriptPlaceholders: Record<string, string> = {
   sticker: 'cm_sticker',
   rich: 'cm_rich_message',
 }
+// A session does not tell its people apart, so each message of the customers is asked for by itself.
+const transcriptSenders = computed<(SenderMessage & { sender_name: string })[]>(() => transcript.value
+  .filter(message => message.speaker === 'customer').map(message => ({ id: message.id, sender_key: message.id, sender_name: message.sender_name })))
+const senderPhoto = useSenderPhotos(() => tenantId.value, () => {
+  const conversationId = selectedSession.value?.conversation_id
+  return conversationId && canMessages.value ? [{ conversationId, messages: transcriptSenders.value }] : []
+})
+const evidencePhotos = computed(() => photosByName(transcriptSenders.value, senderPhoto))
 const transcriptMessages = computed<EvidenceMessage[]>(() => transcript.value.map(message => {
   const atMs = Date.parse(message.sent_at)
   const attachments = message.attachments || []
@@ -537,6 +547,7 @@ const transcriptMessages = computed<EvidenceMessage[]>(() => transcript.value.ma
     atMs: Number.isFinite(atMs) ? atMs : null,
     name: speakerLabel(message),
     role: message.speaker === 'customer' ? 'customer' : 'agent',
+    avatarUrl: message.speaker === 'customer' ? senderPhoto({ id: message.id, sender_key: message.id }) : '',
     text: notice ? t('cm_message_recalled') : message.content || (placeholder ? t(placeholder) : ''),
     attachments,
     notice,

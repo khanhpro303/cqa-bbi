@@ -129,6 +129,7 @@
                           ]"
                         >
                           <header>
+                            <IdentityAvatar v-if="message.sender_type !== 'agent' || senderPhoto(message)" :name="message.sender_name || row.customer_name" :src="senderPhoto(message)" :size="22" />
                             <strong>{{ message.sender_name || (message.sender_type === 'agent' ? row.channel_name : row.customer_name) }}</strong>
                             <time>{{ formatMessageTime(message.sent_at) }}</time>
                           </header>
@@ -190,6 +191,8 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ShapeWordcloud from './ShapeWordcloud.vue'
 import ChannelLabel from './channels/ChannelLabel.vue'
+import IdentityAvatar from './channels/IdentityAvatar.vue'
+import { useSenderPhotos } from './messages/useSenderPhotos'
 import './service-quality/quality.css'
 import { messengerIntentEntry, normalizeInsightLabel, type AggregateItem, type InsightRow } from '../utils/service-quality'
 import { vAsciiReveal } from '../utils/asciiReveal'
@@ -226,6 +229,8 @@ interface ConversationMessage {
   id: string
   sender_type: string
   sender_name: string
+  sender_key?: string
+  sender_avatar_url?: string
   content: string
   content_type: string
   sent_at: string
@@ -262,6 +267,7 @@ const keywordPage = ref(1)
 const conversationPage = ref(1)
 const expandedConversationId = ref('')
 const conversationMessages = ref<ConversationMessage[]>([])
+const senderPhoto = useSenderPhotos(() => props.tenantId, () => (expandedConversationId.value ? [{ conversationId: expandedConversationId.value, messages: conversationMessages.value }] : []))
 const conversationEvaluations = ref<EvaluationGroup[]>([])
 const loadingConversation = ref(false)
 const conversationError = ref(false)
@@ -612,6 +618,7 @@ button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-o
 .chat-message-customer { margin-right: 28px; background: rgb(var(--v-theme-surface)); }
 .chat-message-highlight { border: 2px solid rgb(var(--v-theme-warning)); }
 .chat-message header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; font-size: 12px; }
+.chat-message header strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .chat-message time { flex: 0 0 auto; color: rgba(var(--v-theme-on-surface), .58); }
 .chat-message p { margin: 0; font-size: 13px; }
 .classification-citation { margin-bottom: 14px; }

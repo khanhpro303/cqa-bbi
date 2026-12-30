@@ -1,7 +1,7 @@
-<!-- The AI spend on the home page, over the range of the page. What does not fit is on the cost page, opened at the same place. -->
+<!-- The AI spend on the home page, over the range of the page, cut another way every three seconds. What does not fit is on the cost page, opened at the same place. -->
 <template>
   <v-card class="dashboard-chart dashboard-chart--cost" data-testid="dashboard-ai-cost">
-    <CostExplorer v-model:slice="slice" :tenant-id="tenantId" :range="range" :rest-to="costPage(true)">
+    <CostExplorer v-model:slice="slice" :tenant-id="tenantId" :range="range" :rest-to="costPage(true)" carousel>
       <template #action>
         <RouterLink class="cost-page-link" :to="costPage()">{{ $t('cost_logs') }}<v-icon size="16" aria-hidden="true">mdi-chevron-right</v-icon></RouterLink>
       </template>

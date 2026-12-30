@@ -22,7 +22,8 @@ const (
 )
 
 // WaitingConversations narrows a list of conversations to those the customer
-// wrote in last: the Messages page and the AI's list mean the same by it.
+// wrote in last. The Messages page and the AI's list mean the same by waiting:
+// both leave out what servicequality.Settled says needs no answer.
 func WaitingConversations(query *gorm.DB) *gorm.DB {
 	return query.Where("conversations.last_message_at > ?", time.Now().UTC().Add(-RecentConversations)).
 		Where("(SELECT m.sender_type" + LastMessage + ") = 'customer'")

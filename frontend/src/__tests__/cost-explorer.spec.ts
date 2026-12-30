@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, ref } from 'vue'
 import CostExplorer from '../components/ai-cost/CostExplorer.vue'
 import CostTrendChart from '../components/ai-cost/CostTrendChart.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
+import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import { useChannelStore } from '../stores/channels'
 import { WHOLE, type CostReport, type CostSlice } from '../components/ai-cost/slice'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }))
@@ -39,7 +43,7 @@ async function open(props: Record<string, unknown> = {}, first: CostSlice = WHOL
       slice: slice.value, 'onUpdate:slice': (next: CostSlice) => { slice.value = next }, all: all.value, 'onUpdate:all': (next: boolean) => { all.value = next } }),
   }), { global: {
     mocks: { $t: say },
-    stubs: { VIcon: true, VBtn: { template: '<button><slot /></button>' }, VMenu, VList: { template: '<div><slot /></div>' }, VListItem,
+    stubs: { VIcon: true, VAvatar: { template: '<span><slot /></span>' }, VImg: { props: ['src'], template: '<img :src="src">' }, VBtn: { template: '<button><slot /></button>' }, VMenu, VList: { template: '<div><slot /></div>' }, VListItem,
       VTextField: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">' },
       RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } },
   } })
@@ -49,7 +53,9 @@ async function open(props: Record<string, unknown> = {}, first: CostSlice = WHOL
 }
 const asked = () => mocks.get.mock.calls.map(([, config]) => JSON.parse(JSON.stringify(config.params)))
 
-beforeEach(() => { mocks.get.mockReset().mockImplementation(async (_: string, { params }) => ({ data: params.area === 'crm' ? tasks : whole() })) })
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+beforeEach(() => { setActivePinia(createPinia()); mocks.get.mockReset().mockImplementation(async (_: string, { params }) => ({ data: params.area === 'crm' ? tasks : whole() })) })
 
 describe('AI cost explorer', () => {
   it('draws five parts and the rest however many there are, and says the change', async () => {
@@ -170,4 +176,126 @@ it('picks a column from the keyboard', async () => {
   await wrapper.trigger('keydown', { key: 'ArrowLeft' })
   await wrapper.trigger('keydown', { key: 'Escape' })
   expect(wrapper.emitted('pick')).toEqual([[2], [1], [-1]])
+})
+
+describe('the photos', () => {
+  const photo = 'https://img.example/lan.jpg'
+
+  it('draws a person with their photo, in the list and in the path', async () => {
+    const people = whole({ group_by: 'employee', rows: [{ key: 'u1', label: 'Lan', avatar: photo, ...sum(60) }, { key: 'u2', label: 'Minh', ...sum(40) }], points: [day('2026-12-01', [60, 40])] })
+    mocks.get.mockResolvedValue({ data: people })
+    const { wrapper } = await open({}, { ...WHOLE, by: 'employee' })
+    expect(wrapper.findAllComponents(IdentityAvatar).map(face => face.props('src'))).toEqual([photo, ''])
+    mocks.get.mockResolvedValue({ data: whole({ filters: [{ by: 'employee', key: 'u1', label: 'Lan', avatar: photo }] }) })
+    await wrapper.findAll('button.cost-part')[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.cost-chip').getComponent(IdentityAvatar).props('src')).toBe(photo)
+  })
+
+  it('draws a channel with its photo and the logo of its app', async () => {
+    useChannelStore().channels = [{ id: 'fb', name: 'BBI', channel_type: 'facebook', avatar_url: photo }, { id: 'oa', name: 'OA', channel_type: 'zalo_oa' }] as never
+    mocks.get.mockResolvedValue({ data: whole({ group_by: 'channel', rows: [{ key: 'fb', label: 'BBI', hint: 'facebook', ...sum(60) }, { key: 'oa', label: 'OA', hint: 'zalo_oa', ...sum(40) }], points: [day('2026-12-01', [60, 40])] }) })
+    const { wrapper } = await open({}, { ...WHOLE, by: 'channel' })
+    expect(wrapper.findAllComponents(ChannelAvatar).map(face => [face.props('channelType'), face.props('avatarUrl')])).toEqual([['facebook', photo], ['facebook', ''], ['zalo_oa', '']])
+  })
+})
+
+describe('the carousel', () => {
+  const CUTS = ['area', 'task', 'employee']
+  const turned = () => vi.advanceTimersByTimeAsync(3000)
+  async function turning(calm = false) {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: calm } as MediaQueryList)
+    mocks.get.mockImplementation(async (_: string, { params }) => ({ data: params.area ? tasks : whole({ group_by: params.group_by ?? 'area' }) }))
+    const card = await open({ carousel: true })
+    return { ...card, cut: () => card.wrapper.get('.cost-view ul').attributes('aria-label'), toggle: () => card.wrapper.get('[data-carousel-toggle]') }
+  }
+
+  it('turns to the next cut every three seconds, and reads each only once', async () => {
+    const { cut } = await turning()
+    for (const by of [...CUTS, ...CUTS, 'area']) {
+      expect(cut()).toBe(`aic_${by}`)
+      await turned()
+    }
+    // A channel split of one part tells nothing apart, so it has no turn.
+    expect(asked().map(query => query.group_by)).toEqual([undefined, 'task', 'employee'])
+  })
+
+  it('waits while someone points at it, is in it or touched it', async () => {
+    const { wrapper, cut } = await turning()
+    const card = wrapper.get('.cost-explorer')
+    for (const [hold, leave] of [['pointerenter', 'pointerleave'], ['focusin', 'focusout']]) {
+      const before = cut()
+      await card.trigger(hold!)
+      await turned()
+      expect(cut()).toBe(before)
+      await card.trigger(leave!)
+      await turned()
+      expect(cut()).not.toBe(before)
+    }
+    const before = cut()
+    await card.trigger('touchstart')
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(cut()).toBe(before)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(cut()).not.toBe(before)
+  })
+
+  it('stays with a part that was opened, and goes on when it is closed', async () => {
+    const { wrapper, slice, names } = await turning()
+    await wrapper.findAll('button.cost-part')[1]!.trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(slice.value.path).toHaveLength(1)
+    expect(names()).toEqual(['Tóm tắt', 'Phân loại'])
+    expect(wrapper.find('[data-carousel-toggle]').exists()).toBe(false)
+    await wrapper.get('.cost-chip').trigger('click')
+    await flushPromises()
+    await turned()
+    expect(slice.value).toEqual({ by: 'task', path: [], days: null })
+  })
+
+  it('has a button that stops it, and starts stopped for who wants less motion', async () => {
+    const { cut, toggle } = await turning()
+    await toggle().trigger('click')
+    await turned()
+    expect([cut(), toggle().attributes('aria-label')]).toEqual(['aic_area', 'aic_play'])
+    await toggle().trigger('click')
+    await turned()
+    expect(cut()).toBe('aic_task')
+
+    mocks.get.mockClear()
+    const calm = await turning(true)
+    await vi.advanceTimersByTimeAsync(9000)
+    expect([calm.cut(), asked().length]).toEqual(['aic_area', 1])
+  })
+
+  it('keeps what it shows when the next cut cannot be read, and tries again later', async () => {
+    const { wrapper, cut } = await turning()
+    const answer = mocks.get.getMockImplementation()!
+    mocks.get.mockImplementation(async (url, config) => { if (config.params.group_by === 'employee') throw new Error('offline'); return answer(url, config) })
+    await turned()
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(cut()).toBe('aic_task')
+    expect(wrapper.find('.cost-total').exists()).toBe(true)
+    expect(asked().filter(query => query.group_by === 'employee')).toHaveLength(1)
+    mocks.get.mockImplementation(answer)
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(cut()).toBe('aic_employee')
+  })
+
+  it('goes on at once when a finger presses play', async () => {
+    const { cut, toggle } = await turning(true)
+    await toggle().trigger('touchstart')
+    await toggle().trigger('click')
+    await turned()
+    expect(cut()).toBe('aic_task')
+  })
+
+  it('does not turn on the cost page', async () => {
+    vi.useFakeTimers()
+    const { slice } = await open({ full: true })
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(slice.value).toEqual(WHOLE)
+  })
 })

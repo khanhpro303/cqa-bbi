@@ -40,6 +40,8 @@ Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và s
 
 Biểu đồ **Chi phí AI theo ngày** dành cho người có quyền **Nhật ký**. Mỗi cột tách 5 khoản lớn nhất và **Khác**, theo đúng khoảng ngày đang chọn. Bấm một khoản hoặc một cột để xem sâu hơn ngay trên thẻ, đổi cách chia ở nút **Theo nhóm việc**. Nút **Nhật ký chi phí** mở trang đầy đủ ở đúng chỗ đang xem.
 
+Biểu đồ tự chuyển sang cách chia tiếp theo sau mỗi 3 giây: nhóm việc, tác vụ, người dùng, agent, kênh, model. Nó đứng yên khi bạn rê chuột vào thẻ, vừa chạm vào thẻ hoặc đang xem sâu một khoản. Bấm nút tạm dừng cạnh tiêu đề để tắt hẳn. Máy đang bật chế độ giảm chuyển động thì biểu đồ không tự chuyển cho tới khi bạn bấm chạy.
+
 Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Nhật ký chi phí](/usage/cost-logs).
 
 ## Trạng thái dịch vụ

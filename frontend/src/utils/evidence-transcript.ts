@@ -21,6 +21,7 @@ export interface EvidenceMessage {
   name: string
   role: EvidenceRole
   text: string
+  avatarUrl?: string
   attachments?: readonly TranscriptAttachment[]
   notice?: boolean
 }

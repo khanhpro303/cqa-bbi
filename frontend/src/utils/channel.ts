@@ -24,14 +24,7 @@ const LABEL_KEY_BY_TYPE: Record<string, string> = {
   personal_zalo_import: 'channel_personal_zalo',
   instagram: 'channel_instagram',
   shopee: 'channel_shopee',
-}
-
-const COLOR_BY_TYPE: Record<string, string> = {
-  facebook: 'blue',
-  zalo_oa: 'green',
-  personal_zalo_import: 'teal',
-  instagram: 'pink',
-  shopee: 'deep-orange',
+  tiktok: 'channel_tiktok',
 }
 
 const BARE_COLOR_BY_TYPE: Record<string, string> = {
@@ -41,11 +34,13 @@ const BARE_COLOR_BY_TYPE: Record<string, string> = {
   shopee: 'deep-orange',
 }
 
-const ICON_BY_TYPE: Record<string, string> = {
-  facebook: 'mdi-facebook-messenger',
-  personal_zalo_import: 'mdi-cellphone-link',
-  instagram: 'mdi-instagram',
-  shopee: 'mdi-shopping-outline',
+const LOGO_BY_TYPE: Record<string, string> = {
+  facebook: '/assets/brand/messenger-logo.svg',
+  zalo_oa: ZALO_LOGO_URL,
+  personal_zalo_import: ZALO_LOGO_URL,
+  instagram: '/assets/brand/instagram-logo.webp',
+  shopee: '/assets/brand/shopee-logo.svg',
+  tiktok: '/assets/brand/tiktok-logo.png',
 }
 
 // Channels reached only through Pancake, with what the ID of such a Page begins with there.
@@ -53,6 +48,9 @@ const PANCAKE_PREFIX_BY_TYPE: Record<string, string> = { instagram: 'igo_', shop
 
 /** Those channels. */
 export const PANCAKE_TYPES = Object.keys(PANCAKE_PREFIX_BY_TYPE)
+
+/** Channels that are to come: shown as such, there is no way to connect one yet. */
+export const UPCOMING_TYPES = ['tiktok']
 
 /** Text keys for what the server says when such a Page cannot be connected. */
 export const PANCAKE_ERRORS: Record<string, string> = {
@@ -94,19 +92,14 @@ export function channelTypeLabel(type: string, t: Translate): string {
   return key ? t(key) : type
 }
 
-/** Vuetify color token for a channel type's avatar/chip. */
-export function channelTypeColor(type: string): string {
-  return COLOR_BY_TYPE[type] ?? 'green'
-}
-
-/** Vuetify color token for a channel icon drawn without a colored background. */
+/** Vuetify color token for a channel type's chip or icon. */
 export function channelTypeBareColor(type: string): string {
   return BARE_COLOR_BY_TYPE[type] ?? 'medium-emphasis'
 }
 
-/** MDI fallback icon for a channel type's avatar. */
-export function channelTypeIcon(type: string): string {
-  return ICON_BY_TYPE[type] ?? 'mdi-chat'
+/** The logo of the app a channel is on, '' for a type we do not know. */
+export function channelLogoUrl(type?: string | null): string {
+  return LOGO_BY_TYPE[normalizeChannelType(type)] ?? ''
 }
 
 /** Whose Zalo a chat is on, for the person who looks at it: their own, a colleague's or the company's; '' on other channels. */

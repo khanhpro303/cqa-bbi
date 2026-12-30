@@ -126,6 +126,8 @@ const props = defineProps<{
   customer: string
   /** Their photo, or the group's; '' when there is none. */
   photo?: string
+  /** The photo of who wrote a message; '' when there is none. */
+  senderPhoto: (message: Message) => string
   group: boolean
   channel: { id: string; type: string; name: string; avatarUrl: string; account?: ZaloAccount; accountOwner?: string }
   platform: 'messenger' | 'zalo' | 'default'
@@ -175,9 +177,18 @@ const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: cha
 
 // ---------- What is shown ----------
 /** What is on its way stands under the messages, as it will look once it is one. */
-const shown = computed<Message[]>(() => [...store.messages, ...store.outgoing.map(asMessage)])
+const shown = computed<Message[]>(() => [...store.messages.map(withPhoto), ...store.outgoing.map(asMessage)])
+function withPhoto(message: Message): Message {
+  const photo = props.senderPhoto(message)
+  return photo && photo !== message.sender_avatar_url ? { ...message, sender_avatar_url: photo } : message
+}
+/** What is on its way wears the photo of the account's last message, so its row does not change once it is sent. */
+const ownPhoto = computed(() => {
+  const own = [...store.messages].reverse().find(m => m.sender_type === 'agent' && m.sender_name === store.send?.sender_name)
+  return (own && props.senderPhoto(own)) || undefined
+})
 const asMessage = (item: OutgoingMessage): Message => ({
-  id: item.id, client_id: item.client_id, status: item.status, sender_type: 'agent', sender_name: store.send?.sender_name ?? '', sent_by: item.sent_by,
+  id: item.id, client_id: item.client_id, status: item.status, sender_type: 'agent', sender_name: store.send?.sender_name ?? '', sender_avatar_url: ownPhoto.value, sent_by: item.sent_by,
   content: item.text, content_type: item.content_type, attachments: JSON.stringify(item.attachments), sent_at: item.created_at,
 })
 const unsent = computed(() => new Map(store.outgoing.filter(o => o.status === 'failed' || o.status === 'unknown').map(o => [o.id, o])))

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -142,6 +143,22 @@ func ListConversations(c *gin.Context) {
 	// The next part of the list goes on from the last row of the one before,
 	// which stays right while new messages move conversations up.
 	cursor := c.Query("cursor")
+	if cursor == "" || c.Query("view") == "waiting" {
+		// Colleagues are left out, except where their groups were asked for.
+		answered, err := inboxAnswered(c.Request.Context(), tenantID, list("waiting"), filters.Group != inboxGroupInternal)
+		if err != nil {
+			inboxFail(c, err)
+			return
+		}
+		if every := list; len(answered) > 0 {
+			list = func(name string) *gorm.DB {
+				if name != "waiting" {
+					return every(name)
+				}
+				return every(name).Where("conversations.id NOT IN ?", answered)
+			}
+		}
+	}
 	query, counts := list(c.Query("view")), map[string]int64{}
 	var total int64
 	if cursor == "" {
@@ -310,7 +327,7 @@ func GetConversationMessages(c *gin.Context) {
 	windowed = windowed && !byID && !paged
 	var window inboxWindow
 	if byID || paged {
-		query = query.Select("id, sender_type, sender_name, sender_external_id, content, content_type, sent_at")
+		query = query.Select("id, sender_type, sender_name, sender_external_id, content, content_type, sent_at, " + messageSenderUID)
 		if byID {
 			values := strings.Split(ids, ",")
 			if paged || len(values) > 50 || ids == "" {
@@ -357,6 +374,7 @@ func GetConversationMessages(c *gin.Context) {
 	if err != nil {
 		log.Printf("[messages] staff avatar lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
 	}
+	senders, keptAvatars := keptSenders(c.Request.Context(), conv, messages)
 	var mentions map[string][]conversationMention
 	var extras map[string]inboxMessage
 	if !byID && !paged {
@@ -374,10 +392,13 @@ func GetConversationMessages(c *gin.Context) {
 		SenderType      string `json:"sender_type"`
 		SenderName      string `json:"sender_name"`
 		SenderAvatarURL string `json:"sender_avatar_url,omitempty"`
-		Content         string `json:"content"`
-		ContentType     string `json:"content_type"`
-		Attachments     string `json:"attachments"`
-		SentAt          string `json:"sent_at"`
+		// SenderKey is the same for all messages of one person whose photo can
+		// be asked for (GetConversationSenderAvatars).
+		SenderKey   string `json:"sender_key,omitempty"`
+		Content     string `json:"content"`
+		ContentType string `json:"content_type"`
+		Attachments string `json:"attachments"`
+		SentAt      string `json:"sent_at"`
 
 		Mentions []conversationMention `json:"mentions,omitempty"`
 		*inboxMessage
@@ -389,12 +410,15 @@ func GetConversationMessages(c *gin.Context) {
 			ID:              msg.ID,
 			SenderType:      msg.SenderType,
 			SenderName:      msg.SenderName,
-			SenderAvatarURL: senderAvatars[msg.ID],
+			SenderAvatarURL: cmp.Or(senderAvatars[msg.ID], keptAvatars[msg.ID]),
 			Content:         msg.Content,
 			ContentType:     msg.ContentType,
 			Attachments:     msg.Attachments,
 			SentAt:          pkg.ToVN(msg.SentAt).Format("2006-01-02T15:04:05+07:00"),
 			Mentions:        mentions[msg.ID],
+		}
+		if senderID := senders[msg.ID]; senderID != "" {
+			results[i].SenderKey = conversationSenderKey(conv.ID, senderID)
 		}
 		if extra, ok := extras[msg.ID]; ok {
 			results[i].inboxMessage = &extra

@@ -11,6 +11,8 @@ export default {
   aic_model: 'Model',
   aic_split: 'Split by',
   aic_split_by: 'By {name}',
+  aic_pause: 'Stop turning the chart',
+  aic_play: 'Turn the chart by itself',
   aic_hint: 'Pick an item or a column to look closer.',
   aic_hint_list: 'Pick an item to look closer.',
   aic_total: 'Total cost',

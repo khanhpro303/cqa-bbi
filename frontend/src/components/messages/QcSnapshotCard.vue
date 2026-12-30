@@ -46,6 +46,8 @@
             :channel-avatar-url="channel.avatarUrl"
             :channel-name="channel.name"
             :customer-name="customerName"
+            :photos="photos"
+            :customer-photo="customerPhoto"
           />
         </li>
       </ol>
@@ -70,6 +72,8 @@ const props = defineProps<{
   latest?: boolean
   channel: { id: string; type: string; name: string; avatarUrl: string }
   customerName?: string
+  photos?: Readonly<Record<string, string>>
+  customerPhoto?: string
   formatTime: (value: string) => string
 }>()
 

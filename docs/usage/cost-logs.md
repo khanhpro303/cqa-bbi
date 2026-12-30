@@ -22,6 +22,8 @@ Có 6 cách chia, trang chỉ hiện cách nào còn tách được phần đang
 | Kênh | Zalo OA, Fanpage và các kênh khác. Việc không qua kênh nằm ở **Hệ thống / Job** |
 | Model | Model đã dùng |
 
+Người dùng và kênh hiện bằng ảnh đại diện CQA đang có. Chưa có ảnh thì hiện chữ cái đầu của tên hoặc logo của ứng dụng (Zalo, Messenger, Instagram, Shopee).
+
 Địa chỉ trang giữ nguyên phần đang xem, nên có thể lưu lại hoặc gửi cho người có quyền **Nhật ký**.
 
 ## Từng lượt gọi AI

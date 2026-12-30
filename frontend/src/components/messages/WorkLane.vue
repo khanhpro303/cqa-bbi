@@ -20,7 +20,7 @@
           <ThreadChat v-if="tab === 'work' && threadId" key="thread" ref="chat" class="lane-view" :thread-id="threadId" :name="threads.find(item => item.id === threadId)?.title || ''" :state="state" :customer="customer" :anchor="anchor" :can-reply="canReply" @back="emit('thread', '')" @find="emit('find', $event)" @use="(words, from) => emit('use', words, from)" @go="emit('go', $event)" />
           <div v-else :key="tab" class="lane-view lane-scroll" tabindex="0">
             <ThreadList v-if="tab === 'work'" :threads="threads" :loaded="threadsLoaded" @open="emit('thread', $event)" @begin="emit('begin')" />
-            <QcPanel v-else-if="tab === 'qc'" :loading="evaluating" :timeline="timeline" :channel="channel" :customer="customer" />
+            <QcPanel v-else-if="tab === 'qc'" :loading="evaluating" :timeline="timeline" :channel="channel" :customer="customer" :photos="photos" :customer-photo="customerPhoto" />
             <ClassPanel v-else :loading="evaluating" :groups="groups" />
           </div>
         </Transition>
@@ -54,6 +54,9 @@ const props = defineProps<{
   canReply: boolean
   customer: string
   channel: { id: string; type: string; name: string; avatarUrl: string }
+  /** Photos of who the evidence quotes, by name, and of the customer of a one-to-one chat. */
+  photos?: Readonly<Record<string, string>>
+  customerPhoto?: string
   evaluating: boolean
   timeline: QcSnapshot[]
   groups: QcEvaluationGroup[]
