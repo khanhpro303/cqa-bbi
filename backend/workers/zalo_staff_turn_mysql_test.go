@@ -79,10 +79,12 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 		name, sender string
 		merged       bool
 		told         bool // why there are no internal work tools
+		photo        bool
 	}{
-		{"no account, one message", "10002", false, true},
-		{"no account, merged messages", "10002", true, true},
-		{"with an account", "10001", false, false},
+		{"no account, one message", "10002", false, true, false},
+		{"no account, merged messages", "10002", true, true, false},
+		{"with an account", "10001", false, false, false},
+		{"a photo", "10001", false, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			session, sessionID := engine.BuildSessionKey(f.channel.ID, c.sender, ""), pkg.NewUUID()
@@ -96,6 +98,11 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 				return p
 			}
 			p := message("giao việc cho Mia")
+			if c.photo {
+				p.EventName = "user_send_image"
+				p.Message.Attachments = []ZaloWebhookAttachment{{Type: "image"}}
+				p.Message.Attachments[0].Payload.URL = "https://f4-zpc.zdn.vn/photo.jpg"
+			}
 			if c.merged {
 				var ok bool
 				if p, ok = mergeZaloTurn(zaloTurnState{SessionID: sessionID, Messages: []ZaloWebhookPayload{p, message("đếm kho chiều nay")}}); !ok {
@@ -115,6 +122,9 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 			in := runtime.inputs[0]
 			if in.Tier != agents.TierPrivate || strings.Contains(in.SystemPrompt, unlinked) != c.told {
 				t.Errorf("tier %s, told of the missing account = %v", in.Tier, !c.told)
+			}
+			if strings.Contains(in.Input, "khách gửi") || strings.Contains(in.Input, "[Ảnh nhân viên gửi: ") != c.photo {
+				t.Errorf("input = %q", in.Input)
 			}
 			if !strings.Contains(in.SystemPrompt, staffGuide) {
 				t.Error("the complaint guide takes staff for the customer")

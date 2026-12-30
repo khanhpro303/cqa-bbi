@@ -43,6 +43,13 @@ func TestCatalogImageMessagesOnlyIncludesCurrentCustomerAndStaff(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "staff" || len(got[0].URLs) != 1 || got[1].ID != "own" || len(got[1].URLs) != 0 {
 		t.Fatalf("unexpected image references: %+v", got)
 	}
+	if got[1].Sender != "khách" {
+		t.Fatalf("customer photo is from %q", got[1].Sender)
+	}
+	req.staffSender = true
+	if got := catalogImageMessages(req); got[1].Sender != "Người nhắn (nhân viên)" || got[0].Sender != "nhân viên của tài khoản Zalo" {
+		t.Fatalf("staff chat's photos = %+v", got)
+	}
 }
 
 func installCatalogImagePermissionDB(t *testing.T, query func(*gorm.DB)) {

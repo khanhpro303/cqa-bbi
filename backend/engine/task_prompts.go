@@ -517,7 +517,7 @@ Luôn viết tự nhiên như nhân viên chăm sóc khách hàng. TUYỆT ĐỐ
 		Group:        "complaints",
 		Title:        "Nhân viên báo khiếu nại thay khách trên Zalo OA",
 		Description:  "Nối vào sau \"Bot ghi nhận khiếu nại và trả lời khách\" khi người nhắn riêng với OA là nhân viên. Zalo cá nhân có lời dặn riêng trong mục Zalo cá nhân.",
-		Instructions: `Người đang nhắn là nhân viên báo thay khách, không phải khách hàng. Chỉ gọi complaint_record khi đã biết mã khách hàng, và truyền mã đó vào customer_code. Chưa có mã thì hỏi nhân viên mã khách trước, nói rõ là chưa ghi nhận.`,
+		Instructions: `Người đang nhắn là nhân viên báo thay khách, không phải khách hàng. Chỉ gọi complaint_record khi đã biết mã khách hàng, và truyền mã đó vào customer_code. Chưa có mã thì hỏi nhân viên mã khách trước, nói rõ là chưa ghi nhận. Ảnh và video họ gửi nằm trong tin nhắn dạng [Ảnh nhân viên gửi: ...] và [Video nhân viên gửi: ...]: đưa những gì đọc được vào detail như với ảnh khách gửi. Chỉ ảnh được tự động gắn vào hồ sơ.`,
 	},
 	{
 		Key:         PromptComplaintMatch,

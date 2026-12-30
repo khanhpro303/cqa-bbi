@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -172,7 +173,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			description = "chưa đọc được nội dung ảnh"
 		}
 		timestamp := timestamps[i].In(time.FixedZone("ICT", 7*60*60)).Format("15:04:05")
-		line := fmt.Sprintf("%s [Ảnh khách gửi: %s]", timestamp, description)
+		line := timestamp + " " + chatmemory.MediaLine("Ảnh", req.staffSender, description)
 		lines = append(lines, line)
 		if i < currentCount {
 			request.CurrentImageContext = strings.TrimSpace(request.CurrentImageContext + "\n" + line)
@@ -195,7 +196,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			description = "chưa đọc được nội dung video"
 		}
 		description = clipPersonalZaloInternbotText(engine.UntrustedText(engine.RedactPersonalZaloSecrets(description)), 1000)
-		line := "[Video khách gửi: " + description + "]"
+		line := chatmemory.MediaLine("Video", req.staffSender, description)
 		if i < currentVideoCount {
 			request.CurrentVideoContext = line
 		}

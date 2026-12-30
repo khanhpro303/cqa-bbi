@@ -74,7 +74,10 @@ func TestReadInboundImagesKeepsUnreadImages(t *testing.T) {
 	if len(captions) != 1 || captions[0] != "đang bị gì ạ" {
 		t.Fatalf("caption passed = %v", captions)
 	}
-	text := imagesText(got)
+	if staff := imagesText(got, true); !strings.HasPrefix(staff, "[Ảnh nhân viên gửi: ") || strings.Contains(staff, "khách gửi") {
+		t.Fatalf("staff photo = %q", staff)
+	}
+	text := imagesText(got, false)
 	if !strings.Contains(text, "[Ảnh khách gửi: Màn hình báo: Đơn hàng số") || !strings.Contains(text, "[Ảnh khách gửi: chưa đọc được nội dung ảnh]") {
 		t.Fatalf("text = %q", text)
 	}
@@ -131,7 +134,10 @@ func TestReadInboundVideosKeepsUnreadClips(t *testing.T) {
 	if len(videos) != 2 || videos[0].Description == "" || videos[1].Description != "" {
 		t.Fatalf("videos = %+v", videos)
 	}
-	text := videosText(videos)
+	if staff := videosText(videos, true); !strings.HasPrefix(staff, "[Video nhân viên gửi: ") || strings.Contains(staff, "khách gửi") {
+		t.Fatalf("staff clip = %q", staff)
+	}
+	text := videosText(videos, false)
 	if !strings.Contains(text, "[Video khách gửi: Khách xoay sản phẩm") ||
 		!strings.Contains(text, "[Video khách gửi: chưa đọc được nội dung video]") {
 		t.Fatalf("text = %q", text)

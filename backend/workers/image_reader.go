@@ -9,6 +9,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -138,15 +139,16 @@ func readInboundImages(ctx context.Context, tenantID, channelID string, urls []s
 	return out
 }
 
-// imagesText is what the bot reads for the images in a message.
-func imagesText(images []inboundImage) string {
+// imagesText is what the bot reads for the images in a message. staff: they
+// come from staff in their own chat (chatmemory.MediaLine).
+func imagesText(images []inboundImage, staff bool) string {
 	var lines []string
 	for _, im := range images {
 		desc := strings.Join(strings.Fields(im.Description), " ")
 		if desc == "" {
 			desc = "chưa đọc được nội dung ảnh"
 		}
-		lines = append(lines, "[Ảnh khách gửi: "+desc+"]")
+		lines = append(lines, chatmemory.MediaLine("Ảnh", staff, desc))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -185,14 +187,14 @@ func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []s
 	return out
 }
 
-func videosText(videos []inboundVideo) string {
+func videosText(videos []inboundVideo, staff bool) string {
 	lines := make([]string, 0, len(videos))
 	for _, video := range videos {
 		description := strings.Join(strings.Fields(engine.UntrustedText(engine.RedactPersonalZaloSecrets(video.Description))), " ")
 		if description == "" {
 			description = "chưa đọc được nội dung video"
 		}
-		lines = append(lines, "[Video khách gửi: "+description+"]")
+		lines = append(lines, chatmemory.MediaLine("Video", staff, description))
 	}
 	return strings.Join(lines, "\n")
 }

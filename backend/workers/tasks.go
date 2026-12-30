@@ -1581,7 +1581,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return fmt.Errorf("session lock not renewed after reading videos (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := videosText(videos); text != "" {
+			if text := videosText(videos, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -2035,7 +2035,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return fmt.Errorf("session lock not renewed after reading images (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := imagesText(images); text != "" {
+			if text := imagesText(images, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -2892,7 +2892,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			catalogimage.Configured(cfg, matchedChannel.TenantID) {
 			_, conversationID := memTurn.Subject()
 			recentImages := recentCatalogImageToolMessages(ctx, matchedChannel.TenantID, matchedChannel.ID,
-				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp))
+				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp), turnTier == agents.TierPrivate)
 			recentImages = append(recentImages, recentOAOutboundCatalogImages(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)...)
 			sort.SliceStable(recentImages, func(i, j int) bool { return recentImages[i].SentAt.After(recentImages[j].SentAt) })
 			var cleanup func()

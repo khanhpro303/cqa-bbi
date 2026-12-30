@@ -44,6 +44,17 @@ func SenderLabel(staff bool) string {
 	return "Khách"
 }
 
+// MediaLine is what a transcript shows for a photo or clip ("Ảnh", "Video")
+// that the person who writes to the bot sent: what was read from it, and
+// whether staff in their own chat or a customer sent it.
+func MediaLine(kind string, staff bool, description string) string {
+	who := "khách"
+	if staff {
+		who = "nhân viên"
+	}
+	return "[" + kind + " " + who + " gửi: " + description + "]"
+}
+
 // recentRow is the projection RecentTurns reads: no raw webhook payloads.
 type recentRow struct {
 	ExternalMessageID string
