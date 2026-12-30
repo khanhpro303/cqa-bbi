@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Trình duyệt MCP: thêm Kitesurf của Cloudflare
+
+- Ngoài Steel, agent mở được website bằng [Kitesurf (Cloudflare)](/admin/browser-tasks#chon-nha-cung-cap-trinh-duyet). Kitesurf đang thử nghiệm và chưa tính phí, có hạn mức theo tài khoản Cloudflare.
+- **AI Engines → Trình duyệt MCP** có bước **Nhà cung cấp trình duyệt**: Owner thêm key, người có quyền sửa AI Engines chọn nơi mở website không cần đăng nhập. Có cả trên điện thoại.
+- Website có đăng nhập đã lưu vẫn luôn chạy ở Steel. Công ty đang dùng Steel không cần làm gì, mọi thứ chạy như cũ.
+- Quyền của agent, danh sách website, bước duyệt và chatbot trả lời khách không đổi.
+
 ## 30/12/2026 · Trả lời tin báo việc ngay trên Zalo
 
 - Người phụ trách trích dẫn tin báo việc trong chat riêng với bot rồi nhắn: bot [ghi vào đúng việc](/admin/staff-alerts#tra-loi-tin-bao-viec), báo người giao và xác nhận lại. Không cần từ khóa. Có trên Zalo cá nhân và Zalo OA.

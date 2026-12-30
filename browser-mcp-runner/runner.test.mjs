@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { access, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { launchPlaywright, remoteEnv } from './playwright.mjs'
 import { createRunner, readConfig } from './server.mjs'
 
 const token = randomBytes(32).toString('hex')
@@ -422,6 +424,8 @@ test('a remote-only runner needs a remote browser and lets go of an expired one'
   for (const invalid of [
     null, { ...remote, id: '../x' }, { ...remote, expires_at: '1' }, { ...remote, endpoint: 'ws://connect.vendor.example/' },
     { ...remote, endpoint: 'wss://10.0.0.1/' }, { ...remote, endpoint: 'https://connect.vendor.example/' },
+    { ...remote, authorization: 'Basic abc' }, { ...remote, authorization: 'Bearer a\r\nX: 1' }, { ...remote, authorization: 7 },
+    { ...remote, keep_alive: 'yes' },
   ]) {
     assert.deepEqual(await open(invalid), [400, { error: 'invalid_remote_browser' }])
   }
@@ -434,9 +438,120 @@ test('a remote-only runner needs a remote browser and lets go of an expired one'
   assert.equal((await fetch(url + '/sessions/' + first.session_id + '/park', { method: 'POST', headers })).status, 204)
   const health = async () => (await fetch(url + '/health', { headers })).json()
   assert.deepEqual(await health(), {
-    active: 0, parked: 1, capacity: 1, parked_capacity: 1, task_origins: true, remote_browsers: true, remote_only: true,
+    active: 0, parked: 1, capacity: 1, parked_capacity: 1, task_origins: true, remote_browsers: true, remote_auth: true, remote_only: true,
   })
   while ((await health()).parked) await delay(30)
   assert.ok(Date.now() >= remote.expires_at)
   assert.equal(stops, 1)
+})
+
+test('a remote browser may need a key in a header and regular commands', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-remote-auth-'))
+  const launches = []
+  const runner = createRunner({ dataDir, token, maxSessions: 1, maxParked: 1, remoteOnly: true }, async (config) => {
+    launches.push(config.remote)
+    let exit
+    const exited = new Promise((resolve) => { exit = resolve })
+    return { port: 1, exited, stop: async () => exit(true) }
+  })
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  await new Promise((resolve) => runner.server.listen(0, '127.0.0.1', resolve))
+  const remote = { id: 'ks-1', endpoint: 'wss://api.vendor.example/browser?browser=kitesurf', expires_at: Date.now() + 60000 }
+  const response = await fetch('http://127.0.0.1:' + runner.server.address().port + '/sessions', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      tenant_id: 'A', task_id: 'one', lease_id: '1', origins: ['https://erp.example.org'],
+      remote: { ...remote, authorization: 'Bearer test-only-key', keep_alive: true },
+    }),
+  })
+  assert.equal(response.status, 201)
+  assert.doesNotMatch(await response.text(), /test-only-key/)
+  assert.deepEqual(launches, [{
+    id: remote.id, endpoint: remote.endpoint, expiresAt: remote.expires_at, authorization: 'Bearer test-only-key', keepAlive: true,
+  }])
+})
+
+// CQA reads this text to tell a wrong key from a full account
+// (backend/browseragent/kitesurf). It needs no Chromium.
+test('a refused remote browser names the HTTP status and never the key', { timeout: 20000 }, async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'browser-runner-refused-'))
+  let supplied
+  const vendor = createServer()
+  vendor.on('upgrade', (request, socket) => {
+    supplied = request.headers.authorization
+    const reason = 'Browser time limit exceeded for today'
+    socket.end('HTTP/1.1 429 Too Many Requests\r\nContent-Length: ' + reason.length + '\r\nConnection: close\r\n\r\n' + reason)
+  })
+  vendor.listen(0, '127.0.0.1')
+  await once(vendor, 'listening')
+  const child = await launchPlaywright({
+    origins: ['https://erp.example.org'],
+    remote: { id: 'ks-1', endpoint: 'ws://127.0.0.1:' + vendor.address().port + '/browser?browser=kitesurf', authorization: 'Bearer test-only-key', keepAlive: true },
+  }, { profile: base, output: base })
+  t.after(async () => {
+    await child.stop()
+    vendor.close()
+    await rm(base, { recursive: true, force: true })
+  })
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+  const send = (message) => fetch('http://127.0.0.1:' + child.port + '/mcp', {
+    method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+  })
+  const started = await send({
+    id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+  })
+  headers['mcp-session-id'] = started.headers.get('mcp-session-id')
+  await started.text()
+  await (await send({ method: 'notifications/initialized' })).text()
+  const answer = await (await send({ id: 2, method: 'tools/call', params: { name: 'browser_snapshot', arguments: {} } })).text()
+  assert.match(answer, /WebSocket error: \S+ 429\b.*?Browser time limit exceeded for today/)
+  assert.match(answer, /"isError":true/)
+  assert.doesNotMatch(answer, /test-only-key/)
+  assert.equal(supplied, 'Bearer test-only-key')
+})
+
+test('the guard keeps a remote browser busy only on request, until it disconnects', async (t) => {
+  const names = ['BROWSER_MCP_REMOTE_ORIGINS', 'BROWSER_MCP_REMOTE_KEEP_ALIVE_MS']
+  t.after(() => names.forEach((name) => delete process.env[name]))
+  process.env.BROWSER_MCP_REMOTE_ORIGINS = '["https://erp.example.org"]'
+  const guard = createRequire(import.meta.url)('./remote-guard.cjs').default
+
+  async function open(keepAliveMs) {
+    process.env.BROWSER_MCP_REMOTE_KEEP_ALIVE_MS = keepAliveMs
+    const sent = []
+    const browser = Object.assign(new EventEmitter(), {
+      newBrowserCDPSession: async () => Object.assign(new EventEmitter(), { send: async (method) => { sent.push(method) } }),
+    })
+    const context = { browser: () => browser, newCDPSession: async () => ({ send: async () => {} }) }
+    const page = { context: () => context }
+    // A second tab must not start a second timer.
+    await guard({ page })
+    await guard({ page })
+    return { browser, beats: () => sent.filter((method) => method === 'Browser.getVersion').length }
+  }
+  const quiet = await open('')
+  const busy = await open('20')
+  while (busy.beats() < 3) await delay(5)
+  assert.equal(quiet.beats(), 0)
+  busy.browser.emit('disconnected')
+  const beats = busy.beats()
+  await delay(80)
+  assert.equal(busy.beats(), beats)
+})
+
+test('a remote browser gets its key and regular commands only when it asks for them', () => {
+  const origins = ['https://erp.example.org']
+  const remote = { id: 'ks-1', endpoint: 'wss://vendor.example/browser' }
+  const plain = remoteEnv({ origins, remote })
+  assert.deepEqual(plain, { PLAYWRIGHT_MCP_CDP_ENDPOINT: remote.endpoint, BROWSER_MCP_REMOTE_ORIGINS: JSON.stringify(origins) })
+  const { PLAYWRIGHT_MCP_CDP_HEADERS: header, BROWSER_MCP_REMOTE_KEEP_ALIVE_MS: every, ...rest } =
+    remoteEnv({ origins, remote: { ...remote, authorization: 'Bearer test-only-key', keepAlive: true } })
+  assert.deepEqual(rest, plain)
+  assert.equal(header, 'Authorization: Bearer test-only-key')
+  // Cloudflare ends a browser after a minute without a command.
+  assert.ok(Number(every) > 0 && Number(every) <= 30000, every)
 })

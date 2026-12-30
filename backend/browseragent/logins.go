@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/browseragent/kitesurf"
 	"github.com/vietbui/chat-quality-agent/browseragent/steel"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -45,14 +46,17 @@ type SetupError string
 func (e SetupError) Error() string { return "browser setup: " + string(e) }
 
 const (
+	vendorMissing  SetupError = "browser_not_configured"
 	steelMissing   SetupError = "steel_not_configured"
 	steelKeyBad    SetupError = "steel_key_invalid"
 	steelNoCredit  SetupError = "steel_no_credit"
+	kitesurfKeyBad SetupError = "kitesurf_key_invalid"
+	kitesurfLimit  SetupError = "kitesurf_limit"
 	loginRequired  SetupError = "browser_login_required"
 	runnerOutdated SetupError = "browser_runner_outdated"
 )
 
-// setupError turns a refusal by Steel that only a person can fix into the
+// setupError turns a refusal by a vendor that only a person can fix into the
 // matching task error. Other errors stay, so the task tries again.
 func setupError(err error) error {
 	switch {
@@ -60,6 +64,10 @@ func setupError(err error) error {
 		return steelKeyBad
 	case errors.Is(err, steel.ErrCredit):
 		return steelNoCredit
+	case errors.Is(err, kitesurf.ErrKey):
+		return kitesurfKeyBad
+	case errors.Is(err, kitesurf.ErrLimit):
+		return kitesurfLimit
 	}
 	return err
 }
@@ -73,9 +81,24 @@ type Logins struct {
 
 // Key returns the company's Steel key, or "" when it has none.
 func (l Logins) Key(ctx context.Context, tenant string) (string, error) {
+	return l.secret(ctx, tenant, steelKeySetting)
+}
+
+// SaveKey stores a key that Steel accepts. An empty key removes it.
+func (l Logins) SaveKey(ctx context.Context, tenant, key string) error {
+	if key != "" {
+		if err := l.Steel.Check(ctx, key); err != nil {
+			return err
+		}
+	}
+	return l.saveSecret(ctx, tenant, steelKeySetting, key)
+}
+
+// secret reads an encrypted setting of the company, or "" when it has none.
+func (l Logins) secret(ctx context.Context, tenant, setting string) (string, error) {
 	var row models.AppSetting
 	err := l.DB.WithContext(ctx).Select("value_encrypted").
-		Where("tenant_id = ? AND setting_key = ?", tenant, steelKeySetting).Take(&row).Error
+		Where("tenant_id = ? AND setting_key = ?", tenant, setting).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
@@ -89,23 +112,20 @@ func (l Logins) Key(ctx context.Context, tenant string) (string, error) {
 	return string(plain), nil
 }
 
-// SaveKey stores a key that Steel accepts. An empty key removes it.
-func (l Logins) SaveKey(ctx context.Context, tenant, key string) error {
-	if key == "" {
-		return l.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenant, steelKeySetting).
+// saveSecret encrypts a setting of the company. An empty value removes it.
+func (l Logins) saveSecret(ctx context.Context, tenant, setting, value string) error {
+	if value == "" {
+		return l.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenant, setting).
 			Delete(&models.AppSetting{}).Error
 	}
-	if err := l.Steel.Check(ctx, key); err != nil {
-		return err
-	}
-	encrypted, err := pkg.Encrypt([]byte(key), l.EncryptionKey)
+	encrypted, err := pkg.Encrypt([]byte(value), l.EncryptionKey)
 	if err != nil {
 		return err
 	}
 	return l.DB.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value_encrypted", "value_plain", "updated_at"}),
-	}).Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: steelKeySetting, ValueEncrypted: encrypted}).Error
+	}).Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: setting, ValueEncrypted: encrypted}).Error
 }
 
 // LoginSite is the website whose tasks use the sign-in.

@@ -25,8 +25,8 @@ type BrowserTaskAPI struct {
 	Settings browseragent.Settings
 	Policies *browseragent.Policies
 	Client   *playwright.Client
-	// Browsers opens browsers at Steel and keeps the saved sign-ins. Without
-	// it every browser comes from Client.
+	// Browsers opens browsers at Steel or Kitesurf and keeps the saved sign-ins.
+	// Without it every browser comes from Client.
 	Browsers *browseragent.Browsers
 	Config   *config.Config
 	Enqueue  func(context.Context, string, string) error
@@ -43,6 +43,7 @@ func (a BrowserTaskAPI) Register(tenant *gin.RouterGroup) {
 		engines.PUT("", middleware.RequirePermission(models.PermAIEngines, "w"), a.settings)
 		if a.Browsers != nil {
 			a.registerSteel(engines)
+			a.registerKitesurf(engines)
 		}
 		group.GET("/agents/:agentId", a.grant)
 		group.PUT("/agents/:agentId", middleware.RequirePermission(models.PermAIAgentManagement, "w"), a.grant)

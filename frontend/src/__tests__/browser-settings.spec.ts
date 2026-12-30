@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config, enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h } from 'vue'
 import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
 import BrowserAgentSettings from '../components/ai-agents/BrowserAgentSettings.vue'
 import BrowserLogins from '../components/ai-agents/BrowserLogins.vue'
+import BrowserVendors from '../components/ai-agents/BrowserVendors.vue'
 import i18n from '../i18n'
 import { useAuthStore } from '../stores/auth'
 
@@ -46,7 +48,7 @@ describe('Shared browser settings', () => {
   const serve = (settings: Record<string, unknown>, agents: unknown[] = []) => api.get.mockImplementation(async (url: string) =>
     ({ data: url.endsWith('/logins') ? { logins: [] } : url.endsWith('/settings') ? settings : { tasks: [], agents } }))
   const mountCard = async (props = {}) => {
-    const wrapper = shallowMount(BrowserSettingsCard, { props: { tenantId: 't1', ...props }, global: { renderStubDefaultSlot: true } })
+    const wrapper = shallowMount(BrowserSettingsCard, { props: { tenantId: 't1', ...props }, global: { renderStubDefaultSlot: true, stubs: { BrowserVendors: false } } })
     await flushPromises()
     return wrapper
   }
@@ -143,10 +145,209 @@ describe('Shared browser settings', () => {
     const wrapper = await mountCard()
     await wrapper.get('[data-testid="steel-clear"]').trigger('click')
     expect(api.put).not.toHaveBeenCalled()
-    await wrapper.get('[data-testid="steel-confirm-remove"]').trigger('click')
+    await wrapper.get('[data-testid="key-confirm-remove"]').trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledExactlyOnceWith(`${root}/settings/steel`, { clear_key: true })
     expect((wrapper.vm as any).missing).toContain('key')
+  })
+
+  describe('with two vendors', () => {
+    const account = 'a'.repeat(32)
+    const none = { has_key: false }
+    const saved = { has_key: true }
+    const steelSaved = { has_key: true, required: true }
+    const paths = () => api.put.mock.calls.map(call => call[0].split('/').at(-1))
+
+    it('saves a Kitesurf key alone, which is enough to turn the service on', async () => {
+      serve({ ...tenantSettings, enabled: false, steel, kitesurf: none, vendor: '' })
+      api.put.mockImplementation(async (url: string, body: any) => ({ data: url.endsWith('/kitesurf')
+        ? { has_key: true, vendor: 'kitesurf' }
+        : { ...body, version: 'v2', health: tenantSettings.health, steel, kitesurf: saved, vendor: 'kitesurf' } }))
+      const wrapper = await mountCard()
+      const vm = wrapper.vm as any
+      vm.settings.enabled = true
+      vm.accountId = ` ${account} `
+      await vm.save()
+      expect(vm.fieldErrors.kitesurf_token).toContain('API token')
+      vm.apiToken = 'token\n'
+      vm.accountId = 'https://dash.cloudflare.com'
+      await vm.save()
+      expect(vm.fieldErrors.kitesurf_account).toContain('32')
+      expect(api.put).not.toHaveBeenCalled()
+
+      vm.accountId = ` ${account} `
+      await vm.save()
+      expect(api.put.mock.calls).toEqual([
+        [`${root}/settings/kitesurf`, { account_id: account, api_token: 'token' }],
+        [`${root}/settings`, expect.objectContaining({ enabled: true, vendor: undefined })],
+      ])
+      expect([vm.accountId, vm.apiToken, vm.dirty]).toEqual(['', '', false])
+      expect(vm.missing).not.toContain('key')
+      // Sign-ins still need Steel, and one vendor leaves nothing to choose.
+      expect(wrapper.findComponent(BrowserLogins).props('hasKey')).toBe(false)
+      expect(wrapper.find('[data-testid="vendor-choice"]').exists()).toBe(false)
+    })
+
+    it('shows each vendor with its logo and lets an editor choose the default', async () => {
+      useAuthStore().tenantPerms = { role: 'admin', permissions: { ai_engines: 'rw' } }
+      serve({ ...tenantSettings, steel: steelSaved, kitesurf: saved, vendor: 'steel' })
+      api.put.mockImplementation(async (_url: string, body: any) => ({ data: { ...body, version: 'v2', steel: steelSaved, kitesurf: saved } }))
+      const wrapper = await mountCard()
+      expect(wrapper.get('[data-testid="vendor-steel"] img').attributes('src')).toContain('steel-logo')
+      expect(wrapper.get('[data-testid="vendor-kitesurf"] img').attributes('src')).toContain('cloudflare-logo')
+      expect(wrapper.find('[data-testid="kitesurf-key"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="vendor-choice"]').exists()).toBe(true)
+      const vm = wrapper.vm as any
+      expect(vm.dirty).toBe(false)
+      vm.settings.vendor = 'kitesurf'
+      expect(vm.unsaved).toEqual(['Nhà cung cấp trình duyệt'])
+      await vm.save()
+      expect(api.put).toHaveBeenCalledExactlyOnceWith(`${root}/settings`, expect.objectContaining({ vendor: 'kitesurf' }))
+      expect(vm.dirty).toBe(false)
+    })
+
+    // Real inputs in place of Vuetify's, to type and choose as a person does.
+    const Field = defineComponent({ props: ['modelValue'], emits: ['update:modelValue'], setup: (props, { emit }) => () =>
+      h('label', h('input', { value: props.modelValue, onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value) })) })
+    const Group = defineComponent({ props: ['modelValue'], emits: ['update:modelValue'], setup: (props, { emit }) => () =>
+      h('div', { 'data-value': props.modelValue }, h('button', { onClick: () => emit('update:modelValue', 'kitesurf') })) })
+    const Card = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
+    const mountFields = async () => {
+      const wrapper = shallowMount(BrowserSettingsCard, { attachTo: document.body, props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true,
+        stubs: { BrowserVendors: false, VTextField: Field, VRadioGroup: Group, VCard: Card } } })
+      await flushPromises()
+      const type = (id: string, value: string) => wrapper.get(`[data-testid="${id}"] input`).setValue(value)
+      const chosen = () => wrapper.get('[data-testid="vendor-choice"]').attributes('data-value')
+      const save = async () => { await wrapper.get('[data-testid="browser-save"]').trigger('click'); await flushPromises() }
+      return { wrapper, vm: wrapper.vm as any, type, chosen, save }
+    }
+
+    it('saves the default on screen when a key for the other vendor arrives', async () => {
+      // Nobody has chosen yet, so the server turns to Steel once it has a key.
+      serve({ ...tenantSettings, steel: { has_key: false, required: true }, kitesurf: saved, vendor: 'kitesurf' })
+      api.put.mockImplementation(async (url: string, body: any) => ({ data: url.endsWith('/steel')
+        ? { has_key: true, vendor: 'steel' }
+        : { ...body, version: 'v2', steel: steelSaved, kitesurf: saved } }))
+      const { vm, type, chosen, save } = await mountFields()
+      await type('steel-key', 'ste-key')
+      expect(chosen()).toBe('kitesurf')
+      await save()
+      expect(api.put.mock.calls).toEqual([
+        [`${root}/settings/steel`, { api_key: 'ste-key' }],
+        [`${root}/settings`, expect.objectContaining({ vendor: 'kitesurf' })],
+      ])
+      expect([chosen(), vm.dirty]).toEqual(['kitesurf', false])
+    })
+
+    it('starts at Steel when both keys are new, and takes the choice and the keys from the fields', async () => {
+      serve({ ...tenantSettings, steel, kitesurf: none, vendor: '' })
+      api.put.mockImplementation(async (url: string, body: any) => ({ data: url.endsWith('/settings')
+        ? { ...body, version: 'v2', steel: steelSaved, kitesurf: saved } : { has_key: true, vendor: 'steel' } }))
+      const { wrapper, vm, type, chosen, save } = await mountFields()
+      await type('steel-key', 'ste-key')
+      expect(wrapper.find('[data-testid="vendor-choice"]').exists()).toBe(false)
+      await type('kitesurf-account', account)
+      await type('kitesurf-key', 'token')
+      expect(chosen()).toBe('steel')
+      await wrapper.get('[data-testid="vendor-choice"] button').trigger('click')
+      expect(chosen()).toBe('kitesurf')
+      await save()
+      expect(api.put.mock.calls.map(call => call[1])).toEqual([
+        { api_key: 'ste-key' }, { account_id: account, api_token: 'token' }, expect.objectContaining({ vendor: 'kitesurf' }),
+      ])
+      expect(vm.dirty).toBe(false)
+    })
+
+    it('leaves the stored choice alone when only a limit changes', async () => {
+      // The key of the chosen vendor is gone for now, so Steel is in use.
+      serve({ ...tenantSettings, steel: steelSaved, kitesurf: none, vendor: 'steel' })
+      api.put.mockImplementation(async (_url: string, body: any) => ({ data: { ...body, version: 'v2', steel: steelSaved, kitesurf: none, vendor: 'steel' } }))
+      const { vm, save } = await mountFields()
+      vm.settings.max_seconds = 120
+      await flushPromises()
+      await save()
+      expect(api.put).toHaveBeenCalledExactlyOnceWith(`${root}/settings`, expect.objectContaining({ max_seconds: 120, vendor: undefined }))
+    })
+
+    it('asks for either key, and goes to the first field after a removal', async () => {
+      serve({ ...tenantSettings, enabled: false, steel, kitesurf: none, vendor: '' })
+      const missing = await mountFields()
+      missing.vm.settings.enabled = true
+      await flushPromises()
+      await missing.save()
+      expect(missing.vm.fieldErrors.key).toContain('Kitesurf')
+      await missing.type('kitesurf-account', account)
+      expect(missing.vm.fieldErrors.key).toBeUndefined()
+
+      serve({ ...tenantSettings, steel, kitesurf: saved, vendor: 'kitesurf' })
+      api.put.mockResolvedValue({ data: { has_key: false, vendor: '' } })
+      const { wrapper, vm } = await mountFields()
+      await vm.clearKey('kitesurf')
+      expect(document.activeElement).toBe(wrapper.get('[data-testid="kitesurf-account"] input').element)
+    })
+
+    it('follows the vendor that is left after a key is removed', async () => {
+      serve({ ...tenantSettings, steel: steelSaved, kitesurf: saved, vendor: 'kitesurf' })
+      api.put.mockResolvedValue({ data: { has_key: false, vendor: 'steel' } })
+      const wrapper = await mountCard()
+      await wrapper.get('[data-testid="kitesurf-clear"]').trigger('click')
+      expect(wrapper.get('[data-testid="key-confirm"]').text()).toContain('Kitesurf')
+      expect(wrapper.get('[data-testid="key-confirm"] img').attributes('src')).toContain('cloudflare-logo')
+      await wrapper.get('[data-testid="key-confirm-remove"]').trigger('click')
+      await flushPromises()
+      expect(api.put).toHaveBeenCalledExactlyOnceWith(`${root}/settings/kitesurf`, { clear_key: true })
+      const vm = wrapper.vm as any
+      expect([vm.settings.vendor, vm.dirty]).toEqual(['steel', false])
+      expect(vm.missing).not.toContain('key')
+    })
+
+    it('keeps a choice made with a pasted key, and names the key that was saved when the other is refused', async () => {
+      serve({ ...tenantSettings, enabled: false, steel, kitesurf: none, vendor: '' })
+      api.put.mockResolvedValueOnce({ data: { has_key: true, vendor: 'steel' } })
+        .mockRejectedValueOnce({ response: { status: 400, data: { message: 'Cloudflare không nhận key.' } } })
+      const vm = (await mountCard()).vm as any
+      Object.assign(vm, { apiKey: 'ste-key', accountId: account, apiToken: 'wrong' })
+      vm.settings.vendor = 'kitesurf'
+      await vm.save()
+      expect(vm.fieldErrors).toEqual({ kitesurf_token: 'Cloudflare không nhận key.' })
+      expect(vm.error).toContain('Đã lưu API key Steel.')
+      expect([vm.apiKey, vm.apiToken, vm.settings.vendor]).toEqual(['', 'wrong', 'kitesurf'])
+
+      vm.apiToken = 'right'
+      api.put.mockResolvedValueOnce({ data: { has_key: true, vendor: 'steel' } })
+        .mockImplementationOnce(async (_url: string, body: any) => ({ data: { ...body, version: 'v2', steel: steelSaved, kitesurf: saved } }))
+      await vm.save()
+      expect(paths()).toEqual(['steel', 'kitesurf', 'kitesurf', 'settings'])
+      expect(api.put.mock.calls[3][1].vendor).toBe('kitesurf')
+      expect(vm.dirty).toBe(false)
+    })
+
+    it('keeps the choice when somebody else changed other settings meanwhile', async () => {
+      const both = { ...tenantSettings, steel: steelSaved, kitesurf: saved, vendor: 'steel' }
+      serve(both)
+      const vm = (await mountCard()).vm as any
+      vm.settings.vendor = 'kitesurf'
+      serve({ ...both, version: 'v2', max_seconds: 90 })
+      api.put.mockRejectedValueOnce({ response: { status: 409, data: {} } })
+        .mockImplementationOnce(async (_url: string, body: any) => ({ data: { ...both, ...body, version: 'v3' } }))
+      await vm.save()
+      expect(api.put.mock.calls[1][1]).toMatchObject({ version: 'v2', max_seconds: 90, vendor: 'kitesurf' })
+      expect([vm.conflict, vm.dirty]).toEqual([false, false])
+
+      // Without an own choice, the one made elsewhere shows up here.
+      serve({ ...both, version: 'v4', max_seconds: 90 })
+      await vm.refresh()
+      expect([vm.settings.vendor, vm.dirty]).toEqual(['steel', false])
+    })
+
+    it('offers a reader neither keys nor the choice', async () => {
+      serve({ ...tenantSettings, steel: steelSaved, kitesurf: saved, vendor: 'steel' })
+      const vendors = (await mountCard({ readonly: true })).findComponent(BrowserVendors)
+      expect(vendors.props()).toMatchObject({ canSetKey: false, readonly: true })
+      for (const id of ['steel-key', 'kitesurf-account', 'kitesurf-key', 'steel-clear', 'kitesurf-clear']) {
+        expect(vendors.find(`[data-testid="${id}"]`).exists()).toBe(false)
+      }
+    })
   })
 
   it('turns on open websites without a saved start page', async () => {
@@ -195,7 +396,7 @@ describe('Shared browser settings', () => {
     serve({ ...tenantSettings, enabled: false, steel })
     const admin = await mountCard()
     expect(admin.find('[data-testid="steel-key"]').exists()).toBe(false)
-    expect(admin.get('[data-testid="steel-owner-only"]').text()).toContain('Chỉ Owner')
+    expect(admin.get('[data-testid="vendor-owner-only"]').text()).toContain('Chỉ Owner')
     expect(admin.find('[data-testid="browser-save"]').exists()).toBe(true)
     const vm = admin.vm as any
     vm.settings.enabled = true

@@ -1,4 +1,4 @@
-<!-- What one agent may do in a browser. The service itself (Steel key, websites,
+<!-- What one agent may do in a browser. The service itself (vendor keys, websites,
      sign-ins, limits) is set up once in AI Engines. The agent's own Save button
      saves this too. -->
 <template>

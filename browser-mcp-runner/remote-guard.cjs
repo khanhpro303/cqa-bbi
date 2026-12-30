@@ -26,6 +26,13 @@ async function install(browser) {
     reply.catch(() => {})
   })
   await session.send('Fetch.enable', { patterns: [{ resourceType: 'Document', requestStage: 'Request' }] })
+  // Some vendors close a browser that gets no command for a while. A task may
+  // wait for a person much longer than that.
+  const every = Number(process.env.BROWSER_MCP_REMOTE_KEEP_ALIVE_MS)
+  if (!every) return
+  const timer = setInterval(() => session.send('Browser.getVersion').catch(() => {}), every)
+  timer.unref()
+  browser.once('disconnected', () => clearInterval(timer))
 }
 
 // A failure here fails the tool call, so no page opens without the guard.

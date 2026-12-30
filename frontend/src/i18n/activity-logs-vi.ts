@@ -261,6 +261,7 @@ export default {
   al_ev_knowledge_access_tag_deleted: 'Bỏ quyền đọc theo tag',
   al_ev_knowledge_parser_updated: 'Đổi cài đặt đọc file',
   al_ev_browser_steel_key_updated: 'Đổi API key Steel (trình duyệt)',
+  al_ev_browser_kitesurf_key_updated: 'Đổi key Kitesurf (trình duyệt)',
   al_ev_browser_login_created: 'Thêm đăng nhập website cho agent',
   al_ev_browser_login_opened: 'Mở cửa sổ đăng nhập website cho agent',
   al_ev_browser_login_saved: 'Lưu đăng nhập website cho agent',

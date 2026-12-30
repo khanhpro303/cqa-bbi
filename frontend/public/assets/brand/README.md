@@ -12,6 +12,10 @@ The C-shaped speech bubble is the app mark. Its red tile and gold spark match th
 
 `messenger-logo.svg`, `shopee-logo.svg`, `instagram-logo.webp` and `tiktok-logo.png` (128 px) come from [vnlogos](https://github.com/RinNguyens/vnlogos). They are trademarks of their owners and only show which app a chat or channel is on.
 
+## Browser vendor logos
+
+`steel-logo.svg` and `cloudflare-logo.svg` (for Kitesurf) mark the vendors in the browser settings. They are trademarks of their owners and only show where a browser runs. vnlogos has neither, so the Cloudflare cloud is drawn as a single SVG path.
+
 ## Link preview
 
 `social/bbi-social-preview.png` is shared by Open Graph and Twitter Card. The generated illustration uses the sign-in scene as its reference. The logo, app name and Vietnamese sign-in line were placed separately using the app's Google Sans font for the text. Keep them inside the center 630 × 630 area of the 1200 × 630 image so they remain visible in a square crop.

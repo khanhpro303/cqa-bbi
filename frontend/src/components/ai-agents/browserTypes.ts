@@ -1,6 +1,13 @@
 // What an agent may do on a page besides reading it. Names: bw_act_<value>.
 export const BROWSER_ACTIONS = ['browser_click', 'browser_type', 'browser_fill_form', 'browser_select_option', 'browser_press_key'] as const
 
+/** The outside systems that rent out browsers. */
+export type BrowserVendor = 'steel' | 'kitesurf'
+export const BROWSER_VENDORS: Record<BrowserVendor, { name: string; logo: string; keyURL: string }> = {
+  steel: { name: 'Steel', logo: '/assets/brand/steel-logo.svg', keyURL: 'https://app.steel.dev' },
+  kitesurf: { name: 'Kitesurf (Cloudflare)', logo: '/assets/brand/cloudflare-logo.svg', keyURL: 'https://dash.cloudflare.com/profile/api-tokens' },
+}
+
 export interface BrowserHealth {
   active: number
   parked: number
@@ -22,8 +29,12 @@ export interface BrowserTenantSettings {
   open_sites?: boolean
   sites: BrowserSite[]
   health?: BrowserHealth | null
-  // Absent when the server can't use Steel browsers.
+  // Absent when the server can't use rented browsers. `required` means it has
+  // no browser of its own, so one of the vendors needs a key.
   steel?: { has_key: boolean; required: boolean } | null
+  kitesurf?: { has_key: boolean } | null
+  // Where a website without a saved sign-in opens. Empty without any key.
+  vendor?: BrowserVendor | ''
 }
 
 /** A website sign-in kept at Steel. Agents reuse it without seeing a password. */

@@ -1201,7 +1201,7 @@ export default {
   engine_operations: 'AI operations',
   engine_langflow: 'Chatbot & Langflow',
   engine_prompts: 'Task prompts',
-  engine_browser: 'Browser MCP (Steel)',
+  engine_browser: 'Browser MCP',
   engine_data: 'Data & knowledge',
   engine_memory: 'Astra DB memory',
   engine_parser: 'Document parser',

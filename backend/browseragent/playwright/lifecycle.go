@@ -25,6 +25,8 @@ type Health struct {
 	// somewhere else. RemoteOnly means it has no Chromium of its own.
 	RemoteBrowsers bool `json:"remote_browsers"`
 	RemoteOnly     bool `json:"remote_only"`
+	// RemoteAuth reports that the runner uses Remote.Authorization and KeepAlive.
+	RemoteAuth bool `json:"remote_auth"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {

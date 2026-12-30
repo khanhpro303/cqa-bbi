@@ -34,6 +34,18 @@ func (a BrowserTaskAPI) registerSteel(engines *gin.RouterGroup) {
 	engines.DELETE("/logins/:loginId/session", write, a.finishLogin(false))
 }
 
+// browserSetupMessages explains each browseragent.SetupError.
+var browserSetupMessages = map[string]string{
+	"browser_not_configured":  "Chưa có key của Steel hoặc Kitesurf. Thêm ở AI Engines › Trình duyệt MCP.",
+	"steel_not_configured":    "Đăng nhập website chạy ở Steel. Thêm API key Steel ở AI Engines › Trình duyệt MCP.",
+	"steel_key_invalid":       "Steel không nhận API key này. Kiểm tra lại key.",
+	"steel_no_credit":         "Tài khoản Steel đã hết tiền. Nạp thêm tại app.steel.dev.",
+	"kitesurf_key_invalid":    "Cloudflare không nhận Account ID hoặc API token. Token cần quyền Browser Run - Edit.",
+	"kitesurf_limit":          "Tài khoản Cloudflare đã hết thời lượng trình duyệt hôm nay. Thử lại ngày mai hoặc nâng gói.",
+	"browser_login_required":  "Website này cần đăng nhập lại. Đăng nhập ở AI Engines › Trình duyệt MCP.",
+	"browser_runner_outdated": "Runner chưa hỗ trợ nhà cung cấp trình duyệt này. Hãy cập nhật browser-mcp-runner.",
+}
+
 func steelError(c *gin.Context, err error) {
 	status, message := http.StatusBadGateway, "Chưa kết nối được với Steel. Vui lòng thử lại."
 	code := "browser_configuration"
@@ -41,15 +53,9 @@ func steelError(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &setup):
 		status, code = http.StatusBadRequest, string(setup)
-		message = map[string]string{
-			"steel_not_configured":    "Chưa có API key Steel. Thêm ở AI Engines › Trình duyệt MCP.",
-			"steel_key_invalid":       "Steel không nhận API key này. Kiểm tra lại key.",
-			"steel_no_credit":         "Tài khoản Steel đã hết tiền. Nạp thêm tại app.steel.dev.",
-			"browser_login_required":  "Website này cần đăng nhập lại. Đăng nhập ở AI Engines › Trình duyệt MCP.",
-			"browser_runner_outdated": "Runner chưa hỗ trợ Steel. Hãy cập nhật browser-mcp-runner.",
-		}[code]
+		message = browserSetupMessages[code]
 	case errors.Is(err, steel.ErrKey):
-		status, message = http.StatusBadRequest, "Steel không nhận API key này. Kiểm tra lại key."
+		status, message = http.StatusBadRequest, browserSetupMessages["steel_key_invalid"]
 	case errors.Is(err, steel.ErrBusy), errors.Is(err, playwright.ErrCapacity):
 		status, message = http.StatusTooManyRequests, "Steel đang bận hoặc đang lưu đăng nhập. Thử lại sau vài giây."
 	case errors.Is(err, browseragent.ErrLoginInUse):
@@ -64,18 +70,18 @@ func steelError(c *gin.Context, err error) {
 	c.JSON(status, gin.H{"error": code, "message": message})
 }
 
-// canOpen is false for a company that has no browser at all: no Steel key, on a
+// canOpen is false for a company that has no browser at all: no vendor key, on a
 // server without its own Chromium.
 func (a BrowserTaskAPI) canOpen(ctx context.Context, tenant string) bool {
 	if a.Browsers == nil || !a.Client.RemoteOnly() {
 		return true
 	}
-	key, err := a.Browsers.Logins.Key(ctx, tenant)
-	return err != nil || key != ""
+	keys, err := a.Browsers.Keys(ctx, tenant)
+	return err != nil || keys.Any()
 }
 
-// ForgetTenant runs around the deletion of a company and removes its sign-ins
-// at Steel after it. The key is gone by then, so it reads everything first.
+// ForgetTenant runs around the deletion of a company and ends its browsers and
+// its sign-ins at Steel after it. The keys are gone by then, so it reads everything first.
 func (a *BrowserTaskAPI) ForgetTenant(c *gin.Context) {
 	if a == nil || a.Browsers == nil {
 		return
@@ -110,7 +116,19 @@ func (a BrowserTaskAPI) saveSteelKey(c *gin.Context) {
 		return
 	}
 	logBrowserSetup(c, "browser.steel_key_updated", "browser_steel_key", "")
-	c.JSON(http.StatusOK, gin.H{"has_key": key != ""})
+	a.keySaved(c, key != "")
+}
+
+// keySaved answers after a vendor key changed. The change can move the tasks
+// without a sign-in to the other vendor, so the page learns which one is next.
+func (a BrowserTaskAPI) keySaved(c *gin.Context, hasKey bool) {
+	answer := gin.H{"has_key": hasKey}
+	keys, err := a.Browsers.Keys(c.Request.Context(), middleware.GetTenantID(c))
+	policy, policyErr := a.Policies.Load(c.Request.Context(), middleware.GetTenantID(c))
+	if err == nil && policyErr == nil {
+		answer["vendor"] = keys.Vendor(policy.Vendor)
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
 func loginView(c *gin.Context, login models.BrowserLogin) gin.H {

@@ -85,6 +85,11 @@ type Remote struct {
 	ID        string `json:"id"`
 	Endpoint  string `json:"endpoint"`
 	ExpiresAt int64  `json:"expires_at"` // Unix milliseconds
+	// Authorization is the header a vendor wants instead of a key in Endpoint.
+	Authorization string `json:"authorization,omitempty"`
+	// KeepAlive sends the browser a command now and then, for a vendor that
+	// ends a quiet one.
+	KeepAlive bool `json:"keep_alive,omitempty"`
 }
 
 type Result struct {

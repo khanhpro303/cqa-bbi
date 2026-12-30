@@ -21,13 +21,16 @@ const policyKey = "browser_tasks_policy"
 var ErrVersion = errors.New("Cấu hình đã thay đổi. Hãy tải lại trước khi lưu.")
 
 type Policy struct {
-	Version    string           `json:"version"`
-	Enabled    bool             `json:"enabled"`
-	MaxTokens  int              `json:"max_tokens"`
-	MaxSeconds int              `json:"max_seconds"`
-	OpenSites  bool             `json:"open_sites"`
-	Sites      []Site           `json:"sites"`
-	Grants     map[string]Grant `json:"grants"`
+	Version    string `json:"version"`
+	Enabled    bool   `json:"enabled"`
+	MaxTokens  int    `json:"max_tokens"`
+	MaxSeconds int    `json:"max_seconds"`
+	OpenSites  bool   `json:"open_sites"`
+	// Vendor is the browser vendor for tasks without a saved sign-in. Empty
+	// means the one the company has a key for, and Steel when it has both.
+	Vendor string           `json:"vendor,omitempty"`
+	Sites  []Site           `json:"sites"`
+	Grants map[string]Grant `json:"grants"`
 }
 
 type Policies struct {
@@ -171,6 +174,9 @@ func (p Policy) Origins() []string {
 func (p Policy) Validate(origins []string, perTask bool) error {
 	if p.MaxTokens < 1000 || p.MaxTokens > maxTokens || p.MaxSeconds < 30 || p.MaxSeconds > int(taskDuration.Seconds()) {
 		return errors.New("Giới hạn mỗi tác vụ từ 1.000 đến 40.000 token và 30 đến 600 giây.")
+	}
+	if !slices.Contains([]string{"", VendorSteel, VendorKitesurf}, p.Vendor) {
+		return errors.New("Nhà cung cấp trình duyệt không hợp lệ.")
 	}
 	if len(p.Sites) > 32 || p.Enabled && len(p.Sites) == 0 && !p.OpenSites {
 		return errors.New("Hãy chọn từ 1 đến 32 trang bắt đầu.")

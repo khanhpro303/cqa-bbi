@@ -9,6 +9,7 @@ import { BrowserCleanupError, launchPlaywright } from './playwright.mjs'
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const generation = /^[1-9][0-9]{0,18}$/
 const hourMs = 3600000
+const bearer = /^Bearer [\x21-\x7e]{1,512}$/
 const mcpHeaders = ['content-type', 'content-length', 'accept', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id']
 
 // Each task may add this many websites to the runner's own list.
@@ -30,12 +31,15 @@ export function validOrigin(raw, allowLocalTest = false) {
 }
 
 // The DevTools address of a browser that runs somewhere else. CQA creates that
-// browser and ends it: the runner only connects to it. Returns null when the
-// request is invalid.
+// browser and ends it: the runner only connects to it. Some vendors want the key
+// in a header, or close a browser that gets no command for a while: that is what
+// authorization and keep_alive are for. Returns null when the request is invalid.
 function remoteBrowser(raw, allowLocalTest) {
-  const { id, endpoint, expires_at: expiresAt } = raw ?? {}
+  const { id, endpoint, expires_at: expiresAt, authorization, keep_alive: keepAlive } = raw ?? {}
   if (typeof id !== 'string' || !identifier.test(id) || typeof endpoint !== 'string' || endpoint.length > 4096 ||
-      !Number.isSafeInteger(expiresAt) || expiresAt <= 0) return null
+      !Number.isSafeInteger(expiresAt) || expiresAt <= 0 ||
+      authorization !== undefined && (typeof authorization !== 'string' || !bearer.test(authorization)) ||
+      keepAlive !== undefined && typeof keepAlive !== 'boolean') return null
   let url
   try {
     url = new URL(endpoint)
@@ -44,7 +48,7 @@ function remoteBrowser(raw, allowLocalTest) {
   }
   const origin = url.protocol.replace(/^ws/, 'http') + '//' + url.host
   return /^wss?:$/.test(url.protocol) && !url.username && !url.password && validOrigin(origin, allowLocalTest)
-    ? { id, endpoint, expiresAt } : null
+    ? { id, endpoint, expiresAt, ...(authorization && { authorization }), ...(keepAlive && { keepAlive }) } : null
 }
 
 function authority(origin) {
@@ -428,7 +432,7 @@ export function createRunner(config, launch = launchPlaywright) {
     if (request.method === 'GET' && path === '/health') {
       return respond(response, 200, {
         ...countSessions(), capacity: config.maxSessions, parked_capacity: maxParked, origins: config.origins, task_origins: true,
-        remote_browsers: true, remote_only: !!config.remoteOnly,
+        remote_browsers: true, remote_auth: true, remote_only: !!config.remoteOnly,
       })
     }
     if (request.method === 'GET' && path === '/egress') {

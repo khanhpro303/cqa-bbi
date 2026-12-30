@@ -20,7 +20,7 @@ const embeddedRunnerData = "/var/lib/cqa-browser-mcp"
 
 func startBrowserTasks(ctx context.Context, cfg *config.Config) (*handlers.BrowserTaskAPI, *workers.BrowserQueue, error) {
 	// A separate runner service has its own Chromium. Without one, the app
-	// image runs the runner itself and every browser opens at Steel.
+	// image runs the runner itself and every browser opens at a vendor.
 	endpoint, embedded := os.Getenv("BROWSER_TASK_RUNNER_URL"), os.Getenv("BROWSER_MCP_EMBEDDED_DIR")
 	if endpoint == "" && embedded == "" {
 		return nil, nil, nil

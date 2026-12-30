@@ -261,6 +261,7 @@ export default {
   al_ev_knowledge_access_tag_deleted: 'Removed who can read a tag',
   al_ev_knowledge_parser_updated: 'Changed file reading settings',
   al_ev_browser_steel_key_updated: 'Changed the Steel API key (browser)',
+  al_ev_browser_kitesurf_key_updated: 'Changed the Kitesurf key (browser)',
   al_ev_browser_login_created: 'Added a website sign-in for agents',
   al_ev_browser_login_opened: 'Opened a website sign-in window for agents',
   al_ev_browser_login_saved: 'Saved a website sign-in for agents',

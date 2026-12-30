@@ -7,7 +7,7 @@
       <v-spacer />
       <v-btn v-if="!readonly && hasKey && !adding" size="small" variant="tonal" prepend-icon="mdi-plus" data-testid="login-add" @click="adding = true">{{ t('bw_login_add') }}</v-btn>
     </div>
-    <p class="text-body-2 text-medium-emphasis mt-1 mb-3">{{ t(hasKey || logins.length ? 'bw_logins_desc' : 'bw_logins_need_key') }}</p>
+    <p class="text-body-2 text-medium-emphasis mt-1 mb-3"><img :src="BROWSER_VENDORS.steel.logo" alt="" width="16" height="16" class="steel-mark">{{ t(hasKey || logins.length ? 'bw_logins_desc' : 'bw_logins_need_key') }}</p>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" role="alert" data-testid="logins-error">{{ error }}</v-alert>
 
     <template v-if="hasKey || logins.length">
@@ -72,7 +72,7 @@ import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useFocusBack } from '../../utils/focusBack'
-import { browserError, isExactHTTPSURL, siteHost, type BrowserLogin } from './browserTypes'
+import { BROWSER_VENDORS, browserError, isExactHTTPSURL, siteHost, type BrowserLogin } from './browserTypes'
 
 const props = defineProps<{ tenantId: string; hasKey: boolean; readonly?: boolean }>()
 
@@ -189,6 +189,7 @@ defineExpose({ logins, draft, adding, busy, error, createLogin, signIn, finish, 
 </script>
 
 <style scoped>
+.steel-mark { margin-right: 4px; vertical-align: -3px; }
 .login-form { display: grid; gap: 12px; }
 .login-row {
   display: flex;

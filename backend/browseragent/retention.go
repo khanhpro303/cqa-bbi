@@ -26,7 +26,7 @@ func (s Store) Delete(ctx context.Context, tenant string, ids, agents []string) 
 	var deleted []string
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Model(&models.BrowserTask{}).Where("tenant_id = ? AND id IN ? AND status IN ?", tenant, ids, Ended).
-			// Without the task nobody would end a Steel browser that is still open.
+			// Without the task nobody would end a rented browser that is still open.
 			Where("remote_session = '' OR remote_until IS NULL OR remote_until <= ?", time.Now())
 		if agents != nil {
 			q = q.Where("agent_id IN ?", agents)
