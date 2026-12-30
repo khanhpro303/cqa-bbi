@@ -89,8 +89,10 @@ phong-ban:
   nên phòng mới còn phải được chọn cho tag của nó ở bảng đó. Bảng chỉ hiện những phòng đã có ít
   nhất một nhân viên.
 - `MEMORY.md` không cần tag quyền. Tên có dấu `:` hoặc `#` phải để trong ngoặc kép.
-- Không có file, không có mục `phong-ban`, hoặc phần đầu file viết sai: ô Bộ phận trở lại gõ tay.
-  Bộ phận đã lưu của nhân viên không đổi.
+- Không có file, hoặc không có mục `phong-ban`: ô Bộ phận trở lại gõ tay. Bộ phận đã lưu của nhân viên không đổi.
+- Phần đầu file viết sai: app giữ danh sách đọc được gần nhất và form **Cấu hình giao việc** hiện cảnh báo, đến khi file
+  được sửa đúng và app soát lại. Chưa đọc được danh sách nào thì ô Bộ phận gõ tay, kèm cảnh báo. Sửa file bằng Obsidian
+  hoặc trình soạn văn bản thuần: trình soạn thảo tự định dạng Markdown có thể dồn các dòng ở phần đầu file làm hỏng nó.
 - Nhân viên có Bộ phận không nằm trong danh sách vẫn giữ tên cũ, và ô chọn báo để sửa.
 - **Đổi tên phòng:** quyền đi theo tên đã lưu ở nhân viên. Sửa tên trong `MEMORY.md`, chọn tên mới
   cho một nhân viên, thêm tên mới vào tag ở **Ai được đọc**, rồi mới đổi những người còn lại và

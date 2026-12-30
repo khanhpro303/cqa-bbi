@@ -589,15 +589,24 @@ func TestDepartmentsFollowMemoryNoteMySQL(t *testing.T) {
 	h := newHarness(t)
 	id := "notememory0001"
 	memory := func(front string) string { return "---\ntitle: MEMORY\n" + front + "\n---\n# Quy ước" }
-	want := func(names ...string) {
+	wantList := func(unreadable bool, names ...string) {
 		t.Helper()
 		got, err := Departments(context.Background(), db.DB, h.tenant)
-		if err != nil || got == nil || !slices.Equal(got, names) {
-			t.Fatalf("departments = %#v, %v; want %q", got, err, names)
+		if err != nil || got.Names == nil || !slices.Equal(got.Names, names) || got.Unreadable != unreadable {
+			t.Fatalf("departments = %#v, %v; want %q, unreadable %v", got, err, names, unreadable)
 		}
+	}
+	want := func(names ...string) {
+		t.Helper()
+		wantList(false, names...)
 	}
 	h.tick()
 	want()
+
+	// Broken from the start: there is no list to keep.
+	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales"))
+	h.hourLater()
+	wantList(true)
 
 	// The list needs no access tag, and opens nothing.
 	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales, Kho vận]"))
@@ -629,16 +638,27 @@ func TestDepartmentsFollowMemoryNoteMySQL(t *testing.T) {
 	h.hourLater()
 	want("Sales")
 
-	// The list goes with the property, with a front matter that cannot be
-	// read, and with the note.
-	for _, front := range []string{"tags: x", "phong-ban: [Sales"} {
+	// The list goes with the property and with the note.
+	h.drive.note(id, testRoot, "MEMORY.md", memory("tags: x"))
+	h.hourLater()
+	want()
+	// A front matter that cannot be read says nothing about the list: the last
+	// one stays, and is marked until the note is repaired. The second note is
+	// what an editor that reformats Markdown made of a good one.
+	for _, broken := range []string{memory("phong-ban: [Marketing"), "---\n\ntitle: MEMORY aliases:\n\n- Quy ước tags:  \n- memory phong-ban:  \n- Marketing\n\n---\n", "---\nphong-ban: [Marketing]\n"} {
 		h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales]"))
 		h.hourLater()
 		want("Sales")
-		h.drive.note(id, testRoot, "MEMORY.md", memory(front))
+		h.drive.note(id, testRoot, "MEMORY.md", broken)
 		h.hourLater()
-		want()
+		wantList(true, "Sales")
+		h.hourLater()
+		wantList(true, "Sales")
 	}
+	// A wrong access tag leaves the list readable.
+	h.drive.note(id, testRoot, "MEMORY.md", memory("tags: [quyen/a/b]\nphong-ban: [Kho vận]"))
+	h.hourLater()
+	want("Kho vận")
 	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Marketing]"))
 	h.hourLater()
 	want("Marketing")
@@ -662,8 +682,8 @@ func TestDepartmentsHealAfterAnOlderAppMySQL(t *testing.T) {
 		}
 		h.drive.take("head")
 		h.hourLater()
-		if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || !slices.Equal(got, []string{"Sales"}) {
-			t.Fatalf("departments = %q, %v", got, err)
+		if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || !slices.Equal(got.Names, []string{"Sales"}) {
+			t.Fatalf("departments = %+v, %v", got, err)
 		}
 		if n := h.drive.take("head"); n != 1 {
 			t.Fatalf("read %d notes, want only MEMORY.md", n)
@@ -703,8 +723,8 @@ func TestDepartmentsNeverTouchTheRightsOfTheNoteMySQL(t *testing.T) {
 	// A read that fails keeps the list, and the check goes on.
 	delete(h.drive.files, id)
 	h.hourLater()
-	if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || len(got) != 2 || h.source().Error != "" {
-		t.Fatalf("departments = %q, %v; source error %q", got, err, h.source().Error)
+	if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || len(got.Names) != 2 || h.source().Error != "" {
+		t.Fatalf("departments = %+v, %v; source error %q", got, err, h.source().Error)
 	}
 }
 

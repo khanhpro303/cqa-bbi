@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Danh sách phòng ban không còn mất khi MEMORY.md sai định dạng
+
+- Phần đầu file `MEMORY.md` trên Google Drive bị viết sai thì ô **Bộ phận** ở **Cấu hình giao việc** vẫn cho chọn từ [danh sách đọc được gần nhất](/admin/drive-knowledge), kèm cảnh báo để sửa file. Trước đây ô này lặng lẽ chuyển sang gõ tay.
+- Chưa đọc được danh sách nào thì ô vẫn gõ tay, kèm cảnh báo.
+- Quyền đọc tài liệu Drive và chatbot không đổi.
+
 ## 30/12/2026 · Quyền riêng cho Giao hàng Dropship
 
 - **[Giao hàng Dropship](/admin/users#giao-dropship-cho-truong-kho)** là một quyền riêng trong bảng phân quyền, có mức Xem và Sửa, không còn đi chung với **Đơn hàng**.

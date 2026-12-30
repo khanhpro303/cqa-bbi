@@ -38,6 +38,8 @@ export default {
   uo_add_manager: 'Chọn quản lý trực tiếp',
   uo_add_assignee: 'Thêm người được giao',
   uo_remove_assignee: 'Bỏ quyền giao việc cho {name}',
+  uo_departments_last_read: 'File MEMORY.md trên Google Drive sai định dạng ở phần đầu. Danh sách phòng ban dưới đây là bản đọc được gần nhất.',
+  uo_departments_unread: 'File MEMORY.md trên Google Drive sai định dạng ở phần đầu nên chưa có danh sách phòng ban để chọn. Nếu gõ tay, hãy gõ đúng tên phòng đang dùng: tên này quyết định tài liệu Drive nhân viên được đọc.',
   uo_manager_hint: 'Quản lý trực tiếp luôn giao được việc cho nhân viên này.',
   uo_assignee_hint: 'Chọn thêm người ngoài cấp dưới trực tiếp. Để trống nếu không cần.',
   uo_line_report: 'Cấp dưới trực tiếp',

@@ -584,5 +584,23 @@ describe('internal work staff settings', () => {
       expect(text.exists()).toBe(true)
       expect(form().department).toBe('CSKH')
     })
+
+    const notice = '[data-testid="staff-departments-unreadable"]'
+    it('warns that the list is the last readable one', async () => {
+      const { select, wrapper } = await open({ department: 'Sales', departments, departments_unreadable: true })
+      expect(select.exists()).toBe(true)
+      expect(wrapper.find(notice).text()).toBe('uo_departments_last_read')
+    })
+
+    it('warns when no list was ever read', async () => {
+      const { text, wrapper } = await open({ department: 'Sales', departments: [], departments_unreadable: true })
+      expect(text.exists()).toBe(true)
+      expect(wrapper.find(notice).text()).toBe('uo_departments_unread')
+    })
+
+    it('does not warn about a readable list', async () => {
+      const { wrapper } = await open({ department: 'Sales', departments, departments_unreadable: false })
+      expect(wrapper.find(notice).exists()).toBe(false)
+    })
   })
 })
