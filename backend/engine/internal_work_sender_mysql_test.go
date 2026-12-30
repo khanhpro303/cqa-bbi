@@ -19,6 +19,27 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
+// observedOASender reports a delivered DM the way the OA adapter does.
+type observedOASender struct {
+	*fakeAIFailureSender
+	messageID string
+	observe   func(context.Context, channels.SentMessage)
+}
+
+func (s *observedOASender) SetSentObserver(fn func(context.Context, channels.SentMessage)) {
+	s.observe = fn
+}
+
+func (s *observedOASender) SendTextMessage(ctx context.Context, userID, text string) error {
+	if err := s.fakeAIFailureSender.SendTextMessage(ctx, userID, text); err != nil {
+		return err
+	}
+	if s.observe != nil {
+		s.observe(ctx, channels.SentMessage{UserID: userID, MessageID: s.messageID, Text: text})
+	}
+	return nil
+}
+
 func TestMySQLInternalWorkSender(t *testing.T) {
 	tenant := connectAIUsageMySQL(t)
 	now := time.Now().UTC()
@@ -52,7 +73,7 @@ func TestMySQLInternalWorkSender(t *testing.T) {
 	t.Setenv("JWT_SECRET", strings.Repeat("j", 32))
 	t.Setenv("ENCRYPTION_KEY", strings.Repeat("e", 32))
 	t.Setenv("DB_PASSWORD", "fixture")
-	var gatewayStatus atomic.Int32
+	var gatewayStatus, gatewaySent atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var msg struct{ TenantID, ChannelID, AccountExternalID, RecipientID, Text string }
 		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.TenantID != tenant || msg.ChannelID != bot.ID || msg.AccountExternalID != bot.ExternalID || msg.RecipientID != uid || msg.Text == "" {
@@ -63,7 +84,7 @@ func TestMySQLInternalWorkSender(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"unavailable"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"status":"sent","messageId":"123"}`))
+		_, _ = fmt.Fprintf(w, `{"status":"sent","messageId":"%d"}`, 1000+gatewaySent.Add(1))
 	}))
 	defer gateway.Close()
 	t.Setenv("PERSONAL_ZALO_GATEWAY_BASE_URL", gateway.URL)
@@ -121,7 +142,7 @@ func TestMySQLInternalWorkSender(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gatewayStatus.Store(int32(tc.gatewayStatus))
-			sender := &fakeAIFailureSender{dms: map[string]string{}, err: tc.oaErr}
+			sender := &observedOASender{fakeAIFailureSender: &fakeAIFailureSender{dms: map[string]string{}, err: tc.oaErr}, messageID: "oa-" + pkg.NewUUID()}
 			aiFailureSenderFor = func(ch models.Channel) (aiFailureSender, error) {
 				if ch.ID != oa.ID {
 					t.Fatalf("wrong OA %s", ch.ID)
@@ -194,6 +215,27 @@ func TestMySQLInternalWorkSender(t *testing.T) {
 			}
 			if tc.wantOA > 0 && tc.setupErr == nil && sender.dms[staff.ZaloUserID] == "" {
 				t.Errorf("wrong OA recipient: %v", sender.dms)
+			}
+			// The alert that arrived is tied to its work, in the chat it arrived in.
+			var alerts []models.InternalWorkAlertMessage
+			if err := db.DB.Where("tenant_id=? AND case_id=?", tenant, work.ID).Find(&alerts).Error; err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case !tc.wantSent || tc.wantOA+tc.wantPersonal == 0:
+				if len(alerts) != 0 {
+					t.Errorf("undelivered alert was linked: %+v", alerts)
+				}
+			case len(alerts) != 1:
+				t.Errorf("linked alerts=%d, want 1", len(alerts))
+			case tc.wantPersonal > 0:
+				if got := alerts[0]; got.ChannelID != bot.ID || got.RecipientID != uid || got.MessageID != fmt.Sprint(1000+gatewaySent.Load()) {
+					t.Errorf("personal alert link: %+v", got)
+				}
+			default:
+				if got := alerts[0]; got.ChannelID != oa.ID || got.RecipientID != staff.ZaloUserID || got.MessageID != sender.messageID {
+					t.Errorf("OA alert link: %+v", got)
+				}
 			}
 			for channel, want := range map[string]int64{oa.ChannelType: tc.wantOA, bot.ChannelType: tc.wantPersonal} {
 				var n int64

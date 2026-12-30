@@ -109,6 +109,23 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusServiceUnavailable
 	}
 	if staff {
+		// Staff replying to a private work alert are noted and acknowledged
+		// here too.
+		if req.ThreadType == personalZaloThreadUser && !personalZaloReplyIsOperational(req, personalZaloSessionConfig{}) {
+			reply, whole, err := answerPersonalZaloWorkAlert(ctx, &req, true)
+			if err != nil {
+				log.Printf("[internal-work-alert] reply on personal Zalo %s not noted: %v", channel.ID, err)
+				return http.StatusServiceUnavailable
+			}
+			if reply != "" {
+				sendPersonalZaloWorkAlertAck(ctx, channel, req, reply)
+				req.Text = strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.Text))
+				currentText = req.Text
+			}
+			if whole {
+				return http.StatusNoContent
+			}
+		}
 		// The person in charge of a sales mission answering the bot: the
 		// answer is taken and acknowledged here too.
 		if req.ThreadType == personalZaloThreadUser {

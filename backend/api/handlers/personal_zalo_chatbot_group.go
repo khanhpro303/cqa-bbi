@@ -61,12 +61,8 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 	}
 	// Staff discussing a customer request stay silent until they have called
 	// the bot. Their messages still belong in the recent group context.
-	if !addressed && staff && session.GroupStaffCallOnly {
-		sessionKey := personalZaloSessionKey(req)
-		state, err := db.RedisClient.MGet(ctx, sessionKey, sessionKey+personalZaloStaffSuffix).Result()
-		if err != nil || state[0] == nil || state[0] != state[1] {
-			return personalZaloGroupTurn{Staff: staff}
-		}
+	if !addressed && staff && session.GroupStaffCallOnly && !personalZaloStaffFollowupOpen(ctx, req) {
+		return personalZaloGroupTurn{Staff: staff}
 	}
 
 	turn := personalZaloGroupTurn{Staff: staff, Speaker: speaker}
@@ -85,6 +81,24 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 		turn.Inferred = needsReply(ctx, req.TenantID, input)
 	}
 	return turn
+}
+
+// personalZaloStaffFollowupOpen reports whether staff of the group have called
+// the bot and may still go on talking to it without calling it again.
+func personalZaloStaffFollowupOpen(ctx context.Context, req personalZaloChatbotRequest) bool {
+	if db.RedisClient == nil {
+		return false
+	}
+	sessionKey := personalZaloSessionKey(req)
+	state, err := db.RedisClient.MGet(ctx, sessionKey, sessionKey+personalZaloStaffSuffix).Result()
+	return err == nil && state[0] != nil && state[0] == state[1]
+}
+
+// personalZaloStaffTalksToGroup reports whether a staff message that does not
+// call the bot is certainly for the people in the group, not a message that the
+// bot would answer.
+func personalZaloStaffTalksToGroup(ctx context.Context, req personalZaloChatbotRequest, session personalZaloSessionConfig) bool {
+	return !session.GroupAssistantMode || (session.GroupStaffCallOnly && !personalZaloStaffFollowupOpen(ctx, req))
 }
 
 func personalZaloReplyConversation(req personalZaloChatbotRequest, staff bool, recent, botReplies []string) string {
@@ -166,6 +180,35 @@ func rememberPersonalZaloGroupLine(ctx context.Context, req personalZaloChatbotR
 		return nil, err
 	}
 	return recent.Result()
+}
+
+// rememberPersonalZaloRecordedLines keeps what staff wrote about a work item in
+// the group's recent lines, although those messages of turn end there: rest is
+// what is left of it, nothing when whole.
+func rememberPersonalZaloRecordedLines(ctx context.Context, session personalZaloSessionConfig, turn, rest personalZaloChatbotRequest, whole bool) {
+	if !session.GroupAssistantMode || db.RedisClient == nil {
+		return
+	}
+	text := turn.Text
+	if !whole {
+		left := make(map[string]bool, len(rest.InternbotTurnMessages))
+		for _, message := range rest.InternbotTurnMessages {
+			left[message.MessageID] = true
+		}
+		var parts []string
+		for _, message := range turn.InternbotTurnMessages {
+			if !left[message.MessageID] {
+				parts = append(parts, redactPersonalZaloPairingCodes(message.Text))
+			}
+		}
+		text = strings.Join(parts, "\n")
+	}
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if _, err := rememberPersonalZaloGroupLine(ctx, turn, session, personalZaloGroupSpeaker(turn, true)+": "+personalZaloGroupText(text)); err != nil {
+		log.Printf("[personal-zalo] could not store group context for channel %s: %v", turn.ChannelID, err)
+	}
 }
 
 func clearPersonalZaloStaffFollowup(ctx context.Context, req personalZaloChatbotRequest) {

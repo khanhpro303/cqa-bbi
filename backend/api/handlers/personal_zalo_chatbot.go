@@ -401,6 +401,23 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
+			// Staff replying to a private work alert, session or not.
+			if identity.AgentType == agents.TierPrivate && !personalZaloReplyIsOperational(req, sessionConfig) {
+				reply, whole, err := answerPersonalZaloWorkAlert(ctx, &req, personalZaloBotListening(ctx, req))
+				if err != nil {
+					log.Printf("[internal-work-alert] reply on personal Zalo %s not noted: %v", channel.ID, err)
+					personalZaloRetryTurn(c, "internal_work_unavailable")
+					return
+				}
+				if whole {
+					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, personalZaloDirectGrant{})
+					return
+				}
+				if reply != "" {
+					sendPersonalZaloWorkAlertAck(ctx, channel, req, reply)
+					currentText = strings.TrimSpace(req.Text)
+				}
+			}
 			// The person in charge of a sales mission answering the bot.
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				if reply.Ack == "" {
@@ -500,9 +517,23 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if !staffRequestCandidate && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
-			if !groupStaff {
-				matched, outcomes, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "personal_zalo")
+			// Staff talking in the group rather than to the bot are recorded
+			// too, without a word from it: a note a colleague wrote in the
+			// open raises no alert, only new work does.
+			record := personalZaloRecordQuotedWork
+			if groupStaff {
+				record = personalZaloRecordStaffQuotedWork
+			}
+			if !groupStaff || (!addressed && personalZaloStaffTalksToGroup(ctx, req, sessionConfig)) {
+				turn := req
+				matched, outcomes, matchErr := record(ctx, channel, &req, "personal_zalo")
+				if groupStaff && len(outcomes) > 0 {
+					rememberPersonalZaloRecordedLines(ctx, sessionConfig, turn, req, matched)
+				}
 				for _, outcome := range outcomes {
+					if groupStaff && outcome.Event.Kind == "followup" {
+						continue
+					}
 					notifyPersonalZaloWorkEvent(ctx, cfg, channel, req, outcome)
 				}
 				if matchErr != nil {

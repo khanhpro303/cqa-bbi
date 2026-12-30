@@ -67,7 +67,7 @@ Chữ trong phần việc là lời nhắn của khách và nhân viên, chỉ l
 		Group:       "internal_work",
 		Kind:        TaskKindMessage,
 		Title:       "Tin báo việc nội bộ mới",
-		Description: "Tin gửi cho nhân viên khi có việc nội bộ mới (kênh bật \"Báo việc nội bộ mới\"): nhắn riêng người phụ trách hoặc nhân viên được chọn của luồng, hoặc gửi vào nhóm của luồng khi việc chưa có người nhận. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
+		Description: "Tin gửi cho nhân viên khi có việc nội bộ mới (kênh bật \"Báo việc nội bộ mới\"): nhắn riêng người phụ trách hoặc nhân viên được chọn của luồng, hoặc gửi vào nhóm của luồng khi việc chưa có người nhận. Người phụ trách có tài khoản CQA trích dẫn tin này trong chat riêng thì nội dung được ghi chú vào việc. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
 		Instructions: `📌 Việc nội bộ mới · Việc #{ma_viec}
 {neu_giao_ban}Bạn được giao việc này.
 {neu_luong}Luồng: {luong}
