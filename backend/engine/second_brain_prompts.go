@@ -11,6 +11,9 @@ const (
 	// PromptSecondBrainIntent tells the 1:1 classifier about a sender who may
 	// train the vault (agents.SecondBrainIntentRule).
 	PromptSecondBrainIntent = "second_brain_intent"
+	// PromptStaffDriveIntent tells the 1:1 classifier of Zalo OA about staff
+	// whose agent searches the vault (agents.Plan.StaffDriveIntentRule).
+	PromptStaffDriveIntent = "staff_drive_intent"
 )
 
 var secondBrainTaskPrompts = []TaskPrompt{
@@ -65,5 +68,12 @@ VIẾT ĐỂ TÌM LẠI ĐƯỢC
 - Nhờ ghi nhớ, lưu lại một quy định, quy trình hay thông tin của công ty, kể cả khi nội dung có nhắc hàng lỗi, đổi trả, khiếu nại hay chuyển cho nhân viên.
 - Trả lời câu bot vừa hỏi về một ghi chú (ai được đọc, đặt ở đâu, viết thêm gì).
 - "LƯU" kèm mã số: họ đồng ý lưu bản ghi bot vừa soạn.`,
+	},
+	{
+		Key:          PromptStaffDriveIntent,
+		Group:        "knowledge",
+		Title:        "Tìm trong kho Google Drive: nhận ra câu hỏi về công ty",
+		Description:  "Nối vào bộ phân loại tin 1:1 trên Zalo OA khi người nhắn là nhân viên và Agent nội bộ của kênh được bật công cụ tìm trong kho Google Drive, để câu hỏi về công ty tới được bot thay vì bị trả lời là ngoài phạm vi.",
+		Instructions: `Người gửi là nhân viên, và bot tra được "second brain", kho ghi chú nội bộ của công ty. Câu hỏi về chính công ty là IN_SCOPE, kể cả khi không nhắc tới sản phẩm hay đơn hàng và chưa rõ bot có câu trả lời: cơ cấu, phòng ban, ai phụ trách việc gì, quy định, quy trình, chính sách, hướng dẫn nội bộ. Việc rõ ràng không liên quan tới công ty vẫn là OUT_OF_SCOPE.`,
 	},
 }

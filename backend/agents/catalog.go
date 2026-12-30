@@ -118,9 +118,10 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
-	// The company's Google Drive notes (package drivekb), as the person who
-	// gave the task may read them.
-	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
+	// The company's Google Drive notes (package drivekb). On a task it reads
+	// what the person who gave the task may; in a staff member's own Zalo chat
+	// with a staff agent of the company, what is open to everyone who works here.
+	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true},
 	// Training that vault by chat (second_brain.go): comes with a turn signed
 	// for it (Selection.ApplyTo) and with the in-app chat, never ticked.
 	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},

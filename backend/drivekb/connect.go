@@ -128,9 +128,13 @@ func (s *Service) SaveSettings(ctx context.Context, tenantID string, settings Se
 	})
 }
 
-// RequestSync asks for a check and a load as soon as possible.
+// RequestSync asks for a check and a load as soon as possible, and for another
+// try at a copy of the rights that failed.
 func (s *Service) RequestSync(ctx context.Context, tenantID string) error {
-	return updateConnected(ctx, tenantID, map[string]any{"sync_requested_at": s.now(), "next_check_at": nil})
+	if err := updateConnected(ctx, tenantID, map[string]any{"sync_requested_at": s.now(), "next_check_at": nil}); err != nil {
+		return err
+	}
+	return s.retryRightsCopy(ctx, tenantID)
 }
 
 func updateConnected(ctx context.Context, tenantID string, values map[string]any) error {
@@ -176,6 +180,9 @@ func (s *Service) disconnect(tx *gorm.DB, tenantID string) (*models.DriveNoteAut
 		return nil, err
 	}
 	if err := tx.Delete(&models.DriveNoteAuthor{}, "tenant_id = ?", tenantID).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(&models.KnowledgeRightsCopy{}, "tenant_id = ?", tenantID).Error; err != nil {
 		return nil, err
 	}
 	return author, markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")

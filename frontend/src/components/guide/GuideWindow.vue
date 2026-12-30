@@ -48,9 +48,9 @@
         <div :key="title + text">
           <h2>
             <svg v-if="last && stops.length > 1" class="guide-window__done" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><path d="M7 12.4l3.4 3.4L17 9" /></svg>
-            {{ title }}
+            <span><ProviderText :text="title" /></span>
           </h2>
-          <p>{{ text }}</p>
+          <p><ProviderText :text="text" /></p>
         </div>
       </Transition>
     </div>
@@ -75,6 +75,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ProviderText from '../ProviderText.vue'
 import { focusQuietly } from './geometry'
 
 export interface GuideStop {

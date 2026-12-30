@@ -17,6 +17,20 @@ Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường 
 
 Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của **khách**, không phải nhóm nhân viên.
 
+## Tên người nhắn trong tin báo {#ten-nguoi-nhan}
+
+Tin báo khách cần nhân viên, câu hỏi bot chưa trả lời được, phiên có vấn đề và khiếu nại đều ghi ai đã nhắn. App tra người đó lúc gửi tin, bằng đúng danh sách đang quyết định bot phục vụ họ thế nào, nên mọi kênh ghi giống nhau:
+
+| Người nhắn | Tin báo ghi |
+|---|---|
+| Nhân viên đã xác minh | **Nhân viên:** tên trong danh sách nhân viên. Tin báo cần người hỗ trợ có tiêu đề **Nhân viên cần hỗ trợ** |
+| Chủ tài khoản Zalo cá nhân | **Nhân viên:** tên của tài khoản app |
+| Người khác trong nhóm đã gắn mã khách | **Khách:** tên nhóm trong CRM, kèm mã khách |
+| Khách đã xác minh nhắn riêng | **Khách:** tên khách, kèm mã khách |
+| Người app chưa biết | **Khách: (chưa xác minh)** |
+
+Không tra được lúc gửi thì tin vẫn đi, với tên mà lượt chat đã biết. Khiếu nại đã gắn mã khách thì luôn ghi khách đó, dù ai báo.
+
 ## Báo việc nội bộ mới
 
 Việc nội bộ là các mục trên trang **Việc nội bộ**: nhân viên hoặc khách nhờ làm một việc cần theo dõi (soạn hàng, kiểm tồn, gọi xác nhận...). Bot tạo việc khi đọc tin trong nhóm hoặc chat riêng (Zalo OA, Zalo cá nhân, Internbot).

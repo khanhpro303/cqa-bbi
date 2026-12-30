@@ -270,12 +270,19 @@ func TestPrepareSectionRuleTools(t *testing.T) {
 	}
 }
 
-// Chats never list the tools for conversations, so no guide is tied to one:
-// ticking them on an agent leaves what its chats read as it was.
-func TestGuidesAreNotTiedToConversationTools(t *testing.T) {
-	agent := Agent{Tools: []string{"lookup_order", ToolReadConversations, ToolProposeReply}}
+// Chats never list the tools of given work, so no guide is tied to one: ticking
+// them on an agent leaves what its chats read as it was. (The teamwork ones were
+// there before; taking them out would have every rule mapped again.)
+func TestGuidesAreNotTiedToTaskTools(t *testing.T) {
+	taskOnly := []string{}
+	for _, tool := range Catalog() {
+		if tool.TasksOnly && tool.Group != ToolGroupTeamwork {
+			taskOnly = append(taskOnly, tool.Name)
+		}
+	}
+	agent := Agent{Tools: append([]string{"lookup_order"}, taskOnly...)}
 	for name, tools := range map[string][]guideTool{"playbooks": agentGuideTools("tenant", agent), "section rules": sectionGuideTools("tenant")} {
-		if len(tools) == 0 || slices.ContainsFunc(tools, func(t guideTool) bool { return t.Name == ToolReadConversations || t.Name == ToolProposeReply }) {
+		if len(tools) == 0 || slices.ContainsFunc(tools, func(t guideTool) bool { return slices.Contains(taskOnly, t.Name) }) {
 			t.Errorf("%s may be tied to %v", name, tools)
 		}
 	}

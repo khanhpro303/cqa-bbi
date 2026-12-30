@@ -73,7 +73,7 @@ Trong cửa sổ sửa agent, mục **Việc được giao** chọn các agent m
    - `ask_assigner`: hỏi người, tạm dừng tới khi có trả lời (hiện ở hộp
      **Agent đang chờ bạn**).
    - `send_email`: email **không gửi ngay**; việc chờ người bấm **Duyệt và gửi**.
-4. Mỗi lượt là một phiên ở tab Phiên agent (nguồn "Việc giao").
+4. Mỗi lượt là một phiên ở tab Phiên agent (nguồn "Việc giao"), ai xem được thì [theo quyền xem của việc](./agent-sessions.md#quyen-va-luu-tru).
 
 ## Tool
 
@@ -83,7 +83,7 @@ Trong cửa sổ sửa agent, mục **Việc được giao** chọn các agent m
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
 | `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gui-file-cho-tro-ly) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ảnh và bản scan do model AI nhìn rồi chép lại, tính vào chi phí của việc. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent. Hỏi CQA dùng cùng bộ đọc cho [file gửi trong khung chat](./app-chat.md#gui-file) |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#tro-ly-nho-gi) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
-| `search_drive` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Việc đã dùng công cụ này thì chỉ người giao và chủ tài khoản đọc được nội dung. [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này |
+| `search_drive` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Việc đã đọc ghi chú không mở cho mọi nhân viên thì chỉ người giao và chủ tài khoản xem được nội dung. Agent nội bộ có công cụ này còn [trả lời nhân viên nhắn riêng trên Zalo](./drive-knowledge.md#hoi-tren-zalo). [Hỏi CQA](./app-chat.md#kho-google-drive) có sẵn công cụ này |
 | `second_brain_read`, `second_brain_draft`, `second_brain_save` | Không chạy trong việc giao | Chỉ có khi người có quyền **Train second brain** tự nhắn [Hỏi CQA hoặc chatbot Zalo](./drive-knowledge.md#train-bang-chat). Ẩn khỏi cấu hình agent |
 | `search_web` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#tim-tren-web), và Owner bật ở thẻ Firecrawl | Chỉ đọc web công khai qua Firecrawl, tối đa 10 lần mỗi cây việc; từ chối khi cây việc đã đọc dữ liệu khách hàng hoặc số liệu trong app. Hỏi CQA có [công tắc riêng](./app-chat.md#tra-web) |
 | `propose_order`, `propose_complaint`, `propose_customer_message` | Chọn ở agent công ty hoặc [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin |

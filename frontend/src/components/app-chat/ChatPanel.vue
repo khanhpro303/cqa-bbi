@@ -11,7 +11,7 @@
       <v-btn icon variant="text" size="small" :active="view === 'history'" :aria-label="t(chat.news.length ? 'apc_history_new' : 'apc_history')" :title="t('apc_history')" data-guide="chat-history" data-testid="chat-history-open" @click="chat.view = chat.view === 'history' ? 'chat' : 'history'"><v-icon size="20">mdi-history</v-icon><i v-if="chat.news.length" class="chat-head__new" data-testid="chat-history-dot" /></v-btn>
       <v-menu location="bottom end">
         <template #activator="{ props: menu }">
-          <v-btn v-bind="menu" icon variant="text" size="small" :aria-label="t('apc_menu')" :title="t('apc_menu')" data-testid="chat-menu"><v-icon size="20">mdi-dots-vertical</v-icon></v-btn>
+          <v-btn v-bind="menu" icon variant="text" size="small" :aria-label="t('apc_menu')" :title="t('apc_menu')" data-guide="chat-menu" data-testid="chat-menu"><v-icon size="20">mdi-dots-vertical</v-icon></v-btn>
         </template>
         <v-list density="compact" min-width="240">
           <v-list-item prepend-icon="mdi-star-four-points-outline" :title="t('apc_abilities')" data-testid="chat-abilities-open" @click="chat.view = 'abilities'" />

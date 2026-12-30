@@ -14,6 +14,8 @@ App tự đăng nhập. Nếu đã thấy màn hình đăng nhập thông thư�
 2. Vào **Cài đặt → Công ty → Chung**. Kiểm tra múi giờ, tỉ giá và URL ứng dụng trước khi đặt lịch hoặc gửi liên kết. [Xem các mục cài đặt](/usage/general-settings).
 3. Vào **Người dùng** để thêm nhân viên, chọn mẫu quyền và kiểm tra ai được sửa. Nếu dùng giao việc, cấu hình cả quản lý trực tiếp và liên kết nhân viên với Zalo. [Xem hướng dẫn phân quyền](/admin/users).
 
+Đầu mỗi trang có dải **Thiết lập công ty** liệt kê các bước thiết lập, bước xong có dấu tích: nối kênh, đồng bộ tin nhắn, lưu khóa AI, tạo và chạy thử tác vụ. Dải này chỉ hiện với người sửa được **Cài đặt hệ thống**, và mỗi người chỉ thấy bước mình làm được. Bấm **×** thì ẩn cho cả công ty.
+
 ## 3. Chọn việc cần chạy trước
 
 | Mục tiêu đầu tiên | Thiết lập | Dấu hiệu cần kiểm tra |

@@ -156,3 +156,47 @@ func TestDashboardRecentActivityLimits(t *testing.T) {
 		t.Fatalf("expected classification recent query limit %d, got sql=%s vars=%v", dashboardRecentActivityLimit, classStmt.SQL.String(), classStmt.Vars)
 	}
 }
+
+func TestOnboardingCountsASavedAIKeyMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.AppSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		rows []models.AppSetting
+		want bool
+	}{
+		"nothing saved":     {},
+		"provider chosen":   {[]models.AppSetting{{SettingKey: "ai_provider", ValuePlain: "gemini"}}, true},
+		"provider emptied":  {[]models.AppSetting{{SettingKey: "ai_provider"}}, false},
+		"claude key only":   {[]models.AppSetting{{SettingKey: "ai_api_key_claude", ValueEncrypted: []byte("x")}}, true},
+		"router key only":   {[]models.AppSetting{{SettingKey: "ai_api_key_9router", ValueEncrypted: []byte("x")}}, true},
+		"legacy key only":   {[]models.AppSetting{{SettingKey: "ai_api_key", ValueEncrypted: []byte("x")}}, true},
+		"empty key":         {[]models.AppSetting{{SettingKey: "ai_api_key_claude"}}, false},
+		"unrelated setting": {[]models.AppSetting{{SettingKey: "timezone", ValuePlain: "UTC"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenant := pkg.NewUUID()
+			t.Cleanup(func() { database.Where("tenant_id = ?", tenant).Delete(&models.AppSetting{}) })
+			for _, row := range append(tc.rows, models.AppSetting{SettingKey: "timezone_other", ValuePlain: "UTC"}) {
+				row.ID, row.TenantID = pkg.NewUUID(), tenant
+				if err := database.Create(&row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := aiKeySaved(database, tenant); got != tc.want {
+				t.Fatalf("aiKeySaved = %v, want %v", got, tc.want)
+			}
+			if aiKeySaved(database, pkg.NewUUID()) {
+				t.Fatal("another company counts this key")
+			}
+		})
+	}
+}

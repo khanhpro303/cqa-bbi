@@ -88,10 +88,11 @@ type guideTool struct{ Name, Description string }
 // (a playbook's description, a section rule's title) and its text.
 type GuideTopic struct{ Key, Description, Content string }
 
-// noGuideTools are never what a guide is attached to. Conversations are read
-// and answered in given work alone: a chat, which never lists those tools,
-// would lose the rule on how to answer a customer to one of them.
-var noGuideTools = []string{ToolReadAgentPlaybook, ToolReadConversations, ToolProposeReply}
+// noGuideTools are never what a guide is attached to. All but the first work in
+// given tasks alone: a chat, which never lists them, would lose the rule on how
+// to take an order, or answer a customer, to one of them.
+var noGuideTools = []string{ToolReadAgentPlaybook, ToolReadConversations, ToolProposeReply,
+	ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage, ToolSearchWeb}
 
 // agentGuideTools are the tools an agent's playbooks may be attached to:
 // the agent's own tools, described as its tier sees them.
@@ -115,12 +116,13 @@ func agentGuideTools(tenantID string, a Agent) []guideTool {
 }
 
 // sectionGuideTools are the tools a tenant's section rules may be attached
-// to: every tool an agent can be given.
+// to: every tool an agent can be given, but for search_drive. Those rules are
+// the customer agents' too, who never have it.
 func sectionGuideTools(tenantID string) []guideTool {
 	public, private := toolDescriptions(tenantID, TierPublic), toolDescriptions(tenantID, TierPrivate)
 	var out []guideTool
 	for _, info := range Catalog() {
-		if info.Hidden || slices.Contains(noGuideTools, info.Name) {
+		if info.Hidden || info.Name == ToolSearchDrive || slices.Contains(noGuideTools, info.Name) {
 			continue
 		}
 		description := public[info.Name]

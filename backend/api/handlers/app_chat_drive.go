@@ -15,11 +15,12 @@ import (
 // The in-app chat finds in the company's Google Drive notes what the member
 // may read there, by the search their personal assistants use.
 
-// appChatDriveToo ends what search_knowledge says while the chat has
-// search_drive: to a member both are "tài liệu", and one store does not tell
-// what the other holds. It comes with the answers too, whose guide knows of
-// one store and would end the search there.
-func appChatDriveToo(texts engine.ToolTexts) string {
+// searchDriveToo ends what search_knowledge says while the turn has
+// search_drive, here and in a staff member's Zalo chat (staff_drive_mcp.go):
+// to them both are "tài liệu", and one store does not tell what the other
+// holds. It comes with the answers too, whose guide knows of one store and
+// would end the search there.
+func searchDriveToo(texts engine.ToolTexts) string {
 	return texts.Text(engine.PromptToolKnowledgeAppNext, nil)
 }
 

@@ -8,35 +8,35 @@ Trên cùng là thẻ thư mục đang nối, kèm nút đồng bộ và cài đ
 **Ai được đọc**, **Lớp quyền Google**, **Train bằng chat** và **File trong thư mục**; cột phải là **Tìm thử nội
 dung**. Màn hình hẹp và điện thoại xếp các phần thành một cột.
 
-> Nhân viên hỏi kho này ở ba nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
+> Nhân viên hỏi kho này ở bốn nơi, đều theo đúng [quyền đọc](#ai-đuoc-đoc) của người hỏi:
 >
 > - [Hỏi CQA](./app-chat.md#kho-google-drive), trong ứng dụng và qua Telegram: có sẵn khi đã nối thư mục.
 > - [Trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive): khi chủ của nó tick công cụ
 >   **Tìm trong kho Google Drive**.
 > - [Agent của công ty](./agent-tasks.md#tool): khi được chọn công cụ đó và đang làm việc nhân viên giao.
+> - [Chat riêng với bot trên Zalo](#hoi-tren-zalo): khi agent nội bộ được tick công cụ đó, chỉ trong ghi chú mở cho mọi nhân viên.
 >
 > Các file khác trong thư mục (PDF, Word, Excel...) không nằm trong kho, nhưng nhân viên có thể nhờ bot
 > [kèm vào mail gửi khách](./customer-email.md#file-tren-google-drive), theo quyền chia sẻ trên Google Drive.
 >
-> Chatbot trả lời khách và Internbot trên Zalo **chưa** trả lời từ kho này.
-> Riêng người có quyền **Train second brain** hỏi được ngay trên Zalo, chỉ trong ghi chú mở cho mọi nhân viên.
+> Chatbot trả lời khách và bot trong nhóm Zalo **không** đọc kho này.
 >
 > Người có quyền **Train second brain** còn thêm và sửa được ghi chú bằng chat, xem [Train bằng chat](#train-bang-chat).
 
-Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA, trợ lý riêng và việc giao cho agent của công ty.
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ Hỏi CQA, trợ lý riêng, việc giao cho agent của công ty và agent nội bộ trên Zalo.
 
 ## Kết nối
 
 1. Trên Google Cloud, tạo một tài khoản dịch vụ (service account), bật
    **Google Drive API**, tải file khoá JSON.
 2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem** (cần
-   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lop-quyen-google) hoặc
-   [train bằng chat](#train-bang-chat)).
+   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lop-quyen-google), dùng
+   [train bằng chat](#train-bang-chat) hoặc để app [chép bảng tag](#chep-bang-tag)).
 3. Mở tab Google Drive, chọn file khoá và dán link thư mục.
 
 Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
 duyệt. Khi soát và nạp, app chỉ xin quyền đọc (`drive.readonly`). Quyền ghi (`drive`) chỉ được xin
-lúc lưu một ghi chú đã có người xác nhận, và lúc app kiểm tra thư mục có sửa được không (ở tab này, khi bot mở kho và khi soạn).
+lúc lưu một ghi chú đã có người xác nhận, lúc [chép bảng tag](#chep-bang-tag) sau khi quản trị viên đổi quyền, và lúc app kiểm tra thư mục có sửa được không (ở tab này, khi bot mở kho và khi soạn).
 
 ## File nào được đọc
 
@@ -71,6 +71,32 @@ như** cho xem trước danh sách file của từng nhóm người đọc, ho�
 Bấm các ô số trên danh sách để lọc file theo trạng thái. Cột **Sửa trên Drive** là tờ lịch
 nhỏ kèm giờ, hoặc kèm năm nếu file sửa từ năm khác; rê chuột để xem đủ ngày giờ.
 
+**Dùng cho** là ô ghi chú ngắn của mỗi tag, ví dụ "Quy trình kho, giao hàng". Bot đọc ô này để gợi ý đúng tag khi
+[train bằng chat](#train-bang-chat). Ô này không đổi ai được đọc.
+
+**Tag `cho-duyet`** dành cho ghi chú chưa chọn quyền, nên app không cho chia quyền tag này. Đã lỡ chia từ trước thì app
+cảnh báo và chỉ cho bỏ.
+
+### App tự chép bảng vào MEMORY.md {#chep-bang-tag}
+
+Mỗi lần thêm, sửa hoặc bỏ một tag, app chép lại bảng tag trong `MEMORY.md` ở thư mục gốc. Phần khác của file giữ nguyên,
+trừ ngày `updated` ở đầu file nếu có. Bảng phải có sẵn, đúng 3 cột theo thứ tự dưới đây, liền nhau không có dòng trống:
+
+```md
+| Tag trong ghi chú | Ai được đọc | Dùng cho |
+| --- | --- | --- |
+| `quyen/noi-bo` | Mọi nhân viên | Quy trình chung |
+```
+
+- **Chỉ một chiều, từ app sang file.** Sửa tay cột Ai được đọc trong file không đổi quyền thật, và bị ghi lại ở lần chép sau.
+- **Dùng cho** trong file được giữ và đưa vào app ở lần chép đầu, nếu ô này trong app chưa từng điền. Từ đó về sau sửa ở app.
+- Tag có trong bảng nhưng chưa khai trong app thì dòng vẫn còn, ghi rõ **Không ai (chưa khai trong app)**.
+- Bỏ một tag trong app thì dòng của nó cũng được bỏ, trừ `cho-duyet`. Tag ghi trong từng ghi chú không đổi.
+- Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục. Chưa chép được thì quyền trong app vẫn có hiệu lực ngay, và mục
+  này ghi rõ lý do. Lỗi tạm thời thì app tự thử lại; lỗi khác thì sửa xong bấm **Đồng bộ ngay**.
+- Vừa đổi sang thư mục khác, hoặc tag đã khai từ trước khi có tính năng này: bảng được chép ở lần lưu tag kế tiếp.
+- Lỡ mất chữ thì lấy lại trong **Lịch sử phiên bản** của Google Drive.
+
 ## Danh sách phòng ban {#danh-sach-phong-ban}
 
 Ô **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) lấy tên phòng từ file `MEMORY.md`
@@ -84,7 +110,8 @@ phong-ban:
 ---
 ```
 
-- App chỉ đọc `MEMORY.md`, kể cả khi [train bằng chat](#train-bang-chat). Muốn thêm phòng thì sửa file đó; app thấy ở lần
+- App không sửa danh sách này, kể cả khi [train bằng chat](#train-bang-chat). Trong `MEMORY.md`, app chỉ
+  [chép bảng tag](#chep-bang-tag). Muốn thêm phòng thì sửa file đó; app thấy ở lần
   soát kế tiếp (mỗi giờ) hoặc khi bấm **Đồng bộ ngay**.
 - Danh sách này **không mở quyền đọc** cho ai. Ai được đọc vẫn do bảng **Ai được đọc** quyết định,
   nên phòng mới còn phải được chọn cho tag của nó ở bảng đó. Bảng chỉ hiện những phòng đã có ít
@@ -134,6 +161,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
 hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì Hỏi CQA, trợ lý riêng và agent làm việc họ giao tìm được đúng phần đó.
+Trên Zalo thì chỉ tìm được phần mở cho mọi nhân viên, xem [Hỏi trên Zalo](#hoi-tren-zalo).
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
   bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ
@@ -147,6 +175,25 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì H�
   chỉ cần biết từ nào khớp là dò ra được chữ bên trong.
 - Đoạn đúng có thể bị sót khi 50 đoạn được đề xuất phần lớn đã bị thay, bị gỡ, hoặc bị lớp
   quyền Google chặn. Phần tìm theo từ khóa chỉ bù được một phần.
+
+## Hỏi trên Zalo {#hoi-tren-zalo}
+
+Nhân viên nhắn riêng cho bot trên Zalo OA, Zalo cá nhân hoặc Internbot thì bot tìm được trong kho này. Quản trị viên bật một lần:
+**Agents AI → Agent chuyên môn → agent nội bộ (đối tượng Nhân viên) → mục Công cụ → nhóm Tài liệu chatbot**, tick **Tìm trong kho Google Drive** rồi lưu.
+
+- **Chỉ ghi chú mở cho mọi nhân viên.** Đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** đọc được, nên ghi chú dành cho một bộ phận
+  hay một số người không hiện ở đây, kể cả với người được đọc nó. Bot mời hỏi ở [Hỏi CQA](./app-chat.md#kho-google-drive).
+  Khi bật [lớp quyền Google](#lop-quyen-google), trên Zalo chỉ còn ghi chú **Ngoại bộ** và file mở cho bất kỳ ai có link.
+- **Chỉ nhân viên đã xác minh, trong chat riêng.** Mỗi lần tìm, app xét lại danh sách nhân viên của kênh. Khách, người chưa xác minh, người
+  đã thu hồi quyền và mọi nhóm Zalo đều không có công cụ này. Kênh Zalo OA phải cấu hình xác minh chữ ký webhook.
+- Không cần quyền **Train second brain** và không phải xác nhận Zalo. Hai điều đó dành cho [train bằng chat](#train-bang-chat): ai có quyền này
+  thì hỏi được trên Zalo cả khi agent chưa tick, sau khi xác nhận Zalo đó là của mình một lần.
+- Chỉ agent phục vụ **Nhân viên** tick được. Agent có phục vụ khách thì ô này khóa, và máy chủ cũng từ chối lưu.
+- Bot được dặn tìm ở đây trước khi nói chưa có nguồn hoặc chuyển cho người khác. Lời dặn sửa được ở **AI Engines → Prompt cho các tác vụ AI**,
+  nhóm **Công cụ của bot**, mục **Tìm trong kho Google Drive (chat riêng của nhân viên trên Zalo)**.
+- Trên Zalo OA, bộ phân loại tin cũng được dặn để câu hỏi về công ty tới được bot, sửa ở mục **Tìm trong kho Google Drive: nhận ra câu hỏi về công ty**.
+- Thử trước ở **Chat thử → Bộ điều phối**: chọn bộ có agent đó, người nhắn là **Nhân viên**, bật **Cho agent trả lời thử** (chỉ chủ tài khoản và
+  quản trị viên). Kết quả cũng chỉ gồm ghi chú mở cho mọi nhân viên. Chế độ **Tài liệu** không có công cụ này.
 
 ## Train bằng chat {#train-bang-chat}
 
@@ -221,7 +268,7 @@ Gửi file cho bot rồi nhắn “nạp vào tri thức”, “train file này�
 **Bot không làm**
 
 - Không xoá, đổi tên, chuyển thư mục hay đưa vào lưu trữ. Không sửa ghi chú đã lưu trữ.
-- Không sửa `AGENTS.md`, `MEMORY.md`. Nhờ việc cần đổi hai file này, như thêm phòng ban, thì bot chỉ [cách làm](#danh-sach-phong-ban) thay vì soạn. Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
+- Không sửa `AGENTS.md`, `MEMORY.md`. Nhờ việc cần đổi hai file này, như thêm phòng ban, thì bot chỉ [cách làm](#danh-sach-phong-ban) thay vì soạn. Bảng tag trong `MEMORY.md` do app chép khi quản trị viên [đổi quyền](#chep-bang-tag). Với `INDEX.md`, `MOC.md`, `LOG.md`, bot chỉ thêm dòng khi lưu.
 - Không ghi chồng: sát lúc ghi, app xem lại ghi chú có bị sửa trên Drive sau khi soạn không. Có thì bỏ bản soạn và báo lại.
   Google Drive không có lệnh ghi kèm điều kiện, nên chỗ người khác lưu đúng trong khoảnh khắc app đang ghi vẫn có thể
   bị đè. Khi đó lấy lại trong **Lịch sử phiên bản** của Google Drive.
@@ -309,6 +356,7 @@ chỉ làm việc với ghi chú mở cho mọi nhân viên.
   được gì.
 - `drive_knowledge_chunks`: các đoạn và embedding.
 - `knowledge_access_tags`: bảng quyền của tag.
+- `knowledge_rights_copies`: lần chép bảng tag vào `MEMORY.md` gần nhất, hoặc đang chờ.
 - `google_identities`: tài khoản Google mà mỗi người đã liên kết.
 - `drive_note_drafts`: bản ghi chờ xác nhận hoặc đang lưu. Nội dung bị xoá khi lưu xong hoặc bỏ.
 - `drive_note_authors`: tài khoản Google đứng tên ghi chú mới, mã truy cập đã mã hoá.

@@ -37,7 +37,7 @@ func notifyZaloSessionIssues(ctx context.Context, a SessionIssueAlert, selection
 	if err != nil || loc == nil {
 		loc = time.Local
 	}
-	msg := BuildSessionIssueAlertMessage(a, time.Now().In(loc))
+	msg := BuildSessionIssueAlertMessage(a.identified(ctx), time.Now().In(loc))
 	var recipient string
 	if selection != nil {
 		recipient, err = sendConfiguredZaloAlert(ctx, a.Channel, *selection, sourceGroupID, a.ZaloUserID, msg)

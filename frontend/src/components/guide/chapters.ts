@@ -1,12 +1,13 @@
 import type { TenantPermissions } from '../../stores/auth'
 import { hasTenantPermission } from '../../stores/auth'
+import type { ChatAbilities } from '../app-chat/types'
 
 /*
  * What the guide for new users can show. One chapter per page of the side menu.
  *
  * A chapter never says who may open its page: the guide only offers pages that
- * are in the person's own menu. To guide people through another page, add a
- * chapter here, its texts (guide_<step>_title / _text) in i18n/guide-*.ts, and
+ * are in the person's own menu. A new page of the menu needs a chapter here: add
+ * it, its texts (guide_<step>_title / _text) in i18n/guide-*.ts, and
  * data-guide="<target>" on the element to light up. guide-chapters.spec.ts fails
  * when one of the three is missing.
  */
@@ -31,6 +32,8 @@ export interface GuideStep {
   /** Opens the right tab of the page. */
   query?: Record<string, string>
   when?: (access: GuideAccess) => boolean
+  /** Only in the chat walkthrough: what the server says the assistant can do for this person. */
+  whenChat?: (abilities: ChatAbilities, access: GuideAccess) => boolean
 }
 
 export type GuidePreviewKind = 'chat' | 'board' | 'list' | 'form' | 'chart'
@@ -46,6 +49,10 @@ export interface GuideChapter {
 
 /** The tour stays short enough to finish; other chapters wait under "more". */
 export const MAIN_CHAPTERS = 5
+
+const canSwitchAgents = (a: GuideAccess) => a.manager && a.edit('ai_agent_management') && a.view('ai_engines')
+/** Writing "@" offers somebody to give work to: an assistant of their own, or an agent of the company. */
+const canTagAgents = (a: GuideAccess) => a.edit('messages') && (a.edit('personal_assistants') || a.edit('ai_agent_management'))
 
 export const GUIDE_CHAPTERS: GuideChapter[] = [
   {
@@ -72,7 +79,9 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     preview: 'board',
     weight: a => a.edit('ai_agent_management') ? 90 : 40,
     steps: [
-      { key: 'agents_teams', target: 'agents-tabs' },
+      // The switch at the top of the page (canSwitch in AIAgents.vue) is not for everybody here.
+      { key: 'agents_teams', target: 'agents-tabs', when: canSwitchAgents },
+      { key: 'agents_view', target: 'agents-tabs', when: a => !canSwitchAgents(a) },
       {
         key: 'agents_create', target: 'agents-create', query: { tab: 'agents' },
         when: a => a.edit('ai_agent_management') || a.edit('sales_agent_management'),
@@ -84,7 +93,8 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     preview: 'chat',
     weight: a => a.manager ? 85 : a.edit('knowledge') ? 75 : 45,
     steps: [
-      { key: 'knowledge_add', target: 'knowledge-add', when: a => a.edit('knowledge') },
+      { key: 'knowledge_add', target: 'knowledge-add', fallback: 'knowledge-documents', when: a => a.edit('knowledge') },
+      { key: 'knowledge_drive', target: 'knowledge-drive', when: a => a.manager },
       { key: 'knowledge_try', target: 'test-chat' },
     ],
   },
@@ -101,7 +111,8 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
   {
     page: 'chat-memory',
     preview: 'board',
-    weight: a => a.manager ? 70 : a.edit('cases') ? 95 : 78,
+    // With no complaints and no messages, this page is only the work somebody gave them.
+    weight: a => a.manager ? 70 : a.edit('cases') ? 95 : a.view('cases') || a.view('messages') ? 78 : 60,
     steps: [
       { key: 'cases', target: 'cases', query: { tab: 'cases' }, when: a => a.view('cases') },
       { key: 'work_assign', target: 'work-create', fallback: 'work', query: { tab: 'internal-work' }, when: a => a.manager },
@@ -123,9 +134,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: a => a.manager ? 45 : 80,
     steps: [
       { key: 'messages', target: 'messages' },
-      // These two are there once a conversation is open.
+      // These are there once a conversation is open.
       { key: 'messages_reply', target: 'messages-reply', fallback: 'messages', when: a => a.edit('messages') },
-      { key: 'messages_work', target: 'messages-work', fallback: 'messages' },
+      { key: 'messages_work', target: 'messages-work', fallback: 'messages', when: canTagAgents },
+      { key: 'messages_ask', target: 'messages-work', fallback: 'messages', when: a => !canTagAgents(a) },
     ],
   },
   {
@@ -165,7 +177,10 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     page: 'ops-reports',
     preview: 'chart',
     weight: () => 35,
-    steps: [{ key: 'reports', target: 'reports' }],
+    steps: [
+      { key: 'reports', target: 'reports', fallback: 'reports-daily' },
+      { key: 'reports_journal', target: 'reports-journal' },
+    ],
   },
   {
     page: 'sales-missions',
@@ -185,6 +200,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: a => a.manager ? 18 : 12,
     steps: [{ key: 'costs', target: 'costs' }],
   },
+  {
+    page: 'ai-engines',
+    preview: 'form',
+    weight: a => a.edit('ai_engines') ? 38 : 22,
+    steps: [{ key: 'engines', target: 'section-menu' }],
+  },
+  {
+    page: 'recommendations',
+    preview: 'form',
+    weight: a => a.edit('ai_agents') ? 25 : 14,
+    steps: [
+      { key: 'recommend_edit', target: 'page', when: a => a.edit('ai_agents') },
+      { key: 'recommend_view', target: 'page', when: a => !a.edit('ai_agents') },
+    ],
+  },
+  {
+    page: 'activity-logs',
+    preview: 'list',
+    weight: () => 11,
+    steps: [{ key: 'activity', target: 'log-filters' }],
+  },
+  {
+    page: 'notifications',
+    preview: 'list',
+    weight: () => 9,
+    steps: [{ key: 'notices', target: 'log-filters' }],
+  },
+  {
+    page: 'mcp',
+    preview: 'form',
+    weight: () => 8,
+    steps: [{ key: 'mcp', target: 'mcp-create' }],
+  },
 ]
 
 /** First and last stop of every tour: the menu, and where to replay the guide. */
@@ -200,6 +248,9 @@ export const CHAT_STEPS: GuideStep[] = [
   { key: 'chat_page', target: 'chat-page', fallback: 'chat-input', chatPanel: 'chat' },
   { key: 'chat_actions', target: 'chat-abilities', chatPanel: 'abilities' },
   { key: 'chat_history', target: 'chat-history', chatPanel: 'chat' },
+  // Last, so that learning what the person may do moves no step before them.
+  { key: 'chat_telegram', target: 'chat-menu', chatPanel: 'chat', whenChat: ({ telegram }, access) => !!telegram && access.edit('app_chat_telegram') },
+  { key: 'chat_brain', target: 'chat-input', chatPanel: 'chat', whenChat: ({ tools }) => tools.some(({ name }) => name === 'second_brain_draft') },
 ]
 
 export interface GuidePlan {

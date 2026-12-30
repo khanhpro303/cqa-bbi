@@ -202,6 +202,7 @@ func notifyConfiguredZaloHandoverDestination(ctx context.Context, cfg *config.Co
 	}
 	key := "configured_zalo_handover:" + zaloWorkDigest(alert.TenantID, alert.Channel.ID, target.ID, deliveryID, recipient)
 	return deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
+		alert := alert.identified(ctx)
 		body := taggedZaloHandoverBody(alert)
 		err := sendConfiguredZaloHandover(ctx, cfg, target, recipient, isGroup, zaloWorkDigest(key), body)
 		status, code := taggedZaloHandoverAttemptStatus(err)

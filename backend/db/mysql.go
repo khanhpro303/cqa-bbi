@@ -81,6 +81,7 @@ func AutoMigrate() error {
 		&models.KnowledgeChunk{},
 		&models.KnowledgeDocumentImage{},
 		&models.KnowledgeAccessTag{},
+		&models.KnowledgeRightsCopy{},
 		&models.DriveKnowledgeSource{},
 		&models.DriveKnowledgeFile{},
 		&models.DriveKnowledgeChunk{},

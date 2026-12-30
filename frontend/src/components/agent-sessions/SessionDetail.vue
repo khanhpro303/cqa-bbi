@@ -121,7 +121,7 @@
           </template>
           <ChannelLabel v-else-if="fact.key === 'channel'" :channel-id="session.channel?.id" :channel-type="session.source" :name="fact.value" />
           <span v-else-if="fact.key === 'requester'" class="sd-person">
-            <IdentityAvatar :name="fact.value" :src="session.requester?.avatar" size="20" />
+            <IdentityAvatar :name="fact.value" :src="session.requester?.avatar || requesterPhoto" size="20" />
             {{ fact.value }}
             <v-chip v-if="fact.badge" size="x-small" variant="tonal">{{ fact.badge }}</v-chip>
           </span>
@@ -215,6 +215,8 @@ const props = defineProps<{
   tenantId: string
   session: AgentSession
   events: SessionEvent[]
+  /** For a requester the run comes without a photo of; see useRequesterPhoto. */
+  requesterPhoto?: string
   tr: Translator
   locale: string
   loading?: boolean

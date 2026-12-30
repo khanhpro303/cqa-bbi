@@ -20,7 +20,7 @@ const Page = { template: '<i />' }
 // The spotlight measures the page; here only what it is asked to light up matters.
 const Spotlight = { name: 'GuideSpotlight', props: ['target', 'ready', 'phone'], emits: ['lit', 'touch'], template: '<div><slot /></div>' }
 
-async function open(guideSeen: boolean | undefined, permissions = { messages: 'r', cases: 'r' }) {
+async function open(guideSeen: boolean | undefined, permissions: Record<string, string> = { messages: 'r', cases: 'r' }) {
   setActivePinia(createPinia())
   const auth = useAuthStore()
   auth.user = { id: 'u1', email: 'a@b.c', name: 'Trân', guide_seen: guideSeen } as never
@@ -125,6 +125,27 @@ describe('guide for new users', () => {
     expect(chat.draft).toBe('Đang soạn')
     expect(router.currentRoute.value.fullPath).toBe('/c1')
     expect(JSON.parse(localStorage.getItem('cqa_guide_done:u1')!)).toEqual(['app-chat'])
+  })
+
+  it('adds Telegram and the second brain for those the server gives them to', async () => {
+    const { auth, wrapper, press, target } = await open(true, { app_chat_telegram: 'rw' })
+    const chat = useAppChatStore()
+    chat.abilities = { ready: true, problem: '', max_text: 4000, telegram: true, tools: [{ name: 'second_brain_draft', writes: true }] }
+    await press('guide-chapter-app-chat')
+    expect(wrapper.get('[data-testid="guide-progress"]').text()).toContain('1/7')
+    for (let step = 0; step < 5; step++) await press('guide-next')
+    expect(target()).toBe('chat-menu')
+    expect(wrapper.text()).toContain(vi_.apc_tg)
+    expect(wrapper.find('img[src*="telegram-logo"]').exists()).toBe(true)
+    await press('guide-next')
+    expect(target()).toBe('chat-input')
+    expect(wrapper.text()).toContain(vi_.apc_do_second_brain_draft)
+    // The bot stays linked when the right is taken away: no longer something to teach.
+    auth.tenantPerms = { role: 'member', permissions: {} }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="guide-home"]').exists()).toBe(true)
+    await press('guide-chapter-app-chat')
+    expect(wrapper.get('[data-testid="guide-progress"]').text()).toContain('1/6')
   })
 
   it('does not advertise unavailable tools or ask to change an earlier message', async () => {

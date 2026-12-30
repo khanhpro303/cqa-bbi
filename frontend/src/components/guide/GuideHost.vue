@@ -96,7 +96,8 @@ const dockResume = computed(() => guide.view === 'paused' && phone.value && chat
 const firstTime = ref(auth.user?.guide_seen === false)
 
 const menuByPage = computed(() => new Map(props.menu.map(item => [item.route.slice(props.base.length + 1), item])))
-const plan = computed(() => planGuide([...menuByPage.value.keys()], guideAccess(auth.tenantPerms)))
+const access = computed(() => guideAccess(auth.tenantPerms))
+const plan = computed(() => planGuide([...menuByPage.value.keys()], access.value))
 
 // Ticks are a convenience of this browser; the server only knows "seen".
 const doneKey = `cqa_guide_done:${auth.user?.id ?? ''}`
@@ -137,7 +138,8 @@ const single = ref('')
 const stops = computed<Stop[]>(() => {
   if (single.value === chatChapter.value.page) {
     const { page: key, title, icon, done } = chatChapter.value
-    return [{ key, title, icon, done, page: '*', steps: CHAT_STEPS }]
+    const steps = CHAT_STEPS.filter(({ whenChat }) => !whenChat || (!!chat.abilities && whenChat(chat.abilities, access.value)))
+    return [{ key, title, icon, done, page: '*', steps }]
   }
   const chapter = plan.value.more.find(({ page }) => page === single.value)
   return chapter ? [toStop(chapter)] : mainStops.value
@@ -171,6 +173,8 @@ const text = computed(() => {
     return t('guide_chat_actions_text', { action: chatToolLabel(action.name, { t, te }) })
   }
   if (step.value?.key === 'chat_history') return t('guide_chat_history_text', { abilities: t('apc_abilities') })
+  if (step.value?.key === 'chat_telegram') return t('guide_chat_telegram_text', { telegram: t('apc_tg') })
+  if (step.value?.key === 'chat_brain') return t('guide_chat_brain_text', { save: t('apc_do_second_brain_draft') })
   const key = `guide_${step.value?.key}_text`
   return t(phone.value && te(`${key}_phone`) ? `${key}_phone` : key)
 })
@@ -208,6 +212,8 @@ async function goTo(nextStop: number, nextStep: number) {
 function start(page?: string) {
   void auth.markGuideSeen()
   single.value = page && (page === chatChapter.value.page || plan.value.more.some(chapter => chapter.page === page)) ? page : ''
+  // Some steps of the chat depend on them: know how many there are from the first one.
+  if (page === chatChapter.value.page && !chat.abilities) void chat.loadAbilities()
   void goTo(page ? Math.max(0, stops.value.findIndex(item => item.key === page)) : 0, 0)
 }
 

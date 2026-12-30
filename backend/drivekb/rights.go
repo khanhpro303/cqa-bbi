@@ -78,6 +78,20 @@ func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
 // department and Google account.
 var anyStaff = Reader{Staff: true, Google: &GoogleAccount{}}
 
+// OpenToStaff keeps a staff member to the notes that everyone who works here
+// may read, whatever else is theirs, and anyone else to none: for a chat whose
+// text colleagues may read, or a person of whom only that they are staff is
+// known.
+func OpenToStaff(asker Asker) Asker {
+	return func(tx *gorm.DB) (Reader, error) {
+		r, err := asker(tx)
+		if err != nil || !r.Staff || r.Customer {
+			return Reader{}, err
+		}
+		return anyStaff, nil
+	}
+}
+
 // openToStaff reports whether everyone who works here may read f now.
 func (rules Rules) openToStaff(f models.DriveKnowledgeFile) bool {
 	return rules.CanRead(f, anyStaff)

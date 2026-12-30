@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import Dashboard from '../views/Dashboard.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import BannerPlaceholder from '../components/dashboard/BannerPlaceholder.vue'
@@ -358,8 +358,10 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
   it('keeps OnboardingWizard visible without hiding during background route revalidation', async () => {
     localStorage.setItem('cqa_onboarding_status:tenant-a', JSON.stringify({
       dismissed: false,
-      steps: [{ key: 'channel', title: 'Kết nối kênh chat', done: false, link: 'channels' }],
+      steps: [{ key: 'channel', done: false }],
     }))
+    setActivePinia(createPinia())
+    useAuthStore().tenantPerms = { role: 'owner', permissions: {} }
     const pendingRevalidate = deferred<{ data: unknown }>()
     mocks.get.mockReturnValue(pendingRevalidate.promise)
 
@@ -371,20 +373,51 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     }))
 
     await nextTick()
-    expect(wrapper.text()).toContain('Kết nối kênh chat')
+    expect(wrapper.text()).toContain('setup_channel')
 
     route.path = '/tenant-a/messages'
     await nextTick()
     // Should still remain visible while revalidating in background
-    expect(wrapper.text()).toContain('Kết nối kênh chat')
+    expect(wrapper.text()).toContain('setup_channel')
 
     pendingRevalidate.resolve({
       data: {
         dismissed: false,
-        steps: [{ key: 'channel', title: 'Kết nối kênh chat', done: true, link: 'channels' }],
+        steps: [{ key: 'channel', done: true }],
       },
     })
     await flushPromises()
-    expect(wrapper.text()).toContain('Kết nối kênh chat')
+    expect(wrapper.text()).toContain('setup_channel')
+  })
+
+  it.each([
+    ['owner', {}, ['setup_channel', 'setup_sync', 'setup_ai', 'setup_job', 'setup_run']],
+    // Saving a key is for the owner alone.
+    ['admin', {}, ['setup_channel', 'setup_sync', 'setup_job', 'setup_run']],
+    ['member', { settings: 'rw', jobs: 'rw' }, ['setup_job', 'setup_run']],
+    ['member', { settings: 'rw', channels: 'r', jobs: 'r' }, []],
+  ])('gives %s with %o only the setup steps they can do', async (role, permissions, expected) => {
+    setActivePinia(createPinia())
+    useAuthStore().tenantPerms = { role, permissions }
+    mocks.get.mockResolvedValue({ data: { dismissed: false, steps: ['channel', 'sync', 'ai', 'job', 'run'].map(key => ({ key, done: key === 'channel' })) } })
+    const wrapper = track(mount(OnboardingWizard, { global: { stubs: vuetifyStubs } }))
+    await flushPromises()
+    expect(wrapper.text().match(/setup_(?:channel|sync|ai|job|run)/g) ?? []).toEqual(expected)
+    expect(wrapper.text()).not.toContain('setup_done')
+  })
+
+  it.each([
+    // Saving the key is still open, and it is not theirs to do.
+    ['admin', 'ai', ''],
+    ['owner', 'ai', 'setup_ai'],
+    ['admin', '', 'setup_done'],
+  ])('shows %s, with "%s" still open, "%s"', async (role, open, expected) => {
+    setActivePinia(createPinia())
+    useAuthStore().tenantPerms = { role, permissions: {} }
+    mocks.get.mockResolvedValue({ data: { dismissed: false, steps: ['channel', 'sync', 'ai', 'job', 'run'].map(key => ({ key, done: key !== open })) } })
+    const wrapper = track(mount(OnboardingWizard, { global: { stubs: vuetifyStubs } }))
+    await flushPromises()
+    if (expected) expect(wrapper.text()).toContain(expected)
+    else expect(wrapper.text()).toBe('')
   })
 })

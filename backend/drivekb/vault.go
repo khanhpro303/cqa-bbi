@@ -45,13 +45,7 @@ var ruleFiles = []string{vaultRules, vaultMemory, VaultIndex, VaultMap, vaultLog
 func (s *Service) SearchNotes(ctx context.Context, tenantID string, who Trainer, text, exact string, limit int) (SearchResult, error) {
 	asker := who.Asker
 	if who.InZalo {
-		asker = func(tx *gorm.DB) (Reader, error) {
-			r, err := who.Asker(tx)
-			if err != nil || !r.Staff || r.Customer {
-				return Reader{}, err
-			}
-			return anyStaff, nil
-		}
+		asker = OpenToStaff(who.Asker)
 	}
 	return s.Search(ctx, tenantID, Question{Text: text, Exact: exact, Asker: asker, Limit: limit})
 }

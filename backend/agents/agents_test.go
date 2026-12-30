@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -499,6 +500,42 @@ func TestDriveAndWebAreTicked(t *testing.T) {
 		}
 		if slices.Contains(AllToolNames(), tool) || slices.Contains(Agent{}.TaskTools(), tool) {
 			t.Errorf("%s comes without being ticked", tool)
+		}
+	}
+}
+
+// Staff alone are answered from the Drive store, on tasks and in their own Zalo
+// chats: an agent that serves customers cannot have it.
+func TestDriveSearchIsForStaff(t *testing.T) {
+	draft := personalDraft("Kho")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "kho", "", "", []string{ToolSearchDrive}
+	for _, audience := range []string{AudienceCustomer, AudienceAll} {
+		draft.Audience = audience
+		var refused *ValidationError
+		if _, err := Normalize(draft); !errors.As(err, &refused) || refused.Field != "tools" {
+			t.Errorf("an agent for %s was saved with it: %v", audience, err)
+		}
+	}
+	// Section rules are the customer agents' too: adding this tool changes none.
+	if slices.ContainsFunc(sectionGuideTools("tenant"), func(tool guideTool) bool { return tool.Name == ToolSearchDrive }) {
+		t.Error("section rules may be attached to it")
+	}
+	// On Zalo OA the classifier lets staff ask about the company, when an agent
+	// of theirs can look it up.
+	with, without := Agent{Key: "a", Tools: []string{ToolSearchDrive}}, Agent{Key: "b", Tools: []string{ToolLookupOrder}}
+	for name, c := range map[string]struct {
+		plan Plan
+		told bool
+	}{
+		"the agent has it":     {Plan{Mode: ModeAgent, Selection: Selection{Agent: with}}, true},
+		"another candidate":    {Plan{Mode: ModeAgent, Selection: Selection{Agent: without, Candidates: []Agent{without, with}}}, true},
+		"none has it":          {Plan{Mode: ModeAgent, Selection: Selection{Agent: without, Candidates: []Agent{without}}}, false},
+		"no agent answers":     {Plan{Mode: ModeSilent, Selection: Selection{Agent: with}}, false},
+		"nothing was resolved": {Plan{}, false},
+	} {
+		rule := c.plan.StaffDriveIntentRule("", "cũ")
+		if told := strings.HasPrefix(rule, "cũ\n\n") && strings.Contains(rule, "phòng ban"); told != c.told || !told && rule != "cũ" {
+			t.Errorf("%s: the classifier reads %q", name, rule)
 		}
 	}
 }

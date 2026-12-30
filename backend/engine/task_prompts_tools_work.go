@@ -43,6 +43,7 @@ const (
 	PromptToolReadFileApp       = "tool_read_file_app"
 	PromptToolSearchDrive       = "tool_search_drive"
 	PromptToolSearchDriveApp    = "tool_search_drive_app"
+	PromptToolSearchDriveZalo   = "tool_search_drive_zalo"
 	PromptToolSearchWeb         = "tool_search_web"
 	PromptToolSearchWebApp      = "tool_search_web_app"
 	PromptToolPastWork          = "tool_past_work"
@@ -103,6 +104,10 @@ const (
 // who may not read them: in the search_drive text of the in-app chat, and with
 // each answer that holds a note only some may read.
 const DriveNotesKeep = "Không tự đưa nội dung ghi chú vào nơi người khác đọc được (việc giao cho agent của công ty, việc nội bộ, điều ghi nhớ chung, Tài liệu chatbot, tin nhắn). Người dùng yêu cầu thì báo rõ ai sẽ đọc được rồi mới soạn."
+
+// ToolDriveElsewhere is where a staff member finds what search_drive leaves out
+// on Zalo: in its text there, and with an answer that found nothing.
+const ToolDriveElsewhere = "Ghi chú dành cho một bộ phận hoặc một số người không hiện ở đây: mời người dùng hỏi ở Hỏi CQA trong app hoặc Telegram."
 
 // How the second brain is used where the member agrees by a coded Zalo
 // message, and in the app where they press a card.
@@ -315,6 +320,13 @@ var workToolPrompts = []TaskPrompt{
 		fixedText("doc_tiep", "Cách đọc tiếp quanh một đoạn, dấu hiệu bản cũ", toolDriveMore),
 		fixedText("giu_kin", "Quy tắc không để lộ ghi chú cho người khác", DriveNotesKeep),
 	),
+	toolText(PromptToolSearchDriveZalo, "search_drive", "Tìm trong kho Google Drive (chat riêng của nhân viên trên Zalo)",
+		"Trong chat riêng của nhân viên đã xác minh với bot trên Zalo (OA, Zalo cá nhân, Internbot), khi Agent nội bộ được bật công cụ này: tìm trong kho ghi chú nội bộ.",
+		`Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive, còn gọi là second brain (cơ cấu, phòng ban, quy trình, quy định, quy chuẩn, hướng dẫn...). {pham_vi} Khác search_knowledge (Tài liệu chatbot). Nhân viên hỏi về công ty, kiến thức, quy định, tài liệu nội bộ thì tìm ở đây trước khi nói chưa có nguồn hay chuyển cho người khác, kể cả khi search_knowledge đã trả về đoạn gần nghĩa. {co_query} không đoạn nào trả lời đúng thì nói ở đây chưa thấy, đừng suy đoán. Đoạn chưa đủ ý hoặc là một phần của bảng: {doc_tiep} Dùng nội dung nào thì ghi tên ghi chú và link.`,
+		fixedText("pham_vi", "Ghi chú nào tìm được trên Zalo", "Chỉ tìm trong các ghi chú mở cho mọi nhân viên. "+ToolDriveElsewhere),
+		fixedText("co_query", "Kết quả của một lần tìm", "Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời;"),
+		fixedText("doc_tiep", "Cách đọc tiếp quanh một đoạn, dấu hiệu bản cũ", toolDriveMore),
+	),
 	toolText(PromptToolSearchWeb, "search_web", "Tìm trên web (việc được giao)",
 		toolForTasks+"tìm trên web.",
 		`Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. {co_query} Đoạn trích chưa đủ thì {doc_trang}. {bao_mat} {gioi_han}`,
@@ -375,8 +387,8 @@ var workToolPrompts = []TaskPrompt{
 		fixedText("cach_gui", "Gửi dưới tên ai, giới hạn, kết quả", "Mỗi lần gọi tối đa 10 tin, mỗi hội thoại một tin: cần trả lời nhiều khách thì gom vào một lần gọi để họ duyệt một lượt. Tin đi dưới tên người giao việc, từ tài khoản của chính hội thoại đó; chỉ họ duyệt được, và họ có thể sửa lời hoặc bỏ bớt tin. Khách nhắn thêm mà họ chưa đọc thì chưa gửi gì, họ đọc rồi duyệt lại. Kết quả ghi rõ từng tin đã gửi, lỗi hay chưa rõ; tin chưa rõ thì không soạn lại. Muốn bot gửi vào nhóm Zalo theo mã khách thì dùng propose_customer_message, nếu có."),
 	),
 
-	toolText(PromptToolKnowledgeAppNext, "search_knowledge", "Tìm tài liệu: bước tiếp theo khi chưa thấy (trên app)",
-		toolForApp+"tìm tiếp ở đâu khi tài liệu không trả lời được, nếu người dùng được tìm trong kho Google Drive.",
+	toolText(PromptToolKnowledgeAppNext, "search_knowledge", "Tìm tài liệu: bước tiếp theo khi chưa thấy (nhân viên hỏi)",
+		"Trong Hỏi CQA và chat riêng của nhân viên với bot trên Zalo: tìm tiếp ở đâu khi tài liệu không trả lời được, nếu lượt đó tìm được trong kho Google Drive.",
 		`Đoạn trả về không có hoặc chỉ nhắc sơ điều được hỏi thì phải tìm tiếp bằng search_drive (kho ghi chú nội bộ trên Google Drive) rồi mới được nói là tài liệu chưa có.`),
 	toolText(PromptToolOrderCreateApp, "draft_order_create", "Soạn đơn mới (trên app)",
 		toolForApp+"soạn đơn đặt hàng mới.",

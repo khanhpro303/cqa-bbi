@@ -9,7 +9,7 @@
     </ModuleHero>
 
     <v-card class="cqa-floating" :aria-busy="loading">
-      <div class="log-filters"><slot name="filters" /></div>
+      <div class="log-filters" data-guide="log-filters"><slot name="filters" /></div>
       <v-progress-linear v-if="loading" indeterminate color="primary" height="2" />
       <v-alert v-if="failed" variant="tonal" type="error" class="ma-4">
         {{ $t('log_load_failed') }}

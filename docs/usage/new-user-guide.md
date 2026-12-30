@@ -6,7 +6,7 @@
 2. Nếu app báo chưa liên kết, đăng nhập bằng email trước. Bấm tên của bạn ở cuối menu, mở mục Google hoặc Facebook trong hồ sơ rồi làm theo hướng dẫn liên kết. Liên kết để đăng nhập và [kết nối Fanpage](/usage/facebook) là hai thao tác riêng.
 3. Mở [công ty](/admin/multi-tenant) cần làm việc. Bạn có thể cập nhật tên hiển thị, ảnh đại diện và mật khẩu trong hồ sơ.
 
-Trên **Trang chủ** của công ty, tài khoản mới được mời xem **Hướng dẫn sử dụng**. App chọn tối đa năm phần chính từ những mục bạn được phép mở. Các phần khác nằm dưới **Xem thêm khi cần**.
+Trên **Trang chủ** của công ty, tài khoản mới được mời xem **Hướng dẫn sử dụng**. App chọn tối đa năm phần chính từ những mục bạn được phép mở. Các phần khác nằm dưới **Xem thêm khi cần**. Trang nào trên menu cũng có phần hướng dẫn, trừ trang mà quyền của bạn chưa làm được gì ở đó.
 
 ## Khi nào tự mở
 
@@ -29,9 +29,19 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 | Phím ← → | Lùi hoặc tới một bước. |
 | **Mục lục** | Quay về danh sách các phần. |
 
+## Việc hay gặp trong tuần đầu
+
+| Bạn cần | Làm ở đâu |
+|---------|-----------|
+| Trả lời khách | **Tin nhắn**: gõ ở ô dưới cùng. Nhãn trên ô soạn cho biết khách thấy tin từ tài khoản nào. [Xem cách chọn Zalo để nhắn](/usage/messages#nhan-bang-zalo-nao) |
+| Nhờ trợ lý trong lúc chat với khách | Bấm **Luồng việc** (biểu tượng nhánh) ở đầu hội thoại. Gõ **@** để giao cho agent chỉ có khi bạn được dùng agent. [Xem chi tiết](/usage/messages#luong-tro-ly) |
+| Báo tiến độ việc được giao | Mở **Insights khách → Việc nội bộ**, hoặc trả lời (trích dẫn) ngay tin việc bot gửi qua Zalo. [Xem chi tiết](/usage/internal-work) |
+
 ## Thử Hỏi CQA
 
 Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi. Bấm nút kẹp giấy để gửi file cho trợ lý đọc, hoặc gõ **@** để giao việc cho một agent bạn được phép dùng.
+
+Nếu Owner đã cấp quyền, phần này có thêm bước [chat qua Telegram](/admin/app-chat#telegram) và [train second brain](/admin/app-chat#train-second-brain).
 
 Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng và nội dung trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
 

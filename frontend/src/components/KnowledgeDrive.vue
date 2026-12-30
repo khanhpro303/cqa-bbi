@@ -63,6 +63,15 @@
               </div>
               <v-btn v-if="canEdit" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-plus" data-testid="kd-add-right" @click="openRight()">{{ $t('kd_right_add') }}</v-btn>
             </div>
+            <!-- Always there, so that a screen reader also reads out the first text. -->
+            <div role="status">
+              <p v-if="copyState" class="copy-note cqa-state" :class="copyState.tone" data-testid="kd-rights-copy">
+                <v-icon :icon="copyState.icon" size="16" aria-hidden="true" /><span>{{ copyState.text }}</span>
+              </p>
+            </div>
+            <p v-if="data.pending_tag?.files" class="copy-note cqa-state is-grey" data-testid="kd-pending">
+              <v-icon icon="mdi-lock-clock" size="16" aria-hidden="true" /><span>{{ $t('kd_pending_files', { count: data.pending_tag.files, tag: data.tag_prefix + data.pending_tag.tag }) }}</span>
+            </p>
             <div v-if="data.unknown_tags.length" class="cqa-ask unknown" data-testid="kd-unknown">
               <strong><v-icon icon="mdi-tag-text-outline" size="18" aria-hidden="true" /> {{ $t('kd_unknown_tags') }}</strong>
               <div class="d-flex flex-wrap ga-2">
@@ -83,11 +92,13 @@
                     <span class="cqa-pill" :class="audienceLook[right.audience].tone">{{ $t(`kd_aud_${right.audience}`) }}</span>
                     <template v-if="right.audience === 'department'"><span v-for="name in right.departments" :key="name" class="tag">{{ label(name) }}</span></template>
                   </div>
+                  <div v-if="right.purpose" class="row-note" data-testid="kd-right-purpose">{{ $t('kd_purpose_of', { text: right.purpose }) }}</div>
+                  <div v-if="isPending(right)" class="row-note cqa-state is-warning" data-testid="kd-pending-open">{{ $t('kd_pending_open') }}</div>
                   <div v-if="nobody(right).length" class="row-note cqa-state is-warning">{{ $t('kd_department_nobody', { names: nobody(right).map(label).join(', ') }) }}</div>
                 </div>
                 <span class="right-files">{{ $t('kd_files_count', { count: right.files }) }}</span>
                 <div v-if="canEdit" class="cqa-row-actions row-actions">
-                  <v-btn icon="mdi-pencil-outline" size="small" density="comfortable" variant="text" :title="$t('kd_right_edit')" :aria-label="`${$t('kd_right_edit')} ${right.tag}`" @click="openRight(right)" />
+                  <v-btn v-if="!isPending(right)" icon="mdi-pencil-outline" size="small" density="comfortable" variant="text" :title="$t('kd_right_edit')" :aria-label="`${$t('kd_right_edit')} ${right.tag}`" @click="openRight(right)" />
                   <v-btn icon="mdi-delete-outline" size="small" density="comfortable" variant="text" :title="$t('kd_right_delete')" :aria-label="`${$t('kd_right_delete')} ${right.tag}`" @click="deleteTarget = right.tag" />
                 </div>
               </li>
@@ -258,6 +269,10 @@
         <v-card-title>{{ $t(editing ? 'kd_right_edit' : 'kd_right_add') }}</v-card-title>
         <v-card-text>
           <v-text-field v-model="right.tag" :label="$t('kd_tag')" :prefix="data?.tag_prefix" density="compact" maxlength="48" :disabled="busy || editing" data-testid="kd-right-tag" />
+          <v-textarea
+            v-model="right.purpose" :label="$t('kd_purpose')" :hint="$t('kd_purpose_hint')" persistent-hint density="compact" rows="1" auto-grow maxlength="300"
+            class="mb-3" :disabled="busy" data-testid="kd-right-purpose-input"
+          />
           <v-radio-group v-model="right.audience" :label="$t('kd_audience')" :disabled="busy" hide-details class="mb-3" data-testid="kd-right-audience">
             <v-radio v-for="kind in audiences" :key="kind" :value="kind">
               <template #label>
@@ -289,7 +304,7 @@
     <v-dialog :model-value="!!deleteTarget" :persistent="busy" max-width="440px" @update:model-value="(open) => { if (!open) deleteTarget = '' }">
       <v-card class="cqa-dialog">
         <v-card-title>{{ $t('kd_right_delete') }}</v-card-title>
-        <v-card-text>{{ $t('kd_right_delete_confirm', { tag: `${data?.tag_prefix}${deleteTarget}` }) }}</v-card-text>
+        <v-card-text>{{ $t(deleteTarget === data?.pending_tag?.tag ? 'kd_pending_delete_confirm' : 'kd_right_delete_confirm', { tag: `${data?.tag_prefix}${deleteTarget}` }) }}</v-card-text>
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" :disabled="busy" @click="deleteTarget = ''">{{ $t('cancel') }}</v-btn>
@@ -330,7 +345,7 @@ interface Source {
   error: string
   google_guard: boolean
 }
-interface Right { tag: string; audience: Audience; departments: string[]; files: number }
+interface Right { tag: string; audience: Audience; departments: string[]; files: number; purpose?: string | null }
 interface Overview {
   source: Source
   running: boolean
@@ -338,6 +353,10 @@ interface Overview {
   states: Partial<Record<FileState, number>>
   rights: Right[]
   unknown_tags: { tag: string; files: number }[]
+  /** The tag of notes that wait for their rights, and how many carry it. It opens nothing. */
+  pending_tag?: { tag: string; files: number }
+  /** The copy of the rights into MEMORY.md: null until the first one was asked for. */
+  rights_copy?: { next_at: string | null; copied_at: string | null; error: string } | null
   departments: { name: string; people: number }[]
   tag_prefix: string
   members: DrivePerson[]
@@ -398,7 +417,8 @@ function notify(text: string, color = 'success') {
 const knownErrors = [
   'credentials_invalid', 'folder_not_found', 'drive_api_disabled', 'drive_forbidden', 'drive_unavailable', 'too_large', 'changed_while_reading',
   'embedding_failed', 'vector_store_failed', 'invalid_folder', 'invalid_settings', 'invalid_tag', 'departments_required', 'not_connected', 'save_failed',
-  'sharing_hidden',
+  'sharing_hidden', 'storage_full', 'drive_off', 'pending_tag', 'invalid_purpose', 'not_found', 'no_table', 'table_not_unique', 'table_shape', 'table_broken',
+  'rule_file_not_unique', 'not_text',
 ]
 function errorText(code: string) { return t(`kd_err_${knownErrors.includes(code) ? code : 'internal'}`) }
 function errorCode(e: any): string { return e?.response?.data?.error || 'save_failed' }
@@ -409,7 +429,7 @@ function folderOf(file: { path: string; name: string }) { return file.path.slice
 
 let poll: ReturnType<typeof setTimeout> | null = null
 let request = 0
-async function load() {
+async function load(polled = false) {
   const current = ++request
   if (poll) clearTimeout(poll)
   try {
@@ -418,14 +438,16 @@ async function load() {
     const wasWorking = working.value
     data.value = response.data
     loadFailed.value = false
-    if (wasWorking || !files.value.length) loadFiles()
+    if (wasWorking || (!polled && !files.value.length)) loadFiles()
     if (wasWorking && !working.value) forgetAnswer() // the sync may have closed notes
   } catch {
     if (current === request) loadFailed.value = !data.value
   } finally {
-    if (current === request && working.value) poll = setTimeout(load, 5000)
+    if (current === request && (working.value || rightsCopy.value?.next_at)) poll = setTimeout(() => load(true), working.value || !rightsCopy.value?.error ? 5000 : 60000)
   }
 }
+// With next_at it is under way, or waits for another try when it has an error.
+const rightsCopy = computed(() => data.value?.rights_copy)
 // The first check starts by itself within a minute of connecting.
 const working = computed(() => !!source.value?.enabled && (data.value!.running || (source.value.google_guard && !data.value!.sharing && !source.value.error) || !!source.value.sync_requested_at || (!source.value.checked_at && !source.value.error)))
 
@@ -630,7 +652,19 @@ const rightDialog = ref(false)
 const editing = ref(false)
 const externalConfirmed = ref(false)
 const deleteTarget = ref('')
-const right = reactive<Right>({ tag: '', audience: 'department', departments: [], files: 0 })
+const right = reactive<Right>({ tag: '', audience: 'department', departments: [], files: 0, purpose: '' })
+let purposeWas = ''
+const isPending = (item: Right) => item.tag === data.value?.pending_tag?.tag
+const copyState = computed(() => {
+  const copy = rightsCopy.value
+  if (!copy) return null
+  if (copy.error) {
+    const text = t(copy.next_at ? 'kd_copy_retry' : 'kd_copy_failed', { reason: copy.error === 'drive_forbidden' ? t('kd_copy_read_only', { email: source.value!.client_email }) : errorText(copy.error) })
+    return { text, icon: 'mdi-alert-outline', tone: 'is-warning' }
+  }
+  if (copy.next_at) return { text: t('kd_copying'), icon: 'mdi-progress-clock', tone: 'is-info' }
+  return { text: t('kd_copied', { time: when(copy.copied_at) }), icon: 'mdi-check-circle-outline', tone: 'is-success' }
+})
 const departmentOptions = computed(() => {
   const known = (data.value?.departments || []).map((d) => ({ title: t('kd_department_people', { name: label(d.name), count: d.people }), value: d.name }))
   // Keep a saved department selectable after its last member left.
@@ -650,13 +684,19 @@ function suggest(tag: string) {
 }
 function openRight(item?: Right) {
   editing.value = !!item && !!data.value?.rights.some((r) => r.tag === item.tag)
-  Object.assign(right, { tag: '', audience: 'department', departments: [], files: 0 }, item, { departments: [...(item?.departments || [])] })
+  purposeWas = item?.purpose || ''
+  Object.assign(right, { tag: '', audience: 'department', departments: [], files: 0 }, item, { departments: [...(item?.departments || [])], purpose: purposeWas })
   externalConfirmed.value = editing.value && right.audience === 'external'
   formError.value = ''
   rightDialog.value = true
 }
 async function saveRight() {
-  const body = { tag: right.tag.trim(), audience: right.audience, departments: right.audience === 'department' ? right.departments : [] }
+  const purpose = (right.purpose || '').trim()
+  const body = {
+    tag: right.tag.trim(), audience: right.audience, departments: right.audience === 'department' ? right.departments : [],
+    // Only when it was changed here: MEMORY.md may have brought other words meanwhile.
+    ...(purpose !== purposeWas && { purpose }),
+  }
   if (await change(() => api.put(`${base.value}/rights`, body), 'kd_right_saved', showInForm)) rightDialog.value = false
 }
 async function deleteRight() {
@@ -722,6 +762,9 @@ onBeforeUnmount(() => {
 .rows-empty { padding: 32px 20px; border-top: 1px solid var(--cqa-line); }
 .tag { padding: 2px 9px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .06); font-size: .75rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 
+.copy-note { display: flex; align-items: flex-start; gap: 7px; margin: 0 20px 14px; font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.copy-note > span { min-width: 0; }
+.copy-note .v-icon { flex: none; margin-top: 2px; }
 .unknown { display: grid; gap: 10px; margin: 0 20px 18px; }
 .unknown strong { display: flex; align-items: center; gap: 7px; font-size: .875rem; font-weight: 600; }
 .right { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px; padding: 12px 14px 12px 20px; }
@@ -789,7 +832,7 @@ onBeforeUnmount(() => {
   .banner-facts { display: grid; padding: 0 14px 14px; }
   .banner-note { padding-inline: 14px; }
   .drive .cqa-floating-head { padding: 16px 14px 14px; }
-  .unknown { margin-inline: 14px; }
+  .unknown, .copy-note { margin-inline: 14px; }
   .guard-switch, .guard-body { padding-inline: 14px; }
   .right { grid-template-columns: auto minmax(0, 1fr) auto; padding: 12px 6px 12px 14px; }
   .right-files { grid-area: 2 / 2; }

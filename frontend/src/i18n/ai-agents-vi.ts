@@ -408,7 +408,7 @@ export default {
   ag_tool_email_customer: 'Soạn và gửi mail cho khách',
   ag_tool_help_email_customer: 'AI viết mail gửi tới email của khách trên Cloudify, kèm được file, cả từ Google Drive. Nhân viên đọc và đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.',
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
-  ag_tool_help_search_drive: 'Agent tìm, đọc ghi chú nội bộ trong kho Google Drive, chỉ những ghi chú người giao việc được đọc. Kết quả chỉ người giao và chủ tài khoản xem được. Hỏi CQA có sẵn, không cần chọn.',
+  ag_tool_help_search_drive: 'Tìm, đọc ghi chú nội bộ (second brain) trong kho Google Drive. Việc được giao: phần người giao được đọc, ghi chú hạn chế thì chỉ họ và chủ tài khoản xem. Nhân viên chat Zalo riêng: chỉ ghi chú mở cho mọi nhân viên.',
   ag_tool_second_brain_read: 'Đọc second brain',
   ag_tool_help_second_brain_read: 'Mở kho ghi chú Google Drive để train: quy tắc AGENTS, MEMORY, mục lục, ghi chú người nhắn được đọc; trên Zalo đọc cả file họ vừa gửi. Cần quyền Train second brain, ở Hỏi CQA hoặc chat riêng trên Zalo. Tự có.',
   ag_tool_second_brain_draft: 'Soạn ghi chú cho second brain',
