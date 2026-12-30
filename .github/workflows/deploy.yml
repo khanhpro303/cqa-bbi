@@ -128,7 +128,7 @@ jobs:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
           go test -p 1 ./agentsession ./agents ./agents/native ./api/handlers
-          -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|ERPMCPRecordsArtifactsMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL|BrowserTasksDeleteAndPruneMySQL|AgentSessionsDeleteRoutesMySQL|AgentSessionReviewMySQL|SectionRulesMySQL)$' -count=1
+          -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|ERPMCPRecordsArtifactsMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL|BrowserTasksDeleteAndPruneMySQL|AgentSessionsDeleteRoutesMySQL|AgentSessionReviewMySQL|PersonalAssistantRunsOnSessionsPageMySQL|SectionRulesMySQL)$' -count=1
       - name: Verify browser tasks at Steel and Kitesurf against MySQL
         working-directory: backend
         env:
@@ -142,7 +142,7 @@ jobs:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
           go test -p 1 ./agenttask ./mcp ./api/handlers
-          -run 'Test(ConversationsOfACustomerAcrossChannelsMySQL|LongMessagesKeepTheNewestMySQL|DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|AgentTaskLookupsFollowThePersonMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL|TaskAboutAConversationMySQL|TickedAgentPassesConversationsOnMySQL|AgentAnswers.*Conversations?MySQL|AgentSendsFilesOfMessagesMySQL|ApproverReadsWhatCameAfterADraftMySQL)$' -count=1
+          -run 'Test(ConversationsOfACustomerAcrossChannelsMySQL|LongMessagesKeepTheNewestMySQL|DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|AgentTaskLookupsFollowThePersonMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|CompanyAgentProposesAnOrderMySQL|PurchaseHistoryIsForAdminsMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL|TaskAboutAConversationMySQL|TickedAgentPassesConversationsOnMySQL|AgentAnswers.*Conversations?MySQL|AgentSendsFilesOfMessagesMySQL|ApproverReadsWhatCameAfterADraftMySQL)$' -count=1
       - name: Verify AI memory access and campaign guard against MySQL
         working-directory: backend
         env:
@@ -186,7 +186,7 @@ jobs:
           TEST_REDIS_ADDR: 127.0.0.1:6379
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: |
-          go test -p 1 ./api/handlers -run 'TestAppRead' -count=1
+          go test -p 1 ./api/handlers -run 'Test(AppRead|CompanyAgentReadsTheAppMySQL|CompanyAgentSearchesDriveAndWebMySQL)' -count=1
       - name: Verify Google sign-in and vault reading rights against MySQL
         working-directory: backend
         env:
