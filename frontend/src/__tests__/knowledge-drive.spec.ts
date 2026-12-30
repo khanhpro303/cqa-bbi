@@ -13,7 +13,7 @@ import en from '../i18n/knowledge-drive-en'
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), role: 'owner' }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, params?: any) => params?.reason ? `${key}: ${params.reason}` : key }) }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: mocks.role } }) }))
 
 const base = '/tenants/tenant-1/knowledge/drive'
@@ -89,6 +89,69 @@ describe('Drive knowledge tab', () => {
     await tags[1].trigger('click')
     expect(vm.right.departments).toEqual([])
     expect(vm.rightReady).toBe(false)
+  })
+
+  it('sends what a tag is for only when it was changed', async () => {
+    const saved = { ...overview.rights[0], purpose: 'Quy trình kho' }
+    const { wrapper, vm } = await mountDrive({ ...overview, rights: [saved] })
+    expect(wrapper.find('[data-testid="kd-right-purpose"]').exists()).toBe(true)
+    vm.openRight(saved)
+    expect(vm.right.purpose).toBe('Quy trình kho')
+    await vm.saveRight()
+    expect(mocks.put.mock.lastCall![1]).not.toHaveProperty('purpose')
+    // The copy brought the words from MEMORY.md while the dialog was open.
+    vm.openRight({ ...saved, purpose: null })
+    await vm.load(true)
+    await vm.saveRight()
+    expect(mocks.put.mock.lastCall![1]).not.toHaveProperty('purpose')
+    vm.openRight(saved)
+    vm.right.purpose = ' '
+    await vm.saveRight()
+    expect(mocks.put.mock.lastCall![1]).toMatchObject({ tag: 'kho-van', purpose: '' })
+  })
+
+  it('tells how the copy into MEMORY.md stands and waits for it', async () => {
+    const copy = (rights_copy: object | null) => ({ ...overview, rights_copy })
+    const state = (wrapper: any) => wrapper.find('[data-testid="kd-rights-copy"]')
+    expect(state((await mountDrive()).wrapper).exists()).toBe(false)
+    expect(state((await mountDrive(copy({ next_at: null, copied_at: '2026-12-23T10:00:00Z', error: '' }))).wrapper).text()).toBe('kd_copied')
+    expect(state((await mountDrive(copy({ next_at: '2026-12-23T10:00:00Z', copied_at: null, error: 'drive_unavailable' }))).wrapper).text()).toBe('kd_copy_retry: kd_err_drive_unavailable')
+    expect(state((await mountDrive(copy({ next_at: null, copied_at: null, error: 'drive_forbidden' }))).wrapper).text()).toBe('kd_copy_failed: kd_copy_read_only')
+    vi.useFakeTimers()
+    try {
+      const { wrapper } = await mountDrive(copy({ next_at: '2026-12-23T10:00:00Z', copied_at: null, error: '' }))
+      expect(state(wrapper).text()).toBe('kd_copying')
+      const asked = () => mocks.get.mock.calls.filter(([path]) => path === base).length
+      const lists = () => mocks.get.mock.calls.filter(([path]) => path === `${base}/files`).length
+      const answer = (data: object) => mocks.get.mockImplementation(() => Promise.resolve({ data }))
+      const [before, listed] = [asked(), lists()]
+      expect(listed).toBeGreaterThan(0)
+      answer(copy({ next_at: '2026-12-23T10:01:00Z', copied_at: null, error: 'drive_unavailable' }))
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(asked()).toBe(before + 1)
+      // It waits for another try: look now and then.
+      answer(copy({ next_at: null, copied_at: '2026-12-23T10:01:00Z', error: '' }))
+      await vi.advanceTimersByTimeAsync(55000)
+      expect(asked()).toBe(before + 1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(state(wrapper).text()).toBe('kd_copied')
+      await vi.advanceTimersByTimeAsync(120000)
+      expect(asked()).toBe(before + 2)
+      expect(lists()).toBe(listed)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers no rights for the pending tag, only to take them away', async () => {
+    const pending_tag = { tag: 'cho-duyet', files: 2 }
+    const { wrapper } = await mountDrive({ ...overview, pending_tag })
+    expect(wrapper.find('[data-testid="kd-pending"]').exists()).toBe(true)
+    const open = await mountDrive({ ...overview, pending_tag: { ...pending_tag, files: 0 }, rights: [{ ...overview.rights[0], tag: 'cho-duyet' }] })
+    expect(open.wrapper.find('[data-testid="kd-pending"]').exists()).toBe(false)
+    expect(open.wrapper.find('[data-testid="kd-pending-open"]').exists()).toBe(true)
+    expect(open.wrapper.findAll('[data-testid="kd-right"] v-btn')).toHaveLength(1)
   })
 
   it('needs a confirmation before customers can read', async () => {

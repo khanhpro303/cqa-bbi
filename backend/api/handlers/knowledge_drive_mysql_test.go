@@ -35,7 +35,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}, &models.GoogleIdentity{}); err != nil {
 		t.Fatal(err)
 	}
-	tables := []any{&models.KnowledgeAccessTag{}, &models.DriveKnowledgeSource{}, &models.DriveKnowledgeFile{}, &models.DriveKnowledgeChunk{},
+	tables := []any{&models.KnowledgeAccessTag{}, &models.KnowledgeRightsCopy{}, &models.DriveKnowledgeSource{}, &models.DriveKnowledgeFile{}, &models.DriveKnowledgeChunk{}, &models.DriveNoteAuthor{},
 		&models.InternalWorkStaffProfile{}, &models.InternalWorkAssignmentGrant{}, &models.UserTenant{}, &models.ActivityLog{}}
 	if err := database.AutoMigrate(tables...); err != nil {
 		t.Fatal(err)
@@ -185,6 +185,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 
 	for _, body := range []string{
 		`{"tag":"a/b","audience":"internal"}`, `{"tag":"","audience":"internal"}`, `{"tag":"x","audience":"everyone"}`, `{"tag":"x","audience":"department"}`,
+		`{"tag":"quyen/Cho-Duyet","audience":"internal"}`, `{"tag":"x","audience":"internal","purpose":"a %% b"}`,
 	} {
 		call(h.SaveRight, http.MethodPut, "", body, http.StatusBadRequest)
 	}
@@ -291,11 +292,71 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	}
 	call(h.SaveGoogleGuard, http.MethodPut, "", `{}`, http.StatusBadRequest)
 
+	// What a tag is for stays until it is changed, and an empty text clears it.
+	settled := func() map[string]any {
+		t.Helper()
+		var out map[string]any
+		for range 100 {
+			out = call(h.Get, http.MethodGet, "", "", http.StatusOK)
+			if state, _ := out["rights_copy"].(map[string]any); state != nil && state["error"] != "" {
+				return out
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("the copy of the rights did not end: %v", out["rights_copy"])
+		return nil
+	}
+	for _, c := range []struct {
+		body string
+		want any
+	}{
+		{`{"tag":"noi-bo","audience":"internal"}`, nil},
+		{`{"tag":"noi-bo","audience":"internal","purpose":" Quy trình\n chung "}`, "Quy trình chung"},
+		{`{"tag":"noi-bo","audience":"internal"}`, "Quy trình chung"},
+		{`{"tag":"noi-bo","audience":"internal","purpose":""}`, ""},
+	} {
+		for _, item := range call(h.SaveRight, http.MethodPut, "", c.body, http.StatusOK)["rights"].([]any) {
+			if right := item.(map[string]any); right["tag"] == "noi-bo" && right["purpose"] != c.want {
+				t.Fatalf("%s: purpose = %v", c.body, right["purpose"])
+			}
+		}
+	}
+	// The rights are saved although this source has no key to copy them with.
+	if state := settled()["rights_copy"].(map[string]any); state["error"] != drivekb.ErrCredentials || state["next_at"] != nil {
+		t.Fatalf("copy = %v", state)
+	}
+	var copyBefore, copyAfter models.KnowledgeRightsCopy
+	if err := database.Take(&copyBefore, "tenant_id = ?", tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	call(h.DeleteRight, http.MethodDelete, "tag=chi-co-trong-memory", "", http.StatusOK)
+	if err := database.Take(&copyAfter, "tenant_id = ?", tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	if copyAfter.Asked != copyBefore.Asked || !slices.Equal(copyAfter.Removed, copyBefore.Removed) {
+		t.Fatalf("deleting an absent tag changed the copy: asked = %d, removed = %v", copyAfter.Asked, copyAfter.Removed)
+	}
+
+	// Notes with the pending tag are counted, not offered for rights.
+	waiting := note(tenant, "cho", "a", "a", drivekb.PendingTag)
+	if err := database.Create(&waiting).Error; err != nil {
+		t.Fatal(err)
+	}
+	overview = call(h.Get, http.MethodGet, "", "", http.StatusOK)
+	if got := overview["pending_tag"].(map[string]any); got["tag"] != drivekb.PendingTag || got["files"] != float64(1) || len(overview["unknown_tags"].([]any)) != 0 {
+		t.Fatalf("pending = %v, unknown = %v", got, overview["unknown_tags"])
+	}
+	if err := database.Delete(&waiting).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// Taking the right away closes the notes at once.
 	call(h.DeleteRight, http.MethodDelete, "tag=noi-bo", "", http.StatusOK)
 	if got := names("reader=staff"); !slices.Equal(got, []string{"bao-hanh"}) {
 		t.Fatalf("after delete: %v", got)
 	}
+
+	settled()
 
 	call(h.Save, http.MethodPut, "", `{"max_file_kb":0}`, http.StatusBadRequest)
 	call(h.Save, http.MethodPut, "", `{"max_file_kb":10,"folder":"https://evil.example/folders/abcdefghijkl"}`, http.StatusBadRequest)

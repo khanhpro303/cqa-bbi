@@ -5,8 +5,15 @@
 - [Hướng dẫn lần đầu đăng nhập](/usage/new-user-guide) có phần cho mọi trang trên menu, thêm AI Engines, Gợi ý sản phẩm, Nhật ký hệ thống, Lịch sử thông báo và Kết nối MCP. Người mới vẫn chỉ xem tối đa năm phần chính.
 - Mỗi bước chỉ nói điều người xem làm được: gõ **@** để giao agent, bật **Agents AI**, tab Google Drive theo đúng quyền.
 - Thêm Instagram, Shopee, Nhật ký thu chi, trả lời tin việc trên Zalo, Hỏi CQA qua Telegram và train second brain. Tên nhà cung cấp trong hướng dẫn có logo đi kèm.
-- Dải **[Thiết lập công ty](/guide/initial-setup)** mở đúng trang của từng bước, chỉ hiện bước mình làm được và có bản tiếng Anh.
+- Dải **[Thiết lập công ty](/guide/initial-setup)** mở đúng trang của từng bước, chỉ hiện bước mình làm được và có bản tiếng Anh. Bước **Lưu khóa AI** có dấu tích cả khi khóa đầu tiên là Claude.
 - Quyền, chatbot và dữ liệu không đổi. Ai đã xem hướng dẫn thì không bị mở lại.
+
+## 30/12/2026 · Bảng tag quyền tự chép sang second brain
+
+- Thêm, sửa hoặc bỏ tag ở **Ai được đọc** thì app [tự chép bảng tag vào `MEMORY.md`](/admin/drive-knowledge#chep-bang-tag), không phải sửa hai nơi. Phần khác của file giữ nguyên.
+- Mỗi tag có thêm ô **Dùng cho**, giúp người và bot chọn đúng tag. Chữ đang có trong bảng cũ được giữ lại.
+- Tag `cho-duyet` không chia quyền được nữa. Nơi nào đã lỡ chia thì app cảnh báo để bỏ.
+- Cần tài khoản dịch vụ là **Người chỉnh sửa** của thư mục. Chưa chép được thì quyền trong app vẫn có hiệu lực, và app ghi rõ lý do.
 
 ## 30/12/2026 · Danh sách phòng ban không còn mất khi MEMORY.md sai định dạng
 
