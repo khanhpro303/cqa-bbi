@@ -29,6 +29,7 @@ import (
 
 const (
 	groupWorkNoAccountReply = "Zalo của bạn chưa gắn với tài khoản CQA nên mình chưa ghi được gì vào việc. Bạn nhờ quản trị viên gắn tài khoản rồi nhắn lại nhé."
+	groupWorkRestReply      = "Phần còn lại không về việc này thì bạn gọi mình lại bằng một tin riêng nhé."
 	groupWorkFailedReply    = "Mình chưa trả lời được lúc này. Bạn xem lại %s ở trang Việc nội bộ giúp nhé, hoặc nhắn lại sau ít phút."
 )
 
@@ -56,17 +57,20 @@ type groupWorkTurn struct {
 	messages             []groupWorkMessage
 }
 
-// codes are the work codes that message m names, or that the message it quotes
-// does: one of the bot is about its work; what people write to each other names
-// one for the bot only when they call it.
+// codes are the work codes that message m names, else those of the message it
+// quotes: one of the bot is about its work; what people write to each other
+// names one for the bot only when they call it.
 func (t groupWorkTurn) codes(m groupWorkMessage) []string {
-	var text string
-	if t.called {
-		text = m.Text
+	if !t.called && !m.quotedBot {
+		return nil
 	}
-	if t.called || m.quotedBot {
-		text += "\n" + m.quotedText
+	if own := groupWorkCodes(m.Text); len(own) > 0 {
+		return own
 	}
+	return groupWorkCodes(m.quotedText)
+}
+
+func groupWorkCodes(text string) []string {
 	var codes []string
 	for _, code := range groupWorkCode.FindAllString(text, -1) {
 		if code = strings.ToUpper(code); !slices.Contains(codes, code) {
@@ -84,8 +88,8 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 	if !turn.access.Internal || !turn.access.Staff || turn.groupID == "" || turn.senderID == "" || turn.turnID == "" {
 		return "", false, nil
 	}
-	turn.messages = slices.Clone(turn.messages)
-	turn.messages = slices.DeleteFunc(turn.messages, func(m groupWorkMessage) bool { return m.QuotedID == "" && len(turn.codes(m)) == 0 })
+	all := turn.messages
+	turn.messages = slices.DeleteFunc(slices.Clone(all), func(m groupWorkMessage) bool { return m.QuotedID == "" && len(turn.codes(m)) == 0 })
 	if len(turn.messages) == 0 {
 		return "", false, nil
 	}
@@ -93,31 +97,43 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 	if err != nil || group == nil {
 		return "", false, err
 	}
-	aboutWork := false
+	aboutWork := 0
 	for i := range turn.messages {
 		turn.messages[i].Group = group
 		linked, err := casework.AlertedWork(ctx, turn.messages[i].AlertReply)
 		if err != nil {
 			return "", false, err
 		}
-		aboutWork = aboutWork || linked != "" || len(turn.codes(turn.messages[i])) > 0
+		if linked != "" || len(turn.codes(turn.messages[i])) > 0 {
+			aboutWork++
+		}
 	}
-	if !aboutWork {
+	if aboutWork == 0 {
 		return "", false, nil
+	}
+	// The agent reads the whole turn. An answer without it says that the rest
+	// of what the sender asked the bot is still open.
+	rest := ""
+	if turn.called && aboutWork < len(all) {
+		rest = "\n" + groupWorkRestReply
 	}
 	scope, plan, runtime, err := groupWorkAgent(ctx, turn.channel)
 	if err != nil {
 		return "", false, err
 	}
 	if runtime == nil {
-		return noteGroupWork(ctx, turn)
+		reply, handled, err := noteGroupWork(ctx, turn)
+		if reply != "" {
+			reply += rest
+		}
+		return reply, handled, err
 	}
 	userID, err := groupWorkUser(db.DB.WithContext(ctx), turn.channel, turn.senderID, false)
 	if err != nil {
 		return "", false, err
 	}
 	if userID == "" {
-		return groupWorkNoAccountReply, true, nil
+		return groupWorkNoAccountReply + rest, true, nil
 	}
 	works, missing, err := readGroupWorks(ctx, turn, userID)
 	if err != nil {
@@ -127,7 +143,7 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 		if missing == "" {
 			return "", false, nil
 		}
-		return fmt.Sprintf("Mình không thấy việc %s trong nhóm này. Việc của nhóm khác thì bạn nhắn riêng cho mình, hoặc xem trang Việc nội bộ nhé.", missing), true, nil
+		return fmt.Sprintf("Mình không thấy việc %s trong nhóm này. Việc của nhóm khác thì bạn nhắn riêng cho mình, hoặc xem trang Việc nội bộ nhé.", missing) + rest, true, nil
 	}
 	turn.senderName = firstNonEmpty(dongNghiepStaffName(ctx, turn.channel.TenantID, turn.access.StaffID), turn.senderName)
 	reply, err = runGroupWorkAgent(ctx, cfg, turn, group, scope, plan, runtime, works)
@@ -145,7 +161,7 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 		Customer: firstNonEmpty(turn.senderName, turn.senderID), SourceGroupID: turn.groupID,
 	})
 	if reply = engine.QuotedWorkNoted(works); reply != "" {
-		return reply, true, nil
+		return reply + rest, true, nil
 	}
 	var refs []string
 	for _, work := range works {
@@ -153,7 +169,7 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 			refs = append(refs, ref)
 		}
 	}
-	return fmt.Sprintf(groupWorkFailedReply, strings.Join(refs, ", ")), true, nil
+	return fmt.Sprintf(groupWorkFailedReply, strings.Join(refs, ", ")) + rest, true, nil
 }
 
 // groupWorkAgent is the channel's Đồng nghiệp agent with nothing but the tools
@@ -217,15 +233,18 @@ func readGroupWorks(ctx context.Context, turn groupWorkTurn, userID string) (wor
 				works, linked = append(works, *work), work.Work.DisplayRef()
 			}
 		}
-		for _, code := range turn.codes(m) {
-			if strings.EqualFold(code, linked) {
-				continue
-			}
-			work, err := engine.ReadNamedWork(ctx, m.AlertReply, userID, code)
+		codes := slices.DeleteFunc(turn.codes(m), func(code string) bool { return code == linked })
+		named := m.AlertReply
+		if linked != "" || len(codes) > 1 {
+			named.Attachments = nil // which of the works they are for is not known
+		}
+		for _, code := range codes {
+			work, err := engine.ReadNamedWork(ctx, named, userID, code)
 			if err != nil {
 				return nil, "", err
 			}
 			if work != nil {
+				work.Unkept = work.Unkept || linked == "" && len(codes) > 1 && len(m.Attachments) > 0
 				works = append(works, *work)
 			} else if turn.called && !slices.Contains(unknown, "#"+code) {
 				unknown = append(unknown, "#"+code)
@@ -240,10 +259,14 @@ func readGroupWorks(ctx context.Context, turn groupWorkTurn, userID string) (wor
 func runGroupWorkAgent(ctx context.Context, cfg *config.Config, turn groupWorkTurn, group *casework.WorkGroup,
 	scope dongNghiepScope, plan agents.Plan, runtime agents.Runtime, works []engine.QuotedWork) (string, error) {
 	tenantID, personal := turn.channel.TenantID, turn.channel.ChannelType == "personal_zalo_import"
+	refs := make([]string, len(works))
+	for i, work := range works {
+		refs[i] = work.Work.DisplayRef()
+	}
 	permission := engine.GroupPermissionContext{
 		TenantID: tenantID, ChannelID: turn.channel.ID, ZaloUserID: turn.senderID, ZaloGroupID: turn.groupID, GroupChat: true,
 		AgentType: agents.TierPublic, PersonalZalo: personal, AgentKey: scope.agent.Key, AgentTools: plan.Selection.Agent.Tools,
-		GroupWorkID: group.ID, InternalWorkTurnID: turn.turnID, Retry: turn.retry,
+		GroupWorkID: group.ID, GroupWorkRefs: refs, InternalWorkTurnID: turn.turnID, Retry: turn.retry,
 	}
 	token, err := engine.SignPermissionToken(permission, cfg.EncryptionKey)
 	if err != nil {

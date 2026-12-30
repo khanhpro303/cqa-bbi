@@ -43,6 +43,9 @@ type dongNghiepCaller struct {
 	// with the bot. There they only find and update the group's work
 	// (group_work_mcp.go).
 	group *casework.WorkGroup
+	// groupRefs are the codes of the works their message there is about, the
+	// only ones they update with it.
+	groupRefs []string
 }
 
 // req is the chat the caller writes from, for the checks shared with the

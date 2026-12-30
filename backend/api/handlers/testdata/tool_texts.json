@@ -1178,8 +1178,8 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc của nhóm chat này: đang làm, đã xong, giờ dự kiến xong hoặc ghi chú. Việc có người giao: người phụ trách, người giao, quản lý trực tiếp và quản trị viên. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên, chỉ gồm trạng thái và ghi chú. Người khác bị từ chối kèm tên người phụ trách. Hủy hoặc mở lại việc thì không làm được trong nhóm. Người giao được báo lại.",
-   "schema": "df4ffde7703af6da",
+   "description": "Ghi tiến độ một việc của nhóm chat này mà tin nhắn đang trả lời nói tới, theo tin được trích dẫn hoặc mã việc: đang làm, đã xong, giờ dự kiến xong hoặc ghi chú. Việc có người giao: người phụ trách, người giao, quản lý trực tiếp và quản trị viên. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên, chỉ gồm trạng thái và ghi chú. Người khác bị từ chối kèm tên người phụ trách. Việc mà tin nhắn không nói tới, hủy hoặc mở lại việc thì bị từ chối. Người giao được báo lại.",
+   "schema": "99d230894da1a01c",
    "read_by": [
     "internal-work/group"
    ]

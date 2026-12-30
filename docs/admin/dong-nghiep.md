@@ -31,7 +31,7 @@ Lịch được lưu trong CQA và kiểm tra mỗi phút. Với việc giao qua
 
 Tin giao việc gửi trực tiếp PDF tối đa 5 MB và ảnh JPG/PNG tối đa 1 MB. Nếu giao chung một đợt trong nhóm, mỗi tệp đính kèm dùng chung được gửi một lần cho cả nhóm. Khi gửi vào nhóm nội bộ, bot dùng UID whitelist trên OA của nhóm để tag người phụ trách. Bản xem trước phải được xác nhận lại nếu liên kết UID đổi. Với tệp kênh từ chối hoặc không hỗ trợ, có thể mở liên kết trên tin để xem bản gốc sau khi đăng nhập CQA. Tin nhắc định kỳ kèm liên kết thẻ. Lịch sử hiển thị kết quả từng tệp. Bot thử tối đa ba lần đối với lỗi đọc tệp có thể phục hồi hoặc khi đã biết Zalo chưa nhận tệp. Tin giao việc hoặc tin nhắc bị Zalo từ chối (ví dụ nhân viên chưa quan tâm OA) cũng chỉ được thử ba lần, cách nhau 5 phút; sau đó lịch sử thẻ ghi lý do và câu trả lời tiến độ trong chat báo «chưa gửi được tin cho người nhận». Tệp có kết quả gửi chưa xác định được giữ lại trong lịch sử để đối soát.
 
-Mọi công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo cá nhân đã duyệt, hoặc OA có chữ ký webhook hợp lệ) của nhân viên đã liên kết. Quyền giao việc, quyền xem và quyền cập nhật được kiểm tra lại trong từng công cụ, không dựa vào lời AI.
+Các công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo cá nhân đã duyệt, hoặc OA có chữ ký webhook hợp lệ) của nhân viên đã liên kết. Riêng tra việc và cập nhật tiến độ còn chạy trong [nhóm nội bộ đã bật](#trong-nhom). Quyền giao việc, quyền xem và quyền cập nhật được kiểm tra lại trong từng công cụ, không dựa vào lời AI.
 
 ## Báo tiến độ trong nhóm nội bộ {#trong-nhom}
 
@@ -49,4 +49,4 @@ Chủ đơn vị hoặc quản trị viên bật cho từng nhóm: **CRM → Nh�
 
 Kênh cần bật chatbot, bật bot trả lời trong nhóm và có agent Đồng nghiệp. Chưa có agent Đồng nghiệp (hoặc agent chạy trên Langflow) thì bot chỉ ghi chú nội dung vào việc được trích dẫn, không đổi trạng thái.
 
-Lượt trong nhóm chỉ có hai công cụ `internal_work_find` và `internal_work_progress`, trong phạm vi việc của nhóm. Ngay lúc ghi, hệ thống kiểm tra lại nhóm còn là nội bộ, công tắc còn bật và người nhắn còn là nhân viên. Tin giao việc và tin nhắc gửi vào nhóm đã bật ghi «trả lời (trích dẫn) ngay tin này» thay cho «nhắn riêng chatbot». Cách AI xử lý sửa ở prompt **Đồng nghiệp: nhân viên báo tiến độ trong nhóm nội bộ**.
+Lượt trong nhóm chỉ có hai công cụ `internal_work_find` và `internal_work_progress`, trong phạm vi việc của nhóm, và chỉ ghi vào đúng việc mà tin nhắn trích dẫn hoặc nêu mã. Ngay lúc ghi, hệ thống kiểm tra lại nhóm còn là nội bộ, công tắc còn bật và người nhắn còn là nhân viên. Tin giao việc và tin nhắc gửi vào nhóm đã bật ghi «trả lời (trích dẫn) ngay tin này» thay cho «nhắn riêng chatbot». Cách AI xử lý sửa ở prompt **Đồng nghiệp: nhân viên báo tiến độ trong nhóm nội bộ**.

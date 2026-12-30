@@ -174,7 +174,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Trang | Nhờ được |
 | --- | --- |
 | Chiến dịch | Tạo bản nháp, sửa, chạy, tạm dừng, kết thúc, gửi ngay, xóa |
-| Nhóm khách hàng | Sửa tên, mô tả, mã khách; đặt chủ nhóm; thêm, bớt người; lưu trữ, khôi phục |
+| Nhóm khách hàng | Sửa tên, mô tả, mã khách, loại nhóm; bật tắt [báo tiến độ việc trong nhóm nội bộ](./dong-nghiep.md#trong-nhom) (chủ đơn vị, quản trị viên); đặt chủ nhóm; thêm, bớt người; lưu trữ, khôi phục |
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |

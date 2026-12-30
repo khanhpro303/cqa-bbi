@@ -92,11 +92,11 @@ func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID st
 		at = time.Now()
 	}
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := scope.Group.confirm(tx, scope.TenantID); err != nil {
-			return err
-		}
 		work, _, _, canManage, err := managedWriteTarget(tx, scope.TenantID, scope.UserID, caseID)
 		if err != nil {
+			return err
+		}
+		if err := scope.Group.confirm(tx, scope.TenantID); err != nil {
 			return err
 		}
 		if !canManage && (work.Status == "resolved" || work.Status == "cancelled") {

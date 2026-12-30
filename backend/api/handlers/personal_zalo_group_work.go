@@ -7,7 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -19,9 +21,23 @@ func handlePersonalZaloGroupWork(c *gin.Context, ctx context.Context, cfg *confi
 	if req.ThreadType != personalZaloThreadGroup || access == nil || !access.Internal || !access.Staff || personalZaloReplyIsOperational(req, session) {
 		return false
 	}
+	called := personalZaloGroupMessageAddressed(req, session)
+	if !called && !personalZaloHasQuotedWorkCandidate(req) {
+		return false
+	}
+	// Reading what the turn quotes costs lookups that no other group needs.
+	group, err := casework.OpenWorkGroup(db.DB.WithContext(ctx), channel.TenantID, channel.ID, req.ThreadID, false)
+	if err != nil {
+		log.Printf("[dong-nghiep] read group %s on personal Zalo %s: %v", access.CRMGroupID, channel.ID, err)
+		personalZaloRetryTurn(c, "internal_work_unavailable")
+		return true
+	}
+	if group == nil {
+		return false
+	}
 	turn := groupWorkTurn{
 		channel: channel, access: *access, groupID: req.ThreadID, senderID: req.SenderID, senderName: req.SenderName,
-		turnID: dongNghiepTurnID(req), text: req.Text, called: personalZaloGroupMessageAddressed(req, session),
+		turnID: dongNghiepTurnID(req), text: req.Text, called: called,
 		// The gateway sends a message again when it got no answer in time.
 		retry: true, lastTry: true,
 		messages: personalZaloGroupWorkMessages(ctx, req),

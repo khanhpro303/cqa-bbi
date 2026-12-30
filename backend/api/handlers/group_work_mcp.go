@@ -39,7 +39,7 @@ func groupWorkMCPTools() []erpMCPTool {
 		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
 			toolWords(engine.PromptToolWorkProgressGroup, nil),
 			[]string{"ref"}, map[string]any{
-				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) trong <viec_trong_nhom>, hoặc lấy từ internal_work_find."),
+				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) trong <viec_trong_nhom>."),
 				"status": map[string]any{"type": "string", "enum": []string{"in_progress", "resolved"}, "description": "resolved: đã xong; in_progress: đang làm."},
 				"eta":    dongNghiepField("string", "Dự kiến xong. "+dongNghiepTimeFormat+" Việc recorded_from_chat không có trường này, ghi giờ hẹn vào note."),
 				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
@@ -84,7 +84,7 @@ func groupWorkMCPScope(ctx context.Context, tenantID, agentType string, p *engin
 		return dongNghiepCaller{}, false
 	}
 	return dongNghiepCaller{scope: scope, userID: userID, sender: p.ZaloUserID, turnID: p.InternalWorkTurnID, retry: p.Retry,
-		group: &casework.WorkGroup{ID: p.GroupWorkID, ChannelID: channel.ID, ZaloGroupID: p.ZaloGroupID}}, true
+		group: &casework.WorkGroup{ID: p.GroupWorkID, ChannelID: channel.ID, ZaloGroupID: p.ZaloGroupID}, groupRefs: p.GroupWorkRefs}, true
 }
 
 func visibleGroupWorkMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
@@ -165,21 +165,34 @@ func (c dongNghiepCaller) refusesInGroup(item casework.ManagedWorkView, status s
 	if c.group == nil {
 		return nil
 	}
+	if !slices.Contains(c.groupRefs, item.DisplayRef()) {
+		return dongNghiepToolError{code: "not_in_message", details: gin.H{"message": fmt.Sprintf(
+			"Chưa ghi gì: tin nhắn này không trích dẫn tin về việc %s và không gọi bot kèm mã đó. Mời họ gọi bot kèm mã %s nếu muốn cập nhật việc này.",
+			item.DisplayRef(), item.DisplayRef())}}
+	}
 	if !item.CanProgress {
 		who := "chưa có người phụ trách"
 		if item.AssigneeName != "" {
 			who = "do " + item.AssigneeName + " phụ trách"
 		}
+		allowed := "người phụ trách, người giao, quản lý trực tiếp hoặc quản trị viên"
+		if item.Recorded() {
+			allowed = "người phụ trách hoặc quản trị viên (đây là việc bot tự ghi từ chat)"
+		}
 		return dongNghiepToolError{code: "not_in_charge", details: gin.H{"assignee": item.AssigneeName, "message": fmt.Sprintf(
-			"Chưa ghi gì: việc %s %s. Người nhắn không phải người phụ trách, người giao, quản lý trực tiếp hay quản trị viên nên không báo hộ được. Nói rõ ai phụ trách.",
-			item.DisplayRef(), who)}}
+			"Chưa ghi gì: việc %s %s. Chỉ %s cập nhật được, người nhắn không báo hộ được. Nói rõ ai phụ trách.",
+			item.DisplayRef(), who, allowed)}}
 	}
 	closed := item.Status == "resolved" || item.Status == "cancelled"
 	reopens := closed && status != "" && status != item.Status
 	if status == "open" || status == "cancelled" || reopens || closed && !item.CanManage && !item.Recorded() {
+		where := "mời họ nhắn riêng cho bot, hoặc làm trên app hay trang Việc nội bộ."
+		if !item.CanManage && !item.Recorded() {
+			where = "người nhắn cũng không tự làm được ở nơi khác, nhờ người giao, quản lý trực tiếp hoặc quản trị viên."
+		}
 		return dongNghiepToolError{code: "not_in_group", details: gin.H{"message": fmt.Sprintf(
-			"Chưa ghi gì: việc %s đang ở trạng thái %s. Hủy việc hoặc mở lại việc đã đóng thì không làm trong nhóm: mời họ nhắn riêng cho bot, hoặc làm trên app hay trang Việc nội bộ.",
-			item.DisplayRef(), dongNghiepStatusLabels[item.Status])}}
+			"Chưa ghi gì: việc %s đang ở trạng thái %s. Hủy việc hoặc mở lại việc đã đóng thì không làm trong nhóm: %s",
+			item.DisplayRef(), dongNghiepStatusLabels[item.Status], where)}}
 	}
 	return nil
 }
