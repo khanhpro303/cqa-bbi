@@ -367,6 +367,10 @@ var ToolPermission = map[string][]string{
 	// lists them), which the app shows on its CRM pages.
 	ToolLookupOrder:    {"orders", "crm"},
 	ToolLookupDelivery: {"orders", "crm"},
+	// The Dropship page has a right of its own.
+	ToolLookupShipment: {"dropship"},
+	ToolAssignShipment: {"dropship", "crm"},
+	ToolDraftShipment:  {"dropship"},
 	// The app shows a customer's debt on the debt report, a job's page.
 	ToolLookupCustomerDebt: {"jobs", "crm"},
 	// They name the customer, and the groups to write to.
@@ -383,6 +387,8 @@ var ToolPermission = map[string][]string{
 // proposes. Training the vault is one right, reading its rules included.
 var ToolEditPermission = map[string]string{
 	ToolProposeOrder:           "orders",
+	ToolAssignShipment:         "dropship",
+	ToolDraftShipment:          "dropship",
 	ToolProposeComplaint:       "cases",
 	ToolProposeCustomerMessage: "crm",
 	ToolEmailCustomer:          "crm",

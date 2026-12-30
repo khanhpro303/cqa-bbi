@@ -116,4 +116,25 @@ func TestMigrateMemberPermissionGroupsRunsOnce(t *testing.T) {
 	if set(answers); got.Permissions != answers {
 		t.Errorf("second run changed permissions: %s", got.Permissions)
 	}
+
+	// Whoever worked with shipments through Orders goes on doing so, once.
+	const orders = `{"orders":"rw"}`
+	split := func() {
+		t.Helper()
+		if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).Update("permissions", orders).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := migrateMemberPermissionGroups(dropshipPermissionMigrationKey, models.ExpandDropshipPermission, "owner", "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Where("user_id = ?", member.UserID).First(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if split(); got.Permissions != `{"dropship":"rw","orders":"rw"}` {
+		t.Errorf("shipments after the split = %s", got.Permissions)
+	}
+	if split(); got.Permissions != orders {
+		t.Errorf("second run gave shipments back: %s", got.Permissions)
+	}
 }

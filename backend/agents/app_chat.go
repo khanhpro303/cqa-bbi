@@ -90,9 +90,9 @@ var appChatRules = map[string]AppChatRule{
 	"find_customer":          appRead("crm:r"),
 	ToolLookupOrder:          appRead("orders:r", "crm:r"),
 	ToolLookupDelivery:       appRead("orders:r", "crm:r"),
-	ToolLookupShipment:       appRead("orders:r"),
-	ToolDraftShipment:        appRead("orders:w"),
-	ToolAssignShipment:       appConfirm("orders:w", "crm:r"),
+	ToolLookupShipment:       appRead(models.PermDropship + ":r"),
+	ToolDraftShipment:        appRead(models.PermDropship + ":w"),
+	ToolAssignShipment:       appConfirm(models.PermDropship+":w", "crm:r"),
 	ToolLookupPaymentAccount: appRead("orders:r"),
 	ToolPurchaseHistory:      appReadAdmins("ai_agents:r", "orders:r"),
 

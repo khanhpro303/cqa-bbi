@@ -342,7 +342,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 // customers' data takes the rights of the app's own pages, the rest none.
 func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 	want := map[string]string{"find_customer": "crm", ToolLookupOrder: "orders,crm", ToolLookupDelivery: "orders,crm",
-		ToolLookupShipment: "orders", ToolLookupCustomerDebt: "jobs,crm",
+		ToolLookupShipment: "dropship", ToolLookupCustomerDebt: "jobs,crm",
 		ToolProposeOrder: "orders,crm", ToolProposeComplaint: "cases,crm", ToolProposeCustomerMessage: "crm", ToolEmailCustomer: "crm",
 		ToolReadConversations: "messages", ToolProposeReply: "messages"}
 	for _, tool := range Catalog() {
@@ -369,7 +369,7 @@ func TestPersonalTools(t *testing.T) {
 	if got, ok := needs[ToolLookupOrder]; !ok || !slices.Equal(got, []string{models.PermCRM}) {
 		t.Errorf("needs of %s = %v", ToolLookupOrder, got)
 	}
-	if got, ok := needs[ToolLookupShipment]; !ok || len(got) != 0 {
+	if got, ok := needs[ToolLookupShipment]; !ok || !slices.Equal(got, []string{models.PermDropship}) {
 		t.Errorf("needs of %s = %v", ToolLookupShipment, got)
 	}
 	// Seeing orders is not writing them.

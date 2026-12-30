@@ -886,7 +886,7 @@ func TestAppChatShipmentMySQL(t *testing.T) {
 	if err := db.DB.Where("tenant_id = ?", f.tenant).Take(&oa).Error; err != nil {
 		t.Fatal(err)
 	}
-	lan := f.member(t, "Lan", "member", `{"orders":"rw","crm":"r"}`)
+	lan := f.member(t, "Lan", "member", `{"dropship":"rw","crm":"r"}`)
 	id := pkg.NewUUID()
 	parcel := models.DropshipShipment{ID: id, TenantID: f.tenant, ConnectionID: pkg.NewUUID(), RequestID: id, ClientRef: "RX" + id[:8], Origin: "carrier",
 		Provider: "goship", OrderReference: "EXT-" + id, CarrierCode: "GS" + strings.ToUpper(id[:8]), CarrierStatus: "900", Carrier: "ghn",

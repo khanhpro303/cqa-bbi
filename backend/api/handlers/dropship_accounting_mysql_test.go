@@ -22,7 +22,7 @@ func TestDropshipAccountingAccessMySQL(t *testing.T) {
 	tenant := api.Group("/tenants/:tenantId", func(c *gin.Context) {
 		c.Set("tenant_id", c.Param("tenantId"))
 		c.Set("tenant_role", c.GetHeader("Test-Role"))
-		c.Set("tenant_permissions", `{"orders":"rw"}`)
+		c.Set("tenant_permissions", `{"dropship":"rw"}`)
 	})
 	RegisterDropshipRoutes(api, tenant, "")
 	request := func(role, id, method, path, body string, status int) map[string]any {

@@ -34,7 +34,7 @@ describe('member permission presets', () => {
     expect(parsePermissions('{"messages":"rw","service_quality":""}')).toMatchObject({ messages: 'rw', service_quality: '' })
     expect(parsePermissions('{"messages":"","service_quality":"r"}')).toMatchObject({ messages: '', service_quality: 'r' })
     for (const preset of PERMISSION_PRESETS) {
-      expect(presetPermissions(preset.key)?.service_quality).toBe(preset.permissions.messages)
+      expect(presetPermissions(preset.key)?.service_quality).toBe(preset.permissions.messages || '')
     }
   })
 })
@@ -71,4 +71,12 @@ it('keeps a delayed permission update out of the newly opened workspace', async 
 it('leaves personal assistants off until the owner turns them on', () => {
   expect(PERMISSION_GROUPS.find(g => g.key === 'personal_assistants')?.protected).toBe(true)
   for (const preset of PERMISSION_PRESETS) expect(presetPermissions(preset.key)?.personal_assistants).toBe('')
+})
+
+it('gives a warehouse head shipping and nothing else', () => {
+  expect(Object.entries(presetPermissions('warehouse_head')!).filter(([, grant]) => grant)).toEqual([['dropship', 'rw']])
+  // The other jobs keep the shipping they had when it was part of Orders.
+  for (const preset of PERMISSION_PRESETS.filter(p => p.key !== 'warehouse_head')) {
+    expect(presetPermissions(preset.key)?.dropship).toBe(preset.permissions.orders)
+  }
 })

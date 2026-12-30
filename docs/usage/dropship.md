@@ -6,9 +6,11 @@ Trang có ba khu vực. Tab nào xuất hiện phụ thuộc vào quyền của 
 
 | Khu vực | Ai thấy | Công việc chính |
 | --- | --- | --- |
-| **Tạo vận đơn** | Người có quyền **Đơn hàng · Sửa** | Nhập người nhận và kiện hàng, xem giá, chọn hãng rồi tạo vận đơn. |
-| **Vận đơn & công nợ** | Người có quyền **Đơn hàng · Xem** | Theo dõi trạng thái, tìm kiếm, xem hành trình và báo khách. |
+| **Tạo vận đơn** | Người có quyền **Giao hàng Dropship · Sửa** | Nhập người nhận và kiện hàng, xem giá, chọn hãng rồi tạo vận đơn. |
+| **Vận đơn & công nợ** | Người có quyền **Giao hàng Dropship · Xem** | Theo dõi trạng thái, tìm kiếm, xem hành trình và báo khách. |
 | **Kết nối hãng vận chuyển** | Owner hoặc Admin | Lưu kết nối hãng và cấu hình kế toán phí vận chuyển. |
+
+Quyền này tách riêng khỏi quyền **Đơn hàng**. Muốn giao việc vận đơn cho riêng trưởng kho, vào **Người dùng → Phân quyền** và chọn mẫu **Trưởng kho**. Xem [Người dùng và phân quyền](/admin/users#giao-dropship-cho-truong-kho).
 
 ## Tạo vận đơn
 

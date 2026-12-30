@@ -204,7 +204,7 @@ const router = createRouter({
           path: 'dropship',
           name: 'dropship',
           component: () => import('../views/Dropship.vue'),
-          meta: { perm: 'orders' },
+          meta: { perm: 'dropship' },
         },
         {
           path: 'users',

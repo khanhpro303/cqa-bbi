@@ -412,17 +412,21 @@ func TestAgentTaskNarrowedScopeReadsNothingMySQL(t *testing.T) {
 // The agent reads for the person who gave the task only what the app would
 // show them: customers' names take the CRM, a customer's debt the report.
 func TestAgentTaskLookupsFollowThePersonMySQL(t *testing.T) {
-	lookups := []string{"find_customer", agents.ToolLookupOrder, agents.ToolLookupCustomerDebt, agents.ToolLookupDelivery}
+	savedShipments := shipmentToolVisible
+	shipmentToolVisible = func(string) bool { return true }
+	t.Cleanup(func() { shipmentToolVisible = savedShipments })
+	lookups := []string{"find_customer", agents.ToolLookupOrder, agents.ToolLookupCustomerDebt, agents.ToolLookupDelivery, agents.ToolLookupShipment}
 	f := newTaskERPFixture(t, lookups)
 	for _, resource := range []string{"orders", "customers", "debt"} {
 		f.scope(t, resource, "all")
 	}
 	for permissions, want := range map[string][]string{
-		`{"ai_agent_management":"rw","orders":"r"}`:                       {},
-		`{"ai_agent_management":"rw","crm":"r"}`:                          {"find_customer"},
-		`{"ai_agent_management":"rw","orders":"r","crm":"r"}`:             {"find_customer", agents.ToolLookupOrder, agents.ToolLookupDelivery},
-		`{"ai_agent_management":"rw","jobs":"r","crm":"r"}`:               {"find_customer", agents.ToolLookupCustomerDebt},
-		`{"ai_agent_management":"rw","orders":"r","jobs":"r","crm":"rw"}`: lookups,
+		`{"ai_agent_management":"rw","orders":"r"}`:                                      {},
+		`{"ai_agent_management":"rw","crm":"r"}`:                                         {"find_customer"},
+		`{"ai_agent_management":"rw","orders":"r","crm":"r"}`:                            {"find_customer", agents.ToolLookupOrder, agents.ToolLookupDelivery},
+		`{"ai_agent_management":"rw","jobs":"r","crm":"r"}`:                              {"find_customer", agents.ToolLookupCustomerDebt},
+		`{"ai_agent_management":"rw","dropship":"r"}`:                                    {agents.ToolLookupShipment},
+		`{"ai_agent_management":"rw","orders":"r","dropship":"r","jobs":"r","crm":"rw"}`: lookups,
 	} {
 		if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, "user-1").
 			Updates(map[string]any{"role": "member", "permissions": permissions}).Error; err != nil {

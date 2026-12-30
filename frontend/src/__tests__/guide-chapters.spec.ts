@@ -60,6 +60,11 @@ describe('the guide follows the permissions of the person', () => {
     expect(steps).toContain('quality_view')
   })
 
+  it('shows booking to a warehouse head, and not to whoever only edits orders', () => {
+    expect(planFor('member', preset('warehouse_head'), ['dropship']).steps).toEqual(['dropship_track', 'dropship_create'])
+    expect(planFor('member', { orders: 'rw' }, ['dropship']).steps).not.toContain('dropship_create')
+  })
+
   it('leaves out tabs the person cannot open', () => {
     expect(planFor('member', { orders: 'r' }, ['crm', 'chat-memory']).steps).toEqual(['work_mine', 'crm_orders'])
   })

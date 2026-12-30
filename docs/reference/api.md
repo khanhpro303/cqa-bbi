@@ -148,7 +148,8 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/customer-cases` | `cases:r` |
 | `/crm/groups` | Một trong `crm:r`, `channels:r`, `jobs:r` |
 | `/crm/campaigns` | `crm:r`. Xem [API chiến dịch CRM](/api/crm-campaigns) |
-| `/crm/order-tracking`, `/dropship/shipments` | `orders:r` |
+| `/crm/order-tracking` | `orders:r` |
+| `/dropship/shipments` | `dropship:r` |
 | `/sales-missions` | `sales_missions:r` |
 | `/ops-reports` | `reports:r` |
 | `/knowledge` | `knowledge:r`. Riêng `/knowledge/drive` cần thêm Owner hoặc Admin; nối, gỡ tài khoản Google cho ghi chú mới (`/knowledge/drive/author`) cần `knowledge:w` |

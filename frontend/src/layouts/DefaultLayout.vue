@@ -583,7 +583,7 @@ const navItems = computed<NavItem[]>(() => {
     { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, section: 'ai', perm: 'ai_agents' },
     { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, section: 'ai', perm: 'knowledge' },
     { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, section: 'customers', perm: null, anyPerm: ['crm', 'orders'] },
-    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, section: 'customers', perm: 'orders' },
+    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, section: 'customers', perm: 'dropship' },
     { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, section: 'system', perm: 'settings' },
     { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, section: 'system', perm: null, anyPerm: ['settings', 'ai_configuration'] },
   ]

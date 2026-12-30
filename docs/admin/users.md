@@ -24,20 +24,29 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 
 ## Tìm đúng quyền theo tên trên menu
 
-Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trưởng phòng Sales/CS**, **Nhân viên CS** và **Nhân viên Sales** là điểm bắt đầu để cấp quyền Member. Kiểm tra từng mục sau khi chọn mẫu.
+Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trưởng phòng Sales/CS**, **Nhân viên CS**, **Nhân viên Sales** và **Trưởng kho** là điểm bắt đầu để cấp quyền Member. Kiểm tra từng mục sau khi chọn mẫu.
 
 | Màn hình | Quyền cần xem lại |
 | --- | --- |
 | [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại**. Xem: đọc hội thoại. Sửa: [trả lời khách](/usage/messages#tra-loi-khach) từ CQA và xuất nhiều hội thoại. Trả lời bằng bot Zalo, Zalo OA cần thêm **Nhắn bằng Zalo công ty**. |
 | [Chất lượng CSKH](/usage/service-quality) | **Chất lượng CSKH**. Xem tin gốc cần thêm Hội thoại. |
 | [Tác vụ AI](/usage/jobs) và kết quả | **Công việc**. Một số tác vụ cần thêm quyền đối với nguồn dữ liệu. |
-| [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn và [Dropship](/usage/dropship) |
+| [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn |
+| [Giao hàng Dropship](/usage/dropship) | **Giao hàng Dropship**. Xem: theo dõi vận đơn. Sửa: tạo vận đơn, xem giá, gán khách. Kết nối hãng và thu phí cần Owner hoặc Admin. |
 | [Tài liệu chatbot](/admin/knowledge-base) | **Knowledge** |
 | [Báo cáo vận hành](/usage/ops-reports) | **Báo cáo vận hành** |
 | Nhật ký hệ thống, Nhật ký chi phí | **Nhật ký**. Lịch sử thông báo chấp nhận cả quyền xem Công việc. |
 | [Cài đặt](/usage/general-settings) | **Cài đặt hệ thống** hoặc **Cấu hình AI**, mỗi quyền mở các mục riêng |
 
 Mọi thành viên có thể vào **Insights khách → Việc nội bộ**. Phạm vi việc được xem và ai được giao việc cho ai còn phụ thuộc quan hệ quản lý. Xem [Việc nội bộ](/usage/internal-work).
+
+### Giao Dropship cho trưởng kho {#giao-dropship-cho-truong-kho}
+
+Quyền **Giao hàng Dropship** tách khỏi quyền **Đơn hàng**. Chọn mẫu **Trưởng kho** để người đó chỉ làm vận đơn, không thấy tab theo dõi đơn trong CRM.
+
+Khi tách quyền, ai đang có **Đơn hàng** được giữ đúng mức đó ở **Giao hàng Dropship**. Muốn chỉ trưởng kho tạo được vận đơn thì hạ mục này về **Xem** hoặc **Không** ở những người khác. Owner và Admin luôn có quyền này. Các mẫu Sales/CS vẫn kèm quyền này như trước, nên chỉnh lại sau khi chọn mẫu.
+
+Kết quả việc giao cho trợ lý có tra vận đơn từ trước khi tách quyền vẫn theo quyền **Đơn hàng** cũ. Việc giao từ nay theo quyền **Giao hàng Dropship**.
 
 ## Phòng ban và cấp giao việc
 

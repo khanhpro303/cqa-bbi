@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 30/12/2026 · Quyền riêng cho Giao hàng Dropship
+
+- **[Giao hàng Dropship](/admin/users#giao-dropship-cho-truong-kho)** là một quyền riêng trong bảng phân quyền, có mức Xem và Sửa, không còn đi chung với **Đơn hàng**.
+- Thêm mẫu **Trưởng kho**: chỉ làm vận đơn.
+- Ai đang có quyền Đơn hàng được giữ đúng mức đó ở Dropship. Muốn thu lại của ai thì chỉnh trong **Người dùng → Phân quyền**.
+- Hỏi CQA và trợ lý cá nhân tra, soạn và gán vận đơn theo quyền mới. Bot Zalo không đổi.
+- Áp dụng cả máy tính lẫn điện thoại.
+
 ## 30/12/2026 · Trả lời tin báo việc ngay trên Zalo
 
 - Người phụ trách trích dẫn tin báo việc trong chat riêng với bot rồi nhắn: bot [ghi vào đúng việc](/admin/staff-alerts#tra-loi-tin-bao-viec), báo người giao và xác nhận lại. Không cần từ khóa. Có trên Zalo cá nhân và Zalo OA.
