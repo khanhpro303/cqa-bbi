@@ -44,7 +44,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 - Bối cảnh lấy từ token và phạm vi AI: người yêu cầu, nhóm CRM / nhóm Zalo, kênh,
   mã khách hàng, agent, model, lượt khiếu nại hoặc việc nội bộ.
 - Khiếu nại / việc nội bộ mà tool tạo ra trong lượt (`customer_case_events`) tự
-  gắn vào phiên, hiện thành chip mở thẳng sang Insights khách.
+  gắn vào phiên, hiện thành chip mở thẳng sang Quản trị.
 - Tác vụ trình duyệt không ghi lại: trang đọc thẳng bảng `browser_tasks`. Nút
   duyệt, từ chối, xác nhận đã kiểm tra do backend gửi kèm phiên (`actions`),
   giao diện chỉ gọi đúng đường dẫn đó.

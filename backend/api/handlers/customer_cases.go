@@ -21,7 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-// ListCustomerCases lists complaint cases for the Insights khách page.
+// ListCustomerCases lists complaint cases for the Quản trị page.
 // Query: status (active = open + in_progress, the default; open,
 // in_progress, resolved, cancelled, all), type, severity, stream ("none" for
 // cases without one), q (title, customer
@@ -238,6 +238,12 @@ func GetCustomerCase(c *gin.Context) {
 			writeManagedWorkError(c, err)
 			return
 		}
+	}
+	if mentions, err := customerCaseMentions(ctx, conn, cases[0], events); err != nil {
+		// Without them the tags stay plain text.
+		log.Printf("[cases] tagged people of case %s: %v", cc.ID, err)
+	} else if len(mentions) > 0 {
+		response["mentions"] = mentions
 	}
 	if cc.CaseKind == customercases.CaseKindComplaint {
 		if alerts, err := customercases.CaseAlerts(ctx, tenantID, cc.ID); err == nil {

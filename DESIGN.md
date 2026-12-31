@@ -86,6 +86,8 @@ Scrollbars come from `styles/scrollbar.css`. A component sets no `scrollbar-widt
 
 The system log (`views/ActivityLogs.vue`) never shows an event code or a raw detail in its list. `components/activity-logs/events.ts` gives each code its area, icon and color, `story.ts` turns the detail the backend wrote into a sentence, and the names are `al_ev_<code>` in `i18n/activity-logs-*.ts`. A new event needs a name there; until it has one, the page falls back to a general name and shows the detail as it is. A sentence only says what the entry says. The original text stays in the details of the row, for support.
 
+A code that points to other work is `components/chat-memory/RelatedWorkLink.vue`: resting on it previews that work in place, pressing it opens it, and a touch screen gets the preview with a button. What goes wrong is told by the toast of the page. The people tagged in any text that came from a chat are drawn by `channels/MessageText.vue`, with the `mentions` the server sends beside the text.
+
 ## Accessibility
 
 Retain semantic buttons and links, visible `:focus-visible` outlines, meaningful labels, and keyboard navigation. Text and status colors must use theme tokens with adequate contrast. Wrapped content must not overlap, clip, or reorder its associated value.

@@ -82,7 +82,7 @@
             </v-expansion-panel-title>
             <v-expansion-panel-text>
               <div v-ascii-reveal="c.summary" class="text-body-2 mb-2">{{ c.summary || 'Chưa có tóm tắt.' }}
-                <span class="text-caption text-grey">({{ c.summary_source === 'ai' ? 'AI tóm tắt trong báo cáo' : c.summary_source === 'sessions' ? 'tóm tắt phiên Insights khách' : 'không có tóm tắt' }})</span>
+                <span class="text-caption text-grey">({{ c.summary_source === 'ai' ? 'AI tóm tắt trong báo cáo' : c.summary_source === 'sessions' ? 'tóm tắt phiên chat' : 'không có tóm tắt' }})</span>
               </div>
               <div v-if="c.open_issues.length" class="mb-2"><b>Chưa xử lý:</b>
                 <ul class="ml-5"><li v-for="x in c.open_issues" :key="x">{{ x }}</li></ul>

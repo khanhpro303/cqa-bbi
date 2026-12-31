@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Đối chiếu việc trùng ngay trên thẻ, module Quản trị
+
+- **[Mã việc có thể trùng](/usage/internal-work)** nay bấm được. Rê chuột để xem nhanh việc kia, bấm để mở. Trên điện thoại thì chạm vào mã rồi bấm **Mở việc này**. Có ở cả thẻ trên bảng Kanban và trong chi tiết việc.
+- **Tag hiện kèm ảnh đại diện** trong **Yêu cầu gốc** và **Nhật ký xử lý** của việc nội bộ và khiếu nại từ nhóm Zalo cá nhân, giống trang [Tin nhắn](/usage/messages).
+- **Insights khách đổi tên thành [Quản trị](/usage/customer-insights)**. Các tab, đường dẫn và quyền giữ nguyên.
+- Bot trả lời khách không đổi.
+
 ## 31/12/2026 · Trí nhớ AI giữ đúng lời dặn ở mọi kênh
 
 - **Lời dặn chặn được nhiều loại tin tự động hơn**: ngoài chiến dịch, [lời chào hàng trước, đối soát định kỳ, chăm sóc sau đơn, phí dropship và nhắc nợ khi khách xác nhận đơn](/admin/agent-memory-permissions#ai-da-chan) cũng hỏi AI trước khi gửi. Báo đơn, giao hàng, vận đơn vẫn gửi như cũ.
@@ -432,7 +439,7 @@ Bản tổng hợp đối chiếu với mã nguồn đến [PR #471](https://git
 
 | Nhóm | Nội dung đã bổ sung |
 | --- | --- |
-| Kênh và khách hàng | [Zalo cá nhân](/usage/personal-zalo), [Tin nhắn](/usage/messages), [Insights khách](/usage/customer-insights), [khiếu nại](/admin/complaint-cases) và [việc nội bộ](/usage/internal-work) |
+| Kênh và khách hàng | [Zalo cá nhân](/usage/personal-zalo), [Tin nhắn](/usage/messages), [Quản trị](/usage/customer-insights), [khiếu nại](/admin/complaint-cases) và [việc nội bộ](/usage/internal-work) |
 | Bán hàng | [CRM](/usage/crm), [chiến dịch](/usage/campaigns), [khuyến mãi](/admin/b2b-promotions), [gợi ý sản phẩm](/admin/recommendations) và [nhiệm vụ bán hàng](/usage/sales-missions) |
 | Đơn và giao nhận | [Theo dõi đơn đã báo](/usage/orders), [Dropship](/usage/dropship), [Goship](/admin/goship-shipping) và [đối soát định kỳ](/usage/reconciliation) |
 | Trợ lý | [Trợ lý của tôi](/admin/my-assistants), [Trí nhớ AI](/admin/agent-memory-permissions), [Google Drive](/admin/drive-knowledge), [Đồng nghiệp](/admin/dong-nghiep) và [tra số liệu trong app](/admin/app-read) |

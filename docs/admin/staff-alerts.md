@@ -48,7 +48,7 @@ Không tra được lúc gửi thì tin vẫn đi, với tên mà lượt chat �
 
 Việc nội bộ là các mục trên trang **Việc nội bộ**: nhân viên hoặc khách nhờ làm một việc cần theo dõi (soạn hàng, kiểm tồn, gọi xác nhận...). Bot tạo việc khi đọc tin trong nhóm hoặc chat riêng (Zalo OA, Zalo cá nhân, Internbot).
 
-Việc được tạo trực tiếp từ **Insights khách → Việc nội bộ** có luồng giao việc riêng: người tạo chọn người phụ trách, kênh nhắn riêng hoặc nhóm nội bộ, hạn và lịch nhắc ngay trong biểu mẫu. Cài đặt **Báo việc nội bộ mới** bên dưới áp dụng cho việc bot ghi nhận từ hội thoại và các cập nhật được định tuyến theo luồng.
+Việc được tạo trực tiếp từ **Quản trị → Việc nội bộ** có luồng giao việc riêng: người tạo chọn người phụ trách, kênh nhắn riêng hoặc nhóm nội bộ, hạn và lịch nhắc ngay trong biểu mẫu. Cài đặt **Báo việc nội bộ mới** bên dưới áp dụng cho việc bot ghi nhận từ hội thoại và các cập nhật được định tuyến theo luồng.
 
 Cài đặt ở tab **Việc nội bộ** của Sửa kênh, riêng với khiếu nại và bàn giao, nhưng một luồng có thể dùng chung nhóm với luồng khiếu nại.
 
@@ -106,6 +106,6 @@ Khi đọc hội thoại, AI thấy tin mới, tin được trích dẫn, vài t
 | Chỉ trả lời hay giải thích, không rõ của việc nào và không còn việc cần ai làm | Không tạo thẻ |
 | Cảm ơn, "dạ", hỏi tiến độ hoặc nhắc lại mà không có gì mới | Không ghi gì |
 
-Khi kênh bật **Báo việc nội bộ mới**, dòng này cũng nằm trong tin báo. Đối chiếu thấy trùng thì hủy thẻ mới, không trùng thì xử lý như việc bình thường. Bot không tự gộp và không tự đóng thẻ. Tin gửi qua Internbot, tin bot đang chuyển cho nhân viên và tin nhân viên gọi bot nhờ chuyển việc thì chỉ ghi vào thẻ cũ khi có trích dẫn hoặc mã việc, để giữ bản nháp trả lời và tin bàn giao. AI có thể hiểu nhầm một yêu cầu mới là tin nói tiếp; khi đó nội dung tin nằm trong lịch sử của thẻ cũ (ảnh không kèm chữ thì lưu mô tả AI đọc được).
+Khi kênh bật **Báo việc nội bộ mới**, dòng này cũng nằm trong tin báo. Trên thẻ, [rê chuột hoặc bấm vào mã việc](/usage/internal-work) để đối chiếu. Thấy trùng thì hủy thẻ mới, không trùng thì xử lý như việc bình thường. Bot không tự gộp và không tự đóng thẻ. Tin gửi qua Internbot, tin bot đang chuyển cho nhân viên và tin nhân viên gọi bot nhờ chuyển việc thì chỉ ghi vào thẻ cũ khi có trích dẫn hoặc mã việc, để giữ bản nháp trả lời và tin bàn giao. AI có thể hiểu nhầm một yêu cầu mới là tin nói tiếp; khi đó nội dung tin nằm trong lịch sử của thẻ cũ (ảnh không kèm chữ thì lưu mô tả AI đọc được).
 
 Tin AI tự ghi vào thẻ cũ chỉ báo **Cập nhật việc** khi kênh bật **Báo việc nội bộ mới** và người nhắn là khách, hoặc tin có tag nhân viên. Nhân viên trao đổi với nhau thì chỉ ghi vào thẻ, không báo. Cách AI phân loại sửa ở prompt **Zalo phân loại và phân công việc nội bộ**.

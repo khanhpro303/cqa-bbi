@@ -243,6 +243,7 @@
       @deleted="caseDeleted"
       @open-session="id => emit('open-session', id)"
       @open-conversation="c => emit('open-conversation', c)"
+      @open-related="open"
     />
     <InternalWorkAssigneesDialog
       v-if="internalWork && canManageAssignees"

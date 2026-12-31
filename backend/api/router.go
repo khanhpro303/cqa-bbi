@@ -729,7 +729,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.DELETE("/chat-memory/sessions/:sessionId", middleware.RequirePermission("messages", "d"), handlers.DeleteChatSession(cfg))
 			tenant.GET("/chat-memory/sessions/:sessionId/messages", middleware.RequirePermission("messages", "r"), handlers.GetChatSessionMessages)
 			tenant.POST("/chat-memory/sessions/:sessionId/resummarize", middleware.RequirePermission("messages", "w"), handlers.ResummarizeChatSession)
-			// Complaint cases (Insights khách → Khiếu nại).
+			// Complaint cases (Quản trị → Khiếu nại).
 			tenant.GET("/customer-cases", middleware.RequirePermission("cases", "r"), handlers.ListCustomerCases)
 			tenant.GET("/customer-cases/:caseId", middleware.RequirePermission("cases", "r"), handlers.GetCustomerCase)
 			tenant.GET("/customer-cases/:caseId/images/:imageId", middleware.RequirePermission("cases", "r"), handlers.GetCustomerCaseImage)

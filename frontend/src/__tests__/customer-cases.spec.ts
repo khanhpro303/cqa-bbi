@@ -274,7 +274,7 @@ describe('Complaint cases panel', () => {
 
     const dialog = shallowMount(CaseDialog, {
       props: { modelValue: true, tenantId: 't1', caseId: 'iw-legacy', caseKind: 'internal_work', canManageAssignees: false },
-      global: { mocks: { $t: (k: string) => k } },
+      global: { mocks: { $t: (k: string) => k }, stubs: { MessageText: false } },
     })
     await flushPromises()
     const dialogHtml = dialog.html()
@@ -344,7 +344,7 @@ describe('Complaint cases panel', () => {
 
     const dialog = shallowMount(CaseDialog, {
       props: { modelValue: true, tenantId: 't1', caseId: 'iw-open', caseKind: 'internal_work', canManageAssignees: false },
-      global: { mocks: { $t: (k: string) => k } },
+      global: { mocks: { $t: (k: string) => k }, stubs: { MessageText: false } },
     })
     await flushPromises()
     const opened = dialog.get('[data-testid="case-event-opened"]').text()

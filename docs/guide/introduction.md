@@ -9,7 +9,7 @@
 | Đọc khách nói gì và trả lời khách | [Tin nhắn](/usage/messages) → lọc theo kênh → mở hội thoại |
 | Tìm khách Messenger đang chờ hoặc quá hạn | [Chất lượng CSKH](/usage/service-quality) → xem hàng chờ |
 | Kiểm tra nhân viên đã phân loại chưa | Xem nguồn của Fanpage rồi chọn [nhãn Meta Inbox](/usage/meta-inbox-labels) hoặc [tag Pancake](/usage/pancake) |
-| Tìm nội dung đã tóm tắt, lưu ý về khách | [Insights khách](/usage/customer-insights) → Hồ sơ khách hoặc Phiên chat |
+| Tìm nội dung đã tóm tắt, lưu ý về khách | [Quản trị](/usage/customer-insights) → Hồ sơ khách hoặc Phiên chat |
 | Theo dõi một phản ánh đến khi giải quyết | [Khiếu nại](/admin/complaint-cases) → kiểm tra nội dung và trạng thái từng vụ |
 | Giao đồng nghiệp kiểm tra và báo kết quả | [Việc nội bộ](/usage/internal-work) → chọn người nhận và hạn |
 

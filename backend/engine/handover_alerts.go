@@ -457,7 +457,7 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 		fmt.Fprintf(&b, "%s nói: \"%s\"\n", senderNoun(a.Staff), truncateRunes(ev, 300))
 	}
 	if a.ImageCount > 0 {
-		fmt.Fprintf(&b, "Ảnh %s gửi: %d ảnh (xem ở trang Insights khách → Khiếu nại)\n", strings.ToLower(senderNoun(a.Staff)), a.ImageCount)
+		fmt.Fprintf(&b, "Ảnh %s gửi: %d ảnh (xem ở trang Quản trị → Khiếu nại)\n", strings.ToLower(senderNoun(a.Staff)), a.ImageCount)
 	}
 	if a.Kind != "created" && a.StatusLabel != "" {
 		fmt.Fprintf(&b, "Trạng thái: %s\n", a.StatusLabel)

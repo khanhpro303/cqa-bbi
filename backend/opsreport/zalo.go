@@ -131,7 +131,7 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		c.CustomerMessages, c.BotMessages, c.StaffMessages, c.outside = a.Customer, a.Bot, a.Staff, a.Outside
 	}
 
-	// 2. Chatbot sessions active in the day (Insights khách summaries).
+	// 2. Chatbot sessions active in the day (Quản trị summaries).
 	var sessions []models.ChatSession
 	if err := database.Where("tenant_id = ? AND channel_id IN ? AND last_activity_at >= ? AND started_at < ?", tenantID, ids, from, to).
 		Order("started_at ASC").Find(&sessions).Error; err != nil {

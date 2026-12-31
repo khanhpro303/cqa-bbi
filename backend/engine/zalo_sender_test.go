@@ -20,7 +20,7 @@ func TestNoticesNameStaffAsStaff(t *testing.T) {
 	session := BuildSessionIssueAlertMessage(SessionIssueAlert{Staff: true, CustomerName: "Minh Khôi", Issues: []SessionIssue{{Type: "staff_request", Detail: "cần kế toán", Evidence: "cho em gặp kế toán"}}}, at)
 	report := BuildCaseAlertMessage(CaseAlert{Kind: "followup", Staff: true, ReporterName: "Minh Khôi", Evidence: "vẫn chưa được", ImageCount: 1}, at)
 	for name, msg := range map[string]string{"handover": handover, "work": work, "session": session, "case": report} {
-		if !strings.Contains(msg, "\nNhân viên: Minh Khôi\n") || strings.Contains(strings.ReplaceAll(msg, "trang Insights khách", ""), "hách") || strings.Contains(msg, "chưa xác minh") {
+		if !strings.Contains(msg, "\nNhân viên: Minh Khôi\n") || strings.Contains(msg, "hách") || strings.Contains(msg, "chưa xác minh") {
 			t.Errorf("%s:\n%s", name, msg)
 		}
 	}

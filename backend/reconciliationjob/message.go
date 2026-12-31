@@ -233,7 +233,7 @@ func cleanAIText(answer string, limit int, zalo bool) (string, error) {
 	return clipRunes(text, limit), nil
 }
 
-// insight is what the AI reads about a customer: the "Insights khách" data
+// insight is what the AI reads about a customer: the "Quản trị" data
 // (profile, recent chat summaries, open complaints) for the code.
 type insight struct {
 	Card     string         `json:"the_khach,omitempty"`

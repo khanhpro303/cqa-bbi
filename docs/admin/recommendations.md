@@ -4,7 +4,7 @@ CQA có thể gợi ý mặt hàng hợp với lịch sử mua, sản phẩm th�
 
 | Cần làm gì? | Mở ở đâu? |
 | --- | --- |
-| Xem gợi ý cho một khách | [Insights khách](/usage/customer-insights) → Gợi ý sản phẩm. Cần Owner hoặc Admin có quyền xem Gợi ý sản phẩm và Đơn hàng. |
+| Xem gợi ý cho một khách | [Quản trị](/usage/customer-insights) → Gợi ý sản phẩm. Cần Owner hoặc Admin có quyền xem Gợi ý sản phẩm và Đơn hàng. |
 | Chỉnh cách xếp hạng, nhắc nhập lại hoặc mua kèm | **Gợi ý sản phẩm**. Cần quyền Sửa của tính năng này để lưu. Ô thử dành cho Owner hoặc Admin có quyền xem cả Gợi ý sản phẩm và Đơn hàng. |
 | Kiểm tra nguồn, lịch, lần làm mới và lỗi | [Tác vụ AI](/usage/jobs) → Gợi ý sản phẩm. Chỉ Owner chọn nguồn bán hàng. |
 | Sửa ghi chú tư vấn hoặc ảnh cho một dòng hàng | [Tài liệu chatbot → Sản phẩm](/admin/knowledge-base) |

@@ -2,7 +2,7 @@
   <div>
     <h3 class="text-h6 mb-2">Nội dung báo cáo</h3>
     <div class="text-body-2 text-grey-darken-1 mb-4">
-      Báo cáo đọc dữ liệu đã có: tóm tắt phiên của Insights khách, Khiếu nại, đơn Cloudify khách đã xác nhận,
+      Báo cáo đọc dữ liệu đã có: tóm tắt phiên chat trong Quản trị, Khiếu nại, đơn Cloudify khách đã xác nhận,
       Messenger Insights (tiềm năng, nhu cầu) và Chất lượng CSKH. AI chỉ tóm tắt hội thoại Zalo chưa có tóm tắt và
       viết phần tổng quan, nhận xét.
     </div>

@@ -6,7 +6,7 @@ import "time"
 // (a complaint, a defective product, a wrong delivery, a payment mistake...).
 // The chatbot opens it through the complaint_record MCP tool, the chat-memory
 // summarizer opens it from a session issue the bot missed, and staff manage it
-// on the Insights khách page. A new report about the same problem is added to
+// on the Quản trị page. A new report about the same problem is added to
 // the open case when the source identifies that case (see customercases.Report).
 type CustomerCase struct {
 	ID        string `gorm:"type:char(36);primaryKey" json:"id"`

@@ -12,7 +12,7 @@ import { computed } from 'vue'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import { channelKindColor } from './labels'
 
-// Which bot and channel a memory row comes from (Insights khách shows the
+// Which bot and channel a memory row comes from (Quản trị shows the
 // memory of Zalo OA, personal Zalo chatbot and Internbot together).
 const props = defineProps<{ kind?: string; name?: string; channelId?: string }>()
 const color = computed(() => channelKindColor(props.kind))

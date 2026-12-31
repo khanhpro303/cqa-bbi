@@ -26,7 +26,7 @@ export default {
   al_area_assistant: 'Personal assistants',
   al_area_app_chat: 'In-app chat',
   al_area_assistant_chat: 'Personal assistants on Zalo',
-  al_area_memory: 'Customer insights',
+  al_area_memory: 'Chat sessions and customer profiles',
   al_area_banner: 'Home banner',
   al_area_log: 'Activity logs',
   al_area_other: 'Other event',

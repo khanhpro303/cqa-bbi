@@ -39,7 +39,7 @@ export default defineConfig({
           { text: 'Chất lượng CSKH Messenger', link: '/usage/service-quality' },
           { text: 'Nhãn Meta Inbox', link: '/usage/meta-inbox-labels' },
           { text: 'Tag Pancake', link: '/usage/pancake' },
-          { text: 'Insights khách', link: '/usage/customer-insights' },
+          { text: 'Quản trị', link: '/usage/customer-insights' },
           { text: 'Khiếu nại', link: '/admin/complaint-cases' },
           { text: 'Việc nội bộ', link: '/usage/internal-work' },
           { text: 'Tin báo nhân viên', link: '/admin/staff-alerts' },

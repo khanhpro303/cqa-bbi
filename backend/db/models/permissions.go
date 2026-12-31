@@ -10,7 +10,7 @@ import (
 const (
 	PermChannels  = "channels"  // Kênh chat
 	PermMessages  = "messages"  // Hội thoại: tin nhắn, hồ sơ và phiên chat
-	PermCases     = "cases"     // Khiếu nại (Insights khách)
+	PermCases     = "cases"     // Khiếu nại (Quản trị)
 	PermReports   = "reports"   // Báo cáo vận hành
 	PermJobs      = "jobs"      // Công việc phân tích
 	PermCRM       = "crm"       // CRM: nhóm, khách, chiến dịch

@@ -16,7 +16,7 @@ Mở **Tác vụ AI → Tạo tác vụ mới**, chọn **Báo cáo vận hành 
 
 Nếu không chọn kênh đầu vào, báo cáo lấy tất cả kênh Zalo và Fanpage mà tác vụ được phép đọc.
 
-Nội dung báo cáo dựa trên dữ liệu đã có như tóm tắt Insights khách, khiếu nại, đơn đã xác nhận, Messenger Insights và Chất lượng CSKH. AI tóm tắt thêm hội thoại Zalo chưa có tóm tắt và viết phần tổng quan hoặc nhận xét.
+Nội dung báo cáo dựa trên dữ liệu đã có như tóm tắt phiên chat trong Quản trị, khiếu nại, đơn đã xác nhận, Messenger Insights và Chất lượng CSKH. AI tóm tắt thêm hội thoại Zalo chưa có tóm tắt và viết phần tổng quan hoặc nhận xét.
 
 ## Xem trước và gửi thủ công
 
@@ -37,7 +37,7 @@ Báo cáo lập trước bản cập nhật 31/12/2026 còn tính cả chat củ
 
 Phần Zalo hiển thị tổng số nhóm hoặc khách có trao đổi, tin khách, tin nhân viên, tin bot, khiếu nại, vấn đề chưa xử lý và đơn đã xác nhận.
 
-Bạn có thể lọc **Cần xử lý**, **Có đơn**, hoặc tìm theo tên nhóm và mã khách hàng. Mở từng nhóm để xem tóm tắt, vấn đề chưa xử lý, vấn đề đã xử lý, khiếu nại và đơn được xác nhận. Nhãn nguồn cho biết tóm tắt đến từ AI của báo cáo hay từ phiên Insights khách.
+Bạn có thể lọc **Cần xử lý**, **Có đơn**, hoặc tìm theo tên nhóm và mã khách hàng. Mở từng nhóm để xem tóm tắt, vấn đề chưa xử lý, vấn đề đã xử lý, khiếu nại và đơn được xác nhận. Nhãn nguồn cho biết tóm tắt đến từ AI của báo cáo hay từ phiên chat trong Quản trị.
 
 ## Đọc báo cáo Messenger
 

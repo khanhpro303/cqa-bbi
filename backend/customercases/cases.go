@@ -7,7 +7,7 @@
 // semantically compared with an authorized case identified by the original
 // message or receipt code. An actionable report without an established match
 // opens a new case.
-// Staff manage cases on the Insights khách page.
+// Staff manage cases on the Quản trị page.
 package customercases
 
 import (
