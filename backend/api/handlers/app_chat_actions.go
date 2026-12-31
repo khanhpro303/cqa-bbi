@@ -300,7 +300,11 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 		if len(missed) > 0 {
 			whom = strings.Join(missed, ", ")
 		}
-		card.add("note", "Chưa chặn được tin hệ thống tự gửi, vì bạn không phụ trách "+whom+" trong CRM. Muốn chặn thì lưu cho toàn công ty.")
+		how := "Muốn chặn thì lưu cho toàn công ty."
+		if !viewer.Manager {
+			how = "Muốn chặn thì nhờ người phụ trách khách dạy, hoặc nhờ người có quyền Cấu hình AI (ghi) lưu cho toàn công ty."
+		}
+		card.add("note", "Chưa chặn được tin hệ thống tự gửi, vì bạn không phụ trách "+whom+" trong CRM. "+how)
 	}
 	stored, err := json.Marshal(in)
 	return appChatDraft{Arguments: stored, Card: card}, nil, err

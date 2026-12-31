@@ -126,14 +126,14 @@ func (v Viewer) Valid() bool {
 }
 
 // Owns reports whether m is v's personal memory. The app user who taught it
-// owns it; the Zalo staff record it was taught on decides only when no user
-// is known on either side, because a record can be given to somebody else.
-// ownerSQL says the same.
+// owns it, wherever they chat from. The Zalo staff record it was taught on
+// decides only for what was taught without an account, because a record can be
+// given to somebody else (Relink). ownerSQL says the same.
 func (v Viewer) Owns(m models.AgentMemory) bool {
 	if m.Scope != models.AgentMemoryPersonal {
 		return false
 	}
-	if m.OwnerUserID != "" && v.UserID != "" {
+	if m.OwnerUserID != "" {
 		return m.OwnerUserID == v.UserID
 	}
 	return m.OwnerStaffID != "" && slices.Contains(v.StaffIDs, m.OwnerStaffID)
@@ -671,36 +671,37 @@ func extend(ctx context.Context, m models.AgentMemory, topics []string, guards b
 // Update changes a memory from the app. The viewer must be allowed to change
 // it; moving a memory to company scope needs a manager. The edit makes it a
 // person's memory (Origin manual), so the app stops marking it as AI-written.
-func Update(ctx context.Context, v Viewer, id string, n Note) (models.AgentMemory, error) {
+// Of Saved it fills the memory and what was given but not kept.
+func Update(ctx context.Context, v Viewer, id string, n Note) (Saved, error) {
 	if db.DB == nil {
-		return models.AgentMemory{}, errNoDB
+		return Saved{}, errNoDB
 	}
 	var m models.AgentMemory
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND status = ?", id, v.TenantID, models.AgentMemoryActive).
 		Take(&m).Error; err != nil {
-		return m, ErrNotFound
+		return Saved{}, ErrNotFound
 	}
 	if !v.mayEdit(m) {
-		return m, ErrForbidden
+		return Saved{}, ErrForbidden
 	}
 	content := clean(n.Content, MaxContentRunes+1)
 	if content == "" || utf8.RuneCountInString(content) > MaxContentRunes {
-		return m, ErrInvalid
+		return Saved{}, ErrInvalid
 	}
 	scope := n.Scope
 	if scope == "" {
 		scope = m.Scope
 	}
 	if scope != models.AgentMemoryPersonal && scope != models.AgentMemoryCompany {
-		return m, ErrInvalid
+		return Saved{}, ErrInvalid
 	}
 	if scope == models.AgentMemoryCompany && !v.Manager {
-		return m, ErrCompanyScope
+		return Saved{}, ErrCompanyScope
 	}
-	topics, _ := normalizeTopics(ctx, v.TenantID, n.Topics)
-	codes, _, err := noteCodes(n.CustomerCodes)
+	topics, ignored := normalizeTopics(ctx, v.TenantID, n.Topics)
+	codes, badCodes, err := noteCodes(n.CustomerCodes)
 	if err != nil {
-		return m, err
+		return Saved{}, err
 	}
 	if len(topics) > MaxTopics {
 		topics = topics[:MaxTopics]
@@ -720,10 +721,10 @@ func Update(ctx context.Context, v Viewer, id string, n Note) (models.AgentMemor
 	if err := db.DB.WithContext(ctx).Model(&m).
 		Select("content", "customer_codes", "topics", "guards_actions", "origin", "scope", "updated_at", "owner_user_id", "owner_staff_id").
 		Updates(&m).Error; err != nil {
-		return m, err
+		return Saved{}, err
 	}
 	invalidate(v.TenantID)
-	return m, nil
+	return Saved{Memory: m, IgnoredTopics: ignored, IgnoredCodes: badCodes}, nil
 }
 
 // Forget archives the memory ref (an id or its first 8 characters).
@@ -850,7 +851,7 @@ func ownerSQL(v Viewer) (string, []any) {
 	case v.UserID != "":
 		return "owner_user_id = ?", []any{v.UserID}
 	default:
-		return "owner_staff_id IN ?", []any{v.StaffIDs}
+		return "(owner_user_id = '' AND owner_staff_id IN ?)", []any{v.StaffIDs}
 	}
 }
 

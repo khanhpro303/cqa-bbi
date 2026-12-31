@@ -931,7 +931,7 @@ export default {
   sm_lot_page_size: 'SKUs per page',
   sm_event_opening: 'Bot wrote to the customer first',
   sm_open_title: 'Bot writes first',
-  sm_open_hint: 'When the mission runs (on save or at the start time), the bot writes an opening offer and messages the customer first. In a busy chat it waits for 15 quiet minutes; if it cannot write, it asks the person in charge. The floor price is never in it.',
+  sm_open_hint: 'When the mission runs (on save or at the start time), the bot writes an opening offer and messages the customer first. In a busy chat it waits for 15 quiet minutes; if it cannot write, or the AI holds the message because of what it was taught about the customer, it asks the person in charge. The floor price is never in it.',
   sm_open_pick_customer: 'Pick a customer to see where the bot can write.',
   sm_open_none: 'This customer has no chat the bot can write in (a Zalo OA may only write within 7 days of the customer\'s last message). The bot will wait for the customer.',
   sm_open_where: 'Where the bot writes',

@@ -502,7 +502,7 @@
             variant="tonal"
             prepend-icon="mdi-book-refresh"
             :loading="busyAccountingId === selectedShipment.id"
-            @click="refreshAccounting(selectedShipment)"
+            @click="selectedShipment.debt_state === 'qr_held' ? (heldShipment = selectedShipment) : refreshAccounting(selectedShipment)"
           >
             {{ t(selectedShipment.debt_state === 'qr_held' ? 'dropship_send_held_qr' : 'dropship_accounting_refresh') }}
           </v-btn>
@@ -568,6 +568,21 @@
             :disabled="loadingIdentity || !identityReady || savingIdentity" @click="saveIdentity">
             {{ identityTitle }}
           </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog :model-value="!!heldShipment" max-width="480" @update:model-value="open => { if (!open) heldShipment = null }">
+      <v-card data-testid="dropship-held">
+        <v-card-title class="text-wrap">{{ t('dropship_held_title') }}</v-card-title>
+        <v-card-text>
+          <p>{{ t('dropship_held_text', { amount: money(heldShipment?.debt_amount || 0), code: heldShipment?.customer_code }) }}</p>
+          <p class="text-medium-emphasis mt-2 mb-0">{{ t('campaign_held_where') }}</p>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="heldShipment = null">{{ t('cancel') }}</v-btn>
+          <v-btn color="warning" variant="flat" data-testid="dropship-held-send" @click="sendHeldQr">{{ t('dropship_send_held_qr') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1245,7 +1260,7 @@ onUnmounted(() => freshTimers.forEach(timer => clearTimeout(timer)))
 
 // Escape closes the detail sheet, as it does a dialog.
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !shareOpen.value) detailOpen.value = false
+  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !heldShipment.value && !shareOpen.value) detailOpen.value = false
 }
 watch(detailOpen, open => {
   if (open) window.addEventListener('keydown', closeOnEscape)
@@ -1626,6 +1641,14 @@ const accountingReviewStates = new Set([
 
 function canRefreshAccounting(shipment: Shipment) {
   return accounting.enabled && isAdmin.value && !shipment.sandbox && accountingReviewStates.has(shipment.debt_state)
+}
+
+/** Asked about: the AI held its VietQR (qr_held). */
+const heldShipment = ref<Shipment | null>(null)
+function sendHeldQr() {
+  const shipment = heldShipment.value
+  heldShipment.value = null
+  if (shipment) refreshAccounting(shipment)
 }
 
 async function refreshAccounting(shipment: Shipment) {

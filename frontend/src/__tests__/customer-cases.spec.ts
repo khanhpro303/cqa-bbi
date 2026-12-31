@@ -610,6 +610,18 @@ describe('Complaint cases panel', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'user-chau' })
     expect(vm.whitelist[0].user_id).toBe('user-chau')
     expect(wrapper.emitted('saved')).toBeTruthy()
+
+    // Somebody taught the AI on this Zalo before: ask who uses it now.
+    vm.whitelist[0].user_id = ''
+    mocks.put.mockRejectedValueOnce({ response: { status: 409, data: { error: 'memory_owner_unconfirmed', taught: 2 } } })
+    const linking = vm.mapWhitelistUser(vm.whitelist[0], 'user-chau')
+    await flushPromises()
+    expect(vm.handover).toMatchObject({ zalo: 'Bbi - Châu', user: 'Châu', taught: 2 })
+    vm.answerHandover(true)
+    await linking
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'user-chau', same_person: true })
+    expect(vm.whitelist[0].user_id).toBe('user-chau')
+    expect(vm.error).toBe('')
   })
 
   it('uses plain inline user pickers and filters long whitelist lists in InternalWorkAssigneesDialog', async () => {

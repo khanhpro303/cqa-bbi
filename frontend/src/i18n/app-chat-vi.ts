@@ -507,7 +507,7 @@ export default {
   apc_m_company: 'Cập nhật dữ liệu',
 
   // Điều cần biết trước khi bấm
-  apc_e_campaign_send_now: 'Tin gửi ngay tới mọi nhóm trên và không thu hồi được. Chiến dịch nháp hoặc tạm dừng sẽ chạy lại theo lịch.',
+  apc_e_campaign_send_now: 'Tin gửi ngay tới mọi nhóm trên, trừ khách AI giữ lại, và không thu hồi được. Chiến dịch nháp hoặc tạm dừng sẽ chạy lại theo lịch.',
   apc_e_campaign_delete: 'Xóa hẳn, không khôi phục được.',
   apc_e_document_edit: 'Có nội dung mới thì nội dung cũ bị thay toàn bộ.',
   apc_e_group_owners: 'Danh sách mới thay cho danh sách hiện tại. Chủ nhóm nhận riêng đơn có giá.',

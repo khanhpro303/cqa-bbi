@@ -7,7 +7,7 @@
 1. Mở **Trí nhớ AI → Ghi nhớ → Thêm ghi nhớ**. Viết một chỉ dẫn cụ thể, ví dụ “Khi tóm tắt công việc cho tôi, đưa việc quá hạn lên đầu”.
 2. Chọn **Cá nhân** nếu chỉ áp dụng cho mình. Chọn **Toàn công ty** khi có quyền và chỉ dẫn phù hợp với mọi người.
 3. Nếu chỉ dẫn gắn với khách cụ thể, nhập đúng **Mã khách liên quan** rồi nhấn Enter. Chỉ cần mã, không cần tên. Có thể chọn **Chuyên đề playbook** để gắn với một hướng dẫn nghiệp vụ.
-4. Bấm **Lưu**. App báo ngay nếu có mã khách không nhận được, hoặc nếu tin tự động chưa xét tới ghi nhớ này. Tìm lại theo nội dung, phạm vi hoặc nguồn ghi. Khi quy tắc hết hiệu lực, dùng **Bỏ ghi nhớ** để AI ngừng dùng.
+4. Bấm **Lưu**. App báo ngay nếu có mã khách sai dạng. Với ghi nhớ hạn chế tin tự động, app báo cả khi nó chưa chặn được tin nào. Tìm lại theo nội dung, phạm vi hoặc nguồn ghi. Khi quy tắc hết hiệu lực, dùng **Bỏ ghi nhớ** để AI ngừng dùng.
 
 Người có quyền [Train second brain](./drive-knowledge.md#train-bang-chat) nhắn bot “ghi nhớ” một quy định hay quy trình chung của công ty thì bot ghi vào kho ghi chú Google Drive, không vào trang này. Muốn bot giữ ở đây thì nói rõ là bot cần nhớ hoặc làm theo.
 
@@ -26,11 +26,12 @@ Trước khi tự nhắn khách, app hỏi AI xem có trái với điều đã d
 | [Lời chào hàng trước](/usage/sales-missions) của nhiệm vụ bán hàng | Bot hỏi người phụ trách nhiệm vụ |
 | [Gửi đối soát định kỳ](/usage/reconciliation#kiem-tra-va-gui) | Báo cáo lượt gửi và cảnh báo Zalo của kênh. Gửi bằng email thì xem ở trang tác vụ. Bấm **AI đang giữ … khách · Gửi lại** |
 | [Nhắc phí vận chuyển Dropship](/usage/dropship#cong-no-phi-van-chuyen) | Cảnh báo Zalo của kênh. Owner hoặc Admin mở vận đơn, bấm **Vẫn gửi VietQR** |
-| Nhắc nợ sau khi khách xác nhận đơn | Nhóm nội bộ của kênh nhận tin thay khách |
+| Nhắc nợ sau khi khách xác nhận đơn | Nhóm nội bộ của kênh nhận tin thay khách, kèm lý do |
 
 - Tin về chính đơn của khách như báo đơn, giao hàng, vận đơn không hỏi AI. Tin nhân viên tự bấm gửi cũng vậy, trừ **Gửi ngay** của chiến dịch và đối soát.
 - Không có ghi nhớ liên quan thì tin đi ngay, không tốn lượt gọi AI. AI không trả lời được thì tin được giữ lại cho người xem.
-- **Ghi nhớ cá nhân chỉ được xét với khách mà người dạy phụ trách trên CRM**. Dạy cho khách người khác phụ trách thì app và bot nói ngay là chưa có tác dụng. Khi đó nhờ người phụ trách dạy, hoặc lưu phạm vi **Toàn công ty**.
+- Cảnh báo Zalo đi tới [nơi nhận bàn giao của kênh](./staff-alerts.md). Kênh chưa đặt nơi nhận thì chỉ xem được ở tab **AI đã chặn**.
+- **Ghi nhớ cá nhân chỉ được xét với khách mà người dạy phụ trách trên CRM**. Dạy điều hạn chế tin tự động cho khách người khác phụ trách thì app và bot nói ngay là chưa có tác dụng. Khi đó nhờ người phụ trách dạy, hoặc lưu phạm vi **Toàn công ty**.
 - App so theo mã khách, bỏ phần tên phía sau. “S084” và “S084 - Chợ Bảo Hộ” dùng chung ghi nhớ.
 
 Người có quyền **CRM · Xem** thấy tab **AI đã chặn**. Dùng bộ lọc **Chỉ việc bị giữ**, đối chiếu loại tin, ghi nhớ liên quan và gợi ý xử lý. Đây là nơi xem quyết định, không phải nút gửi lại tin.
@@ -54,4 +55,4 @@ nhớ đi kèm kết quả tool, trang Trí nhớ AI và hồ sơ khách. [Trợ
 (không còn trong workspace) không còn quyền nào, kể cả khi Zalo vẫn liên kết.
 
 Ghi nhớ cá nhân theo tài khoản, không theo Zalo. Gắn một Zalo của nhân viên sang tài khoản khác thì người mới không thấy
-ghi nhớ của người cũ. Lúc gắn, app hỏi bạn [có phải vẫn là một người](./users.md#lien-ket-zalo-da-day-bot).
+ghi nhớ của người cũ. Gỡ liên kết thì Zalo đó cũng không đọc được nữa. Lúc gắn, app hỏi bạn [có phải vẫn là một người](./users.md#lien-ket-zalo-da-day-bot).

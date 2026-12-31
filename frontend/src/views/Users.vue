@@ -423,19 +423,7 @@
       </v-card>
     </v-dialog>
 
-    <!-- Who uses the Zalo now, when somebody taught the AI on it before -->
-    <v-dialog :model-value="!!handover" max-width="480" @update:model-value="open => { if (!open) answerHandover(null) }">
-      <v-card class="cqa-dialog" data-testid="whitelist-handover">
-        <v-card-title>{{ $t('users_whitelist_handover_title', { name: handover?.zalo }) }}</v-card-title>
-        <v-card-text>{{ $t('users_whitelist_handover_text', { name: handover?.zalo, count: handover?.taught, user: handover?.user }) }}</v-card-text>
-        <v-card-actions class="flex-wrap ga-2">
-          <v-btn variant="text" @click="answerHandover(null)">{{ $t('cancel') }}</v-btn>
-          <v-spacer />
-          <v-btn variant="tonal" @click="answerHandover(false)">{{ $t('users_whitelist_handover_new') }}</v-btn>
-          <v-btn color="teal" variant="flat" @click="answerHandover(true)">{{ $t('users_whitelist_handover_same') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <WhitelistHandoverDialog :handover="handover" @answer="answerHandover" />
 
     <!-- Remove confirm -->
     <v-dialog v-model="removeDialog" max-width="440">
@@ -512,6 +500,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
+import { useWhitelistLink } from '../composables/useWhitelistLink'
 import { buildSystemUserOptions, matchesFoldedSearch } from '../components/chat-memory/labels'
 import { safeAvatarUrl } from '../utils/avatar'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
@@ -521,6 +510,7 @@ import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog
 import PermissionEditor from '../components/users/PermissionEditor.vue'
 import StaffOrg from '../components/users/org/StaffOrg.vue'
 import UserSelect from '../components/users/UserSelect.vue'
+import WhitelistHandoverDialog from '../components/users/WhitelistHandoverDialog.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
@@ -789,34 +779,15 @@ function mayUnlink(items: { name: string }[]) {
   return false
 }
 
-/** Asked by the server: the Zalo has personal memories taught before this link. */
-const handover = ref<{ zalo: string; user: string; taught: number; answer: (same: boolean | null) => void } | null>(null)
-function answerHandover(same: boolean | null) {
-  const asked = handover.value
-  handover.value = null
-  asked?.answer(same)
-}
+const { handover, answerHandover, linkWhitelist } = useWhitelistLink()
 
-/** Links a Zalo to a user; null when the person took it back at the question. */
-async function linkWhitelist(id: string, userId: string): Promise<any | null> {
-  const url = `/tenants/${tenantId.value}/zalo-whitelist/${id}/user`
-  try {
-    return (await api.put(url, { user_id: userId })).data
-  } catch (err: any) {
-    if (err.response?.data?.error !== 'memory_owner_unconfirmed') throw err
-    const user = userStore.users.find(u => u.user_id === userId)
-    const same = await new Promise<boolean | null>(answer => {
-      handover.value = {
-        zalo: whitelist.value.find(w => w.id === id)?.name || '', user: user?.name || user?.email || '',
-        taught: err.response.data.taught, answer,
-      }
-    })
-    if (same === null) {
-      keptLinks.value++
-      return null
-    }
-    return (await api.put(url, { user_id: userId, same_person: same })).data
-  }
+/** Links a Zalo to a user; null when the person took it back at the server's question. */
+async function linkToUser(id: string, userId: string): Promise<any | null> {
+  const user = userStore.users.find(u => u.user_id === userId)
+  const data = await linkWhitelist(`/tenants/${tenantId.value}/zalo-whitelist/${id}/user`, userId,
+    { zalo: whitelist.value.find(w => w.id === id)?.name || '', user: user?.name || user?.email || '' })
+  if (!data) keptLinks.value++
+  return data
 }
 
 async function mapWhitelistSystemUser(item: any, nextUserId: string | null) {
@@ -825,7 +796,7 @@ async function mapWhitelistSystemUser(item: any, nextUserId: string | null) {
   if (!userId && !mayUnlink([item])) return
   savingWhitelistUser.value = { ...savingWhitelistUser.value, [item.id]: true }
   try {
-    const data = await linkWhitelist(item.id, userId)
+    const data = await linkToUser(item.id, userId)
     if (!data) return
     const idx = whitelist.value.findIndex(w => w.id === item.id)
     if (idx !== -1) {
@@ -850,7 +821,7 @@ async function updateUserWhitelistMappings(userId: string, nextIds: string[]) {
   savingUserWhitelist.value = { ...savingUserWhitelist.value, [userId]: true }
   try {
     for (const id of added) {
-      const data = await linkWhitelist(id, userId)
+      const data = await linkToUser(id, userId)
       if (!data) return
       const idx = whitelist.value.findIndex(w => w.id === id)
       if (idx !== -1) whitelist.value[idx] = { ...whitelist.value[idx], ...data }

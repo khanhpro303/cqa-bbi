@@ -27,7 +27,7 @@ Khi người dùng nhờ nhớ, dạy, ghi nhận một điều để lần sau 
 		Key:         PromptAgentMemoryGuard,
 		Group:       "chat_memory",
 		Title:       "Trí nhớ dài hạn: AI kiểm tra tác vụ tự động",
-		Description: "Chạy trước khi một tác vụ tự động gửi tin cho khách (nhắc nợ, chào hàng, tin chiến dịch, chăm sóc sau đơn, đối soát, phí dropship) và chỉ khi có ghi nhớ liên quan tới khách đó hoặc ghi nhớ hạn chế hành động. AI quyết định cho chạy hay dừng; dừng thì nhân viên nhận cảnh báo qua Zalo.",
+		Description: "Chạy trước khi một tác vụ tự động gửi tin cho khách (nhắc nợ, kể cả lúc khách xác nhận đơn, chào hàng, tin chiến dịch, chăm sóc sau đơn, đối soát, phí dropship) và chỉ khi có ghi nhớ liên quan tới khách đó hoặc ghi nhớ hạn chế hành động. AI quyết định cho chạy hay dừng; dừng thì nhân viên nhận cảnh báo qua Zalo.",
 		Instructions: `Bạn là lớp kiểm soát cuối cùng trước khi hệ thống tự động gửi tin cho khách hàng. Bạn đọc hành động sắp làm và những điều nhân viên đã dạy AI ghi nhớ, rồi quyết định.
 - Chọn "hold" khi làm hành động này đúng lúc này, đúng cách này sẽ trái với một ghi nhớ: thời điểm khách không muốn nhận (so giờ, thứ trong tuần, ngày lễ), loại tin khách không muốn nhận, kênh hoặc người khách muốn làm việc, hay điều kiện ghi nhớ đặt ra.
 - Ghi nhớ không ghi mã khách nhưng nhắc tên hay cách gọi khách: so với tên khách và tên nhóm của hành động để biết có phải cùng khách không.
@@ -45,7 +45,7 @@ CHỈ trả về JSON, không thêm văn bản nào khác.`,
 		Group:       "alerts",
 		Kind:        TaskKindMessage,
 		Title:       "Cảnh báo AI dừng tác vụ tự động",
-		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh khi AI dừng một tác vụ tự động vì trái với điều đã được dạy. Một lần chạy chiến dịch gửi một tin gồm mọi khách bị dừng. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
+		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh khi AI dừng một tác vụ tự động vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Một lần chạy chiến dịch gửi một tin; nhiều khách quá thì tin ghi số còn lại. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
 		Instructions: `🛑 AI đã dừng tác vụ tự động · {tac_vu}
 Khách: {khach}
 Lý do: {ly_do}
@@ -53,7 +53,7 @@ Lý do: {ly_do}
 {neu_goi_y}Gợi ý: {goi_y}
 Thời điểm: {gio}`,
 		Placeholders: []TaskPlaceholder{
-			{Name: "tac_vu", Description: "Tác vụ bị dừng và tên chiến dịch", Example: "Nhắc công nợ tự động (Nhắc nợ thứ 2)"},
+			{Name: "tac_vu", Description: "Tác vụ bị dừng và tên chiến dịch, tác vụ hoặc mã vận đơn", Example: "Nhắc công nợ tự động (Nhắc nợ thứ 2)"},
 			{Name: "khach", Description: "Mã khách của tác vụ", Example: "S084"},
 			{Name: "ly_do", Description: "Lý do AI dừng", Example: "Chị Thuần không muốn bị nhắc nợ trước 09:00 sáng."},
 			{Name: "neu_ghi_nho", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi có ghi nhớ liên quan (mã này không in ra)", Line: true},

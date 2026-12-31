@@ -559,11 +559,12 @@ func GetReconciliationSendOverview(c *gin.Context) {
 		Period     string     `json:"period"`
 		Status     string     `json:"status"`
 		Count      int        `json:"count"`
+		Held       int        `json:"held"`
 		LastAt     *time.Time `json:"last_at"`
 	}
 	var rows []roundRow
 	if err := db.DB.WithContext(c.Request.Context()).Model(&models.ReconciliationSend{}).
-		Select("occurrence, MAX(period) AS period, status, COUNT(*) AS count, MAX(updated_at) AS last_at").
+		Select("occurrence, MAX(period) AS period, status, COUNT(*) AS count, SUM(CASE WHEN reason_code = ? THEN 1 ELSE 0 END) AS held, MAX(updated_at) AS last_at", engine.HeldReasonCode).
 		Where("tenant_id = ? AND job_id = ?", tenantID, job.ID).
 		Group("occurrence, status").Order("occurrence DESC").Limit(400).Scan(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không đọc được lịch sử gửi."})
@@ -574,7 +575,9 @@ func GetReconciliationSendOverview(c *gin.Context) {
 		Check      bool           `json:"check"`
 		Period     string         `json:"period"`
 		Counts     map[string]int `json:"counts"`
-		LastAt     *time.Time     `json:"last_at"`
+		// Held are those of the skipped that the AI held (HeldReasonCode).
+		Held   int        `json:"held"`
+		LastAt *time.Time `json:"last_at"`
 	}
 	byOcc := map[string]*round{}
 	order := []string{}
@@ -586,6 +589,7 @@ func GetReconciliationSendOverview(c *gin.Context) {
 			order = append(order, row.Occurrence)
 		}
 		r.Counts[row.Status] += row.Count
+		r.Held += row.Held
 		if row.LastAt != nil && (r.LastAt == nil || row.LastAt.After(*r.LastAt)) {
 			r.LastAt = row.LastAt
 		}

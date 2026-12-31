@@ -123,16 +123,17 @@ func CreateAgentMemory(c *gin.Context) {
 		agentMemoryError(c, err)
 		return
 	}
-	body := savedAgentMemory(c, v, saved.Memory)
-	body["existing"], body["ignored_topics"], body["ignored_codes"] = saved.Existing && !saved.Extended, saved.IgnoredTopics, saved.IgnoredCodes
-	c.JSON(http.StatusOK, body)
+	c.JSON(http.StatusOK, savedAgentMemory(c, v, saved))
 }
 
-// savedAgentMemory is a memory as saved, with whether automatic actions still
-// go out in spite of it (agentmemory.GuardGap): guard_gap, and guard_gap_codes
-// when it is for some customers only.
-func savedAgentMemory(c *gin.Context, v agentmemory.Viewer, m models.AgentMemory) gin.H {
-	body := gin.H{"data": agentMemoryViews(c, v, []models.AgentMemory{m})[0]}
+// savedAgentMemory is a memory as saved, with the topics and customer codes it
+// was not saved with, and whether automatic actions still go out in spite of it
+// (agentmemory.GuardGap): guard_gap, and guard_gap_codes when it is for some
+// customers only.
+func savedAgentMemory(c *gin.Context, v agentmemory.Viewer, saved agentmemory.Saved) gin.H {
+	m := saved.Memory
+	body := gin.H{"data": agentMemoryViews(c, v, []models.AgentMemory{m})[0], "existing": saved.Existing && !saved.Extended,
+		"ignored_topics": saved.IgnoredTopics, "ignored_codes": saved.IgnoredCodes}
 	gap, codes, err := agentmemory.GuardGap(c.Request.Context(), v, m)
 	if err != nil {
 		log.Printf("[agent-memory] tenant %s: does the guard read memory %s: %v", v.TenantID, m.ID, err)
@@ -154,14 +155,14 @@ func UpdateAgentMemory(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	m, err := agentmemory.Update(c.Request.Context(), v, c.Param("memoryId"), agentmemory.Note{
+	saved, err := agentmemory.Update(c.Request.Context(), v, c.Param("memoryId"), agentmemory.Note{
 		Content: in.Content, CustomerCodes: in.CustomerCodes, Topics: in.Topics, Scope: in.Scope, GuardsActions: in.GuardsActions,
 	})
 	if err != nil {
 		agentMemoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, savedAgentMemory(c, v, m))
+	c.JSON(http.StatusOK, savedAgentMemory(c, v, saved))
 }
 
 // DeleteAgentMemory archives a memory.

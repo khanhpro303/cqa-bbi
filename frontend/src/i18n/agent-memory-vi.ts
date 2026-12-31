@@ -52,7 +52,7 @@ export default {
   amem_err_too_many_memories: 'Đã đủ số ghi nhớ tối đa. Hãy bỏ bớt ghi nhớ cũ.',
   amem_err_generic: 'Không lưu được ghi nhớ.',
 
-  amem_guard_desc: 'Trước khi hệ thống tự nhắn khách (nhắc nợ, ưu đãi, chiến dịch, chăm sóc sau đơn, chào hàng, đối soát, phí dropship), AI đọc các ghi nhớ liên quan. Tin trái với điều đã dạy bị giữ lại và nhân viên được báo. Tin về chính đơn của khách như xác nhận đơn, giao hàng vẫn gửi.',
+  amem_guard_desc: 'Trước khi hệ thống tự nhắn khách (nhắc nợ, kể cả lúc khách xác nhận đơn, ưu đãi, chiến dịch, chăm sóc sau đơn, chào hàng, đối soát, phí dropship), AI đọc các ghi nhớ liên quan. Tin trái với điều đã dạy, hoặc AI chưa kiểm tra được, bị giữ lại và nhân viên được báo. Tin về chính đơn của khách như xác nhận đơn, giao hàng vẫn gửi.',
   amem_guard_hold: 'Đã giữ lại',
   amem_guard_allow: 'Cho chạy',
   amem_guard_only_held: 'Chỉ việc bị giữ',

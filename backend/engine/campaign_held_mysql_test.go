@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -62,7 +63,11 @@ func TestHeldCustomersOfOneTimeCampaignMySQL(t *testing.T) {
 		return report, nil, nil
 	}
 	var sent []string
+	var sendErr error
 	sendCampaignDebtPersonal = func(_ context.Context, n CampaignDebtNotice) (string, error) {
+		if sendErr != nil {
+			return CampaignDebtFailed, sendErr
+		}
 		sent = append(sent, n.CustomerCode)
 		return CampaignDebtSent, nil
 	}
@@ -93,9 +98,18 @@ func TestHeldCustomersOfOneTimeCampaignMySQL(t *testing.T) {
 		t.Fatalf("after the hold: held %d %v, next %v, campaign %s", s.HeldCount, s.HeldCodes, s.NextRunAt, status)
 	}
 
+	// A send that fails leaves the customer waiting.
+	report.AsOf, sendErr = "2026-12-25", errors.New("gateway down")
+	if got, err = SendHeldCampaign(t.Context(), campaign.ID, tenant.ID); err != nil || got.Sent != 0 || got.Fail != 1 {
+		t.Fatalf("failed held send = %+v, %v", got, err)
+	}
+	if s, status = state(); s.HeldCount != 1 || !slices.Equal(s.HeldCodes, models.JSONStringSlice{"S084"}) || status != "active" {
+		t.Fatalf("after the failed send: held %d %v, campaign %s", s.HeldCount, s.HeldCodes, status)
+	}
+
 	// A person sends it: the guard is not asked again, and S085, who has the
 	// message, gets no other.
-	report.AsOf = "2026-12-25"
+	report.AsOf, sendErr = "2026-12-26", nil
 	got, err = SendHeldCampaign(t.Context(), campaign.ID, tenant.ID)
 	if err != nil || got != (CampaignSendResult{Sent: 1}) || !slices.Equal(sent, []string{"S085", "S084"}) || asked != 2 {
 		t.Fatalf("held send = %+v, %v; sent %v, asked %d", got, err, sent, asked)

@@ -507,7 +507,7 @@ export default {
   apc_m_company: 'Data refresh',
 
   // What to know before confirming
-  apc_e_campaign_send_now: 'Messages go to all these groups at once and cannot be taken back. A draft or paused campaign starts running on its schedule.',
+  apc_e_campaign_send_now: 'Messages go to all these groups at once, except customers the AI holds back, and cannot be taken back. A draft or paused campaign starts running on its schedule.',
   apc_e_campaign_delete: 'This cannot be undone.',
   apc_e_document_edit: 'New content replaces all of the old content.',
   apc_e_group_owners: 'The new list replaces the current one. Owners get priced orders privately.',

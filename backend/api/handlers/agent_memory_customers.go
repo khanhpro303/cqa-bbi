@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 // Finding the customer a taught memory is about. When the AI is not sure of
@@ -80,7 +81,7 @@ func parseMemoryHints(hints []string) []memoryHint {
 			continue
 		}
 		seen[folded] = true
-		q := memoryHint{raw: h, code: customercode.Compact(h), tokens: groupTokens(stripBusinessPrefix(folded))}
+		q := memoryHint{raw: h, code: compactMemoryCode(h), tokens: groupTokens(stripBusinessPrefix(folded))}
 		if digits := onlyDigits(h); len(digits) >= memoryPhoneDigits {
 			q.phone = digits[len(digits)-memoryPhoneDigits:]
 		}
@@ -90,6 +91,12 @@ func parseMemoryHints(hints []string) []memoryHint {
 		}
 	}
 	return out
+}
+
+// compactMemoryCode is a code as hints and customers are compared: like the
+// memory it ends up in, without the customer's name ("S084 - Chợ Bảo Hộ").
+func compactMemoryCode(code string) string {
+	return customercode.Compact(offerdata.NormalizeCustomerCode(code))
 }
 
 func onlyDigits(s string) string {
@@ -131,10 +138,12 @@ func matchMemoryCustomers(hints []memoryHint, customers []memoryCustomerRow, gro
 	found := map[string]*memoryCustomer{}
 	names := map[string]string{}
 	for _, c := range customers {
-		names[strings.ToUpper(strings.TrimSpace(c.Code))] = strings.TrimSpace(c.Name)
+		if code := offerdata.NormalizeCustomerCode(c.Code); names[code] == "" {
+			names[code] = strings.TrimSpace(c.Name)
+		}
 	}
 	add := func(code string, m memoryCustomer) {
-		code = strings.ToUpper(strings.TrimSpace(code))
+		code = offerdata.NormalizeCustomerCode(code)
 		if code == "" {
 			return
 		}
@@ -163,7 +172,7 @@ func matchMemoryCustomers(hints []memoryHint, customers []memoryCustomerRow, gro
 	for _, h := range hints {
 		for _, c := range customers {
 			switch {
-			case h.code != "" && customercode.Compact(c.Code) == h.code:
+			case h.code != "" && compactMemoryCode(c.Code) == h.code:
 				add(c.Code, memoryCustomer{Name: c.Name, Match: "code", Hint: h.raw})
 			case h.phone != "" && strings.HasSuffix(onlyDigits(c.Phone), h.phone):
 				add(c.Code, memoryCustomer{Name: c.Name, Match: "phone", Hint: h.raw})
@@ -174,7 +183,7 @@ func matchMemoryCustomers(hints []memoryHint, customers []memoryCustomerRow, gro
 			}
 		}
 		for _, g := range groups {
-			byCode := h.code != "" && slices.ContainsFunc(g.Codes, func(code string) bool { return customercode.Compact(code) == h.code })
+			byCode := h.code != "" && slices.ContainsFunc(g.Codes, func(code string) bool { return compactMemoryCode(code) == h.code })
 			if !byCode && !coversHint(nameWords(g.Name), h.tokens) {
 				continue
 			}

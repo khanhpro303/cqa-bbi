@@ -11,9 +11,9 @@ import (
 
 func TestActionDecisionHeldText(t *testing.T) {
 	for want, d := range map[string]ActionDecision{
-		"AI giữ lại theo điều đã được dạy.":                                           {Hold: true},
-		"AI giữ lại theo điều đã được dạy: Không nhắn trước 9h.":                      {Hold: true, Reason: "Không nhắn trước 9h."},
-		"AI giữ lại theo điều đã được dạy: Không nhắn trước 9h. Gợi ý: Gửi sau 10:00": {Hold: true, Reason: " Không nhắn trước 9h ", Advice: "Gửi sau 10:00"},
+		"AI giữ lại theo điều đã được dạy.":                     {Hold: true},
+		"AI giữ lại: Không nhắn trước 9h.":                      {Hold: true, Reason: "Không nhắn trước 9h."},
+		"AI giữ lại: Không nhắn trước 9h. Gợi ý: Gửi sau 10:00": {Hold: true, Reason: " Không nhắn trước 9h ", Advice: "Gửi sau 10:00"},
 	} {
 		if got := d.HeldText(); got != want {
 			t.Errorf("held text = %q, want %q", got, want)

@@ -52,7 +52,7 @@ export default {
   amem_err_too_many_memories: 'The memory limit is reached. Forget some old memories first.',
   amem_err_generic: 'Could not save the memory.',
 
-  amem_guard_desc: 'Before the system messages a customer by itself (debt reminders, offers, campaigns, post-order care, sales openings, reconciliation, dropship fees) the AI reads the related memories. A message that goes against what it was taught is held and staff are told. Notices about the customer\'s own order, such as confirmation and delivery, still go out.',
+  amem_guard_desc: 'Before the system messages a customer by itself (debt reminders, also on order confirmation, offers, campaigns, post-order care, sales openings, reconciliation, dropship fees) the AI reads the related memories. A message that goes against what it was taught, or that the AI could not check, is held and staff are told. Notices about the customer\'s own order, such as confirmation and delivery, still go out.',
   amem_guard_hold: 'Held',
   amem_guard_allow: 'Allowed',
   amem_guard_only_held: 'Held jobs only',

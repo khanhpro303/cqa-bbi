@@ -147,7 +147,7 @@ func (s *Service) drainNotices(ctx context.Context) error {
 		return err
 	}
 	for _, job := range jobs {
-		jobCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		jobCtx, cancel := context.WithTimeout(ctx, noticeTimeout)
 		err := s.sendNotice(jobCtx, job)
 		cancel()
 		if err != nil {
@@ -272,7 +272,14 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		shop, row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo)
 	// The QR image follows the text it belongs to, so only the text asks.
 	if job.Kind == "debt_text" && !job.StaffApproved {
-		if held, ok := s.askGuard(ctx, row, debtText); !ok {
+		held, ok := s.askGuard(ctx, row, debtText)
+		// The check had time of its own, so storing its outcome and sending do
+		// not run out of theirs.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+		defer cancel()
+		database = s.DB.WithContext(ctx)
+		if !ok {
 			if err := s.holdDebtNotice(database, row, job, heldDebtState); err != nil {
 				return err
 			}
@@ -365,9 +372,11 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 // payment.
 const heldDebtState = "qr_held"
 
-// guardBudget keeps time to store the outcome and send within one notice's
-// 35 seconds.
-const guardBudget = 20 * time.Second
+const (
+	// noticeTimeout bounds one group notice, guardBudget the AI check in it.
+	noticeTimeout = 35 * time.Second
+	guardBudget   = 20 * time.Second
+)
 
 // askGuard asks the action guard (engine.CheckAction) before CQA asks a dealer
 // for a shipping fee. ok: the notice may go.
@@ -376,7 +385,7 @@ func (s *Service) askGuard(ctx context.Context, row models.DropshipShipment, tex
 		TenantID: row.TenantID, Kind: engine.ActionDropshipFee, Label: displayCode(row), RefID: row.ID, ChannelID: row.ChannelID,
 		CRMGroupID: row.CRMGroupID, ZaloGroupID: row.ZaloGroupID, CustomerCodes: []string{row.CustomerCode}, At: time.Now(), Text: text,
 	}
-	guardCtx, cancel := context.WithTimeout(ctx, guardBudget)
+	guardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), guardBudget)
 	defer cancel()
 	decision := engine.CheckAction(guardCtx, check)
 	return engine.HeldAction{Check: check, Decision: decision}, !decision.Hold

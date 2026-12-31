@@ -80,6 +80,7 @@ func TestOwns(t *testing.T) {
 		"no account on either side, same record":        {Viewer{StaffIDs: []string{"z1"}}, personal("", "z1"), true},
 		"taught without an account, account linked now": {Viewer{UserID: "lan", StaffIDs: []string{"z2", "z1"}}, personal("", "z1"), true},
 		"another record without an account":             {Viewer{StaffIDs: []string{"z2"}}, personal("", "z1"), false},
+		"the record without an account now":             {Viewer{StaffIDs: []string{"z1"}}, personal("lan", "z1"), false},
 		"a company memory":                              {Viewer{UserID: "lan"}, models.AgentMemory{Scope: models.AgentMemoryCompany, OwnerUserID: "lan"}, false},
 	} {
 		if got := c.v.Owns(c.m); got != c.want {

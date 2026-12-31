@@ -30,9 +30,19 @@ func TaughtBeforeLink(ctx context.Context, tx *gorm.DB, tenantID, staffID, userI
 // Relink settles who owns the personal memories taught on staffID, which was
 // linked to previous ("" when to no account) and now is to userID. The same
 // person takes them along; otherwise they stay with whoever taught them, and
-// userID gets none. Call Changed once tx is committed.
+// userID gets none. They leave the record then, so a later link asks only
+// about what was taught since. Call Changed once tx is committed.
 func Relink(ctx context.Context, tx *gorm.DB, tenantID, staffID, previous, userID string, samePerson bool) error {
 	tx = tx.WithContext(ctx)
+	if !samePerson {
+		// Taught while the record had no account: by previous before the link,
+		// or by nobody known. A manager still finds and archives the latter.
+		if err := taughtOnRecord(tx, tenantID, staffID).Where("owner_user_id = ''").
+			UpdateColumns(map[string]any{"owner_user_id": previous, "owner_staff_id": ""}).Error; err != nil {
+			return err
+		}
+		return taughtOnRecord(tx, tenantID, staffID).Where("owner_user_id <> ?", userID).UpdateColumn("owner_staff_id", "").Error
+	}
 	if previous == "" {
 		// Unlinked in between: whoever taught last on the record.
 		var last []string
@@ -44,17 +54,8 @@ func Relink(ctx context.Context, tx *gorm.DB, tenantID, staffID, previous, userI
 			previous = last[0]
 		}
 	}
-	if samePerson {
-		return taughtOnRecord(tx, tenantID, staffID).Where("owner_user_id IN ?", []string{"", previous}).
-			UpdateColumn("owner_user_id", userID).Error
-	}
-	noAccount := taughtOnRecord(tx, tenantID, staffID).Where("owner_user_id = ''")
-	if previous != "" {
-		return noAccount.UpdateColumn("owner_user_id", previous).Error
-	}
-	// Taught by someone without an account, who left the record: the record
-	// alone no longer names them. A manager still finds and archives these.
-	return noAccount.UpdateColumn("owner_staff_id", "").Error
+	return taughtOnRecord(tx, tenantID, staffID).Where("owner_user_id IN ?", []string{"", previous}).
+		UpdateColumn("owner_user_id", userID).Error
 }
 
 // Changed drops what is cached of a tenant's memories, after a write outside

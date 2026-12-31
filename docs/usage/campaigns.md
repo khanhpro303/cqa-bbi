@@ -50,7 +50,7 @@ Mốc **Bảng kê giao hàng mới** gửi vào một nhóm nội bộ đã xá
 - **Bản nháp** chưa chạy lịch.
 - **Đang chạy** nhận lịch hoặc sự kiện mới.
 - **Tạm dừng** ngừng nhận lượt mới cho tới khi kích hoạt lại.
-- **Đã xong** là trạng thái kết thúc thủ công.
+- **Đã xong**: bạn kết thúc, hoặc chiến dịch chỉ có lịch một lần đã gửi hết.
 
 Trong **Quản lý chiến dịch**, có thể lọc, tìm kiếm, mở dashboard, gửi ngay, tạm dừng, kích hoạt, sửa hoặc xóa. Chiến dịch chăm sóc theo mốc không có nút gửi ngay vì chỉ chạy theo sự kiện.
 
@@ -58,11 +58,11 @@ Nếu gửi một chiến dịch một lần trước giờ hẹn, giao diện s
 
 ### AI đang giữ khách {#ai-dang-giu}
 
-Trước khi gửi, AI đọc những điều nhân viên đã dạy về khách trong [Trí nhớ AI](/admin/agent-memory-permissions#ai-da-chan). Tin trái với điều đã dạy bị giữ lại và nhân viên nhận một cảnh báo trên Zalo. **Gửi ngay** cũng hỏi AI và báo số tin bị giữ.
+Trước khi gửi, AI đọc những điều nhân viên đã dạy về khách trong [Trí nhớ AI](/admin/agent-memory-permissions#ai-da-chan). Tin trái với điều đã dạy, hoặc AI chưa kiểm tra được, bị giữ lại và nhân viên nhận một cảnh báo trên Zalo. **Gửi ngay** cũng hỏi AI và báo số tin bị giữ.
 
 - **Lịch lặp**: lượt sau hỏi lại, bạn không cần làm gì.
-- **Lịch một lần**: chiến dịch chưa chuyển sang **Đã xong**. Dòng chiến dịch hiện **AI đang giữ … khách · Gửi lại**. Bấm vào và xác nhận thì chỉ các khách đó nhận tin, AI không hỏi thêm.
-- **Chăm sóc theo mốc**: tin bị giữ không tự gửi lại.
+- **Lịch một lần**: chiến dịch chưa chuyển sang **Đã xong**. Dòng chiến dịch hiện **AI đang giữ … khách · Gửi lại**. Bấm vào và xác nhận thì chỉ các khách đó nhận tin, AI không hỏi thêm. Sửa nội dung mà giữ nguyên nhóm và giờ thì khách vẫn chờ ở đây.
+- **Chăm sóc theo mốc**: tin bị giữ không tự gửi lại. Dashboard của chiến dịch ghi **AI giữ lại** ở đơn đó.
 
 ## Dashboard
 

@@ -9,6 +9,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 type campaignFollowUpState struct {
@@ -157,7 +158,7 @@ func campaignFollowUpHistory(tenantID, campaignID string, from, to time.Time) []
 	var rows []models.CampaignFollowUpDelivery
 	db.DB.Where("tenant_id = ? AND campaign_id = ?", tenantID, campaignID).
 		Where("due_at BETWEEN ? AND ? OR delivered_at BETWEEN ? AND ?", from, to, from, to).
-		Select("id", "order_code", "delivery_list_code", "due_at", "status", "reply_status").
+		Select("id", "order_code", "delivery_list_code", "due_at", "status", "reply_status", "reason").
 		Order("due_at DESC, id").Limit(50).Find(&rows)
 	history := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
@@ -167,7 +168,7 @@ func campaignFollowUpHistory(tenantID, campaignID string, from, to time.Time) []
 		}
 		history = append(history, gin.H{
 			"id": row.ID, "orderCode": reference, "dueAt": row.DueAt,
-			"status": row.Status, "replyStatus": row.ReplyStatus,
+			"status": row.Status, "replyStatus": row.ReplyStatus, "held": row.Reason == engine.HeldReasonCode,
 		})
 	}
 	return history

@@ -422,6 +422,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 		}
 		if delivered {
 			run.SentCount++
+			b.delivered = append(b.delivered, customer.Code)
 			initialSent = initialSent || step == 0
 		}
 		if err != nil {

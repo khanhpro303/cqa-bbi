@@ -37,7 +37,7 @@ func agentMemoryMCPTools() []erpMCPTool {
 					"customer_hints": stringList("Khi chưa chắc mã khách: tên hoặc cách gọi khách trong lời dạy, bỏ danh xưng (anh, chị, cô...), hoặc số điện thoại, ví dụ [\"Thuần\", \"Shop Thuần\"]."),
 					"topics":         stringList("Mã chủ đề hướng dẫn nghiệp vụ ghi nhớ bổ sung, ví dụ [\"cong-no\"]."),
 					"scope":          gin.H{"type": "string", "enum": []string{models.AgentMemoryPersonal, models.AgentMemoryCompany}},
-					"guards_actions": gin.H{"type": "boolean", "description": "true khi ghi nhớ hạn chế việc hệ thống tự động gửi tin, nhắc nợ, chào hàng."},
+					"guards_actions": gin.H{"type": "boolean", "description": "true khi ghi nhớ hạn chế việc hệ thống tự động gửi tin, nhắc nợ, chào hàng, đối soát."},
 					"replaces":       stringList("Mã các ghi nhớ cũ (8 ký tự trong ngoặc vuông) mà ghi nhớ này thay thế. Tham số nào không truyền thì ghi nhớ mới giữ như ghi nhớ cũ."),
 				},
 				"required": []string{"content"}, "additionalProperties": false,
@@ -139,7 +139,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 				log.Printf("[agent-memory] tenant %s: customer lookup: %v", tenantID, err)
 			}
 		}
-		if p.DryRun || p.Simulate {
+		if onlyTrying(p) {
 			// A test turn shows what would be kept and keeps nothing.
 			note, _, err := agentmemory.WithReplaced(ctx, viewer, note)
 			if err != nil {
@@ -209,7 +209,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		if !decodeToolArgs(args, &in) || strings.TrimSpace(in.MemoryID) == "" {
 			return result(gin.H{"error": "invalid_arguments", "field": "memory_id"}, true)
 		}
-		if p.DryRun || p.Simulate {
+		if onlyTrying(p) {
 			return result(gin.H{"forgotten": false, "dry_run": true, "message": "Đang chạy thử: ghi nhớ chưa bị bỏ."}, false)
 		}
 		m, err := agentmemory.Forget(ctx, viewer, in.MemoryID)
@@ -219,6 +219,13 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		return result(gin.H{"forgotten": true, "memory": agentmemory.Line(m)}, false)
 	}
 	return result(gin.H{"error": "unknown_tool"}, true)
+}
+
+// onlyTrying: the turn changes nothing for good. Simulate of an Internbot that
+// answers staff in their own chat (MemoryStaff) is about the orders and
+// complaints of its draft: what they teach it is kept.
+func onlyTrying(p *engine.GroupPermissionContext) bool {
+	return p.DryRun || (p.Simulate && p.MemoryStaff == nil)
 }
 
 func decodeToolArgs(args map[string]json.RawMessage, out any) bool {

@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 // Sentinel errors so HTTP callers can map to the same status codes/payloads the
@@ -59,9 +60,11 @@ type campaignBroadcast struct {
 	held      []HeldAction
 	segmentID string
 	// resending: a person chose to send what the guard held (SendHeldCampaign);
-	// heldCodes are the customers it held in the segment being fired.
+	// heldCodes are the customers it held in the segment being fired, delivered
+	// those who got their message in it.
 	resending bool
 	heldCodes []string
+	delivered []string
 }
 
 var errSendHeld = errors.New("send_held")
@@ -77,7 +80,7 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 	if b.resending {
 		// What was held goes: a person decided. The segment's other customers
 		// had their turn, or were never asked about.
-		if kind != ActionCampaignBroadcast && !slices.ContainsFunc(codes, func(c string) bool { return slices.Contains(b.heldCodes, c) }) {
+		if kind != ActionCampaignBroadcast && !slices.ContainsFunc(codes, func(c string) bool { return hasCustomerCode(b.heldCodes, c) }) {
 			return errSendHeld
 		}
 	} else {
@@ -106,6 +109,13 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
 	}, Decision: d, segmentID: b.segmentID})
 	return errSendHeld
+}
+
+// hasCustomerCode compares codes as the CRM links them, with or without a name
+// ("S084 - Chợ Bảo Hộ").
+func hasCustomerCode(codes []string, code string) bool {
+	code = offerdata.NormalizeCustomerCode(code)
+	return slices.ContainsFunc(codes, func(c string) bool { return offerdata.NormalizeCustomerCode(c) == code })
 }
 
 // warnHeld tells staff about the sends the guard held, in one message.
@@ -261,7 +271,7 @@ func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, 
 // What the guard held is left in b.held for the caller to warn about.
 func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (models.CampaignRun, bool) {
 	completedWithRejectedCodes := false
-	b.segmentID, b.heldCodes = seg.ID, seg.HeldCodes
+	b.segmentID, b.heldCodes, b.delivered = seg.ID, seg.HeldCodes, nil
 	run := models.CampaignRun{
 		ID:         uuid.New().String(),
 		TenantID:   b.tenantID,
@@ -339,13 +349,21 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 }
 
 // recordHeld keeps on the segment which of its sends wait for somebody. A run
-// that failed before it asked the guard says nothing about them.
+// cut short leaves those it did not get to waiting.
 func (b *campaignBroadcast) recordHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string) {
-	if (run.HeldCount == 0 && (seg.HeldCount == 0 || run.Status == "error")) || (run.HeldCount == seg.HeldCount && slices.Equal(codes, []string(seg.HeldCodes))) {
+	count := run.HeldCount
+	if count == 0 && seg.HeldCount > 0 && (run.Status == "error" || run.ErrorMessage == errOfferDestinationChanged.Error()) {
+		count, codes = seg.HeldCount, seg.HeldCodes
+		if b.campaign.Personalized() { // one message for each customer
+			codes = slices.DeleteFunc(slices.Clone(codes), func(c string) bool { return hasCustomerCode(b.delivered, c) })
+			count = len(codes)
+		}
+	}
+	if count == seg.HeldCount && slices.Equal(codes, []string(seg.HeldCodes)) {
 		return
 	}
 	if err := db.DB.Model(&models.CampaignSegment{}).Where("id = ?", seg.ID).
-		UpdateColumns(map[string]any{"held_count": run.HeldCount, "held_codes": models.JSONStringSlice(codes)}).Error; err != nil {
+		UpdateColumns(map[string]any{"held_count": count, "held_codes": models.JSONStringSlice(codes)}).Error; err != nil {
 		log.Printf("[campaign] %s: record held sends of segment %s: %v", b.campaign.ID, seg.ID, err)
 	}
 }
@@ -449,6 +467,14 @@ func awaitsSomeone(seg models.CampaignSegment) bool {
 	return seg.ScheduleKind == "once" && seg.HeldCount > 0
 }
 
+// customersHeld reports whether one-time segments of the campaign hold
+// customers. When it cannot tell, the campaign stays open.
+func customersHeld(campaignID string) bool {
+	var n int64
+	err := db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND schedule_kind = ? AND held_count > 0", campaignID, "once").Count(&n).Error
+	return err != nil || n > 0
+}
+
 func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld bool) (result CampaignSendResult, err error) {
 	b, err := prepareCampaignBroadcast(ctx, campaignID, tenantID)
 	if err != nil {
@@ -458,9 +484,9 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 	// One warning for the whole broadcast, also when it is cut short.
 	defer func() { b.warnHeld(ctx) }()
 
-	stillHeld := false
 	consumedOnce := false
 	hasFutureRun := false
+	keptHour := false
 	var failedRuns []models.CampaignRun
 	for i := range b.campaign.Segments {
 		seg := b.campaign.Segments[i]
@@ -492,14 +518,11 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
 				continue
 			}
-			if run.HeldCount > 0 {
-				// Its own hour, when still to come, asks again; else the
+			if run.HeldCount > 0 && seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()) {
+				// Its own hour asks again. After it, or without one, the
 				// customers wait for SendHeldCampaign.
-				if seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()) {
-					hasFutureRun = true
-					continue
-				}
-				stillHeld = true
+				hasFutureRun, keptHour = true, true
+				continue
 			}
 			// Sending manually completes the one-time job: mark it consumed so the
 			// scheduler won't fire it again at its RunAt (mirrors fireCampaignSegment).
@@ -518,7 +541,7 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 	// held, keeps running.
 	status := "active"
 	previousStatus := b.campaign.Status
-	if consumedOnce && !hasFutureRun && !stillHeld {
+	if consumedOnce && !hasFutureRun && !customersHeld(campaignID) {
 		status = "done"
 	} else if onlyHeld {
 		status = previousStatus // its other segments are as they were
@@ -542,8 +565,9 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 		statusChanged = updated.RowsAffected > 0 && previousStatus != status
 	}
 
-	// Drop any pending OneTimeJob for the once-segments we just consumed.
-	if consumedOnce || (b.campaign.Personalized() && statusChanged) {
+	// Drop any pending OneTimeJob for the once-segments we just consumed, and
+	// register those that ask again at their hour if the campaign had none.
+	if consumedOnce || ((b.campaign.Personalized() || keptHour) && statusChanged) {
 		if sched := GetDefaultScheduler(); sched != nil {
 			sched.ReloadCampaignJobs()
 		}

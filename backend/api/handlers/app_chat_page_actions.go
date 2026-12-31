@@ -481,7 +481,7 @@ var appPageActions = []appPageAction{
 	},
 	{
 		Name: "campaign_send_now", Module: "campaigns", Method: http.MethodPost, Path: "/crm/campaigns/:id/send-now", Slow: true,
-		Does: "Gửi tin của chiến dịch ngay cho mọi nhóm trong đó.",
+		Does: "Gửi tin của chiến dịch ngay cho mọi nhóm trong đó, trừ khách AI giữ lại theo điều đã được dạy.",
 		Fits: func(call appPageCall) string {
 			if campaignRowKind(call.Row) == "follow_up" {
 				return "Chiến dịch chăm sóc sau đơn tự gửi theo đơn, không gửi ngay được."
@@ -494,7 +494,11 @@ var appPageActions = []appPageAction{
 			showAppPageCampaign(ctx, call, card)
 		},
 		Done: func(answer appPageRow) string {
-			return "Đã gửi " + cmp.Or(answer.text("sent"), "0") + " tin, lỗi " + cmp.Or(answer.text("fail"), "0") + " tin."
+			done := "Đã gửi " + cmp.Or(answer.text("sent"), "0") + " tin, lỗi " + cmp.Or(answer.text("fail"), "0") + " tin."
+			if held := cmp.Or(answer.text("held"), "0"); held != "0" {
+				done += " AI giữ lại " + held + " tin vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Muốn gửi thì vào trang Chiến dịch."
+			}
+			return done
 		},
 	},
 	{Name: "campaign_delete", Module: "campaigns", Method: http.MethodDelete, Path: "/crm/campaigns/:id", Does: "Xóa chiến dịch.", Watch: []string{"name", "status"},

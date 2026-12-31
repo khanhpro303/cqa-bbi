@@ -115,9 +115,7 @@ func CapturePersonalOrderConfirmation(ctx context.Context, cfg *config.Config, r
 		return PersonalOrderConfirmation{}, result.Error
 	}
 	realtime.Publish(ctx, r.Channel.TenantID, realtime.EventCloudifyOrdersUpdated)
-	debtCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	reply, err := orderConfirmationDebtReply(debtCtx, cfg, *notice, linked)
+	reply, err := orderConfirmationDebtReply(ctx, cfg, *notice, linked)
 	if err != nil {
 		log.Printf("[cloudify-orders] debt reminder for personal Zalo confirmation %s failed: %v", notice.ID, err)
 	}

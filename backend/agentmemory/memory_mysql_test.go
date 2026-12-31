@@ -542,8 +542,14 @@ func TestRelink(t *testing.T) {
 		if err != nil || (len(list) == 1) != same {
 			t.Errorf("same person %v: the new account sees %d memories, %v", same, len(list), err)
 		}
-		if old, _ := ViewerForUser(ctx, f.tenantID, f.memberUser); old.Owns(saved.Memory) != true {
-			t.Errorf("fixture: %+v", old)
+		if old, _ := ViewerForUser(ctx, f.tenantID, f.memberUser); !same {
+			if list, err := Visible(ctx, old); err != nil || len(list) != 1 || list[0].ID != saved.Memory.ID {
+				t.Errorf("who taught it sees %d memories, %v", len(list), err)
+			}
+		}
+		// Settled: linking the same account again asks nothing.
+		if n, err := TaughtBeforeLink(ctx, db.DB, f.tenantID, f.memberStaff, f.adminUser); err != nil || n != 0 {
+			t.Errorf("same person %v: %d memories to settle again, %v", same, n, err)
 		}
 	}
 }

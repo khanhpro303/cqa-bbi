@@ -270,19 +270,21 @@ func UpdateCampaign(c *gin.Context) {
 		if e := tx.Save(&campaign).Error; e != nil {
 			return e
 		}
+		// What a debt or offer send has done stays done; of the others, only a
+		// send with customers the AI holds, who still wait for somebody.
+		previous := tx.Where("campaign_id = ?", campaign.ID)
+		if !campaign.Personalized() {
+			previous = previous.Where("held_count > 0")
+		}
 		var previousSegments []models.CampaignSegment
-		if campaign.Personalized() {
-			if e := tx.Where("campaign_id = ?", campaign.ID).Find(&previousSegments).Error; e != nil {
-				return e
-			}
+		if e := previous.Find(&previousSegments).Error; e != nil {
+			return e
 		}
 		if e := tx.Where("campaign_id = ?", campaign.ID).Delete(&models.CampaignSegment{}).Error; e != nil {
 			return e
 		}
 		segs := buildSegments(campaign.ID, body.Segments, tenantID, campaign.FollowUp != nil)
-		if campaign.Personalized() {
-			preserveConsumedOfferSchedules(segs, body.Segments, previousSegments)
-		}
+		preserveConsumedOfferSchedules(segs, body.Segments, previousSegments)
 		if len(segs) > 0 {
 			if e := tx.Create(&segs).Error; e != nil {
 				return e

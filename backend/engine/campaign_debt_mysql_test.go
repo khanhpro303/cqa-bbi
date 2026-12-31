@@ -341,7 +341,7 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 		t.Fatalf("deleted campaign: %d checks, %d sends, %d alerts", checks, sends, len(alerts))
 	}
 	// Alerts that were on their way during the delete are not logged either.
-	recordActionGuardLog(ctx, tenant.ID, campaign.ID, "staff-group", "late", nil)
+	recordActionGuardLog(ctx, tenant.ID, ActionCheck{Kind: ActionCampaignDebt, RefID: campaign.ID}, "staff-group", "late", nil)
 	recordCampaignAlertLog(tenant.ID, campaign.ID, "telegram", "staff", "late", "late", "sent", "")
 	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND body = ?", tenant.ID, "late").Count(&logged)
 	if logged != 0 {

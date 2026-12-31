@@ -172,6 +172,8 @@ export interface CampaignStats {
     dueAt: string
     status: 'pending' | 'sending' | 'sent' | 'drafted' | 'skipped' | 'unknown'
     replyStatus: '' | 'received' | 'shortage' | 'not_received'
+    /** Skipped because the AI held it; it is not sent later. */
+    held?: boolean
   }[]
 }
 

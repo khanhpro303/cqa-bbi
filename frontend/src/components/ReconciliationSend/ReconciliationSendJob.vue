@@ -181,7 +181,7 @@
       <v-card>
         <v-card-title class="text-h6">Gửi cho khách AI đang giữ?</v-card-title>
         <v-card-text>
-          AI giữ lại {{ heldRows }} khách vì trái với điều nhân viên đã dạy, lý do ở cột File / lý do của từng khách.
+          AI giữ lại {{ heldRows }} khách vì trái với điều nhân viên đã dạy, hoặc vì AI chưa kiểm tra được. Lý do ở cột File / lý do của từng khách.
           Gửi lúc này là bạn đã xem lại và đồng ý, AI không hỏi thêm.
         </v-card-text>
         <v-card-actions>
@@ -225,7 +225,7 @@ const props = defineProps<{ job: any; tenantId: string }>()
 const emit = defineEmits<{ updated: [job: any] }>()
 const authStore = useAuthStore()
 
-interface Round { occurrence: string; check: boolean; period: string; counts: Record<string, number>; last_at: string }
+interface Round { occurrence: string; check: boolean; period: string; counts: Record<string, number>; held?: number; last_at: string }
 interface Overview {
   running: boolean; source_ready: boolean; timezone: string; config?: RecConfig; config_error?: string
   next_runs?: RunPlan[]; rounds: Round[]; latest_check: Round | null
@@ -277,7 +277,7 @@ const roundItems = computed(() => rounds.value.map(r => {
 const currentRound = computed(() => rounds.value.find(r => r.occurrence === selectedRound.value) || rounds.value[0] || null)
 // What the AI held (engine.HeldReasonCode) waits for a person, apart from the
 // customers a plain retry sends to again.
-const heldRows = computed(() => rows.value.filter(r => r.reason_code === 'held_by_memory').length)
+const heldRows = computed(() => currentRound.value?.held || 0)
 const retryable = computed(() => {
   const c = currentRound.value?.counts || {}
   return Math.max(0, (c.failed || 0) + (c.skipped || 0) - heldRows.value)
@@ -295,7 +295,7 @@ const tiles = computed(() => {
     { key: 'sent', label: 'Đã gửi', value: c.sent || 0, hint, ...pick('sent') },
     { key: 'unconfirmed', label: 'Chưa xác nhận', value: c.unconfirmed || 0, hint: 'Cần xem trên Zalo', ...pick('unconfirmed') },
     { key: 'failed', label: 'Lỗi', value: c.failed || 0, hint: 'Gửi lại được', ...pick('failed') },
-    { key: 'skipped', label: 'Bỏ qua', value: c.skipped || 0, hint: 'Thiếu file hoặc chưa đủ điều kiện', ...pick('skipped') },
+    { key: 'skipped', label: 'Bỏ qua', value: c.skipped || 0, hint: c.skipped && rounds.value[0]?.held ? `AI giữ lại ${rounds.value[0].held} khách` : 'Thiếu file hoặc chưa đủ điều kiện', ...pick('skipped') },
   ]
 })
 function pick(status: string) {
