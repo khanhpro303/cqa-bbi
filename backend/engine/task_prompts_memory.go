@@ -10,6 +10,8 @@ const (
 	PromptAgentMemoryGuard = "agent_memory_guard"
 	// PromptAgentMemoryGuardAlert is the staff warning when it may not.
 	PromptAgentMemoryGuardAlert = "agent_memory_guard_alert"
+	// PromptAgentMemoryGuardAlertMore ends a warning that cannot tell them all.
+	PromptAgentMemoryGuardAlertMore = "agent_memory_guard_alert_more"
 )
 
 // agentMemoryTaskPrompts are the editable texts of the long-term memory.
@@ -45,7 +47,7 @@ CHỈ trả về JSON, không thêm văn bản nào khác.`,
 		Group:       "alerts",
 		Kind:        TaskKindMessage,
 		Title:       "Cảnh báo AI dừng tác vụ tự động",
-		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh khi AI dừng một tác vụ tự động vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Một lần chạy chiến dịch gửi một tin; nhiều khách quá thì tin ghi số còn lại. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
+		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh khi AI dừng một tác vụ tự động vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Một lần chạy gửi một tin gồm mọi khách bị dừng; dài quá một tin Zalo thì kết bằng câu ở mục Cảnh báo AI dừng tác vụ: phần còn lại. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
 		Instructions: `🛑 AI đã dừng tác vụ tự động · {tac_vu}
 Khách: {khach}
 Lý do: {ly_do}
@@ -62,5 +64,14 @@ Thời điểm: {gio}`,
 			{Name: "goi_y", Description: "AI gợi ý làm gì thay thế", Example: "Gửi lại sau 10:00 hoặc nhờ nhân viên phụ trách nhắn riêng."},
 			{Name: "gio", Description: "Thời điểm tác vụ định chạy (giờ của tenant)", Example: "09:00 18/12/2026"},
 		},
+	},
+	{
+		Key:          PromptAgentMemoryGuardAlertMore,
+		Group:        "alerts",
+		Kind:         TaskKindMessage,
+		Title:        "Cảnh báo AI dừng tác vụ: phần còn lại",
+		Description:  "Câu cuối của tin cảnh báo AI dừng tác vụ tự động khi có nhiều khách bị dừng hơn một tin Zalo chứa được. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
+		Instructions: "Và {so_con_lai} tin khác cũng bị dừng. Xem đủ ở trang Trí nhớ AI, tab AI đã chặn.",
+		Placeholders: []TaskPlaceholder{{Name: "so_con_lai", Description: "Số tin bị dừng chưa kể ở trên", Example: "5"}},
 	},
 }

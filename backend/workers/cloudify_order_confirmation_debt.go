@@ -40,8 +40,8 @@ const (
 
 // orderConfirmationDebtReply is the group reply after a customer confirmed an
 // order while the customer has overdue debt, on any channel. In staff-only
-// mode, or when what staff taught the AI speaks against the text, it notifies
-// staff and returns no reply. linked rechecks that the
+// mode, or when the action guard (engine.CheckAction) holds the text, it
+// notifies staff and returns no reply. linked rechecks that the
 // sender may still speak for the order's customer code.
 func orderConfirmationDebtReply(parent context.Context, cfg *config.Config, notice models.CloudifyOrderConfirmation, linked func(ma string) (bool, error)) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, orderDebtTimeout)
@@ -64,28 +64,22 @@ func orderConfirmationDebtReply(parent context.Context, cfg *config.Config, noti
 	}
 	if hold.Mode == customerdebt.HoldModeStaffOnly {
 		notice.CustomerMA = ma
-		return "", orderactions.NotifyStaffDebtAfterOrderConfirmation(ctx, notice, hold, "")
+		return "", orderactions.NotifyStaffDebtAfterOrderConfirmation(ctx, notice, hold)
 	}
 	text := engine.RenderOrderDebtHold(notice.TenantID, engine.PromptOrderDebtHoldClosing, notice.OrderCode, ma, hold, false, "")
 	if text == "" {
 		return "", nil
 	}
 	text = "Đơn " + notice.OrderCode + "\n" + text
-	if held := checkOrderDebt(parent, notice, ma, text); held.Hold {
-		// What staff taught the AI speaks against it: staff hear about the
-		// debt instead of the customer, as in staff-only mode, and why.
-		notice.CustomerMA = ma
-		return "", orderactions.NotifyStaffDebtAfterOrderConfirmation(parent, notice, hold, "Khách chưa được nhắc nợ. "+held.HeldText())
+	check := engine.ActionCheck{
+		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: "Đơn " + notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
+		CRMGroupID: notice.GroupID, ZaloGroupID: notice.ZaloGroupID, CustomerCodes: []string{ma}, At: time.Now(), Text: text, Within: orderDebtGuardTimeout,
+	}
+	if decision := engine.CheckAction(parent, check); decision.Hold {
+		// What staff taught the AI speaks against it: staff hear about it
+		// instead of the customer.
+		engine.NotifyActionsHeld(parent, []engine.HeldAction{{Check: check, Decision: decision}})
+		return "", nil
 	}
 	return text, nil
-}
-
-// checkOrderDebt asks the action guard (engine.CheckAction) about the debt text.
-func checkOrderDebt(ctx context.Context, notice models.CloudifyOrderConfirmation, ma, text string) engine.ActionDecision {
-	ctx, cancel := context.WithTimeout(ctx, orderDebtGuardTimeout)
-	defer cancel()
-	return engine.CheckAction(ctx, engine.ActionCheck{
-		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: "Đơn " + notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
-		CRMGroupID: notice.GroupID, ZaloGroupID: notice.ZaloGroupID, CustomerCodes: []string{ma}, At: time.Now(), Text: text,
-	})
 }

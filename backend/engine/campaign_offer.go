@@ -111,29 +111,20 @@ func campaignOfferAudience(ctx context.Context, cfg *config.Config, group models
 	if err != nil {
 		return product, nil, err
 	}
-	var accounts []models.CachedCustomer
-	if err := query.Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", group.TenantID, codes).
-		Order("updated_at DESC, id ASC").Find(&accounts).Error; err != nil {
+	names, err := db.CustomerNames(ctx, group.TenantID, codes)
+	if err != nil {
 		return product, nil, err
-	}
-	names := make(map[string]string, len(accounts))
-	for _, account := range accounts {
-		code := offerdata.NormalizeCustomerCode(account.MA)
-		if names[code] == "" {
-			names[code] = strings.Join(strings.Fields(account.HO_VA_TEN), " ")
-		}
 	}
 	for _, code := range codes {
 		insights, found := match.Customers[code]
 		if !found {
 			insights.Reason = "no_history_in_window"
 		}
-		name := names[code]
-		if name == "" {
-			name = code
-			if insights.Eligible && strings.Contains(offer.GreetingTemplate, "{{name}}") {
-				insights.Eligible, insights.Reason = false, "customer_name_unavailable"
-			}
+		name := code
+		if known := names[code]; len(known) > 0 {
+			name = known[0]
+		} else if insights.Eligible && strings.Contains(offer.GreetingTemplate, "{{name}}") {
+			insights.Eligible, insights.Reason = false, "customer_name_unavailable"
 		}
 		customers = append(customers, campaignOfferCustomer{Code: code, Name: name, Eligible: insights.Eligible, Reason: insights.Reason, match: insights})
 	}

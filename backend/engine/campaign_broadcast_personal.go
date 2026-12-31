@@ -134,8 +134,9 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 	})
 	switch result.Status {
 	case CampaignDebtSent:
+		b.textSent = true
 		if result.ImagesSent < len(images) {
-			fail(fmt.Sprintf(textSentPrefix+"%d/%d image(s) failed", len(images)-result.ImagesSent, len(images)))
+			fail(fmt.Sprintf("text sent but %d/%d image(s) failed", len(images)-result.ImagesSent, len(images)))
 			return
 		}
 		run.Status, run.SentCount, run.FailCount = "success", 1, 0

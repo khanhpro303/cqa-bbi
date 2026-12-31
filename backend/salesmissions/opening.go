@@ -550,7 +550,7 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 	// What staff taught the AI can stop an opening it sends by itself; the
 	// person in charge is asked instead. A message a person chose to send goes.
 	if req.Auto {
-		held := engine.CheckAction(context.WithoutCancel(ctx), engine.ActionCheck{
+		held := engine.CheckAction(ctx, engine.ActionCheck{
 			TenantID: tenantID, Kind: engine.ActionSalesOpening, Label: m.Title, RefID: m.ID, ChannelID: c.ChannelID,
 			CRMGroupID: contactGroupID(c), CustomerCodes: []string{m.CustomerCode}, At: at, Text: text,
 		})

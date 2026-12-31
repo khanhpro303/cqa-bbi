@@ -423,7 +423,7 @@ describe('CampaignList table UI/UX', () => {
       await button.trigger('click')
       expect(campaignsApiMock.sendHeld).not.toHaveBeenCalled()
       campaignsApiMock.sendHeld.mockResolvedValueOnce({ sent: 3, fail: 0, held: 0 })
-      await wrapper.get('[data-testid="campaign-held-send"]').trigger('click')
+      await wrapper.get('[data-testid="held-send"]').trigger('click')
       await flushPromises()
       expect(campaignsApiMock.sendHeld).toHaveBeenCalledWith('cmp-debt', true)
       expect(campaignsApiMock.sendNow).not.toHaveBeenCalled()
@@ -439,7 +439,7 @@ describe('CampaignList table UI/UX', () => {
       campaignsApiMock.sendNow.mockResolvedValueOnce({ sent: 4, fail: 1, held: 2 })
       await wrapper.get('button[data-icon="mdi-send"]').trigger('click')
       await flushPromises()
-      expect(wrapper.emitted('notify')).toEqual([['Đã gửi 4 tin, AI giữ lại 2 tin theo điều đã được dạy. 1 lượt gửi lỗi.', 'warning']])
+      expect(wrapper.emitted('notify')).toEqual([['Đã gửi 4 tin, AI giữ lại 2 tin. 1 lượt gửi lỗi.', 'warning']])
     } finally {
       wrapper.unmount()
     }

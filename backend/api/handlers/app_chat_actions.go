@@ -289,22 +289,19 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 		card.add("replaces", m.Content+" ("+agentmemory.ScopeLabel(m.Scope)+")")
 	}
 	if agentmemory.DropsCompanyRule(in.Scope, replaced) {
-		card.add("note", "Ghi nhớ cũ là của toàn công ty. Xác nhận thì không ai khác còn được áp dụng nó.")
+		card.code("note", "company_rule_dropped")
 	}
 	gap, missed, err := agentmemory.GuardGap(ctx, viewer, models.AgentMemory{Scope: in.Scope, CustomerCodes: codes, GuardsActions: note.GuardsActions})
 	if err != nil {
 		return appChatDraft{}, nil, err
 	}
 	if gap {
-		whom := "khách nào"
-		if len(missed) > 0 {
-			whom = strings.Join(missed, ", ")
+		card.add("not_guarded", strings.Join(missed, ", "))
+		if viewer.Manager {
+			card.code("note", "guard_needs_company")
+		} else {
+			card.code("note", "guard_needs_staff")
 		}
-		how := "Muốn chặn thì lưu cho toàn công ty."
-		if !viewer.Manager {
-			how = "Muốn chặn thì nhờ người phụ trách khách dạy, hoặc nhờ người có quyền Cấu hình AI (ghi) lưu cho toàn công ty."
-		}
-		card.add("note", "Chưa chặn được tin hệ thống tự gửi, vì bạn không phụ trách "+whom+" trong CRM. "+how)
 	}
 	stored, err := json.Marshal(in)
 	return appChatDraft{Arguments: stored, Card: card}, nil, err

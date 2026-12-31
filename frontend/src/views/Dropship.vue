@@ -572,20 +572,12 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog :model-value="!!heldShipment" max-width="480" @update:model-value="open => { if (!open) heldShipment = null }">
-      <v-card data-testid="dropship-held">
-        <v-card-title class="text-wrap">{{ t('dropship_held_title') }}</v-card-title>
-        <v-card-text>
-          <p>{{ t('dropship_held_text', { amount: money(heldShipment?.debt_amount || 0), code: heldShipment?.customer_code }) }}</p>
-          <p class="text-medium-emphasis mt-2 mb-0">{{ t('campaign_held_where') }}</p>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="heldShipment = null">{{ t('cancel') }}</v-btn>
-          <v-btn color="warning" variant="flat" data-testid="dropship-held-send" @click="sendHeldQr">{{ t('dropship_send_held_qr') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <HeldSendDialog
+      :model-value="!!heldShipment"
+      :what="t('dropship_held_what', { amount: money(heldShipment?.debt_amount), code: heldShipment?.customer_code })"
+      @update:model-value="open => { if (!open) heldShipment = null }"
+      @send="sendHeldQr"
+    />
 
     <v-dialog v-model="paymentDialog" max-width="480">
       <v-card>
@@ -657,6 +649,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
+import HeldSendDialog from '../components/agent-memory/HeldSendDialog.vue'
 import CarrierLogo from '../components/CarrierLogo.vue'
 import AccountingSettingsCard from '../components/dropship/AccountingSettingsCard.vue'
 import BookingSection from '../components/dropship/BookingSection.vue'

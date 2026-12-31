@@ -17,7 +17,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 const (
@@ -245,20 +244,14 @@ func actionCustomers(ctx context.Context, a engine.ActionCheck) actionWho {
 		return who
 	}
 	if len(a.CustomerCodes) > 0 {
-		var rows []models.CachedCustomer
-		db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", a.TenantID, a.CustomerCodes).
-			Order("ma").Find(&rows)
+		names, err := db.CustomerNames(ctx, a.TenantID, a.CustomerCodes)
+		if err != nil {
+			log.Printf("[agentmemory] guard tenant=%s: customer names: %v", a.TenantID, err)
+		}
 		// "S084" and "S084 - Chợ Bảo Hộ" can be two customers of the ERP: the
 		// AI reads both names.
-		names := map[string][]string{}
-		for _, r := range rows {
-			code, name := offerdata.NormalizeCustomerCode(r.MA), strings.TrimSpace(r.HO_VA_TEN)
-			if name != "" && !slices.Contains(names[code], name) && len(names[code]) < guardNames {
-				names[code] = append(names[code], name)
-			}
-		}
 		for code, list := range names {
-			who.Names[code] = strings.Join(list, " / ")
+			who.Names[code] = strings.Join(list[:min(len(list), guardNames)], " / ")
 		}
 	}
 	if a.CRMGroupID != "" {
@@ -279,7 +272,7 @@ func guardInput(a engine.ActionCheck, who actionWho, memories []models.AgentMemo
 	at := a.At.In(location)
 	var b strings.Builder
 	b.WriteString("<hanh_dong>\n")
-	b.WriteString("Việc: " + actionLabel(a) + "\n")
+	b.WriteString("Việc: " + a.AILabel() + "\n")
 	b.WriteString(fmt.Sprintf("Thời điểm: %s, %s %s (giờ %s)\n", at.Format("15:04"), vietnameseWeekdays[at.Weekday()], at.Format("02/01/2006"), tz))
 	if len(a.CustomerCodes) > 0 {
 		customers := make([]string, 0, len(a.CustomerCodes))
@@ -303,26 +296,6 @@ func guardInput(a engine.ActionCheck, who actionWho, memories []models.AgentMemo
 	}
 	b.WriteString("\n</ghi_nho>")
 	return b.String()
-}
-
-func actionLabel(a engine.ActionCheck) string {
-	kind := map[string]string{
-		engine.ActionCampaignDebt:      "tự động gửi tin nhắc công nợ cho khách",
-		engine.ActionCampaignOffer:     "tự động gửi tin chào hàng cho khách",
-		engine.ActionCampaignBroadcast: "tự động gửi tin chiến dịch vào nhóm Zalo của khách",
-		engine.ActionFollowUp:          "tự động gửi tin chăm sóc khách sau đơn hàng",
-		engine.ActionSalesOpening:      "bot bán hàng tự nhắn chào hàng khách trước",
-		engine.ActionReconciliation:    "tự động gửi file đối soát công nợ cho khách",
-		engine.ActionDropshipFee:       "tự động nhắc khách trả phí vận chuyển dropship kèm mã QR",
-		engine.ActionOrderDebt:         "tự động nhắc công nợ quá hạn ngay sau khi khách xác nhận đơn",
-	}[a.Kind]
-	if kind == "" {
-		kind = a.Kind
-	}
-	if label := strings.TrimSpace(a.Label); label != "" {
-		kind += " (" + engine.UntrustedText(label) + ")"
-	}
-	return kind
 }
 
 // parseGuardAnswer reads the model's JSON. Anything else holds the action:

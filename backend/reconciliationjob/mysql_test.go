@@ -394,7 +394,7 @@ func TestRunnerHeldByMemoryMySQL(t *testing.T) {
 			asked = append(asked, a)
 			return engine.ActionDecision{Hold: a.CustomerCodes[0] == "KH02", Reason: "KH02 chỉ nhận đối soát sau ngày 5"}
 		}
-		rn.warnHeld = func(_ context.Context, _ models.Channel, held []engine.HeldAction) bool {
+		rn.warnHeld = func(_ context.Context, held []engine.HeldAction) bool {
 			warned = append(warned, held...)
 			return true
 		}

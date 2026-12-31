@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import HeldSendDialog from '../components/agent-memory/HeldSendDialog.vue'
 import Dropship from '../views/Dropship.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn(), role: 'member' }))
@@ -244,8 +245,11 @@ it('sends a VietQR the AI held only after a person confirms', async () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === 'dropship_send_held_qr')!.trigger('click')
     expect(mocks.post).not.toHaveBeenCalled()
-    await wrapper.findAll('button').filter(button => button.text() === 'dropship_send_held_qr').at(-1)!.trigger('click')
+    const question = wrapper.getComponent(HeldSendDialog)
+    expect(question.props('modelValue')).toBe(true)
+    question.vm.$emit('send')
     await flushPromises()
+    expect(question.props('modelValue')).toBe(false)
     expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-fixture/dropship/shipments/held-fixture/accounting/refresh')
   } finally {
     wrapper.unmount()

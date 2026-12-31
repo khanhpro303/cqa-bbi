@@ -52,6 +52,12 @@ export default {
   amem_err_too_many_memories: 'Đã đủ số ghi nhớ tối đa. Hãy bỏ bớt ghi nhớ cũ.',
   amem_err_generic: 'Không lưu được ghi nhớ.',
 
+  amem_held_waiting: 'AI đang giữ {count} khách · Gửi lại',
+  amem_held_customers: 'Tin của {count} khách',
+  amem_held_title: 'Vẫn gửi tin AI đang giữ?',
+  amem_held_text: '{what} bị giữ lại vì trái với điều nhân viên đã dạy, hoặc vì AI chưa kiểm tra được. Gửi lúc này là bạn đã xem lại và đồng ý, AI không hỏi thêm.',
+  amem_held_where: 'Xem lý do ở Trí nhớ AI, tab AI đã chặn.',
+  amem_held_send: 'Vẫn gửi',
   amem_guard_desc: 'Trước khi hệ thống tự nhắn khách (nhắc nợ, kể cả lúc khách xác nhận đơn, ưu đãi, chiến dịch, chăm sóc sau đơn, chào hàng, đối soát, phí dropship), AI đọc các ghi nhớ liên quan. Tin trái với điều đã dạy, hoặc AI chưa kiểm tra được, bị giữ lại và nhân viên được báo. Tin về chính đơn của khách như xác nhận đơn, giao hàng vẫn gửi.',
   amem_guard_hold: 'Đã giữ lại',
   amem_guard_allow: 'Cho chạy',

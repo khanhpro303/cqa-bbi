@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 func TestActionDecisionHeldText(t *testing.T) {
@@ -25,8 +28,10 @@ func TestActionDecisionHeldText(t *testing.T) {
 func TestActionGuardLabels(t *testing.T) {
 	for _, kind := range []string{ActionCampaignDebt, ActionCampaignOffer, ActionCampaignBroadcast, ActionFollowUp, ActionSalesOpening,
 		ActionReconciliation, ActionDropshipFee, ActionOrderDebt} {
-		if label := actionGuardLabel(ActionCheck{Kind: kind}); label == kind || strings.Contains(label, "_") {
-			t.Errorf("%s has no label", kind)
+		for _, label := range []string{ActionCheck{Kind: kind}.StaffLabel(), ActionCheck{Kind: kind}.AILabel()} {
+			if label == kind || strings.Contains(label, "_") {
+				t.Errorf("%s has no label", kind)
+			}
 		}
 	}
 }
@@ -82,19 +87,40 @@ func TestStillHeld(t *testing.T) {
 		held      []string
 		delivered []string
 		cutShort  bool
+		textSent  bool
 		want      string
 		count     int
 	}{
-		"everyone had their turn":            {debt, models.CampaignRun{}, nil, []string{"S084"}, false, "", 0},
-		"held again":                         {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, []string{"S090"}, false, "S084", 1},
-		"held again and cut short":           {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, nil, true, "S084 S090", 2},
-		"one sent, one failed":               {debt, models.CampaignRun{}, nil, []string{"S084 - Chợ Bảo Hộ"}, true, "S090", 1},
-		"group message failed":               {&models.Campaign{}, models.CampaignRun{ErrorMessage: "gateway"}, nil, nil, true, "S084 S090", 2},
-		"group message sent without picture": {&models.Campaign{}, models.CampaignRun{ErrorMessage: textSentPrefix + "1/2 image(s) failed"}, nil, nil, true, "", 0},
+		"everyone had their turn":            {debt, models.CampaignRun{}, nil, []string{"S084"}, false, false, "", 0},
+		"held again":                         {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, []string{"S090"}, false, false, "S084", 1},
+		"held again and cut short":           {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, nil, true, false, "S084 S090", 2},
+		"one sent, one failed":               {debt, models.CampaignRun{}, nil, []string{"S084 - Chợ Bảo Hộ"}, true, false, "S090", 1},
+		"group message failed":               {&models.Campaign{}, models.CampaignRun{ErrorMessage: "gateway"}, nil, nil, true, false, "S084 S090", 2},
+		"group message sent without picture": {&models.Campaign{}, models.CampaignRun{ErrorMessage: "image"}, nil, nil, true, true, "", 0},
 	} {
-		b := &campaignBroadcast{campaign: c.campaign, delivered: c.delivered}
+		b := &campaignBroadcast{campaign: c.campaign, delivered: c.delivered, textSent: c.textSent}
 		if count, codes := b.stillHeld(seg, c.run, c.held, c.cutShort); count != c.count || strings.Join(codes, " ") != c.want {
 			t.Errorf("%s: %d %v, want %d %q", name, count, codes, c.count, c.want)
 		}
+	}
+}
+
+// One warning fits in one Zalo message, and counts what it has no room for.
+func TestHeldWarningFitsOneMessage(t *testing.T) {
+	held := func(n int) []HeldAction {
+		var out []HeldAction
+		for i := range n {
+			out = append(out, HeldAction{Check: ActionCheck{Kind: ActionCampaignDebt, CustomerCodes: []string{fmt.Sprintf("S%03d", i)}},
+				Decision: ActionDecision{Reason: strings.Repeat("Khách không nhận nhắc nợ buổi sáng. ", 10)}})
+		}
+		return out
+	}
+	if text := heldWarning("", time.UTC, held(2)); !strings.Contains(text, "S000") || !strings.Contains(text, "S001") || strings.Contains(text, "tin khác") {
+		t.Errorf("two held: %q", text)
+	}
+	text := heldWarning("", time.UTC, held(30))
+	told := strings.Count(text, "Khách: S")
+	if utf8.RuneCountInString(text) > personalzaloalerts.MaxNoticeRunes || told < 2 || !strings.Contains(text, fmt.Sprintf("Và %d tin khác", 30-told)) {
+		t.Errorf("thirty held: %d characters, %d told: %q", utf8.RuneCountInString(text), told, text[len(text)-200:])
 	}
 }

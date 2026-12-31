@@ -10,15 +10,11 @@ import (
 
 // NotifyStaffDebtAfterOrderConfirmation uses the order's originating channel
 // to route a staff-only warning. The receipt ID identifies this notification.
-// note ("" for none) says why staff are told and not the customer.
-func NotifyStaffDebtAfterOrderConfirmation(ctx context.Context, receipt models.CloudifyOrderConfirmation, hold customerdebt.Hold, note string) error {
+func NotifyStaffDebtAfterOrderConfirmation(ctx context.Context, receipt models.CloudifyOrderConfirmation, hold customerdebt.Hold) error {
 	const subject = "[CQA] Khách đã xác nhận phiếu của đơn chờ duyệt"
 	body := engine.RenderOrderDebtHold(receipt.TenantID, engine.PromptOrderDebtHoldStaff, receipt.OrderCode, receipt.CustomerMA, hold, false, "")
 	if body == "" {
 		return nil
-	}
-	if note != "" {
-		body += "\n" + note
 	}
 	origin := models.OrderAction{ID: receipt.ID, TenantID: receipt.TenantID, ChannelID: receipt.ChannelID, ZaloGroupID: receipt.ZaloGroupID}
 	return sendOrderDebtAlert(ctx, origin, "order_confirm_debt", subject, subject+"\n"+body)

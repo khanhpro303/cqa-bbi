@@ -26,11 +26,11 @@ Trước khi tự nhắn khách, app hỏi AI xem có trái với điều đã d
 | [Lời chào hàng trước](/usage/sales-missions) của nhiệm vụ bán hàng | Bot hỏi người phụ trách nhiệm vụ |
 | [Gửi đối soát định kỳ](/usage/reconciliation#kiem-tra-va-gui) | Báo cáo lượt gửi và cảnh báo Zalo của kênh. Gửi bằng email thì xem ở trang tác vụ. Bấm **AI đang giữ … khách · Gửi lại** |
 | [Nhắc phí vận chuyển Dropship](/usage/dropship#cong-no-phi-van-chuyen) | Cảnh báo Zalo của kênh. Owner hoặc Admin mở vận đơn, bấm **Vẫn gửi VietQR** |
-| Nhắc nợ sau khi khách xác nhận đơn | Nhóm nội bộ của kênh nhận tin thay khách, kèm lý do |
+| Nhắc nợ sau khi khách xác nhận đơn | Cảnh báo Zalo của kênh. Tin này không tự gửi lại |
 
 - Tin về chính đơn của khách như báo đơn, giao hàng, vận đơn không hỏi AI. Tin nhân viên tự bấm gửi cũng vậy, trừ **Gửi ngay** của chiến dịch và đối soát.
 - Không có ghi nhớ liên quan thì tin đi ngay, không tốn lượt gọi AI. AI không trả lời được thì tin được giữ lại cho người xem.
-- Cảnh báo Zalo đi tới [nơi nhận bàn giao của kênh](./staff-alerts.md). Kênh chưa đặt nơi nhận thì chỉ xem được ở tab **AI đã chặn**.
+- Cảnh báo Zalo đi tới [nơi nhận bàn giao của kênh](./staff-alerts.md). Kênh chưa đặt nơi nhận thì chỉ xem được ở tab **AI đã chặn**. Lời của cảnh báo sửa ở **AI Engines › Prompt cho các tác vụ AI › Cảnh báo hệ thống**.
 - **Ghi nhớ cá nhân chỉ được xét với khách mà người dạy phụ trách trên CRM**. Dạy điều hạn chế tin tự động cho khách người khác phụ trách thì app và bot nói ngay là chưa có tác dụng. Khi đó nhờ người phụ trách dạy, hoặc lưu phạm vi **Toàn công ty**.
 - App so theo mã khách, bỏ phần tên phía sau. “S084” và “S084 - Chợ Bảo Hộ” dùng chung ghi nhớ.
 

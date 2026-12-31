@@ -65,6 +65,9 @@ type campaignBroadcast struct {
 	resending bool
 	heldCodes []string
 	delivered []string
+	// textSent: the group message of the segment being fired went out, with or
+	// without all of its images.
+	textSent bool
 }
 
 var errSendHeld = errors.New("send_held")
@@ -76,6 +79,10 @@ var errSendHeld = errors.New("send_held")
 // errOfferDestinationChanged: the campaign or its channel was deleted, so
 // nothing more is sent.
 func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) error {
+	check := ActionCheck{
+		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
+		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
+	}
 	var d ActionDecision
 	if b.resending {
 		// What was held goes: a person decided. The segment's other customers
@@ -84,10 +91,7 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 			return errSendHeld
 		}
 	} else {
-		d = CheckAction(ctx, ActionCheck{
-			TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
-			CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
-		})
+		d = CheckAction(ctx, check)
 	}
 	// The check can take long. A campaign deleted meanwhile keeps no record of it.
 	if campaignDeleted(b.campaign.ID) {
@@ -105,9 +109,7 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 		return nil
 	}
 	log.Printf("[campaign] %s: AI held %s for %v: %s", b.campaign.ID, kind, codes, d.Reason)
-	b.held = append(b.held, HeldAction{Check: ActionCheck{
-		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
-	}, Decision: d, segmentID: b.segmentID})
+	b.held = append(b.held, HeldAction{Check: check, Decision: d, segmentID: b.segmentID})
 	return errSendHeld
 }
 
@@ -128,7 +130,7 @@ func (b *campaignBroadcast) warnHeld(ctx context.Context) {
 	if campaignDeleted(b.campaign.ID) {
 		return
 	}
-	NotifyActionsHeld(context.WithoutCancel(ctx), *b.channel, held)
+	NotifyActionsHeld(ctx, held)
 }
 
 // heldWarnings collects what the segments of one campaign hold: the scheduler
@@ -156,7 +158,7 @@ func (b *campaignBroadcast) warnHeldTogether() {
 		w.held = append(w.held, held...)
 		return
 	}
-	heldWarnings.waiting[id] = &campaignBroadcast{campaign: b.campaign, channel: b.channel, tenantID: b.tenantID, held: held}
+	heldWarnings.waiting[id] = &campaignBroadcast{campaign: b.campaign, held: held}
 	time.AfterFunc(heldWarningWait, func() { flushHeldWarning(id) })
 }
 
@@ -168,9 +170,7 @@ func flushHeldWarning(campaignID string) {
 	if w == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	w.warnHeld(ctx)
+	w.warnHeld(context.Background())
 }
 
 // prepareCampaignBroadcast loads the campaign + segments, runs the channel guard
@@ -271,7 +271,7 @@ func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, 
 // What the guard held is left in b.held for the caller to warn about.
 func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (models.CampaignRun, bool) {
 	completedWithRejectedCodes := false
-	b.segmentID, b.heldCodes, b.delivered = seg.ID, seg.HeldCodes, nil
+	b.segmentID, b.heldCodes, b.delivered, b.textSent = seg.ID, seg.HeldCodes, nil, false
 	run := models.CampaignRun{
 		ID:         uuid.New().String(),
 		TenantID:   b.tenantID,
@@ -381,7 +381,7 @@ func (b *campaignBroadcast) stillHeld(seg models.CampaignSegment, run models.Cam
 		return run.HeldCount, codes
 	}
 	if !b.campaign.Personalized() { // one message for the group
-		if run.HeldCount > 0 || strings.HasPrefix(run.ErrorMessage, textSentPrefix) {
+		if run.HeldCount > 0 || b.textSent {
 			return run.HeldCount, codes
 		}
 		return seg.HeldCount, seg.HeldCodes
@@ -393,10 +393,6 @@ func (b *campaignBroadcast) stillHeld(seg models.CampaignSegment, run models.Cam
 	}
 	return len(codes), codes
 }
-
-// textSentPrefix starts the error of a broadcast whose text went out without
-// all of its images.
-const textSentPrefix = "text sent but "
 
 // createCampaignRow inserts a row that belongs to a campaign. It returns
 // gorm.ErrRecordNotFound when the campaign was deleted meanwhile, for example
@@ -432,6 +428,7 @@ func (b *campaignBroadcast) sendToGroup(ctx context.Context, zaloGroupID, conten
 		if err := b.adapter.SendGroupMessage(ctx, zaloGroupID, content); err != nil {
 			return err
 		}
+		b.textSent = true
 	}
 	var imgErrs []string
 	for i, attachmentID := range attachmentIDs {
@@ -440,7 +437,7 @@ func (b *campaignBroadcast) sendToGroup(ctx context.Context, zaloGroupID, conten
 		}
 	}
 	if len(imgErrs) > 0 {
-		return fmt.Errorf(textSentPrefix+"%d/%d image(s) failed: %s",
+		return fmt.Errorf("text sent but %d/%d image(s) failed: %s",
 			len(imgErrs), len(attachmentIDs), strings.Join(imgErrs, "; "))
 	}
 	return nil

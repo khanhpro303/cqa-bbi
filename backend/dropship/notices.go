@@ -272,7 +272,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		shop, row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo)
 	// The QR image follows the text it belongs to, so only the text asks.
 	if job.Kind == "debt_text" && !job.StaffApproved {
-		held, ok := s.askGuard(ctx, row, debtText)
+		held, ok := askGuard(ctx, row, debtText)
 		// The check had time of its own, so storing its outcome and sending do
 		// not run out of theirs.
 		var cancel context.CancelFunc
@@ -283,7 +283,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 			if err := s.holdDebtNotice(database, row, job, heldDebtState); err != nil {
 				return err
 			}
-			s.warnHeld(ctx, row, held)
+			engine.NotifyActionsHeld(ctx, []engine.HeldAction{held})
 			return nil
 		}
 	}
@@ -380,27 +380,13 @@ const (
 
 // askGuard asks the action guard (engine.CheckAction) before CQA asks a dealer
 // for a shipping fee. ok: the notice may go.
-func (s *Service) askGuard(ctx context.Context, row models.DropshipShipment, text string) (engine.HeldAction, bool) {
+func askGuard(ctx context.Context, row models.DropshipShipment, text string) (engine.HeldAction, bool) {
 	check := engine.ActionCheck{
 		TenantID: row.TenantID, Kind: engine.ActionDropshipFee, Label: displayCode(row), RefID: row.ID, ChannelID: row.ChannelID,
-		CRMGroupID: row.CRMGroupID, ZaloGroupID: row.ZaloGroupID, CustomerCodes: []string{row.CustomerCode}, At: time.Now(), Text: text,
+		CRMGroupID: row.CRMGroupID, ZaloGroupID: row.ZaloGroupID, CustomerCodes: []string{row.CustomerCode}, At: time.Now(), Text: text, Within: guardBudget,
 	}
-	guardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), guardBudget)
-	defer cancel()
-	decision := engine.CheckAction(guardCtx, check)
+	decision := engine.CheckAction(ctx, check)
 	return engine.HeldAction{Check: check, Decision: decision}, !decision.Hold
-}
-
-// warnHeld tells staff on Zalo about the notice the guard held.
-func (s *Service) warnHeld(ctx context.Context, row models.DropshipShipment, held engine.HeldAction) {
-	warnCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	var channel models.Channel
-	if err := s.DB.WithContext(warnCtx).Where("tenant_id = ? AND id = ?", row.TenantID, row.ChannelID).Take(&channel).Error; err != nil {
-		log.Printf("[dropship] fee notice of shipment %s held by the AI; staff not warned: %v", row.ID, err)
-		return
-	}
-	engine.NotifyActionsHeld(warnCtx, channel, []engine.HeldAction{held})
 }
 
 func (s *Service) holdDebtNotice(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice, state string) error {

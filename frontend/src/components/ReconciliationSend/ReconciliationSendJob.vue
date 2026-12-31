@@ -123,7 +123,7 @@
               data-testid="recsend-held"
               @click="heldConfirm = true"
             >
-              AI đang giữ {{ heldRows }} khách · Gửi lại
+              {{ $t('amem_held_waiting', { count: heldRows }) }}
             </v-btn>
           </div>
           <SendRows :rows="rows" :loading="rowsLoading" />
@@ -177,20 +177,7 @@
       </div>
     </v-card>
 
-    <v-dialog v-model="heldConfirm" max-width="460">
-      <v-card>
-        <v-card-title class="text-h6">Gửi cho khách AI đang giữ?</v-card-title>
-        <v-card-text>
-          AI giữ lại {{ heldRows }} khách vì trái với điều nhân viên đã dạy, hoặc vì AI chưa kiểm tra được. Lý do ở cột File / lý do của từng khách.
-          Gửi lúc này là bạn đã xem lại và đồng ý, AI không hỏi thêm.
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="heldConfirm = false">Huỷ</v-btn>
-          <v-btn color="warning" variant="flat" data-testid="recsend-held-send" @click="sendHeld">Vẫn gửi</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <HeldSendDialog v-model="heldConfirm" :what="$t('amem_held_customers', { count: heldRows })" @send="start('retry', selectedRound, true)" />
 
     <v-dialog v-model="confirmNow" max-width="520">
       <v-card>
@@ -214,6 +201,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import HeldSendDialog from '../agent-memory/HeldSendDialog.vue'
 import SendRows from './RecSendRows.vue'
 import {
   SEND_STATUS, describeRecSchedule, formatDay, formatPeriod, formatRunAt, messageModeLabel, monthsBackLabel,
@@ -283,10 +271,6 @@ const retryable = computed(() => {
   return Math.max(0, (c.failed || 0) + (c.skipped || 0) - heldRows.value)
 })
 const heldConfirm = ref(false)
-function sendHeld() {
-  heldConfirm.value = false
-  start('retry', selectedRound.value, true)
-}
 
 const tiles = computed(() => {
   const c = rounds.value[0]?.counts || {}

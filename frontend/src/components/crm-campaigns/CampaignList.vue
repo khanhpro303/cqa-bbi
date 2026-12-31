@@ -64,7 +64,7 @@
                       :data-testid="`campaign-held-${c.id}`"
                       @click.stop="heldConfirm = c"
                     >
-                      {{ $t('campaign_held', { count: heldBy(c) }) }}
+                      {{ $t('amem_held_waiting', { count: heldBy(c) }) }}
                     </v-btn>
                   </div>
                 </div>
@@ -176,20 +176,7 @@
     </v-dialog>
 
     <!-- Customers the AI held: a person decides -->
-    <v-dialog v-model="heldConfirmOpen" max-width="460">
-      <v-card class="cqa-dialog">
-        <v-card-title><v-icon color="warning" aria-hidden="true">mdi-hand-back-left-outline</v-icon>{{ $t('campaign_held_title') }}</v-card-title>
-        <v-card-text>
-          <div>{{ $t('campaign_held_text', { count: heldConfirm ? heldBy(heldConfirm) : 0 }) }}</div>
-          <div class="text-medium-emphasis mt-2">{{ $t('campaign_held_where') }}</div>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="heldConfirm = null">{{ $t('cancel') }}</v-btn>
-          <v-btn color="warning" variant="flat" data-testid="campaign-held-send" @click="confirmSendHeld">{{ $t('campaign_held_send') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <HeldSendDialog v-model="heldConfirmOpen" :what="$t('amem_held_customers', { count: heldConfirm ? heldBy(heldConfirm) : 0 })" @send="confirmSendHeld" />
 
     <!-- Send-before-scheduled-time warning (chỉ với lượt gửi 1 lần chưa tới hẹn) -->
     <v-dialog v-model="sendConfirmOpen" max-width="460">
@@ -236,6 +223,7 @@ import ChannelLabel from '../channels/ChannelLabel.vue'
 import { foldSearchText } from '../chat-memory/labels'
 import StatusTiles, { type StatusTile } from '../StatusTiles.vue'
 import { useChannelDirectory } from '../../composables/useChannelDirectory'
+import HeldSendDialog from '../agent-memory/HeldSendDialog.vue'
 import CampaignFormDialog from './CampaignFormDialog.vue'
 import CampaignStatusPill from './CampaignStatusPill.vue'
 import { campaignKind, campaignStatuses, formatRunTime } from './campaigns'

@@ -97,7 +97,7 @@ type Runner struct {
 	location    func(string) *time.Location
 	notify      func(context.Context, models.Job, string, string)
 	check       func(context.Context, engine.ActionCheck) engine.ActionDecision
-	warnHeld    func(context.Context, models.Channel, []engine.HeldAction) bool
+	warnHeld    func(context.Context, []engine.HeldAction) bool
 
 	locks sync.Map // job id -> chan struct{}
 }
@@ -505,8 +505,7 @@ func (r *round) guard(rc Recipient, groupID, zaloGroupID, text string) *outcome 
 		TenantID: r.job.TenantID, Kind: engine.ActionReconciliation, Label: r.job.Name, RefID: r.job.ID, ChannelID: r.channel.ID,
 		CRMGroupID: groupID, ZaloGroupID: zaloGroupID, CustomerCodes: []string{rc.Code}, At: r.rn.Now(), Text: text,
 	}
-	// The end of the run must not read as "could not check": that holds.
-	decision := r.rn.check(context.WithoutCancel(r.ctx), check)
+	decision := r.rn.check(r.ctx, check)
 	if !decision.Hold {
 		return nil
 	}
@@ -765,8 +764,8 @@ func (r *round) finish() (*models.JobRun, error) {
 		}
 		// The report above is optional. An email job has no channel to warn on:
 		// its report and the job page tell.
-		if len(r.held) > 0 && r.channel.ID != "" {
-			rn.warnHeld(context.WithoutCancel(r.ctx), r.channel, r.held)
+		if len(r.held) > 0 {
+			rn.warnHeld(r.ctx, r.held)
 		}
 	}
 	db.LogActivity(job.TenantID, "", "system", "job.run.completed", "job", job.ID, fmt.Sprintf("Job '%s': %s", job.Name, msg), "", "")

@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +44,9 @@ type ActionCheck struct {
 	At time.Time
 	// Text is the message the action would send.
 	Text string
+	// Within is how long the flow can wait for the answer; 0 for as long as the
+	// guard takes. An answer that comes too late holds.
+	Within time.Duration
 }
 
 // Action kinds of ActionCheck.
@@ -60,6 +65,43 @@ const (
 	// ActionOrderDebt is the debt text after a customer confirmed an order.
 	ActionOrderDebt = "order_debt"
 )
+
+// actionKinds is what the app knows about each kind. A flow that starts to ask
+// the guard adds its kind here, and its name for the screen in the app's words
+// (amem_guard_kind_*).
+var actionKinds = map[string]struct {
+	// staff is what the warning calls it, ai what the guard's AI reads.
+	staff, ai string
+	// ofCampaign: RefID is a campaign, which can be deleted meanwhile.
+	ofCampaign bool
+}{
+	ActionCampaignDebt:      {"Nhắc công nợ tự động", "tự động gửi tin nhắc công nợ cho khách", true},
+	ActionCampaignOffer:     {"Chào hàng tự động", "tự động gửi tin chào hàng cho khách", true},
+	ActionCampaignBroadcast: {"Gửi tin chiến dịch", "tự động gửi tin chiến dịch vào nhóm Zalo của khách", true},
+	ActionFollowUp:          {"Gửi tin chăm sóc sau đơn", "tự động gửi tin chăm sóc khách sau đơn hàng", true},
+	ActionSalesOpening:      {"Nhắn chào hàng trước", "bot bán hàng tự nhắn chào hàng khách trước", false},
+	ActionReconciliation:    {"Gửi đối soát định kỳ", "tự động gửi file đối soát công nợ cho khách", false},
+	ActionDropshipFee:       {"Nhắc phí vận chuyển dropship", "tự động nhắc khách trả phí vận chuyển dropship kèm mã QR", false},
+	ActionOrderDebt:         {"Nhắc nợ sau khi khách xác nhận đơn", "tự động nhắc công nợ quá hạn ngay sau khi khách xác nhận đơn", false},
+}
+
+// StaffLabel names the action in the staff warning.
+func (a ActionCheck) StaffLabel() string {
+	return a.named(actionKinds[a.Kind].staff, strings.TrimSpace(a.Label))
+}
+
+// AILabel names the action for the guard's AI.
+func (a ActionCheck) AILabel() string {
+	return a.named(actionKinds[a.Kind].ai, UntrustedText(strings.TrimSpace(a.Label)))
+}
+
+func (a ActionCheck) named(kind, label string) string {
+	kind = cmp.Or(kind, a.Kind)
+	if label == "" {
+		return kind
+	}
+	return fmt.Sprintf("%s (%s)", kind, label)
+}
 
 // HeldReasonCode marks what the guard held in the records of a flow that
 // keeps its own (a reconciliation row, a follow-up message).
@@ -107,7 +149,8 @@ func RegisterActionGuard(check func(context.Context, ActionCheck) ActionDecision
 }
 
 // CheckAction asks the registered guard about a. It never blocks an action
-// when no guard is registered.
+// when no guard is registered. The end of the caller's ctx does not end the
+// check: that would read as "could not check", which holds.
 func CheckAction(ctx context.Context, a ActionCheck) ActionDecision {
 	actionGuard.RLock()
 	check := actionGuard.check
@@ -117,6 +160,12 @@ func CheckAction(ctx context.Context, a ActionCheck) ActionDecision {
 	}
 	if a.At.IsZero() {
 		a.At = time.Now()
+	}
+	ctx = context.WithoutCancel(ctx)
+	if a.Within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.Within)
+		defer cancel()
 	}
 	return check(ctx, a)
 }
@@ -136,11 +185,8 @@ var sendActionGuardAlert = sendChannelHandoverAlert
 const (
 	actionGuardSource  = "agent_memory_guard"
 	actionGuardSubject = "[CQA] AI đã dừng một tác vụ tự động"
-	// actionGuardAlertItems and actionGuardAlertRunes bound the held actions
-	// one warning tells in full: a personal Zalo account sends no message over
-	// 4000 characters.
-	actionGuardAlertItems = 8
-	actionGuardAlertRunes = 3600
+	// actionGuardAlertTimeout bounds one warning.
+	actionGuardAlertTimeout = 30 * time.Second
 )
 
 // handoverAlertGroups are the Zalo groups the channel's handover alerts can go
@@ -149,20 +195,23 @@ func handoverAlertGroups(channel models.Channel) []string {
 	return []string{personalzaloalerts.HandoverGroup(channel.Metadata), ParseHandoverAlertGroupID(channel.Metadata)}
 }
 
-// NotifyActionsHeld warns staff on Zalo, through the channel's handover alert
-// destination (as the AI failure alert does), that the AI held actions.
-// One message carries every action held in one run of a campaign (RefID). It
+// NotifyActionsHeld warns staff on Zalo, through the handover alert destination
+// of the channel the actions go out on (as the AI failure alert does), that the
+// AI held actions. One message carries every action held in one run, as many as
+// a message can hold. It takes its own time, whatever is left of ctx, and
 // reports whether the warning was sent.
-func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldAction) bool {
-	if len(held) == 0 || db.DB == nil {
+func NotifyActionsHeld(ctx context.Context, held []HeldAction) bool {
+	if len(held) == 0 || held[0].Check.ChannelID == "" || db.DB == nil {
 		return false
 	}
-	location, err := time.LoadLocation(tenantTimezone(channel.TenantID))
-	if err != nil || location == nil {
-		location = time.Local
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionGuardAlertTimeout)
+	defer cancel()
+	first := held[0].Check
+	var channel models.Channel
+	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", first.ChannelID, first.TenantID).Take(&channel).Error; err != nil {
+		log.Printf("[action-guard] channel %s: staff not warned: %v", first.ChannelID, err)
+		return false
 	}
-	template := TaskPromptText(channel.TenantID, PromptAgentMemoryGuardAlert)
-	parts := make([]string, 0, len(held))
 	sourceGroup := ""
 	for _, h := range held {
 		// The warning names every customer: when one of the chats is where it
@@ -171,36 +220,20 @@ func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldA
 			sourceGroup = group
 		}
 	}
-	length := 0
-	for i, h := range held {
-		part := FillMessageTemplate(template, map[string]string{
-			"tac_vu":  actionGuardLabel(h.Check),
-			"khach":   strings.Join(h.Check.CustomerCodes, ", "),
-			"ly_do":   strings.TrimSpace(h.Decision.Reason),
-			"ghi_nho": strings.Join(h.Decision.Memories, " | "),
-			"goi_y":   strings.TrimSpace(h.Decision.Advice),
-			"gio":     h.Check.At.In(location).Format("15:04 02/01/2006"),
-		}, map[string]bool{
-			"neu_goi_y":   strings.TrimSpace(h.Decision.Advice) != "",
-			"neu_ghi_nho": len(h.Decision.Memories) > 0,
-		})
-		length += utf8.RuneCountInString(part) + 2
-		if i > 0 && (i == actionGuardAlertItems || length > actionGuardAlertRunes) {
-			parts = append(parts, fmt.Sprintf("Và %d tin khác cũng bị dừng. Xem đủ ở trang Trí nhớ AI, tab AI đã chặn.", len(held)-i))
-			break
-		}
-		parts = append(parts, part)
+	location, err := time.LoadLocation(tenantTimezone(channel.TenantID))
+	if err != nil {
+		location = time.Local
 	}
-	body := strings.Join(parts, "\n\n")
+	body := heldWarning(channel.TenantID, location, held)
 	recipient, sendErr := sendActionGuardAlert(ctx, channel, sourceGroup, "agent-guard:"+uuid.NewString(), body)
 	if recipient == "" {
 		log.Printf("[action-guard] channel %s: no Zalo warning destination: %v", channel.ID, sendErr)
 		return false
 	}
 	// Kept also when sending used up the time.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	recordActionGuardLog(ctx, channel.TenantID, held[0].Check, recipient, body, sendErr)
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancelRecord()
+	recordActionGuardLog(recordCtx, first, recipient, body, sendErr)
 	if sendErr != nil {
 		log.Printf("[action-guard] channel %s: Zalo warning failed: %v", channel.ID, sendErr)
 		return false
@@ -212,46 +245,59 @@ func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldA
 		}
 	}
 	if len(ids) > 0 {
-		db.DB.WithContext(ctx).Model(&models.AgentGuardDecision{}).
+		db.DB.WithContext(recordCtx).Model(&models.AgentGuardDecision{}).
 			Where("tenant_id = ? AND id IN ?", channel.TenantID, ids).Update("notified", true)
 	}
 	return true
 }
 
-func actionGuardLabel(a ActionCheck) string {
-	kind := map[string]string{
-		ActionCampaignDebt:      "Nhắc công nợ tự động",
-		ActionCampaignOffer:     "Chào hàng tự động",
-		ActionCampaignBroadcast: "Gửi tin chiến dịch",
-		ActionFollowUp:          "Gửi tin chăm sóc sau đơn",
-		ActionSalesOpening:      "Nhắn chào hàng trước",
-		ActionReconciliation:    "Gửi đối soát định kỳ",
-		ActionDropshipFee:       "Nhắc phí vận chuyển dropship",
-		ActionOrderDebt:         "Nhắc nợ sau khi khách xác nhận đơn",
-	}[a.Kind]
-	if kind == "" {
-		kind = a.Kind
+// heldWarning is the text of one warning, in the company's words
+// (PromptAgentMemoryGuardAlert). What does not fit in one message is counted.
+func heldWarning(tenantID string, location *time.Location, held []HeldAction) string {
+	template, moreTemplate := TaskPromptText(tenantID, PromptAgentMemoryGuardAlert), TaskPromptText(tenantID, PromptAgentMemoryGuardAlertMore)
+	more := func(n int) string {
+		return FillMessageTemplate(moreTemplate, map[string]string{"so_con_lai": strconv.Itoa(n)}, nil)
 	}
-	if label := strings.TrimSpace(a.Label); label != "" {
-		return fmt.Sprintf("%s (%s)", kind, label)
+	const between = "\n\n"
+	room := personalzaloalerts.MaxNoticeRunes - utf8.RuneCountInString(between+more(len(held)))
+	var body strings.Builder
+	for i, h := range held {
+		part := FillMessageTemplate(template, map[string]string{
+			"tac_vu":  h.Check.StaffLabel(),
+			"khach":   strings.Join(h.Check.CustomerCodes, ", "),
+			"ly_do":   strings.TrimSpace(h.Decision.Reason),
+			"ghi_nho": strings.Join(h.Decision.Memories, " | "),
+			"goi_y":   strings.TrimSpace(h.Decision.Advice),
+			"gio":     h.Check.At.In(location).Format("15:04 02/01/2006"),
+		}, map[string]bool{
+			"neu_goi_y":   strings.TrimSpace(h.Decision.Advice) != "",
+			"neu_ghi_nho": len(h.Decision.Memories) > 0,
+		})
+		if i > 0 {
+			part = between + part
+		}
+		if room -= utf8.RuneCountInString(part); i > 0 && room < 0 {
+			body.WriteString(between + more(len(held)-i))
+			break
+		}
+		body.WriteString(part)
 	}
-	return kind
+	return body.String()
 }
 
-func recordActionGuardLog(ctx context.Context, tenantID string, a ActionCheck, recipient, body string, sendErr error) {
+func recordActionGuardLog(ctx context.Context, a ActionCheck, recipient, body string, sendErr error) {
 	now := time.Now()
 	entry := models.NotificationLog{
-		ID: uuid.NewString(), TenantID: tenantID, JobID: a.RefID, ChannelType: "zalo", Source: actionGuardSource,
+		ID: uuid.NewString(), TenantID: a.TenantID, JobID: a.RefID, ChannelType: "zalo", Source: actionGuardSource,
 		Recipient: recipient, Subject: actionGuardSubject, Body: body, Status: "sent", SentAt: now, CreatedAt: now,
 	}
 	if sendErr != nil {
 		entry.Status, entry.ErrorMessage = "failed", sendErr.Error()
 	}
 	var err error
-	switch a.Kind {
-	case ActionCampaignDebt, ActionCampaignOffer, ActionCampaignBroadcast, ActionFollowUp:
+	if actionKinds[a.Kind].ofCampaign {
 		err = createCampaignRow(db.DB.WithContext(ctx), a.RefID, &entry)
-	default: // a job, a shipment
+	} else {
 		err = db.DB.WithContext(ctx).Create(&entry).Error
 	}
 	if err != nil {
