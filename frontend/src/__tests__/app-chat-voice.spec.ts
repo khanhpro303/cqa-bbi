@@ -183,6 +183,9 @@ describe('speaking to the chat', () => {
     await press('chat-voice-done')
     expect(wrapper.get(find('chat-voice-problem')).text()).toContain(said.apc_err_voice_silent)
     expect(wrapper.find(find('chat-voice-retry')).exists()).toBe(false)
+    await wrapper.get('form').trigger('submit') // typed instead
+    await flushPromises()
+    expect([posted('/messages').length, wrapper.find(find('chat-voice-problem')).exists()]).toEqual([1, false])
     // A tap, too short for a word, does not trouble the server.
     sound = [new Float32Array(1600)]
     await press('chat-voice')
@@ -271,6 +274,11 @@ describe('speaking to the chat', () => {
     expect(field().value).toBe('hủy đơn này đi')
     expect(document.activeElement).toBe(reply)
     expect(wrapper.get('[role=status]').text()).toBe(said.apc_voice_ready)
+    // Pressed while writing there: the person speaks here now.
+    await press('chat-voice')
+    expect(document.activeElement).toBe(wrapper.get(find('chat-voice-done')).element)
+    await press('chat-voice-done')
+    expect(document.activeElement).toBe(field())
     reply.remove()
   })
 

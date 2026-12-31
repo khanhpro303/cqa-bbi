@@ -129,6 +129,7 @@ const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading &
 
 async function submit() {
   if (!canSend.value) return
+  if (unheard.value && !voice.kept) voice.drop() // typed instead
   const asked = chat.editing, { text: words, files, mentions } = chat.writing
   if (asked) chat.editing = null
   else chat.write({ text: '', files: [], mentions: [], heard: false })
@@ -270,7 +271,8 @@ watch(elsewhere, now => { if (now) voiceSays.value = t('apc_voice_elsewhere') })
 watch(text, () => { if (elsewhere.value) voice.elsewhere = false })
 function speak() {
   chat.problem = chat.problemFile = ''
-  if (touch) field.value?.blur() // its keyboard is in the way
+  // The press leaves the focus where it was: on a phone its keyboard is in the way, and Enter in another box would send what is written there.
+  if (touch || !mayFocus()) (document.activeElement as HTMLElement | null)?.blur()
   void voice.start(chat, chat.abilities?.voice ?? 0)
 }
 function stopSpeaking() { voice.drop() }
