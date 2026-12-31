@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Bot không còn chào tạm biệt khi bạn vừa nhắn tiếp
+
+- **Nhắn sát giờ đóng phiên vẫn được trả lời**: bot thường chờ tối đa 7 phút để gom đủ các tin bạn gửi liên tiếp rồi mới trả lời một lần. Trước đây phiên có thể đóng ngay trong lúc chờ, bot chào tạm biệt và bỏ qua câu hỏi. Nay phiên được giữ cho tới khi bot trả lời xong.
+- **Thời gian đóng phiên tính từ lúc bot xử lý xong tin cuối**, không phải từ lúc tin đến. Việc bot làm lâu không còn bị đóng phiên giữa chừng. Tin bot chỉ ghi nhận, như báo chuyển khoản, báo hàng lỗi hay trả lời về công việc, cũng tính là bạn vừa nhắn.
+- Áp dụng cho Zalo OA (tin chữ, ảnh, file, video, cả khách chưa định danh), Zalo cá nhân và Internbot, trong chat riêng và trong nhóm.
+- **Trong nhóm Zalo cá nhân**, một người đang nhắn không làm mất lời tạm biệt gửi cho người khác.
+- Im lặng đủ thời gian thì phiên vẫn đóng và chào như cũ. Từ khóa đóng phiên và chuyển nhân viên không đổi. Không có quyền mới, không cần cài đặt lại.
+
 ## 01/01/2027 · Đối chiếu việc trùng ngay trên thẻ, module Quản trị
 
 - **[Mã việc có thể trùng](/usage/internal-work)** nay bấm được. Rê chuột để xem nhanh việc kia, bấm để mở. Trên điện thoại thì chạm vào mã rồi bấm **Mở việc này**. Có ở cả thẻ trên bảng Kanban và trong chi tiết việc.

@@ -255,12 +255,15 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
     const { accountId } = request.params as { accountId: string };
     const body = (request.body ?? {}) as {
       threadType?: unknown; threadId?: unknown; text?: unknown; idleSince?: unknown; recheckToken?: unknown;
+      senderId?: unknown; whileCollecting?: unknown;
     };
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     const idleSince = typeof body.idleSince === 'string' ? Date.parse(body.idleSince) : Number.NaN;
     if ((body.threadType !== 'user' && body.threadType !== 'group') || typeof body.threadId !== 'string' ||
         !/^[0-9]{1,64}$/.test(body.threadId) || !text || text.length > 4000 ||
         (body.idleSince !== undefined && Number.isNaN(idleSince)) ||
+        (body.senderId !== undefined && (typeof body.senderId !== 'string' || !/^[0-9]{1,64}$/.test(body.senderId))) ||
+        (body.whileCollecting !== undefined && typeof body.whileCollecting !== 'boolean') ||
         (body.recheckToken !== undefined &&
           (typeof body.recheckToken !== 'string' || body.recheckToken.length < 16 || body.recheckToken.length > 8_192))) {
       return reply.status(400).send({ error: 'invalid_session_notice' });
@@ -270,6 +273,8 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
       const status = await deps.pool.sendSessionNotice(accountId, {
         threadType: body.threadType, threadId: body.threadId, text,
         idleSince: Number.isNaN(idleSince) ? undefined : idleSince,
+        ...(typeof body.senderId === 'string' && { senderId: body.senderId }),
+        ...(body.whileCollecting && { whileCollecting: true as const }),
         // The digest binds the text exactly as CQA sent it, before the trim.
         ...(typeof body.recheckToken === 'string' && typeof body.text === 'string' && { recheck: {
           token: body.recheckToken, textDigest: createHash('sha256').update(body.text, 'utf8').digest('hex'),

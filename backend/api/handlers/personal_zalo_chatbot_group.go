@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,15 +84,29 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 	return turn
 }
 
-// personalZaloStaffFollowupOpen reports whether staff of the group have called
-// the bot and may still go on talking to it without calling it again.
+// personalZaloStaffFollowupOpen reports whether staff of the group had called
+// the bot and could still go on talking to it without calling it again when
+// they started writing: collecting the rest of what they wrote takes time.
 func personalZaloStaffFollowupOpen(ctx context.Context, req personalZaloChatbotRequest) bool {
 	if db.RedisClient == nil {
 		return false
 	}
 	sessionKey := personalZaloSessionKey(req)
 	state, err := db.RedisClient.MGet(ctx, sessionKey, sessionKey+personalZaloStaffSuffix).Result()
-	return err == nil && state[0] != nil && state[0] == state[1]
+	if err != nil {
+		return false
+	}
+	active, _ := state[0].(string)
+	window, _ := state[1].(string)
+	sessionID, until, _ := strings.Cut(window, "\x00")
+	millis, err := strconv.ParseInt(until, 10, 64)
+	return err == nil && active != "" && active == sessionID && personalZaloTurnStart(req) <= millis
+}
+
+// personalZaloStaffFollowupValue is what is kept of the window that staff have
+// with the bot in one of their sessions.
+func personalZaloStaffFollowupValue(sessionID string, until time.Time) string {
+	return sessionID + "\x00" + strconv.FormatInt(until.UnixMilli(), 10)
 }
 
 // personalZaloStaffTalksToGroup reports whether a staff message that does not
@@ -266,8 +281,10 @@ func confirmPersonalZaloGroupReply(ctx context.Context, session personalZaloSess
 		log.Printf("[personal-zalo] could not store group response for channel %s: %v", req.ChannelID, err)
 	}
 	if record.Staff && session.GroupStaffCallOnly {
-		ttl := min(personalZaloStaffFollowup, time.Duration(session.SessionTimeoutMinutes)*time.Minute)
-		if err := db.RedisClient.Set(ctx, sessionKey+personalZaloStaffSuffix, record.SessionID, ttl).Err(); err != nil {
+		window := min(personalZaloStaffFollowup, time.Duration(session.SessionTimeoutMinutes)*time.Minute)
+		value := personalZaloStaffFollowupValue(record.SessionID, time.Now().Add(window))
+		// Kept longer for a turn that starts in the window and is collected.
+		if err := db.RedisClient.Set(ctx, sessionKey+personalZaloStaffSuffix, value, window+engine.ChatSessionHold).Err(); err != nil {
 			log.Printf("[personal-zalo] could not store staff follow-up window for channel %s: %v", req.ChannelID, err)
 		}
 	}
