@@ -74,7 +74,7 @@ const catalog = {
     program_code: 'B2B-5',
     program_name: 'Mua mũ kèm kính',
     starts_at: '2026-12-02T00:00:00Z',
-    ends_at: '2026-12-31T00:00:00Z',
+    ends_at: '2099-12-31T00:00:00Z', // read against the real clock: must not end
     audience: { all_customers: false, customer_codes: ['S001', 'S002'] },
     conditions: [{ buy_quantity: 5, buy_skus: ['A-01', 'A-02'], buy_quantity_pooled: true, gift_quantity: 1, gift_skus: ['B-01'] }],
   }],
