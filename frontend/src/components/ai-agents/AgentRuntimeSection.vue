@@ -1,4 +1,4 @@
-<!-- Agent editor: what the agent runs on, and the model behind it. -->
+<!-- Agent editor: the AI vendor and model that answer for the agent. -->
 <template>
   <section class="cqa-section" aria-labelledby="agent-section-runtime">
     <header class="cqa-section-head">
@@ -6,47 +6,15 @@
       <p>{{ t('ag_section_runtime_hint') }}</p>
     </header>
     <div class="runtime">
-      <div>
-        <ChoiceCards v-model="draft.runtime" :label="t('ag_field_runtime')" :options="runtimeOptions" :disabled="readonly" data-testid="agent-runtime" />
-        <p v-if="errors.runtime" class="note text-error" role="alert">{{ errors.runtime }}</p>
-      </div>
-      <v-text-field
-        v-if="draft.runtime === 'langflow'"
-        v-model="draft.langflow_flow_id"
-        :label="t('ag_field_flow')"
-        :placeholder="t('ag_field_flow_placeholder')"
-        :hint="t('ag_field_flow_hint')"
-        persistent-hint
-        :error-messages="errors.langflow_flow_id"
-        :readonly="readonly"
-        clearable
-        class="agent-code"
-        data-testid="agent-flow"
-      />
-      <template v-else>
-        <div class="cqa-pair">
-          <AIProviderSelect v-model="draft.provider" :items="providerItems" :label="t('ag_field_provider')" :error-messages="errors.provider" :readonly="readonly" data-testid="agent-provider" />
-          <v-combobox
-            :model-value="draft.model"
-            :items="modelItems"
-            item-title="title"
-            item-value="value"
-            :return-object="false"
-            :loading="modelsLoading"
-            :label="t('ag_field_model')"
-            :hint="t('ag_field_model_hint')"
-            persistent-hint
-            :error-messages="errors.model"
-            :readonly="readonly"
-            class="agent-code"
-            data-testid="agent-model"
-            @update:model-value="draft.model = $event ?? ''"
-          >
-            <template v-if="draft.model?.trim()" #prepend-inner>
-              <AIModelIcon :model="draft.model" :provider="draft.provider" :size="16" class="mr-1" />
-            </template>
-          </v-combobox>
-        </div>
+      <!-- An agent from before every agent called its model itself: it still
+           answers through its Langflow flow until somebody moves it. -->
+      <v-alert v-if="legacy" type="warning" variant="tonal" density="compact" data-testid="agent-runtime-legacy">
+        <p class="mb-0">{{ t(hasNative ? 'ag_runtime_legacy' : 'ag_runtime_native_missing') }}</p>
+        <v-btn v-if="hasNative && !readonly" class="mt-2" size="small" color="primary" variant="flat" data-testid="agent-runtime-move" @click="draft.runtime = 'native'">{{ t('ag_runtime_move') }}</v-btn>
+      </v-alert>
+      <p v-if="runtimeError" class="note text-error" role="alert">{{ runtimeError }}</p>
+      <template v-if="!legacy">
+        <AgentModelFields v-model:provider="draft.provider" v-model:model="draft.model" :tenant-id="tenantId" :hint="t('ag_field_model_hint')" :errors="errors" :readonly="readonly" />
         <div class="cqa-pair">
           <v-text-field
             v-model.number="draft.options.max_tool_calls"
@@ -80,12 +48,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import AIProviderSelect from '../AIProviderSelect.vue'
-import AIModelIcon from '../AIModelIcon.vue'
-import ChoiceCards from '../ChoiceCards.vue'
-import { type AIProvider, ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor } from '../../composables/aiModelCatalog'
+import AgentModelFields from './AgentModelFields.vue'
 import type { Agent } from './types'
 
 const props = defineProps<{
@@ -99,35 +64,11 @@ const draft = defineModel<Agent>({ required: true })
 const { t } = useI18n()
 
 const hasNative = computed(() => props.runtimes.includes('native'))
-const runtimeOptions = computed(() => [
-  {
-    value: 'native' as const, icon: 'mdi-lightning-bolt-outline', title: t('ag_runtime_native'),
-    hint: t(hasNative.value ? 'ag_runtime_native_hint' : 'ag_runtime_native_missing'), disabled: !hasNative.value, testId: 'agent-runtime-native',
-  },
-  { value: 'langflow' as const, icon: 'mdi-sitemap-outline', title: t('ag_runtime_langflow'), hint: t('ag_runtime_langflow_hint'), testId: 'agent-runtime-langflow' },
-])
-// Same vendors as the AI task model picker in Settings; the server checks the
-// pair, so a vendor it does not know is refused there.
-const providerItems = [
-  { title: 'OpenAI', value: 'openai' },
-  { title: 'Claude', value: 'claude' },
-  { title: 'Gemini', value: 'gemini' },
-  { title: 'OpenRouter', value: 'openrouter' },
-  { title: '9router', value: '9router' },
-]
-
-// Models of the chosen vendor: from its API with the saved key, else the
-// built-in list; any other id can be typed.
-const provider = computed<AIProvider | ''>(() => isAIProvider(draft.value.provider) ? draft.value.provider : '')
-const modelItems = computed(() => modelOptionsFor(provider.value, false, t('nine_router_other_models')))
-const modelsLoading = computed(() => isModelCatalogLoading(provider.value))
-watch(() => [draft.value.runtime, provider.value] as const, ([runtime, vendor]) => {
-  if (runtime === 'native') ensureModelCatalog(props.tenantId, vendor, { nineRouterSaved: true })
-}, { immediate: true })
+const legacy = computed(() => draft.value.runtime !== 'native')
+const runtimeError = computed(() => props.errors.runtime || props.errors.langflow_flow_id)
 </script>
 
 <style scoped>
 .runtime { display: grid; gap: 18px; }
-.note { margin: 8px 0 0; font-size: 0.8125rem; line-height: 1.45; }
-.agent-code :deep(input) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84375rem; }
+.note { margin: 0; font-size: 0.8125rem; line-height: 1.45; }
 </style>

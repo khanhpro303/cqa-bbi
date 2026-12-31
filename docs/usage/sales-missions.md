@@ -96,7 +96,7 @@ Phần nạp sẵn giúp tư vấn đúng ngay từ đầu, nhưng làm prompt d
 - **Không tìm thấy khách hoặc sản phẩm**. Kiểm tra dữ liệu cache đã đồng bộ và tìm bằng mã chính xác.
 - **Bot không tra được dữ liệu khách trong màn thử**. Đọc dòng **Dùng quyền của...**, kiểm tra token ERP của bot khách và phạm vi ERP của nhóm.
 - **Không nhắn chào hàng trước được**. Mở chi tiết nhiệm vụ để xem trạng thái gửi và lý do, rồi chọn lại cuộc chat hoặc gửi lại khi điều kiện đã đúng.
-- **Agent chưa chạy thử được**. Kiểm tra runtime của agent. Langflow cần flow phù hợp, runtime native cần model và khóa nhà cung cấp hoạt động.
+- **Agent chưa chạy thử được**. Kiểm tra model của agent và khóa của nhà cung cấp đó còn hoạt động.
 - **Bot hỏi quản lý quá nhiều**. Kiểm tra giá sàn, mức giảm mỗi lần, ghi chú nhiệm vụ và prompt Sales. Không đưa giá sàn vào prompt để “giúp bot quyết định”.
 
 ## Liên quan

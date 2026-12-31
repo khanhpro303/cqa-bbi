@@ -167,7 +167,7 @@ export default {
   as_err_steel_no_credit: 'Tài khoản Steel đã hết tiền. Nạp thêm tại app.steel.dev rồi giao lại việc.',
   as_err_browser_login_required: 'Website này cần đăng nhập lại. Đăng nhập trong AI Engines › Trình duyệt MCP rồi giao lại việc.',
   as_err_browser_runner_outdated: 'Runner chưa hỗ trợ nhà cung cấp trình duyệt này. Cần cập nhật browser-mcp-runner.',
-  as_err_upstream_error: 'Dịch vụ AI bên ngoài (model hoặc Langflow) trả lỗi.',
+  as_err_upstream_error: 'Dịch vụ AI bên ngoài trả lỗi.',
   as_err_timeout: 'Agent trả lời quá lâu.',
   as_err_canceled: 'Phiên bị hủy giữa chừng.',
   as_err_interrupted: 'Phiên dừng giữa chừng, không có kết quả cuối.',

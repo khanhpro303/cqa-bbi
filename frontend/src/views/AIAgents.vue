@@ -100,6 +100,18 @@
       @reading="reading = $event"
     />
 
+    <!-- Agents that still answer through Langflow, until the last one is moved -->
+    <NativeMoveCard
+      v-if="tab === 'agents' && canViewAgents && langflowAgents.length"
+      :key="`move-${tenantId}`"
+      :tenant-id="tenantId"
+      :count="langflowAgents.length"
+      :version="browserTasksVersion"
+      @open="openAgent"
+      @moved="agentChanged"
+      @notify="showSnack"
+    />
+
     <!-- Agents -->
     <v-card v-if="tab === 'agents' && canViewAgents" class="cqa-floating" variant="flat" elevation="0" data-testid="panel-agents">
       <div class="cqa-floating-head">
@@ -232,6 +244,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useTestChatStore } from '../stores/testChat'
+import NativeMoveCard from '../components/ai-agents/NativeMoveCard.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentDirectory from '../components/ai-agents/AgentDirectory.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
@@ -300,7 +313,7 @@ const settings = ref<AgentSettings>({ enabled: false, has_agents: false })
 const catalog = ref<ToolInfo[]>([])
 const sharedRules = ref<ToolRuleRef[]>([])
 const builtinGuides = ref<BuiltinGuide[]>([])
-const runtimes = ref<string[]>(['langflow'])
+const runtimes = ref<string[]>(['native'])
 const newAgent = ref<NewAgentRuntime>()
 const agents = ref<Agent[]>([])
 const teams = ref<Team[]>([])
@@ -319,6 +332,7 @@ const editingTeamId = ref('')
 const editingTeam = computed(() => teams.value.find(team => team.id === editingTeamId.value) || null)
 const savingChannel = ref('')
 const browserTasksVersion = ref(0)
+const langflowAgents = computed(() => agents.value.filter(a => a.runtime !== 'native' && canEditAgent(a.id)))
 
 function channelAvatarUrl(channel: TeamChannel): string {
   return refreshedChannelAvatarUrl(
@@ -461,7 +475,7 @@ async function loadCatalog() {
   catalog.value = data.tools || []
   sharedRules.value = data.shared_rules || []
   builtinGuides.value = data.builtin_guides || []
-  runtimes.value = data.runtimes || ['langflow']
+  runtimes.value = data.runtimes || ['native']
   newAgent.value = data.new_agent
 }
 async function loadAgents() {

@@ -1,99 +1,107 @@
-# Chuyển agent từ Langflow sang native
+# Chuyển từ Langflow sang native
 
-Agent **native** gọi thẳng model của công ty và công cụ của CQA, không cần máy chủ Langflow. Hai cách chạy dùng chung công cụ MCP, quyền theo người nhắn và cách nhận ra nhân viên hay khách, nên chuyển từng agent một được. Giữ Langflow chạy tới khi agent cuối cùng đã chuyển và ổn định: đó là đường quay lại.
+Agent **native** gọi thẳng model của công ty và công cụ của CQA, không cần máy chủ Langflow. Agent mới luôn chạy native. Trang này dành cho công ty còn agent tạo từ trước đang chạy trên flow, và cho người vận hành máy chủ muốn gỡ Langflow.
 
-Thứ tự nên làm: **Trợ lý nội bộ** trước, chạy vài ngày, rồi tới agent trả lời khách trên một kênh, sau cùng là các kênh còn lại.
+Hai cách chạy dùng chung công cụ, quyền theo người nhắn và cách nhận ra nhân viên hay khách, nên chuyển từng agent một được. Nên chuyển **Trợ lý nội bộ** trước, rồi tới agent trả lời khách.
 
-## 1. Lập danh sách
-
-1. Mở **Agents AI → Agent chuyên môn**, lọc **Nơi chạy** là **Langflow**. Danh sách gồm cả agent bán hàng nếu bạn có quyền xem agent bán hàng, và cả agent đang tắt.
-2. Mở từng agent và ghi lại ba thứ:
-   - **System prompt** có trống không. Nếu trống thì xem **Giọng chung** của Bộ điều phối chứa agent: có Giọng chung thì agent đang chạy bằng Giọng chung, không có thì đang dùng prompt nằm trong flow Langflow.
-   - **Chạy trên**: có mã flow riêng không. Không có thì agent dùng flow ở **AI Engines → Chatbot & Langflow** (flow nội bộ cho nhân viên, flow khách cho khách và nhóm). Khách chưa xác thực luôn dùng flow khách ở **AI Engines**, kể cả khi agent có flow riêng.
-   - **Công cụ → Trình duyệt MCP**: có đang bật không. Mục này chỉ Owner và Admin thấy.
-
-## 2. Chuẩn bị
+## 1. Chuẩn bị
 
 | Kiểm tra | Ở đâu | Vì sao |
 | --- | --- | --- |
 | Khóa API của nhà cung cấp AI | **Cài đặt → Cấu hình AI**, Owner nhập | Agent native trả lời bằng khóa này, không dùng khóa nằm trong Langflow. Chi phí cũng tính vào khóa này. |
 | Token cho bot khách và bot nhân viên | **AI Engines → Cloudify ERP** | Agent native vẫn cần hai token này. Thiếu token thì agent vẫn nói chuyện nhưng không tra được dữ liệu. |
-| Prompt trong flow | Mở flow trên Langflow, node **Agent**. Ô prompt trỏ tới `SYSTEM_PROMPT` thì xem ở biến toàn cục của Langflow | Chỉ cần với agent để trống system prompt và Bộ điều phối không có Giọng chung. Chép nguyên văn ra trước khi đổi. |
-| Công cụ gắn thêm trong flow | Các node nối vào **Tools** của node Agent, và bước tìm tài liệu đứng trước nó | Native chỉ có công cụ chọn trong **Agents AI**. Công cụ hoặc bước nào chỉ có trong flow thì mất khi chuyển. |
+| System prompt của agent | **Agents AI**, mở agent | Agent để trống prompt là đang dùng prompt trong flow (node **Agent**, ô prompt hoặc biến `SYSTEM_PROMPT` của Langflow). Chép nguyên văn vào agent trước khi chuyển. Nếu Bộ điều phối có **Giọng chung** thì agent đang chạy bằng Giọng chung: chỉ cần viết một câu ngắn về vai trò. |
+| Công cụ gắn thêm trong flow | Các node nối vào **Tools** của node Agent | Native chỉ có công cụ chọn trong **Agents AI**. Công cụ nào chỉ có trong flow thì mất khi chuyển. |
 | Trí nhớ chat | Biến `CHAT_MEMORY_ENABLED` trên máy chủ không đặt là `false` | Trên Zalo OA, agent native đọc hội thoại trước đó từ trí nhớ chat. |
 
-## 3. Chuyển Trợ lý nội bộ
+## 2. Chuyển agent
 
-Chọn lúc ít người nhắn bot. Cần quyền **AI Agents · Sửa**.
+Làm trong **Agents AI → Agent chuyên môn**, theo [các bước ở trang Agents AI](./agents.md#chuyen-agent-khoi-langflow). Cần quyền **AI Agents · Sửa**. App gọi thử model trước, model không trả lời thì agent giữ nguyên.
 
-1. Mở **Agents AI → Trợ lý nội bộ**, chưa sửa gì, bấm **Lưu** một lần. Việc này tạo một phiên bản đầy đủ để quay lại: phiên bản lưu trước 25/12/2026 chỉ giữ tên, mô tả và prompt.
-2. Mục **System prompt**: nếu đang trống, dán prompt vừa chép từ flow. Đang chạy bằng Giọng chung thì viết một câu ngắn về vai trò của agent, đừng dán prompt trong flow. Agent native không lưu được khi thiếu prompt.
-3. Mục **Chạy trên**: chọn **Gọi thẳng AI (native)**, rồi chọn nhà cung cấp và model. Nên chọn model trả lời nhanh: một lượt trên Zalo OA tối đa 2 phút, trên Zalo cá nhân cả lượt chỉ có 45 giây.
-4. Bấm **Lưu**. Tin nhắn kế tiếp đã chạy theo cách mới, trên mọi kênh dùng agent này.
-5. Nếu agent có dùng trình duyệt: đổi cách chạy làm quyền trình duyệt tự tắt. Mở lại agent, vào **Công cụ → Trình duyệt MCP** và bật lại (Owner hoặc Admin).
+Tin nhắn kế tiếp chạy theo cách mới, trên mọi kênh dùng agent đó. Kiểm tra ngay:
 
-### Kiểm tra ngay
+1. **AI Engines → Sức khoẻ chatbot**, bấm **Kiểm tra lại**: dòng **Model trả lời nhân viên** hoặc **Model trả lời khách hàng / nhóm** đạt và ghi đúng nhà cung cấp, model.
+2. Nhắn cho bot trên Zalo: một câu tra tồn kho hoặc đơn hàng rồi so với ERP, một câu nối tiếp để chắc bot nhớ câu trước, một câu hỏi tài liệu, một câu ngoài quyền của người hỏi (bot phải từ chối).
+3. **Agents AI → [Phiên agent](./agent-sessions.md)**: lượt vừa rồi ghi **Native** và liệt kê công cụ đã gọi.
 
-1. **AI Engines → Chatbot & Langflow**, thẻ **Sức khoẻ AI chatbot Zalo**, bấm **Kiểm tra lại**: kênh có agent nội bộ hiện dòng **Model trả lời nhân viên** đạt và ghi đúng nhà cung cấp, model. Đạt ở đây nghĩa là đã có khóa, chưa gọi thử model.
-2. Nhắn riêng cho bot trên Zalo bằng tài khoản nhân viên đã liên kết, lần lượt:
-   - Một câu tra tồn kho hoặc đơn hàng, rồi so số liệu với ERP.
-   - Một câu nối tiếp ("còn màu đen thì sao") để chắc bot nhớ câu trước.
-   - Một câu hỏi tài liệu nội bộ.
-   - Giao một việc thử và báo xong, nếu agent có nhóm công cụ **Việc nội bộ**.
-   - Một câu ngoài quyền của nhân viên đó. Bot phải từ chối.
-3. **Agents AI → Phiên agent**: lượt vừa rồi ghi **Native** và liệt kê công cụ đã gọi. Agent có **Tra cứu SePay** thì lượt chat riêng của nhân viên không được ghi ở đây.
-
-Vài ngày sau, xem lại **Phiên agent** (lượt lỗi) và **Nhật ký chi phí** theo agent trước khi chuyển tiếp.
-
-## 4. Chuyển agent trả lời khách
-
-Đừng sửa thẳng agent đang trả lời mọi khách. Thử trên bản sao trước:
-
-1. **Tạo agent** mới cho khách, chạy native. Chép đủ từ agent cũ: prompt, mô tả, công cụ, nhãn tài liệu, **Hướng dẫn theo chủ đề**, lựa chọn để quy tắc nằm sẵn trong prompt và **Số lần gọi công cụ tối đa**.
-2. Tạo một **Bộ điều phối** mới, thêm agent đó, chưa gắn kênh nào. Chép **Giọng chung**, **Prompt điều phối**, agent mặc định, **Giữ agent trong cuộc chat** và lựa chọn không cho chuyển lượt từ bộ cũ. Bộ cũ có agent nội bộ hoặc nhiều agent cho khách thì thêm cho đủ, nếu không bot sẽ im lặng với người thiếu agent.
-3. Bấm **Thử** trên thẻ của bộ mới, bật **Cho agent trả lời thử**, chọn một khách mẫu và hỏi 15 đến 20 câu khách hay hỏi. Chat thử không gửi gì cho khách và không ghi dữ liệu.
-   - Chat thử chỉ tra được tài liệu, sản phẩm và tồn kho. Phần tồn kho cần chọn khách mẫu, chỉ Owner và Admin làm được.
-   - Hỏi cùng câu ở bộ cũ để so chỉ được khi công ty đã lưu khóa và flow Langflow riêng ở **AI Engines**.
-   - Đơn hàng, công nợ và giỏ hàng phải thử bằng một tài khoản Zalo khách thử, sau khi gán kênh ở bước 4.
-4. Vào tab **Kênh**, gán bộ mới cho **một** kênh ít khách. Theo dõi vài ngày.
-5. Ổn thì gán cho các kênh còn lại, hoặc bấm **Đặt làm mặc định** trên bộ mới. Nút này chỉ đổi các kênh đang theo bộ mặc định. Kênh đã gán riêng bộ khác thì đổi tay ở tab **Kênh**.
-
-Agent bán hàng nằm trong Bộ điều phối bán hàng, không gắn kênh. Đổi cách chạy ngay trên agent, từng agent một, lúc ít nhiệm vụ đang mở.
-
-::: warning Mọi nhóm Zalo OA
-Trên Langflow, cả nhóm dùng chung một cuộc hội thoại. Trên native, bot chỉ nhớ tin của chính người đang hỏi và câu bot đã trả lời họ. Nhóm bật **Trợ lý nhóm** thì tin mới của người khác được đọc đúng một lần, ở lượt bot được gọi. Khách hỏi nối tiếp câu của người khác trong nhóm có thể phải nhắc lại. Hãy chuyển các kênh này sau cùng. Nhóm trên Zalo cá nhân không bị khác biệt này.
-:::
-
-## 5. Quay lại Langflow
-
-Làm được bất cứ lúc nào khi máy chủ Langflow còn chạy:
-
-- **Agent sửa trực tiếp**: mở agent, vào **Lịch sử phiên bản**, đưa bản trước khi chuyển vào bản soạn rồi **Lưu**. Cách chạy, flow, prompt và công cụ trở lại như cũ. Bản nào chỉ có tên, mô tả và prompt thì tự chọn lại **Langflow** và mã flow ở mục **Chạy trên**. Sau đó kiểm tra lại quyền trình duyệt.
-- **Kênh đã gán bộ mới**: vào tab **Kênh**, chọn lại Bộ điều phối cũ.
-- **Đã đặt bộ mới làm mặc định**: bấm **Đặt làm mặc định** trên bộ cũ.
-
-Tin nhắn kế tiếp chạy theo cách cũ. Flow không biết các câu đã hỏi trong lúc chạy native.
+Muốn thử trước mà chưa đổi bot đang trả lời khách: tạo agent mới cho khách, chép đủ prompt, công cụ, nhãn tài liệu và hướng dẫn từ agent cũ, thêm vào một **Bộ điều phối** mới rồi bấm **Thử**. Ổn thì gán bộ đó cho một kênh ít khách ở tab **Kênh**.
 
 ## Khác biệt nên biết
 
 - Agent nội bộ chạy native nhận được [việc giao trên app](./agent-tasks.md) và đổi được trạng thái việc khi [báo tiến độ trong nhóm nội bộ](./dong-nghiep.md). Agent Langflow chỉ ghi chú.
-- Một lượt native tối đa 2 phút trên Zalo OA, 45 giây trên Zalo cá nhân, và 8 lần gọi công cụ. Đổi số lần ở mục **Chạy trên** nếu agent hay phải tra nhiều bước.
+- Một lượt native tối đa 2 phút trên Zalo OA, 45 giây trên Zalo cá nhân, và 8 lần gọi công cụ. Đổi số lần ở mục **Model AI** của agent nếu agent hay phải tra nhiều bước.
 - Trên Zalo cá nhân, phiên đang chat dở lúc chuyển bắt đầu trí nhớ hỏi đáp mới. Tin gần đây vẫn có trong ngữ cảnh.
 - Model của agent native không tự đổi sang nhà cung cấp dự phòng khi lỗi.
 
-## Trước khi tắt máy chủ Langflow
+::: warning Mọi nhóm Zalo OA
+Trên Langflow, cả nhóm dùng chung một cuộc hội thoại. Trên native, bot chỉ nhớ tin của chính người đang hỏi và câu bot đã trả lời họ. Nhóm bật **Trợ lý nhóm** thì tin mới của người khác được đọc đúng một lần, ở lượt bot được gọi. Khách hỏi nối tiếp câu của người khác trong nhóm có thể phải nhắc lại. Nhóm trên Zalo cá nhân không bị khác biệt này.
+:::
 
-Chỉ tắt khi bộ lọc **Nơi chạy: Langflow** không còn agent nào, kể cả agent bán hàng và agent đang tắt mà sau này có thể bật lại, và mọi thứ đã chạy ổn một thời gian.
+## Quay lại Langflow
 
-Xóa URL và mã flow ở **AI Engines → Chatbot & Langflow** trước khi tắt, và xóa `LANGFLOW_API_URL`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` trên máy chủ nếu có đặt (để trống ở AI Engines thì CQA lấy ba biến này). Nếu để lại, agent mới của công ty chưa lưu khóa AI vẫn bắt đầu ở Langflow.
+Chỉ được khi máy chủ Langflow và cấu hình của nó còn đó. Mở agent, đưa phiên bản trước khi chuyển về từ **Lịch sử phiên bản** rồi lưu. App gọi thử flow trước và từ chối nếu flow không trả lời. Flow không biết các câu đã hỏi trong lúc chạy native.
 
-Giữ nguyên hai token ở **AI Engines → Cloudify ERP**: agent native cũng dùng chúng. Một số biến trên máy chủ mang tên Langflow nhưng phục vụ việc khác:
+## 3. Gỡ Langflow khỏi máy chủ
 
-| Biến | Còn dùng cho | Trước khi xóa |
+Phần này cho người vận hành máy chủ. Tới hết bước dừng container vẫn quay lại được, bước xoá thì không.
+
+### Chắc rằng không còn ai dùng
+
+Thẻ **… agent còn chạy Langflow** ở **Agents AI** biến mất khi công ty đó đã chuyển xong. Kiểm lại cả máy chủ bằng truy vấn chỉ đọc:
+
+```sql
+-- Agent chưa chuyển, ở mọi công ty, kể cả agent đang tắt.
+SELECT tenant_id, `key`, name, kind, audience, is_active
+FROM ai_agents
+WHERE runtime <> 'native';
+
+-- Việc trình duyệt còn chạy trên flow.
+SELECT id, tenant_id, agent_id, status
+FROM browser_tasks
+WHERE runtime = 'langflow' AND status IN ('queued', 'running', 'waiting_for_human');
+```
+
+**Đi tiếp khi** cả hai truy vấn không trả dòng nào. Agent đang tắt cũng cần chuyển: bật lại sau khi gỡ Langflow thì nó im lặng. Xem thêm danh sách flow trong Langflow để biết có flow nào phục vụ hệ thống khác ngoài CQA.
+
+### Sao lưu
+
+- **Database của Langflow**: `pg_dump` riêng database đó, rồi mở thử bằng `pg_restore --list`.
+- **Thư mục compose, dữ liệu và `.env` của Langflow**, gồm khoá mã hoá (`LANGFLOW_SECRET_KEY`). Thiếu khoá này thì bản sao lưu không mở được các khoá đã lưu trong Langflow.
+- **Flow**: chạy `scripts/export_langflow_flows.py` nếu muốn có bản đọc được, đã che khoá.
+
+Bản sao lưu chứa khoá thật. Để ở nơi chỉ quản trị viên đọc được, không đưa vào git.
+
+### Dừng và bỏ cấu hình
+
+Dừng container Langflow (`docker stop`), chưa xoá, rồi hỏi thử lại từng bot. Sau đó bỏ cấu hình trong `.env` của CQA và tạo lại container `app`:
+
+| Biến | Còn dùng cho | Làm gì |
 | --- | --- | --- |
-| `LANGFLOW_API_URL`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` | Chỉ các flow | Không còn agent Langflow |
-| `LANGFLOW_API_KEY` | Các flow, và làm khóa OpenAI thay thế cho tác vụ AI khi nhà cung cấp mặc định là OpenAI mà công ty chưa lưu khóa | Lưu khóa OpenAI ở **Cài đặt → Cấu hình AI** |
-| `LANGFLOW_EMBEDDING_API_KEY` | Tạo vector cho tài liệu chatbot, kho Google Drive và trí nhớ chat, khi không có `CHAT_MEMORY_EMBEDDING_API_KEY` và công ty chưa lưu khóa OpenAI | Đặt `CHAT_MEMORY_EMBEDDING_API_KEY` (hoặc `OPENAI_API_KEY`), giữ nguyên model đang dùng |
-| `LANGFLOW_EMBEDDING_MODEL`, `LANGFLOW_EMBEDDING_BASE_URL` | Bản ghi hội thoại thô trong Astra, mặc định tắt | `ASTRA_RAW_CHAT_HISTORY_WRITE` không bật |
+| `LANGFLOW_API_URL`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` | Chỉ các flow | Bỏ |
+| `LANGFLOW_API_KEY` | Các flow, và làm khóa OpenAI thay thế khi nhà cung cấp mặc định là OpenAI mà công ty chưa lưu khóa | Lưu khóa OpenAI ở **Cài đặt → Cấu hình AI** của từng công ty, rồi bỏ |
+| `LANGFLOW_EMBEDDING_API_KEY` | Tạo vector cho tài liệu chatbot, kho Google Drive và trí nhớ chat, khi không có `CHAT_MEMORY_EMBEDDING_API_KEY` và công ty chưa lưu khóa OpenAI | **Giữ**, hoặc đặt `CHAT_MEMORY_EMBEDDING_API_KEY` trước, giữ nguyên model đang dùng |
+| `LANGFLOW_EMBEDDING_MODEL`, `LANGFLOW_EMBEDDING_BASE_URL` | Bản ghi hội thoại thô trong Astra, mặc định tắt | **Giữ** nếu `ASTRA_RAW_CHAT_HISTORY_WRITE` đang bật |
+| `ASTRA_DB_*`, `CHAT_MEMORY_*` | Không thuộc Langflow | **Giữ** |
 
-Sau khi tắt, mục **Chatbot & Langflow** ở **AI Engines** và phần **Chatbot Langflow** ở **Agents AI → Model tác vụ** vẫn hiện và báo chưa cấu hình, hoặc không kết nối được nếu còn để lại URL. Bot native không bị ảnh hưởng.
+Giá trị từng lưu trong app nằm ở `app_settings`, các khoá `ai_engine_langflow_url`, `ai_engine_langflow_token`, `ai_engine_langflow_flow_id`, `ai_engine_langflow_public_flow_id`. Giao diện không còn chỗ xoá bốn dòng này nên xoá trong database. Đừng xoá `ai_engine_system_prompt*`.
+
+### Xoá
+
+1. Xem ai còn dùng chung trước khi xoá: `docker network inspect` với mạng của Langflow, và xem dịch vụ nào trên máy chủ gắn vào địa chỉ gateway của mạng đó. Còn dùng chung thì chỉ `docker rm` container Langflow, không `docker compose down`, vì lệnh đó xoá cả mạng.
+2. Xoá image bằng `docker image rm`.
+3. Xoá đúng database của Langflow. Tài khoản database có thể sở hữu cả database khác: kiểm tra trước, còn dùng thì giữ tài khoản.
+4. Xoá thư mục dữ liệu, rồi bỏ tên miền, đường hầm và cấu hình reverse proxy của Langflow.
+
+Không dùng `docker system prune`, `docker network prune` hay `docker volume prune` trên máy chủ dùng chung: các lệnh đó xoá cả thứ của hệ thống khác.
+
+### Đổi các khoá từng nằm trong Langflow
+
+Khoá đã lưu trong Langflow vẫn còn trong bản sao lưu, nên tạo khoá mới rồi thu hồi khoá cũ:
+
+- Khoá nhà cung cấp AI mà flow dùng. Khoá nào CQA cũng đang dùng thì lưu khoá mới ở **Cài đặt → Cấu hình AI** trước.
+- Token Astra DB. CQA đang dùng cùng token thì cập nhật ở **AI Engines → Bộ nhớ Astra DB** và `.env` trước.
+- Hai token agent ở **AI Engines → Cloudify ERP**.
+
+## Phần còn lại trong mã nguồn
+
+Mã chạy Langflow vẫn còn trong backend cho công ty chưa chuyển và để đọc lịch sử cũ. Không agent nào có `runtime = 'langflow'` thì phần mã này không chạy.

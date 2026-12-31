@@ -6,7 +6,7 @@ Use the **Manage catalog image index** GitHub workflow on the deployed revision.
 
 In **Agents AI**, tick **Tìm sản phẩm bằng ảnh** in the tool list of each agent that should use it. To enable it on some channels only, assign those channels a team whose agents have the tool.
 
-The existing ERP MCP server exposes `search_product_by_image` through its Langflow **Toolset → Tools** connection. The tool accepts an `image_ref` shown for a verified turn with product access. A call looks up that photo or reuses its cached match. The bot can use the resulting parent code with `search_product_variants` for the requested included attributes and stock. The result here contains catalog candidates and similarity, while stock comes from ERP.
+The existing ERP MCP server exposes `search_product_by_image`. Select it under the agent's tools. The tool accepts an `image_ref` shown for a verified turn with product access. A call looks up that photo or reuses its cached match. The bot can use the resulting parent code with `search_product_variants` for the requested included attributes and stock. The result here contains catalog candidates and similarity, while stock comes from ERP.
 
 The application retrieves likely candidates by CLIP similarity. Where a product is separable from a plain background, a compact foreground descriptor can verify the same catalog render. The query descriptor stays within the application. It compares against descriptors from catalog images returned by the index, and a duplicated render across different product lines cannot establish which line the customer meant.
 

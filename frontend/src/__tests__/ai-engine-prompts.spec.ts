@@ -40,7 +40,6 @@ describe('Messenger insights prompt settings', () => {
     mocks.query = { section: 'prompts' }
     mocks.get.mockReset().mockImplementation(async (url: string) => ({
       data: url.endsWith('/settings') ? { settings: {
-        ai_engine_langflow_flow_id: 'saved-flow',
         astradb_product_collection: 'products',
         ai_engine_system_prompt_crm_analysis: 'Zalo prompt',
         ai_engine_system_prompt_messenger_insights: 'Messenger override',
@@ -52,12 +51,9 @@ describe('Messenger insights prompt settings', () => {
 
   it('keeps edits in the modal until confirmed, then persists the distinct prompt', async () => {
     const wrapper = await mountSettings()
-    const langflowSection = wrapper.get('[data-testid="langflow-config"]')
     expect(wrapper.find('[data-testid="crm-system-prompts"]').exists()).toBe(false)
     const catalog = wrapper.getComponent(TaskPromptsCard)
     expect(catalog.props('enginePrompts')!.map((p: { group: string }) => p.group)).toEqual(['crm', 'crm'])
-    expect(langflowSection.findAll('v-text-field-stub')).toHaveLength(4)
-    expect(langflowSection.text()).toContain('test_connection')
     const vm = wrapper.vm as any
     vm.openPromptModal('messenger_insights')
     expect(vm.promptModalText).toBe('Messenger override')
@@ -66,10 +62,10 @@ describe('Messenger insights prompt settings', () => {
     vm.openPromptModal('messenger_insights')
     expect(vm.promptModalText).toBe('Messenger override')
     vm.promptModalText = 'Edited {{rules}}'
-    vm.langflow.flowId = 'unsaved-draft'
+    vm.astradb.collection = 'unsaved-draft'
     await vm.savePromptModal()
     expect(mocks.patch).toHaveBeenCalledTimes(1)
-    expect(vm.langflow.flowId).toBe('unsaved-draft')
+    expect(vm.astradb.collection).toBe('unsaved-draft')
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-engines', {
       system_prompt_messenger_insights: 'Edited {{rules}}',
     })
@@ -85,7 +81,7 @@ describe('Messenger insights prompt settings', () => {
     expect(restore).toBeDefined()
     await restore!.trigger('click')
     expect(vm.promptModalText).toBe('Default {{rules}}')
-    expect(vm.langflow.systemPromptMessengerInsights).toBe('Messenger override')
+    expect(vm.crmPrompts.messengerInsights).toBe('Messenger override')
     await vm.savePromptModal()
     expect(mocks.patch.mock.calls.at(-1)?.[1].system_prompt_messenger_insights).toBe('Default {{rules}}')
     vm.openPromptModal('messenger_insights')
@@ -121,9 +117,7 @@ describe('Messenger insights prompt settings', () => {
   it('saves each connection independently and preserves prompts across subsequent saves', async () => {
     const view = await mountSettings()
     const vm = view.vm as any
-    vm.langflow.flowId = 'new-flow'
     const masked = '••••••••'
-    vm.langflow.token = masked
     vm.astradb.collection = 'new-memory'
     vm.astradb.token = masked
     vm.openPromptModal('crm_analysis')
@@ -134,13 +128,18 @@ describe('Messenger insights prompt settings', () => {
     expect(mocks.patch.mock.calls[1][1]).toEqual({
       astradb_collection: 'new-memory', astradb_token: masked, astradb_keyspace: '', astradb_api_endpoint: '',
     })
-    await vm.save('langflow')
-    expect(mocks.patch.mock.calls[2][1]).toEqual({
-      langflow_flow_id: 'new-flow', langflow_token: masked, langflow_base_url: '', langflow_public_flow_id: '',
-    })
-    vm.langflow.flowId = null
-    await vm.save('langflow')
-    expect(mocks.patch.mock.calls[3][1].langflow_flow_id).toBe('')
+    vm.astradb.collection = null
+    await vm.save('memory')
+    expect(mocks.patch.mock.calls[2][1].astradb_collection).toBe('')
+    view.unmount()
+  })
+
+  it('has no Langflow settings left: an old link to them opens the chatbot check', async () => {
+    mocks.query = { section: 'langflow' }
+    const view = await mountSettings()
+    expect(sectionKeys(view)).not.toContain('langflow')
+    expect(view.getComponent(SectionPage).props('active')).toBe('chatbot')
+    expect(view.text().toLowerCase()).not.toContain('langflow')
     view.unmount()
   })
 
@@ -167,7 +166,7 @@ describe('Messenger insights prompt settings', () => {
     expect(vm.promptModalOpen).toBe(true)
     expect(vm.promptModalReadonly).toBe(false)
     expect(vm.promptModalText).toBe('retry this')
-    expect(vm.langflow.systemPromptCrmAnalysis).toBe('Zalo prompt')
+    expect(vm.crmPrompts.crmAnalysis).toBe('Zalo prompt')
     view.unmount()
   })
 
@@ -192,8 +191,7 @@ describe('Messenger insights prompt settings', () => {
     expect(view.getComponent(SectionPage).props('active')).toBe('sepay')
     // The shared browser settings have one place, whatever else the manager may edit.
     expect(sectionKeys(view)).toContain('browser')
-    expect(view.find('[data-testid="langflow-config"]').exists()).toBe(false)
-    await (view.vm as any).save()
+    await (view.vm as any).save('memory')
     expect(mocks.patch).not.toHaveBeenCalled()
     view.unmount()
   })

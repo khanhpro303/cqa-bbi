@@ -58,7 +58,6 @@ it.each(['vi', 'en'])('names the service and the save button in %s', locale => {
 describe('AI Engines connections', () => {
   beforeEach(() => {
     mocks.get.mockReset().mockResolvedValue({ data: { settings: {
-      ai_engine_langflow_url: 'https://flow.test', ai_engine_langflow_flow_id: 'flow', ai_engine_langflow_token: '••••',
       erp_api_url: 'https://erp.test', erp_api_username: 'owner', erp_api_password: '••••',
     } } })
     mocks.patch.mockReset().mockResolvedValue({ data: {} })
@@ -66,23 +65,14 @@ describe('AI Engines connections', () => {
     mocks.post.mockReset().mockResolvedValue({ data: { status: 'ok' } })
   })
 
-  it('tracks the Langflow and Cloudify forms separately', async () => {
+  it('tracks the Cloudify form', async () => {
     const wrapper = shallowMount(AIEngines, { global: { plugins: [i18n()] } })
     await flushPromises()
     const vm = wrapper.vm as any
-    await vm.testConnection()
     await vm.testERPConnection()
-    expect([vm.langflowNotice.status, vm.erpNotice.status]).toEqual(['active', 'active'])
-
-    vm.langflow.token = 'new'
-    expect(vm.langflowNotice).toBeNull()
     expect(vm.erpNotice.status).toBe('active')
-    await vm.testConnection()
-    expect(vm.langflowNotice.status).toBe('replace')
-    await vm.save('langflow')
-    expect(vm.langflowNotice.status).toBe('saved')
-    await vm.testConnection()
-    expect(vm.langflowNotice.status).toBe('active')
+    vm.erp.password = 'new'
+    expect(vm.erpNotice).toBeNull()
 
     vm.erp.username = ''
     await vm.testERPConnection()

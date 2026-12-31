@@ -4,7 +4,7 @@ Bot nhận diện người gửi trước khi tra cứu. Khách hàng chỉ đư
 
 Muốn kiểm tra một câu trả lời, hãy đối chiếu danh tính người hỏi, nhóm CRM được giao và quyền của từng nguồn. Xem thêm [tra công nợ](./debt-query-flow.md), [tra đơn](./order-query-flow.md), [tìm sản phẩm](./product-query-flow.md) và [tra tồn kho](./inventory-query-flow.md).
 
-Tin qua webhook được chuyển tới worker. Tùy [agent được chọn](./agents.md), app có thể gọi model và công cụ trực tiếp (Native) hoặc chạy flow Langflow. Các yêu cầu tra ERP vẫn chịu kiểm tra quyền trước khi trả dữ liệu.
+Tin qua webhook được chuyển tới worker. [Agent được chọn](./agents.md) gọi model và công cụ trực tiếp. Các yêu cầu tra ERP vẫn chịu kiểm tra quyền trước khi trả dữ liệu.
 
 ## A. Định danh & kích hoạt (erp.go)
 

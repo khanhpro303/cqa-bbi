@@ -20,7 +20,7 @@ import (
 // their agent was given, and leaves everything as it was.
 func TestAgentSessionReviewMySQL(t *testing.T) {
 	database := agentSessionsMySQL(t)
-	if err := database.AutoMigrate(&models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(&models.ActivityLog{}, &models.AITeam{}, &models.AITeamMember{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant, other := uuid.NewString(), uuid.NewString()

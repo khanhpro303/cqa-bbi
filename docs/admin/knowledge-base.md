@@ -28,7 +28,7 @@ Khi cập nhật nhiều dòng, chọn **Import từ link (Excel/CSV)**. Tải t
 
 ## Bot đọc tài liệu thế nào
 
-Agent Native hoặc Langflow có thể tra cứu qua công cụ `search_knowledge` khi được cấp quyền. Với tích hợp MCP ERP, công cụ này nằm cùng nhóm với các công cụ tra sản phẩm và đơn.
+Agent có thể tra cứu qua công cụ `search_knowledge` khi được cấp quyền. Với tích hợp MCP ERP, công cụ này nằm cùng nhóm với các công cụ tra sản phẩm và đơn.
 
 - Đầu vào: `query` (bắt buộc), `limit` (1-10, mặc định 5).
 - Đầu ra: `passages[]` gồm `source` (tên tài liệu), `content`, `score`; nếu không
@@ -51,7 +51,7 @@ Agent Native hoặc Langflow có thể tra cứu qua công cụ `search_knowledg
   lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Tra nhanh đoạn tài liệu" cho
   xem trước kết quả của một agent có các nhãn đó.
 
-Với flow Langflow có danh sách công cụ lưu sẵn, kiểm tra node **MCP Tools** nếu thiếu `search_knowledge` hoặc vẫn thấy mô tả cũ.
+Agent không tra tài liệu thì kiểm tra mục **Công cụ** của agent đã chọn `search_knowledge` chưa.
 
 ## Lưu trữ
 
@@ -115,7 +115,7 @@ tìm và đọc web** trên cùng thẻ: xem [Tìm trên web](./my-assistants.md
 CQA gửi URL tới [Firecrawl Scrape v2](https://docs.firecrawl.dev/api-reference/endpoint/scrape)
 để lấy Markdown của trang. Việc đọc trang, chia đoạn và lập chỉ mục chạy nền.
 Nếu đọc thất bại, kiểm tra key và credit rồi nhập lại link. Khi tài liệu sẵn
-sàng, cả hai flow Langflow tra qua công cụ `search_knowledge` theo quyền đã chọn.
+sàng, bot cho khách và bot nội bộ tra qua công cụ `search_knowledge` theo quyền đã chọn.
 
 ## Chia đoạn và nhúng
 

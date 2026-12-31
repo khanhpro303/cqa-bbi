@@ -58,7 +58,7 @@ Xem tài liệu đã sẵn sàng, đang bật và đúng đối tượng chưa. 
 
 ### Đổi model mặc định mà kết quả vẫn dùng model cũ?
 
-Xem tác vụ có chọn model riêng hay dùng dự phòng. Với agent Native, kiểm tra hộp sửa agent. Với Langflow, kiểm tra model của flow. Đối chiếu [Cấu hình AI](/usage/ai-settings), [Phiên agent](/admin/agent-sessions) và [Nhật ký chi phí](/usage/cost-logs) theo cùng thời điểm.
+Xem tác vụ có chọn model riêng hay dùng dự phòng. Với agent, kiểm tra mục **Model AI** trong cửa sổ sửa. Đối chiếu [Cấu hình AI](/usage/ai-settings), [Phiên agent](/admin/agent-sessions) và [Nhật ký chi phí](/usage/cost-logs) theo cùng thời điểm.
 
 ### Vì sao số liệu trên các màn hình khác nhau?
 

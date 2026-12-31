@@ -18,6 +18,8 @@ const catalog: ToolInfo[] = [
   { name: 'retired', group: 'orders', tiers: both, writes: false, hidden: true },
 ]
 const agent = (over: Partial<Agent> = {}): Agent => ({ ...emptyAgent(), id: 'a1', key: 'bot', name: 'Bot', ...over })
+// One still on Langflow, from before every agent called its model itself.
+const legacy = (over: Partial<Agent> = {}) => agent({ runtime: 'langflow', ...over })
 const native = (over: Partial<Agent> = {}) => agent({ runtime: 'native', audience: 'staff', provider: 'openai', model: 'm-1', system_prompt: 'Vai trò.', ...over })
 const t = (key: string) => key
 
@@ -95,12 +97,13 @@ describe('saving', () => {
 
   it('finds what the server would refuse, by field', () => {
     expect(draftErrors(native(), catalog, false, t)).toEqual({})
-    expect(Object.keys(draftErrors(agent({ name: ' ', key: 'Bad Key', langflow_flow_id: 'a/b' }), catalog, true, t))).toEqual(['name', 'key', 'langflow_flow_id'])
+    expect(Object.keys(draftErrors(legacy({ name: ' ', key: 'Bad Key', langflow_flow_id: 'a/b' }), catalog, true, t))).toEqual(['name', 'key', 'langflow_flow_id'])
+    expect(draftErrors(agent(), catalog, true, t)).toEqual({ system_prompt: 'ag_field_prompt_native_required' })
     expect(draftErrors(native({ system_prompt: ' ' }), catalog, false, t)).toEqual({ system_prompt: 'ag_field_prompt_native_required' })
     expect(draftErrors(native({ system_prompt: 'x'.repeat(120_001) }), catalog, false, t)).toEqual({ system_prompt: 'ag_err_prompt_long' })
-    expect(draftErrors(agent({ tools: ['propose_order'] }), catalog, false, t)).toEqual({ tools: 'ag_err_tools' })
+    expect(draftErrors(legacy({ tools: ['propose_order'] }), catalog, false, t)).toEqual({ tools: 'ag_err_tools' })
     expect(draftErrors(native({ options: { task_budget_usd: 101 } }), catalog, false, t)).toEqual({ 'options.task_budget_usd': 'ag_err_task_budget' })
     // A budget this agent would not send is not held against it.
-    expect(draftErrors(agent({ options: { task_budget_usd: 101 } }), catalog, false, t)).toEqual({})
+    expect(draftErrors(legacy({ options: { task_budget_usd: 101 } }), catalog, false, t)).toEqual({})
   })
 })

@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -82,8 +84,11 @@ func mayTurnAgentsOn(c *gin.Context) bool {
 // switchAIAgents stores the switch and logs who used it; false means the
 // error response is written.
 func switchAIAgents(c *gin.Context, enabled bool) bool {
+	if enabled && !mayMakeFirstAgents(c) {
+		return false
+	}
 	if err := agents.SetEnabled(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), enabled); err != nil {
-		agentServerError(c, "set enabled", err)
+		agentError(c, "set enabled", err)
 		return false
 	}
 	state := "off"
@@ -91,6 +96,42 @@ func switchAIAgents(c *gin.Context, enabled bool) bool {
 		state = "on"
 	}
 	logAgentActivity(c, "ai.agents_switched", "settings", agentswitch.SettingKey, "Agents "+state)
+	return true
+}
+
+// mayMakeFirstAgents checks, before a workspace gets its first agents, that
+// the default model they run on has an API key: without one the switch would
+// look on and every chat stay silent. False means the response is written.
+func mayMakeFirstAgents(c *gin.Context) bool {
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	list, err := agents.ListAgents(ctx, tenantID)
+	if err != nil {
+		agentServerError(c, "list", err)
+		return false
+	}
+	// Sales agents only work on missions, so they do not count as the first.
+	if slices.ContainsFunc(list, func(a agents.Agent) bool { return a.Kind == "" }) {
+		return true
+	}
+	model, err := engine.TenantDefaultAIModel(tenantID)
+	if err != nil {
+		agentServerError(c, "read the default model", err)
+		return false
+	}
+	move, err := loadNativeMove()
+	if err != nil {
+		agentServerError(c, "read the configuration", err)
+		return false
+	}
+	problem, err := move.modelProblem(ctx, tenantID, model.Provider, model.Model)
+	if err != nil {
+		agentServerError(c, "check the default model", err)
+		return false
+	}
+	if problem != "" {
+		agentError(c, "check the default model", nativeMoveRefused(problem))
+		return false
+	}
 	return true
 }
 
@@ -157,9 +198,12 @@ func agentsOffError(c *gin.Context) {
 // MigrateAIAgents makes the tenant's first two agents without turning them
 // on, to edit and try them before.
 func MigrateAIAgents(c *gin.Context) {
+	if !mayMakeFirstAgents(c) {
+		return
+	}
 	created, err := agents.EnsureDefaults(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c))
 	if err != nil {
-		agentServerError(c, "create the first agents", err)
+		agentError(c, "create the first agents", err)
 		return
 	}
 	if created {
@@ -242,13 +286,14 @@ func saveAIAgent(c *gin.Context, id string) {
 	tenantID := middleware.GetTenantID(c)
 	ctx := c.Request.Context()
 	kind := strings.TrimSpace(in.Kind)
+	runtime := "" // the saved agent's
 	if id != "" {
 		current, err := agents.GetAgent(ctx, tenantID, id)
 		if err != nil {
 			agentError(c, "get", err)
 			return
 		}
-		kind = current.Kind
+		kind, runtime = current.Kind, current.Runtime
 		// SaveAgent keeps both; the guide tool mapping reads the agent as saved.
 		in.Key, in.Kind = current.Key, current.Kind
 	}
@@ -256,9 +301,18 @@ func saveAIAgent(c *gin.Context, id string) {
 		denyAgentKind(c)
 		return
 	}
-	if err := checkAgentRuntime(ctx, tenantID, in); err != nil {
+	if strings.TrimSpace(in.Runtime) == "" {
+		in.Runtime = cmp.Or(runtime, agents.RuntimeNative)
+	}
+	if err := checkAgentRuntime(ctx, tenantID, runtime, in); err != nil {
 		agentError(c, "validate runtime", err)
 		return
+	}
+	if runtime == agents.RuntimeLangflow && strings.TrimSpace(in.Runtime) == agents.RuntimeNative {
+		if err := checkNativeAnswers(ctx, tenantID, in); err != nil {
+			agentError(c, "check the move to native", err)
+			return
+		}
 	}
 	// Topics whose tools nobody picked are mapped by the tenant's AI.
 	in = agents.PrepareAgentGuideTools(ctx, tenantID, in)
@@ -270,6 +324,10 @@ func saveAIAgent(c *gin.Context, id string) {
 	action := "ai.agent_updated"
 	if id == "" {
 		action = "ai.agent_created"
+	} else if saved.Runtime != runtime {
+		if err := moveBrowserGrant(ctx, tenantID, saved.ID, saved.Runtime); err != nil {
+			log.Printf("[agents] tenant=%s agent=%s: browser permission did not follow to %s: %v", tenantID, saved.ID, saved.Runtime, err)
+		}
 	}
 	// Never log prompt text: a short hash shows that it changed.
 	logAgentActivity(c, action, "ai_agent", saved.ID,
@@ -278,16 +336,24 @@ func saveAIAgent(c *gin.Context, id string) {
 }
 
 // checkAgentRuntime refuses settings the chat path cannot honour: a runtime
-// that is not installed, or a customer-facing agent on the staff flow (the
-// AI Engine keeps those flows apart and so do agents).
-func checkAgentRuntime(ctx context.Context, tenantID string, a agents.Agent) error {
+// that is not installed, a customer-facing agent on the staff flow (the AI
+// Engine keeps those flows apart and so do agents), or a move to Langflow
+// (previous is the saved agent's runtime, "" for a new one) when its flow
+// does not answer: that agent would be silent.
+func checkAgentRuntime(ctx context.Context, tenantID, previous string, a agents.Agent) error {
 	runtime := strings.TrimSpace(a.Runtime)
 	if !agents.RuntimeAvailable(runtime) {
 		return &agents.ValidationError{Field: "runtime", Message: "runtime " + runtime + " chưa được cài đặt trên máy chủ"}
 	}
+	if runtime == agents.RuntimeLangflow && previous != agents.RuntimeLangflow {
+		if err := checkLangflowAnswers(ctx, tenantID, a); err != nil {
+			return err
+		}
+	}
 	flowID := strings.TrimSpace(a.LangflowFlowID)
 	audience := strings.TrimSpace(a.Audience)
-	if flowID == "" || audience == agents.AudienceStaff {
+	// A native agent keeps its flow id only for a way back.
+	if runtime == agents.RuntimeNative || flowID == "" || audience == agents.AudienceStaff {
 		return nil
 	}
 	cfg, err := config.Load()
@@ -301,6 +367,34 @@ func checkAgentRuntime(ctx context.Context, tenantID string, a agents.Agent) err
 	flow := engine.ResolveTenantLangflowConfig(settings, cfg)
 	if flow.FlowID != "" && canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID) {
 		return &agents.ValidationError{Field: "langflow_flow_id", Message: "agent phục vụ khách không được chạy trên flow nội bộ"}
+	}
+	return nil
+}
+
+// checkLangflowAnswers makes sure the flows an agent would run on are there.
+func checkLangflowAnswers(ctx context.Context, tenantID string, a agents.Agent) error {
+	connection, _, err := loadAIFlowOwnership(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	customer, _ := connection.FlowFor(agents.TierPublic)
+	staff, _ := connection.FlowFor(agents.TierPrivate)
+	var flows []string
+	switch own := strings.TrimSpace(a.LangflowFlowID); {
+	case own != "":
+		flows = []string{own}
+	case strings.TrimSpace(a.Audience) == agents.AudienceStaff:
+		flows = []string{staff}
+	case strings.TrimSpace(a.Audience) == agents.AudienceCustomer:
+		flows = []string{customer}
+	default:
+		flows = slices.Compact([]string{customer, staff})
+	}
+	for _, flow := range flows {
+		if check := engine.CheckLangflowFlow(ctx, connection.APIURL, connection.APIKey, flow); !check.OK {
+			log.Printf("[agents] tenant=%s: flow %q refused for an agent: %s %s", tenantID, flow, check.Problem, check.Detail)
+			return &agents.ValidationError{Field: "runtime", Message: "Langflow không trả lời nên agent sẽ im lặng. Hãy cho agent chạy native."}
+		}
 	}
 	return nil
 }

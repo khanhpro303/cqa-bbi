@@ -19,7 +19,6 @@ const emit = defineEmits<{ open: [id: string] }>()
 const { t } = useI18n()
 
 const search = ref<string | null>('')
-const runtime = ref('all')
 const status = ref('all')
 const noTeam = ref(false)
 const sort = ref('az')
@@ -31,11 +30,6 @@ const sectionDefs = [
   { key: 'staff', icon: 'mdi-shield-account-outline', tone: 'indigo' },
   { key: 'all', icon: 'mdi-account-multiple-outline', tone: 'teal' },
 ]
-const runtimes = computed(() => [
-  { value: 'all', title: t('ag_dir_runtime_all') },
-  { value: 'langflow', title: 'Langflow' },
-  { value: 'native', title: t('ag_runtime_native') },
-])
 const statuses = computed(() => [
   { value: 'all', title: t('ag_dir_status_all') },
   { value: 'active', title: t('ag_active') },
@@ -49,7 +43,7 @@ const sorts = computed(() => [
 
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' })
 const terms = computed(() => foldSearchText(search.value).split(/\s+/).filter(Boolean))
-const filtered = computed(() => !!terms.value.length || noTeam.value || runtime.value !== 'all' || status.value !== 'all')
+const filtered = computed(() => !!terms.value.length || noTeam.value || status.value !== 'all')
 
 const rows = computed(() => props.agents.map(agent => {
   const teams = props.teamsOf(agent.id)
@@ -59,7 +53,6 @@ const rows = computed(() => props.agents.map(agent => {
 }))
 const matches = computed(() => rows.value.filter(row =>
   (!noTeam.value || row.teams.length === 0) &&
-  (runtime.value === 'all' || (runtime.value === 'native') === (row.agent.runtime === 'native')) &&
   (status.value === 'all' || (status.value === 'active') === row.agent.is_active) &&
   terms.value.every(term => row.text.includes(term)),
 ))
@@ -87,11 +80,10 @@ function toggleSection(key: string) {
 }
 function resetFilters() {
   search.value = ''
-  runtime.value = 'all'
   status.value = 'all'
   noTeam.value = false
 }
-watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
+watch([search, status, noTeam], () => { collapsed.value = new Set() })
 </script>
 
 <template>
@@ -100,8 +92,6 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
       <v-text-field v-model="search" class="directory-search" data-testid="agent-search"
         :placeholder="t('ag_dir_search')" :aria-label="t('ag_dir_search')"
         prepend-inner-icon="mdi-magnify" clearable single-line hide-details density="compact" />
-      <v-select v-model="runtime" :items="runtimes" prepend-inner-icon="mdi-server-outline" single-line
-        :aria-label="t('ag_dir_runtime')" hide-details density="compact" data-testid="agent-runtime-filter" />
       <v-select v-model="status" :items="statuses" prepend-inner-icon="mdi-toggle-switch-outline" single-line
         :aria-label="t('ag_dir_status')" hide-details density="compact" data-testid="agent-status-filter" />
       <v-select v-model="sort" :items="sorts" prepend-inner-icon="mdi-sort" single-line
@@ -159,22 +149,21 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
             <span v-else-if="!a.options.sepay_lookup" class="pill pill-muted">{{ t('ag_no_tools') }}</span>
             <span v-if="a.options.sepay_lookup" class="pill">SePay</span>
             <span v-if="a.kind === 'sales'" class="pill pill-sales" :data-testid="`agent-sales-${a.key}`">{{ t('ag_badge_sales') }}</span>
+            <span v-if="a.runtime !== 'native'" class="pill pill-legacy" :data-testid="`agent-legacy-${a.key}`">
+              <v-icon size="14">mdi-swap-horizontal</v-icon>{{ t('ag_badge_langflow') }}
+            </span>
           </div>
-          <div class="agent-runtime">
-            <span class="runtime-name">{{ a.runtime === 'native' ? t('ag_runtime_native') : 'Langflow' }}</span>
-            <span v-if="a.runtime === 'native'" class="runtime-meta">
-              <span v-if="a.provider" class="d-inline-flex align-center ga-1">
-                <AIProviderIcon :provider="a.provider" :size="14" variant="mark" />
-                <span>{{ a.provider }}</span>
+          <div class="agent-model">
+            <template v-if="a.runtime === 'native' && (a.provider || a.model)">
+              <span v-if="a.provider" class="model-vendor">
+                <AIProviderIcon :provider="a.provider" :size="14" variant="mark" />{{ a.provider }}
               </span>
-              <span v-if="a.provider && a.model">/</span>
-              <span v-if="a.model" class="d-inline-flex align-center ga-1 min-w-0">
+              <span v-if="a.model" class="model-name">
                 <AIModelIcon :model="a.model" :provider="a.provider" :size="14" />
                 <span class="text-truncate">{{ a.model }}</span>
               </span>
-              <span v-if="!a.provider && !a.model">—</span>
-            </span>
-            <span v-else class="runtime-meta">{{ a.langflow_flow_id ? t('ag_own_flow') : t('ag_engine_flow') }}</span>
+            </template>
+            <span v-else class="model-name">—</span>
           </div>
           <div class="agent-teams">
             <span v-for="team in teams" :key="team.id" class="team-chip">
@@ -205,7 +194,7 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
 </template>
 
 <style scoped>
-.filters { grid-template-columns: minmax(0, 1fr) 170px 175px 180px auto; }
+.filters { grid-template-columns: minmax(0, 1fr) 175px 180px auto; }
 .agent-row {
   position: relative;
   display: grid;
@@ -256,6 +245,9 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
 .pill { height: 24px; white-space: nowrap; background: rgba(var(--v-theme-primary), .08); color: rgb(var(--v-theme-primary)); }
 .pill-muted { background: rgba(var(--v-theme-on-surface), .06); color: var(--cqa-muted); }
 .pill-sales { background: rgba(244, 81, 30, .1); color: #d84315; }
+/* Same amber as an agent in no team: something is left to do. */
+.pill-legacy { background: rgba(var(--v-theme-warning), .14); color: #986009; }
+.v-theme--dark .pill-legacy { color: #ffbd56; }
 .tabular { font-variant-numeric: tabular-nums; }
 .team-chip {
   min-height: 24px;
@@ -273,23 +265,23 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
 .team-chip-name { min-width: 0; overflow-wrap: anywhere; }
 .no-team { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: #986009; }
 .v-theme--dark .no-team { color: #ffbd56; }
-.agent-runtime { display: flex; flex-direction: column; min-width: 0; }
-.runtime-name { font-weight: 550; font-size: .8125rem; }
-.runtime-meta { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: .75rem; color: var(--cqa-muted); }
+.agent-model { display: flex; flex-direction: column; min-width: 0; }
+.model-vendor { display: flex; align-items: center; gap: 4px; font-weight: 550; font-size: .8125rem; }
+.model-name { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: .75rem; color: var(--cqa-muted); }
 .agent-status { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .8125rem; color: var(--cqa-muted); }
 .agent-status .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(var(--v-theme-on-surface), .3); }
 .agent-status.on { color: rgb(var(--v-theme-success)); font-weight: 550; }
 .agent-status.on .dot { background: rgb(var(--v-theme-success)); box-shadow: 0 0 0 3px rgba(var(--v-theme-success), .16); }
 
 @container directory (max-width: 980px) {
-  .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .directory-search { grid-column: 1 / -1; }
   .agent-row { grid-template-columns: minmax(0, 1fr) minmax(140px, 22%) 96px; gap: 0 12px; }
   .agent-badges { grid-row: 2; grid-column: 1; padding: 0 0 12px 46px; }
   .agent-teams { grid-row: 2; grid-column: 2 / -1; padding-block: 0 12px; }
 }
 @container directory (max-width: 640px) {
-  .filters { grid-template-columns: repeat(3, minmax(0, 1fr)) 40px; gap: 8px; }
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)) 40px; gap: 8px; }
   .filters :deep(.v-select .v-field__prepend-inner) { display: none; }
   .filter-toggle { padding: 0; min-width: 0; }
   .filter-toggle :deep(.v-btn__prepend) { margin: 0; }
@@ -299,7 +291,7 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
   .agent-badges, .agent-teams { padding: 0; }
   .agent-badges { margin-inline-start: 46px; }
   .agent-teams { flex: 0 0 calc(100% - 46px); margin-inline-start: 46px; order: 1; }
-  .agent-runtime { display: none; }
+  .agent-model { display: none; }
   .agent-status { margin-inline-start: auto; }
   .section-toggle { padding: 12px; }
 }

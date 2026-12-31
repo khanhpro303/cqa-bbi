@@ -19,6 +19,7 @@
 
       <v-alert v-if="message" type="error" role="alert" variant="tonal" density="compact" class="mt-3" data-testid="browser-agent-message">{{ message }}</v-alert>
       <v-alert v-if="runtimeChanged" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="browser-runtime-changed">{{ t('bw_grant_runtime') }}</v-alert>
+      <v-alert v-else-if="onLangflow" type="info" variant="tonal" density="compact" class="mt-3" data-testid="browser-needs-native">{{ t('bw_grant_langflow') }}</v-alert>
 
       <fieldset class="grant" :disabled="!canChange">
         <v-switch
@@ -68,15 +69,6 @@
           :readonly="!canChange"
           :error-messages="errors.logins"
           data-testid="browser-agent-logins"
-        />
-        <v-text-field
-          v-if="grant.runtime === 'langflow'"
-          v-model.trim="grant.flow_id"
-          :label="t('bw_grant_flow')"
-          :hint="t('bw_grant_flow_hint')"
-          persistent-hint
-          :readonly="!canChange"
-          :error-messages="errors.flow_id"
         />
       </fieldset>
 
@@ -137,10 +129,13 @@ const savedGrant = ref('')
 const grant = ref<BrowserAgentGrant>({
   version: '', enabled: false, runtime: props.runtime, entries: [], tools: [], flow_id: '', logins: [],
 })
-// Access belongs to the runtime it was given for. The server drops it when the
-// agent is saved with another one.
+// Access belongs to the runtime it was given for. When the agent is saved with
+// another one the server moves it along, which also changes its version.
 const runtimeChanged = computed(() => !!grant.value.runtime && grant.value.runtime !== props.runtime)
-const canChange = computed(() => managerCanEdit.value && !runtimeChanged.value)
+// An agent still on Langflow needs a flow of its own for the browser. One that
+// has it keeps it and can be edited or turned off; no new one is set up here.
+const onLangflow = computed(() => grant.value.runtime === 'langflow' && !grant.value.flow_id?.trim())
+const canChange = computed(() => managerCanEdit.value && !runtimeChanged.value && !onLangflow.value)
 type GrantFields = Required<Pick<BrowserAgentGrant, 'enabled' | 'runtime' | 'entries' | 'tools' | 'flow_id' | 'logins'>>
 const fields = (from: BrowserAgentGrant): GrantFields => ({
   enabled: !!from.enabled,
@@ -164,7 +159,6 @@ function validate(): boolean {
   if (grant.value.enabled && !grant.value.entries.length && !openSites.value) next.entries = t('bw_grant_need_site')
   else if (grant.value.entries.some(entry => !allowedEntries.has(entry))) next.entries = t('bw_grant_site_gone')
   if (grant.value.tools.some(tool => !(BROWSER_ACTIONS as readonly string[]).includes(tool))) next.tools = t('bw_tools_unknown')
-  if (grant.value.enabled && grant.value.runtime === 'langflow' && !grant.value.flow_id.trim()) next.flow_id = t('bw_grant_need_flow')
   const chosen = loginOptions.value.filter(login => grant.value.logins?.includes(login.id)).map(login => login.site)
   if (new Set(chosen).size !== chosen.length) next.logins = t('bw_agent_logins_duplicate')
   errors.value = next

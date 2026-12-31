@@ -85,7 +85,7 @@ const { t } = useI18n({
   messages: {
     vi: {
       title: 'Kết nối SePay cho agent',
-      description: 'Kết nối dùng chung trong workspace. Sau khi kết nối, bật Tra cứu SePay trong cấu hình của từng agent nội bộ dùng Native AI hoặc Langflow.',
+      description: 'Kết nối dùng chung trong workspace. Sau khi kết nối, bật Tra cứu SePay trong cấu hình của từng agent nội bộ.',
       company: 'Công ty SePay {company}',
       connected: 'Đã kết nối',
       disconnected: 'Chưa kết nối',
@@ -109,7 +109,7 @@ const { t } = useI18n({
     },
     en: {
       title: 'SePay connection for agents',
-      description: 'The workspace shares this connection. Enable SePay lookup in each staff agent’s settings for either Native AI or Langflow.',
+      description: 'The workspace shares this connection. Enable SePay lookup in each staff agent’s settings.',
       company: 'SePay company {company}',
       connected: 'Connected',
       disconnected: 'Disconnected',
