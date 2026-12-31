@@ -34,6 +34,12 @@ export function dayOf(value: string | null | undefined, locale: string, now = Da
   }
 }
 
+/** "09:00 01/01/2027" of a time the server wrote on the company's clock ("2027-01-01T09:00:00+07:00"), whatever clock this device has. */
+export function companyTime(value: string | null | undefined): string {
+  const [, year, month, day, clock] = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/.exec(value ?? '') ?? []
+  return clock ? `${clock} ${day}/${month}/${year}` : '—'
+}
+
 const WEEK = 7 * 24 * 60 * 60 * 1000
 
 /** How long ago, in a few letters; from a week on, only the day. */

@@ -1,0 +1,1 @@
+`question.ogg` says “Công ty mình có bao nhiêu phòng ban?”. It is synthetic speech, packed as Telegram packs a voice message: made with the Piper voice `vi_VN-vais1000-medium`, which was trained on [VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus) (CC BY 4.0). Nobody's own voice is in this folder; keep it so.

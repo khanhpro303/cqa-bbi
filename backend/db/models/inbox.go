@@ -32,11 +32,15 @@ type InboxOutgoing struct {
 	Attempt int `gorm:"not null;default:1"`
 	// Tried: this attempt was handed to the channel and nobody knows what
 	// came of it, so it can no longer be called not sent.
-	Tried     bool      `gorm:"not null;default:false"`
-	NextAt    time.Time `gorm:"type:datetime(3);not null"`
-	QueuedAt  time.Time `gorm:"type:datetime(3);not null"`
-	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
-	UpdatedAt time.Time `gorm:"type:datetime(3);not null"`
+	Tried bool `gorm:"not null;default:false"`
+	// SendAt is when the member wants it sent; nil for at once. Told: they
+	// were told in their chat with the assistant that it did not go out.
+	SendAt    *time.Time `gorm:"type:datetime(3)"`
+	Told      bool       `gorm:"not null;default:false"`
+	NextAt    time.Time  `gorm:"type:datetime(3);not null"`
+	QueuedAt  time.Time  `gorm:"type:datetime(3);not null"`
+	CreatedAt time.Time  `gorm:"type:datetime(3);not null"`
+	UpdatedAt time.Time  `gorm:"type:datetime(3);not null"`
 }
 
 // InboxRead is how far a member has read a conversation. The row without a

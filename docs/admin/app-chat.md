@@ -14,6 +14,7 @@
 - Dòng **Đang xem** cho biết tên trang sẽ được gửi kèm câu hỏi. Bạn có thể hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ tên trang hoặc bấm tên trang để thêm lại.
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
+- **Nói thay vì gõ**: xem mục [Nói với trợ lý](#noi-voi-tro-ly).
 - **Gửi file** để trợ lý đọc: xem mục [Gửi file](#gui-file).
 - **Tìm trong kho Google Drive**: xem mục [Kho Google Drive](#kho-google-drive).
 - **Train second brain**: xem mục [Train second brain](#train-second-brain).
@@ -25,6 +26,20 @@
 - **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).
 - **Chat qua Telegram**: xem mục [Dùng qua Telegram](#telegram).
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ và thao tác của người đang xem. Thao tác đơn hàng nào đang bị khóa thì ở đó ghi rõ lý do và nơi mở.
+
+## Nói với trợ lý {#noi-voi-tro-ly}
+
+Bấm nút micro trong ô soạn tin, nói tiếng Việt, rồi bấm **✓**. Lời nói thành chữ trong ô để bạn đọc lại, sửa nếu cần rồi **tự bấm gửi**. App không tự gửi câu bạn vừa nói.
+
+- Lần đầu, trình duyệt hỏi quyền dùng micro: chọn cho phép. Lỡ từ chối thì mở lại quyền micro của trang này trong cài đặt trình duyệt.
+- Mỗi lần nói tối đa **2 phút**. Bấm **×** hoặc phím **Esc** để bỏ. Khi hết giờ, khóa màn hình, chuyển sang ứng dụng khác hoặc cuộc chat khác, app ngừng ghi âm và vẫn chép phần đã nói.
+- Chữ được chèn ở chỗ con trỏ, nên có thể vừa gõ vừa nói. Đổi sang cuộc chat khác thì chữ vẫn nằm ở cuộc chat bạn đã nói.
+- **Đọc lại tên và mã trước khi gửi.** Câu nói thường được chép khá đúng, còn tên hãng và mã hàng như LS2, KiotViet hay bị chép sai. Số được viết bằng chữ số.
+- Chỉ nghe tiếng Việt.
+- Máy chủ chép hai đoạn ghi âm cùng lúc, ai đến sau thì chờ tới lượt. Máy chủ bận quá thì app giữ đoạn vừa nói để bạn bấm **Thử lại**, không phải nói lại.
+- Dùng được ở khung chat và ở [luồng cạnh hội thoại khách](/usage/messages#luong-tro-ly), trên máy tính và điện thoại. Trên Telegram thì [gửi tin thoại](#telegram). Ô trả lời khách không có micro.
+
+Không thấy nút micro nghĩa là máy chủ chưa có phần nghe tiếng nói.
 
 ## Gửi file {#gui-file}
 
@@ -111,7 +126,8 @@ Mỗi người tự tạo một **bot Telegram của riêng mình** và nối v�
 
 **Dùng như thế nào**
 
-- Nhắn chữ, ảnh hoặc file như trong ứng dụng, cùng giới hạn file. Chuyển tiếp tin nhắn vào bot kèm câu hỏi để trợ lý đọc giúp; tin chuyển tiếp chỉ là dữ liệu, trợ lý không làm theo yêu cầu nằm trong đó. Bot chưa nghe được tin thoại.
+- Nhắn chữ, ảnh hoặc file như trong ứng dụng, cùng giới hạn file. Chuyển tiếp tin nhắn vào bot kèm câu hỏi để trợ lý đọc giúp; tin chuyển tiếp chỉ là dữ liệu, trợ lý không làm theo yêu cầu nằm trong đó.
+- **Gửi tin thoại** tiếng Việt, tối đa 2 phút. Bot nhắn lại câu nó nghe được rồi trả lời luôn, nên hãy nhìn câu đó xem có đúng ý không; sai thì gửi `/dung` rồi hỏi lại. Việc làm thay đổi dữ liệu vẫn chờ bạn bấm thẻ.
 - Thẻ chờ xác nhận hiện ngay dưới câu trả lời với hai nút: làm hoặc **Bỏ qua**. Thẻ bấm ở Telegram hay ở ứng dụng đều như nhau và chỉ chạy một lần.
 - Gõ `@` và đúng tên trợ lý để giao việc. Trợ lý xong việc, cần hỏi hay chờ duyệt thì báo ngay trong Telegram, kèm nút mở việc trong ứng dụng.
 - Bảng hiện thành bảng của Telegram, bản Telegram cũ thì hiện thành danh sách. Biểu đồ hiện thành bảng số; mở cuộc chat trong ứng dụng để xem hình.
@@ -148,6 +164,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Kho Google Drive | Mọi thành viên, khi đã nối thư mục; chỉ những ghi chú người đó được đọc, xem [Ai được đọc](./drive-knowledge.md#ai-đuoc-đoc) |
 | Train second brain | Sửa Train second brain, do Owner cấp cho từng người; xem [Train second brain](#train-second-brain) |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
+| Nói thay vì gõ | Mọi thành viên dùng được chat này; qua Telegram thì theo quyền Hỏi CQA qua Telegram |
 | Gửi file cho trợ lý đọc | Mọi thành viên; chỉ đọc file do chính mình gửi trong cuộc chat đó |
 | Tra web | Mọi thành viên, khi Owner đã bật; xem [Tra web](#tra-web) |
 | Trợ lý của tôi, tag trợ lý riêng | Sửa Trợ lý cá nhân |
@@ -161,7 +178,7 @@ Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đ�
 
 ## Việc làm thay đổi dữ liệu
 
-Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
+Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút; thẻ hẹn giờ gửi tin: không muộn hơn giờ gửi) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
 
 **Lập đơn**: nói mã khách, mẫu, màu, size và số lượng, ví dụ “tạo đơn cho khách MKT001, FF818 đen bóng size XL, 1 cái”. Có sẵn mã SKU thì đưa luôn mã đó. Mã khách và mã SKU được đối chiếu với danh sách khách hàng và sản phẩm trong ứng dụng, đồng bộ từ Cloudify; khách vừa tạo trên Cloudify thì chờ lần đồng bộ kế tiếp. Vừa được mở quyền thì nhắn “làm lại” ngay trong cuộc chat đó. Khi bạn bấm xác nhận trên thẻ, hệ thống kiểm tra lại rồi ghi đơn vào Cloudify.
 
@@ -178,18 +195,31 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
-| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
+| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach), gửi ngay hoặc [hẹn giờ](#hen-gio-gui-khach), đổi giờ và hủy tin đã hẹn (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |
 | Khác | Trạng thái nhiệm vụ bán hàng, cập nhật vận đơn, đội agent mặc định, duyệt chat Zalo cá nhân, bật tắt nơi nhận thông báo, trợ lý riêng và lịch của trợ lý, tính lại gợi ý, kiểm tra đơn Cloudify, đồng bộ khuyến mãi |
 
-- Dữ liệu đổi sau khi thẻ được soạn thì thẻ không chạy, để không ghi đè thay đổi của người khác. Nhờ trợ lý soạn lại. Soạn thẻ mới cho cùng một việc thì thẻ cũ tự bỏ.
+- Dữ liệu đổi sau khi thẻ được soạn thì thẻ không chạy, để không ghi đè thay đổi của người khác. Nhờ trợ lý soạn lại. Soạn thẻ mới cho cùng một việc thì thẻ cũ tự bỏ. Riêng nhiều tin cho cùng một khách trong một câu, như “9h gửi A, 15h gửi B”, thì mỗi tin một thẻ.
 - **Vẫn phải làm trên trang**: khóa API, mật khẩu, kết nối kênh; mời người dùng và phân quyền; xóa hàng loạt; tải file lên kho; cài đặt chung của công ty; tạo agent, tác vụ AI, nhiệm vụ bán hàng và nhóm mới; đặt vận đơn trực tiếp với hãng.
+
+### Hẹn giờ gửi tin cho khách {#hen-gio-gui-khach}
+
+Nhắn, ví dụ, “9h sáng mai gửi tin chào anh Huy”. Thẻ ghi đúng nội dung khách sẽ đọc và dòng **Gửi lúc 09:00 dd/mm/yyyy**, theo giờ của công ty. Bấm xác nhận **một lần**; đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai mở máy. Không nêu giờ thì thẻ ghi **Ngay khi bạn xác nhận**.
+
+- Hẹn được trong 30 ngày tới, chỉ tin chữ. Giờ chưa rõ (“lát nữa”, “chiều mai”) thì trợ lý hỏi lại. Thẻ để quá giờ hẹn thì hết hạn, không gửi bù.
+- **Đổi hoặc hủy trước giờ gửi**: nhắn “đổi tin gửi anh Huy sang 10h”, “gửi luôn tin hẹn cho anh Huy”, “hủy tin hẹn gửi anh Huy”; phần bạn không nhắc tới giữ nguyên từng chữ. Hủy còn làm được ở trang Tin nhắn: bấm **Hủy** ở dải tin hẹn phía trên ô trả lời của hội thoại. Chỉ người hẹn đổi và hủy được. Tin đang gửi hoặc đã gửi thì ứng dụng báo không hủy được.
+- **Khách nhắn thêm hay đồng nghiệp đã trả lời thì tin hẹn vẫn đi.** Mọi người mở hội thoại đều thấy tin đang hẹn và người hẹn, để kịp nhắc nhau hủy.
+- Đến giờ ứng dụng kiểm tra lại quyền, kênh và tài khoản Zalo. Không gửi được thì tin báo lỗi trong hội thoại, và ứng dụng báo lại trong đúng cuộc chat đã hẹn, có chấm đỏ như báo cáo của agent; cuộc chat đang dùng trên Telegram thì báo cả ở đó.
+- Máy chủ khởi động lại đúng giờ hẹn thì tin đi ngay khi chạy lại. Trễ quá 10 phút thì không gửi nữa và báo cho người hẹn.
+- Zalo OA, Messenger, Instagram và Shopee giới hạn thời gian nhắn cho khách đã im lặng lâu. Hẹn quá xa thì đến giờ kênh có thể từ chối.
+- Chưa hẹn được qua bot Zalo của nhân viên, và tin do agent soạn trong việc được giao vẫn đi ngay khi bạn duyệt. Nhắc đồng nghiệp thì dùng việc nội bộ; việc lặp lại thì dùng [lịch của trợ lý riêng](/admin/my-assistants), gửi khách định kỳ thì dùng **Chiến dịch**.
 
 ## Riêng tư, chi phí và giới hạn
 
 - Chỉ người chat xem được các cuộc trò chuyện và file của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
+- **Lời nói được chép ngay trên máy chủ của công ty**, không gửi cho nhà cung cấp AI nào và không tốn chi phí AI. Đoạn ghi âm không được lưu, chỉ còn phần chữ bạn gửi đi. Riêng tin thoại gửi cho bot Telegram thì đã đi qua máy chủ của Telegram và còn trong cuộc chat Telegram đó.
 - Model và thứ tự dự phòng: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Chat trong app**. Để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
 - Tên cuộc chat do model của tác vụ **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** đặt, nên chọn model nhẹ. Để trống thì dùng model mặc định. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên cuộc chat trong app**. AI lỗi thì cuộc chat giữ đoạn đầu của câu hỏi. Chi phí ghi theo tác vụ `app_chat_title`.
 - Luồng mở từ trang **Tin nhắn** luôn coi là có dữ liệu khách hàng, nên không ra web. Sửa cách trợ lý làm việc trong các luồng này ở **AI Engines → Prompt**, mục **Chat trong app: luồng mở từ một hội thoại khách**.
@@ -205,6 +235,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Lời dặn mặc định trong app phải giống mô tả ở `backend/mcp`. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
 - **Thao tác trên trang**: `app_find` và `app_do` không giữ danh sách quyền nào. `middleware.RouteOpen` hỏi chính các chốt chặn của route xem người đó có qua được không, rồi `appPages.do` gọi route đó dưới tên họ. Thêm thao tác ở `backend/api/handlers/app_chat_page_actions.go`, thêm trang ở `app_chat_page_modules.go`, nhãn `apc_a_`, `apc_f_`, `apc_v_` ở `frontend/src/i18n/app-chat-*.ts`. Route ghi mới mà không có thao tác thì phải ghi lý do vào `appPageNotHere` (`app_chat_pages_routes_test.go`), nếu không test sẽ không đạt. Chốt chặn mới của route phải có tên trong `guardNames` (`backend/api/middleware/probe.go`), nếu không route được coi là đóng.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
+- **Nói thay vì gõ**: một cách nhập câu hỏi, không phải công cụ của trợ lý, nên không có trong danh mục công cụ hay `appChatRules`: trợ lý chỉ nhận chữ. `POST /app-chat/voice` nhận WAV 16 kHz một kênh và trả về chữ, không ghi gì vào database. `backend/voice` chạy `voice-recognizer` ([TinyASR](https://github.com/dkaraush/tinyasr) và model tiếng Việt, chạy bằng CPU) trong `backend/sandbox` như `pdftotext`: một tiến trình cho mỗi đoạn, tối đa 2 đoạn cùng lúc, mỗi đoạn 2 luồng CPU ở mức ưu tiên thấp. Trang web tự đổi âm thanh sang WAV (`frontend/src/utils/recording.ts`), nên máy chủ không cần ffmpeg; tin thoại Telegram được mở bằng `opusdec`. Ô soạn tin khác muốn có micro thì dùng `stores/voice.ts`. Đặt `VOICE_DIR=` (trống) trong `.env` rồi chạy `docker compose up -d app` để tắt cả hai nơi.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).
 - **Kho Google Drive**: `search_drive` của chat (`backend/api/handlers/app_chat_drive.go`) dùng chung `agenttask.DriveSearch` với việc được giao, quyền đọc do `drivekb.Rules` quyết định.
 - **Train second brain**: `second_brain_read` và `second_brain_draft` (`backend/api/handlers/second_brain_app.go`) dùng chung phần đọc và soạn với chatbot Zalo (`second_brain.go`, `second_brain_mcp.go`). Bấm thẻ thì gọi `drivekb.Service.SaveDraft`. Nguyên tắc của kho, kỹ năng Markdown và bối cảnh đi kèm trong kết quả của `second_brain_read`, nên sửa ở **AI Engines → Prompt** hoặc trong `AGENTS.md` của kho, không sửa trong code.

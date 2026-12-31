@@ -571,6 +571,21 @@ func getScopedWork(ctx context.Context, scope ManagedWorkScope, caseID string, l
 	return rows[0], nil
 }
 
+// CardStates reads the cards with these IDs as they are now, assigned or
+// recorded, by ID. It does not ask who may see them: the caller has shown them
+// to the person already.
+func CardStates(ctx context.Context, tenantID string, ids []string) (map[string]ManagedWorkView, error) {
+	var rows []ManagedWorkView
+	if err := managedBoardRows(db.DB.WithContext(ctx), tenantID).Where("customer_cases.id IN ?", ids).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	cards := make(map[string]ManagedWorkView, len(rows))
+	for _, row := range rows {
+		cards[row.ID] = row
+	}
+	return cards, nil
+}
+
 func FindManagedWork(ctx context.Context, scope ManagedWorkScope, text string) ([]ManagedWorkView, error) {
 	return SearchManagedWork(ctx, scope, ManagedWorkQuery{Text: text})
 }

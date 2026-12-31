@@ -33,16 +33,16 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 
 | Bạn cần | Làm ở đâu |
 |---------|-----------|
-| Trả lời khách | **Tin nhắn**: gõ ở ô dưới cùng. Nhãn trên ô soạn cho biết khách thấy tin từ tài khoản nào. [Xem cách chọn Zalo để nhắn](/usage/messages#nhan-bang-zalo-nao) |
+| Trả lời khách | **Tin nhắn**: gõ ở ô dưới cùng. Nhãn trên ô soạn cho biết khách thấy tin từ tài khoản nào. [Xem cách chọn Zalo để nhắn](/usage/messages#nhan-bang-zalo-nao). Muốn gửi vào giờ khác thì [nhờ Hỏi CQA hẹn giờ](/admin/app-chat#hen-gio-gui-khach) |
 | Nhờ trợ lý trong lúc chat với khách | Bấm **Luồng việc** (biểu tượng nhánh) ở đầu hội thoại. Gõ **@** để giao cho agent chỉ có khi bạn được dùng agent. [Xem chi tiết](/usage/messages#luong-tro-ly) |
 | Báo tiến độ việc được giao | Mở **Insights khách → Việc nội bộ**, hoặc trả lời (trích dẫn) ngay tin việc bot gửi qua Zalo. [Xem chi tiết](/usage/internal-work) |
 
 ## Thử Hỏi CQA
 
-Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi. Bấm nút kẹp giấy để gửi file cho trợ lý đọc, hoặc gõ **@** để giao việc cho một agent bạn được phép dùng.
+Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi. Bấm nút kẹp giấy để gửi file cho trợ lý đọc, bấm micro để [nói thay vì gõ](/admin/app-chat#noi-voi-tro-ly), hoặc gõ **@** để giao việc cho một agent bạn được phép dùng.
 
 Nếu Owner đã cấp quyền, phần này có thêm bước [chat qua Telegram](/admin/app-chat#telegram) và [train second brain](/admin/app-chat#train-second-brain).
 
-Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng và nội dung trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
+Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng, nội dung và giờ gửi trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
 
 Khi cần tra cứu nhanh, mở [Tìm hướng dẫn theo công việc](/guide/introduction) hoặc [Câu hỏi thường gặp](/faq).

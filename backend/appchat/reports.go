@@ -32,6 +32,10 @@ const (
 	ReportQuestion  = "question"
 	ReportApproval  = "approval"
 	ReportBudget    = "budget"
+	// Of a message to a customer that was scheduled from the app: it did not
+	// go out, or nobody knows whether it did. No agent has a part in these.
+	ReportUnsent = "unsent"
+	ReportUnsure = "unsure"
 )
 
 const (
@@ -60,6 +64,8 @@ type Report struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// Private: the work read customers' data, so the chat is closed to the web.
 	Private bool `json:"private,omitempty"`
+	// ConversationID is the conversation an unsent message was for.
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // ReportFile is a file the work made; the task's page serves it.
@@ -216,64 +222,143 @@ func textsIn(raw []byte) (texts []string) {
 	return texts
 }
 
+// encode makes a report and its text what a message holds.
+func (r Report) encode(text string) (string, []byte, error) {
+	if utf8.RuneCountInString(text) > MaxReport {
+		text, r.Cut = clip(text, MaxReport), true
+	}
+	encoded, err := json.Marshal(r)
+	return text, encoded, err
+}
+
+// reportsIn holds the chat a report goes to, in line with Ask, which takes the
+// same rows in this order. ErrBusy: an answer is being written there.
+func reportsIn(tx *gorm.DB, owner Owner, chatID string, now time.Time) (models.AppChat, error) {
+	var chat models.AppChat
+	var member models.UserTenant
+	if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&member).Error); err != nil {
+		return chat, err
+	}
+	if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", chatID).Take(&chat).Error); err != nil {
+		return chat, err
+	}
+	var running int64
+	if err := owner.scope(tx.Model(&models.AppChatMessage{})).
+		Where("chat_id = ? AND role = ? AND status = ? AND created_at > ?", chat.ID, RoleAssistant, Running, now.Add(-TurnTimeout-turnGrace)).Count(&running).Error; err != nil {
+		return chat, err
+	}
+	if running > 0 {
+		return chat, ErrBusy
+	}
+	return chat, nil
+}
+
+// writeReport writes message, a report, as the chat's last one, once, and has
+// its member hear of it. reportsIn holds the chat.
+func writeReport(tx *gorm.DB, owner Owner, chat models.AppChat, message models.AppChatMessage, private bool, now time.Time) error {
+	at, err := after(tx, owner, chat.ID, now)
+	if err != nil {
+		return err
+	}
+	message.TenantID, message.UserID, message.ChatID = owner.TenantID, owner.UserID, chat.ID
+	message.Role, message.Status, message.CreatedAt, message.UpdatedAt = RoleReport, Done, at, at
+	written := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&message)
+	if written.Error != nil || written.RowsAffected == 0 {
+		return written.Error
+	}
+	change := map[string]any{"updated_at": now, "news_at": at}
+	if private { // stays when the work is deleted: an answer may repeat it
+		change["private"] = true
+	}
+	if err := tx.Model(&chat).UpdateColumns(change).Error; err != nil {
+		return err
+	}
+	if chat.Telegram {
+		return sendOnTelegram(tx, owner, message.ID, now)
+	}
+	return nil
+}
+
+// Notice is news of something the member had the app do at a time of its own.
+type Notice struct {
+	// ID is of what it is about, in this state: it is told once.
+	ID string
+	// ChatID is where they asked for it. When that chat is gone the notice opens
+	// one of its own.
+	ChatID string
+	// Claim takes the news, in the transaction that writes it; false when it is
+	// told already.
+	Claim func(tx *gorm.DB) (bool, error)
+	// Moved, in the same transaction, hears of the chat made in place of ChatID.
+	Moved func(tx *gorm.DB, chatID string) error
+}
+
+// AddNotice writes a report that no agent made, and returns its chat, "" when
+// there was nothing to tell. ErrBusy as in AddReport. ErrNotFound: the member
+// left, so nobody is told.
+func (s Store) AddNotice(ctx context.Context, owner Owner, notice Notice, report Report, text string) (string, error) {
+	text, encoded, err := report.encode(text)
+	if err != nil {
+		return "", err
+	}
+	var chat models.AppChat
+	err = db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
+		now, made := time.Now().UTC().Truncate(time.Millisecond), false
+		var err error
+		if chat, err = reportsIn(tx, owner, notice.ChatID, now); errors.Is(err, ErrNotFound) {
+			if err := found(owner.scope(tx).Take(&models.UserTenant{}).Error); err != nil {
+				return err
+			}
+			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: TitleOf(report.Title), CreatedAt: now, UpdatedAt: now, Private: true}
+			made, err = true, tx.Create(&chat).Error
+		}
+		if err != nil {
+			return err
+		}
+		mine, err := notice.Claim(tx)
+		if err != nil {
+			return err
+		}
+		if !mine {
+			return errTold
+		}
+		if made && notice.Moved != nil {
+			if err := notice.Moved(tx, chat.ID); err != nil {
+				return err
+			}
+		}
+		// What a customer is written, and their name, stay off the web.
+		return writeReport(tx, owner, chat, models.AppChatMessage{ID: uuid.NewSHA1(reportNamespace, []byte("notice\x00"+notice.ID)).String(), Text: text, Report: encoded}, true, now)
+	})
+	if errors.Is(err, errTold) {
+		return "", nil
+	}
+	return chat.ID, err
+}
+
+var errTold = errors.New("app chat: told already")
+
 // AddReport writes the report of news to its chat, once whoever else tries.
 // ErrBusy: an answer is being written there, which it must not cut into.
 func (s Store) AddReport(ctx context.Context, news News, report Report, text string) error {
 	owner := Owner{TenantID: news.TenantID, UserID: news.UserID}
-	if utf8.RuneCountInString(text) > MaxReport {
-		text, report.Cut = clip(text, MaxReport), true
-	}
-	encoded, err := json.Marshal(report)
+	text, encoded, err := report.encode(text)
 	if err != nil {
 		return err
 	}
 	err = db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		// In line with Ask, which takes the same rows in this order.
-		var member models.UserTenant
-		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&member).Error); err != nil {
+		chat, err := reportsIn(tx, owner, news.ChatID, now)
+		if err != nil {
 			return err
-		}
-		var chat models.AppChat
-		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", news.ChatID).Take(&chat).Error); err != nil {
-			return err
-		}
-		var running int64
-		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
-			Where("chat_id = ? AND role = ? AND status = ? AND created_at > ?", chat.ID, RoleAssistant, Running, now.Add(-TurnTimeout-turnGrace)).Count(&running).Error; err != nil {
-			return err
-		}
-		if running > 0 {
-			return ErrBusy
 		}
 		// ForgetWork takes this row first: a work deleted meanwhile has no news.
 		if err := found(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("root_id = ?", news.RootID).Take(&models.AppChatTask{}).Error); err != nil {
 			return err
 		}
-		at, err := after(tx, owner, chat.ID, now)
-		if err != nil {
+		if err := writeReport(tx, owner, chat, models.AppChatMessage{ID: news.messageID(), Text: text, Report: encoded,
+			TaskRootID: news.RootID, TaskID: news.TaskID, TaskRun: news.Runs, TaskStatus: news.Status}, report.Private, now); err != nil {
 			return err
-		}
-		written := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.AppChatMessage{
-			ID: news.messageID(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID, Role: RoleReport, Status: Done, Text: text, Report: encoded,
-			TaskRootID: news.RootID, TaskID: news.TaskID, TaskRun: news.Runs, TaskStatus: news.Status, CreatedAt: at, UpdatedAt: at,
-		})
-		if written.Error != nil {
-			return written.Error
-		}
-		if written.RowsAffected > 0 {
-			change := map[string]any{"updated_at": now, "news_at": at}
-			if report.Private { // stays when the work is deleted: an answer may repeat it
-				change["private"] = true
-			}
-			if err := tx.Model(&chat).UpdateColumns(change).Error; err != nil {
-				return err
-			}
-			if chat.Telegram {
-				if err := sendOnTelegram(tx, owner, news.messageID(), now); err != nil {
-					return err
-				}
-			}
 		}
 		if !news.Last {
 			return nil
@@ -374,6 +459,7 @@ func (s Store) PruneFollowed(ctx context.Context, now time.Time) error {
 var reportOutcome = map[string]string{
 	ReportDone: "đã xong", ReportFailed: "không làm được", ReportCancelled: "đã dừng",
 	ReportQuestion: "đang hỏi người dùng", ReportApproval: "chờ người dùng duyệt ngay trên báo cáo", ReportBudget: "xin thêm ngân sách",
+	ReportUnsent: "không gửi được", ReportUnsure: "chưa rõ khách đã nhận hay chưa",
 }
 
 // Reports tell the model of the last reports among messages. They stay out of
@@ -394,6 +480,10 @@ func Reports(messages []models.AppChatMessage, open map[string]bool, zone *time.
 		}
 		line := fmt.Sprintf("- Lúc %s, %s báo về việc \"%s\" (task_id %s): %s.", message.CreatedAt.In(zone).Format("15:04 02/01"),
 			engine.UntrustedText(report.Agent), engine.UntrustedText(report.Title), message.TaskID, outcome)
+		if report.Kind == ReportUnsent || report.Kind == ReportUnsure {
+			line = fmt.Sprintf("- Lúc %s, ứng dụng báo: %s (conversation_id %s): %s.", message.CreatedAt.In(zone).Format("15:04 02/01"),
+				engine.UntrustedText(report.Title), report.ConversationID, outcome)
+		}
 		if text := engine.UntrustedText(clip(message.Text, messageRunes)); text != "" {
 			line += " Nội dung: " + text
 		}

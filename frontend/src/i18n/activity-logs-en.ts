@@ -190,6 +190,8 @@ export default {
   al_ev_campaign_send_now: 'Sent a campaign now',
   al_ev_campaign_status_changed: 'Changed a campaign status',
   al_ev_campaign_auto_paused: 'Campaign paused itself',
+  al_ev_conversation_reply: 'Wrote to a customer',
+  al_ev_conversation_unschedule: 'Canceled a scheduled message',
   al_ev_channel_create: 'Added a channel',
   al_ev_channel_delete: 'Deleted a channel',
   al_ev_channel_credentials_updated: 'Renewed a channel connection',

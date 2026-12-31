@@ -223,6 +223,16 @@ func (s Store) TelegramPlain(ctx context.Context, item uint64, part int) error {
 	return s.quiet(ctx).Model(&models.AppChatTelegramItem{}).Where("id = ?", item).UpdateColumn("plain_from", part).Error
 }
 
+// TelegramHeard keeps a message with what its voice says; ErrTelegramGone when
+// it does not wait any more.
+func (s Store) TelegramHeard(ctx context.Context, item uint64, message []byte) error {
+	saved := s.quiet(ctx).Model(&models.AppChatTelegramItem{}).Where("id = ?", item).UpdateColumns(map[string]any{"message": message, "tries": 0})
+	if saved.Error == nil && saved.RowsAffected == 0 {
+		return ErrTelegramGone
+	}
+	return saved.Error
+}
+
 // Answering reports whether an answer to the member is being written, in any
 // chat: until it is done they can ask nothing else.
 func (s Store) Answering(ctx context.Context, owner Owner) (bool, error) {

@@ -92,6 +92,8 @@ Tin đang gửi nằm cuối hội thoại cho tới khi đi xong. Có ba trư�
 - **Chưa chắc khách đã nhận**: kênh mất kết nối đúng lúc gửi. Mở ứng dụng của kênh xem khách đã nhận chưa rồi mới gửi lại, tránh gửi hai lần.
 - **Mất kết nối, chưa rõ tin đã đi chưa**: máy của bạn mất mạng. Có mạng lại CQA tự kiểm tra rồi báo tin đã đi hay chưa gửi được.
 
+**Hẹn giờ gửi:** nhắn cho [Hỏi CQA](/admin/app-chat#hen-gio-gui-khach), ví dụ “9h sáng mai gửi tin chào khách này”, rồi bấm xác nhận trên thẻ. Tin hẹn nằm ở dải **Hẹn gửi lúc...** phía trên ô trả lời, tách khỏi tin đang gửi và không giữ các tin khác lại. Đồng nghiệp cũng thấy, nhưng chỉ người hẹn bấm **Hủy** được. Đến giờ tin thành tin nhắn bình thường; không gửi được thì hiện lý do ở cuối hội thoại và báo cho người hẹn.
+
 Ô trả lời bị khóa khi kênh đang tắt, khi bạn chỉ có quyền xem, khi hội thoại nằm trên Zalo của đồng nghiệp, khi bạn chưa có quyền nhắn bằng Zalo công ty, khi loại kênh chưa hỗ trợ, hoặc khi kênh Zalo cá nhân đã đổi sang tài khoản khác với tài khoản của hội thoại cũ. Riêng Zalo OA còn theo quy định của Zalo: khách lâu không nhắn thì OA không gửi được, và nhóm có hạn mức tin. Facebook cũng giới hạn thời gian Fanpage được nhắn sau tin cuối của khách; quá hạn thì CQA báo chưa gửi được. Instagram và Shopee cũng có giới hạn tương tự.
 
 ### Nhắn bằng Zalo nào {#nhan-bang-zalo-nao}
@@ -143,8 +145,9 @@ Có ba cách mở luồng:
 Một đường đỏ nối tin của khách với luồng đang xử lý tin đó. Đường chuyển màu cam khi luồng đang chờ bạn.
 
 - Agent biết bạn đang nói về hội thoại nào và tin nào, tự đọc phần còn lại theo quyền của bạn.
+- Trong ô soạn của luồng có nút micro để [nói thay vì gõ](/admin/app-chat#noi-voi-tro-ly). Ô trả lời khách thì không có.
 - Mở được nhiều luồng song song, tối đa 3 luồng cùng trả lời một lúc. Agent làm xong thì báo lại vào đúng luồng đó.
-- Agent không tự nhắn khách. Bấm **Đưa vào ô trả lời** dưới câu soạn sẵn, đọc lại rồi gửi, hoặc bảo agent gửi rồi bấm xác nhận trên thẻ. Agent được giao việc thì soạn tin và chờ bạn bấm **Duyệt và gửi** ngay trong luồng; một lần duyệt gửi được cho nhiều khách ở [nhiều kênh](/admin/agent-tasks#hoi-thoai-moi-kenh).
+- Agent không tự nhắn khách. Bấm **Đưa vào ô trả lời** dưới câu soạn sẵn, đọc lại rồi gửi, hoặc bảo Hỏi CQA gửi, ngay hoặc vào giờ bạn nêu, rồi bấm xác nhận trên thẻ. Agent được giao việc thì soạn tin và chờ bạn bấm **Duyệt và gửi** ngay trong luồng; một lần duyệt gửi được cho nhiều khách ở [nhiều kênh](/admin/agent-tasks#hoi-thoai-moi-kenh).
 - Luồng là cuộc chat riêng của bạn, cũng có trong lịch sử của Hỏi CQA. Đồng nghiệp chỉ thấy bạn đang có luồng ở đó, không đọc được nội dung.
 - Mỗi câu hỏi tốn chi phí AI như Hỏi CQA.
 

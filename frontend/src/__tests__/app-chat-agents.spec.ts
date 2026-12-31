@@ -240,6 +240,19 @@ describe('tagging an agent', () => {
 })
 
 describe('reports of agents', () => {
+  it('tells of a scheduled message that did not go out, with the way to its conversation', async () => {
+    const wrong = { kind: 'unsent' as const, agent: '', title: 'Tin hẹn gửi Huy lúc 09:00 01/01/2027', personal: false, task_id: '', root_id: '' }
+    messages.push(message('p1', 'report', { text: 'Tin chưa gửi cho khách.', report: report({ ...wrong, conversation_id: 'c1' }) }), message('p2', 'report', { text: 'Đã xóa.', report: report(wrong) }))
+    const { wrapper } = await panel()
+    const [card, gone] = wrapper.findAll(find('chat-report'))
+    expect(card!.text()).toContain('Tin hẹn giờ')
+    expect(card!.text()).toContain('Chưa gửi được')
+    expect(card!.get(find('chat-report-open')).text()).toBe('Mở hội thoại')
+    await card!.get(find('chat-report-open')).trigger('click')
+    expect(wrapper.emitted('go')).toEqual([['/t1/messages?conv=c1']])
+    expect(gone!.find(find('chat-report-open')).exists()).toBe(false)
+  })
+
   it('shows a report with its files and the way to the work, apart from the answers', async () => {
     messages.push(message('p1', 'report', { text: '**Huy** nợ 1500', report: report({ files: [{ id: 'x1', name: 'cong-no.xlsx', size: 9 }] }) }))
     const { wrapper } = await panel()

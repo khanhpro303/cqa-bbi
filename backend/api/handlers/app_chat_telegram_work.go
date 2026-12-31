@@ -258,6 +258,9 @@ func (t *appChatTelegram) ask(ctx context.Context, line telegramLine, items []mo
 	if settled := items[len(items)-1].CreatedAt.Add(t.settle); time.Now().Before(settled) {
 		return telegramSleep(ctx, time.Until(settled)), nil
 	}
+	if did, more, err := t.hear(ctx, line, items); did {
+		return more, err
+	}
 	question := telegramGather(items)
 	if question.command == "new" {
 		if err := store.GoOnTelegram(ctx, appChatOwner(line.person), ""); err != nil {
@@ -278,7 +281,7 @@ func (t *appChatTelegram) ask(ctx context.Context, line telegramLine, items []mo
 	if busy, err := store.Answering(ctx, appChatOwner(line.person)); err != nil || busy {
 		return t.refused(ctx, line, question.items, cmp.Or(err, appchat.ErrBusy))
 	}
-	in := appChatAsk{Text: question.text, onTelegram: appchat.AskedOnTelegram(appChatOwner(line.person), telegramIDs(question.items))}
+	in := appChatAsk{Text: question.text, heard: question.heard, onTelegram: appchat.AskedOnTelegram(appChatOwner(line.person), telegramIDs(question.items))}
 	if in.files, err = line.files(ctx, question.files); err != nil {
 		return t.refused(ctx, line, question.items, err)
 	}
@@ -504,7 +507,7 @@ func (t *appChatTelegram) command(ctx context.Context, link models.AppChatTelegr
 		case command == "history":
 			part, err = line.history(ctx)
 		default:
-			part.html = telegramHelp
+			part.html = t.api.telegramHelpNow()
 		}
 		if err == nil {
 			err = line.send(ctx, part)
@@ -543,6 +546,7 @@ func (t *appChatTelegram) stop(ctx context.Context, line telegramLine) (string, 
 			return "", err
 		}
 	}
+	t.api.speech.stopHearing(owner)
 	if stopped {
 		return telegramStopped, nil
 	}
@@ -622,6 +626,7 @@ type telegramQuestion struct {
 	items   []models.AppChatTelegramItem
 	command string // alone in its question
 	text    string
+	heard   bool // a part of text was spoken
 	files   []telegrambot.File
 }
 
@@ -661,6 +666,7 @@ func telegramGather(items []models.AppChatTelegramItem) telegramQuestion {
 			return q
 		}
 		q.items, q.text, q.files, size = append(q.items, item), text, files, size+added
+		q.heard = q.heard || message.Heard != ""
 	}
 	return q
 }
@@ -689,6 +695,8 @@ func telegramWords(message telegrambot.Message) string {
 		quoted := strings.TrimSpace(telegramText(*to))
 		if message.Quote != nil && message.Quote.Text != "" {
 			quoted = message.Quote.Text
+		} else if quoted == "" && to.Voice != nil {
+			quoted = "(tin thoại)"
 		}
 		if runes := []rune(quoted); len(runes) > telegramQuote {
 			quoted = string(runes[:telegramQuote]) + "…"
@@ -701,6 +709,9 @@ func telegramWords(message telegrambot.Message) string {
 }
 
 func telegramText(message telegrambot.Message) string {
+	if message.Heard != "" {
+		return telegramWithHeard(message)
+	}
 	if message.Text != "" {
 		return message.Text
 	}

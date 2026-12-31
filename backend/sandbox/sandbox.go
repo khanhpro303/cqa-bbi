@@ -27,7 +27,7 @@ import (
 
 const (
 	// Limits of a child, and of each program it starts: data it may allocate,
-	// and CPU seconds.
+	// and CPU seconds, unless its work was registered with others.
 	memoryBytes = 400 << 20
 	cpuSeconds  = 15
 	// nobody is who a child of root becomes, as in the server's container:
@@ -42,21 +42,30 @@ var ErrEnded = errors.New("sandbox: the work went past its limits")
 // Work answers for a file: head is what Run was given, as JSON.
 type Work func(head, data []byte) (answer any, err error)
 
+type registered struct {
+	work Work
+	cpu  uint64
+}
+
 var (
-	works = map[string]Work{}
+	works = map[string]registered{}
 	// serving: this program calls Serve. Without it a Run would start the
 	// whole program again.
 	serving bool
 )
 
 // Register names work for Run; packages call it as they load.
-func Register(name string, work Work) { works[name] = work }
+func Register(name string, work Work) { RegisterLong(name, cpuSeconds, work) }
+
+// RegisterLong is Register for work that takes more CPU time: cpu seconds for
+// the child, and as many for each program it starts.
+func RegisterLong(name string, cpu uint64, work Work) { works[name] = registered{work, cpu} }
 
 // Serve does the work this process was started for, and exits; in any other
 // process it does nothing.
 func Serve() {
 	serving = true
-	if len(os.Args) != 2 || works[os.Args[1]] == nil {
+	if len(os.Args) != 2 || works[os.Args[1]].work == nil {
 		return
 	}
 	if err := serve(works[os.Args[1]], os.Stdin, os.Stdout); err != nil {
@@ -65,10 +74,10 @@ func Serve() {
 	os.Exit(0)
 }
 
-func serve(work Work, in io.Reader, out io.Writer) error {
+func serve(asked registered, in io.Reader, out io.Writer) error {
 	// The collector works harder near the limit instead of running into it.
 	debug.SetMemoryLimit(memoryBytes * 3 / 4)
-	if err := errors.Join(limitMemory(), syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: cpuSeconds, Max: cpuSeconds})); err != nil {
+	if err := errors.Join(limitMemory(), syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: asked.cpu, Max: asked.cpu})); err != nil {
 		return err
 	}
 	if os.Geteuid() == 0 {
@@ -85,7 +94,7 @@ func serve(work Work, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	answer, err := work(head, data)
+	answer, err := asked.work(head, data)
 	if err != nil {
 		return err
 	}

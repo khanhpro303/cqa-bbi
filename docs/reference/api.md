@@ -99,9 +99,10 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/conversations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/sender-avatars` | `messages:r` |
-| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được. `send_at` (RFC 3339, trong 30 ngày tới, chỉ tin chữ) để hẹn giờ, `replaces` là `id` tin hẹn được thay |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/accounts` | `messages:r` |
-| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w` |
+| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w`, chỉ tin của chính mình. Tin hẹn đang gửi hoặc đã gửi: `409 too_late` |
+| `GET` | `/tenants/:tenantId/scheduled-messages` | `messages:r`, chỉ tin mình đã hẹn và chưa gửi |
 | `POST` | `/tenants/:tenantId/conversations/:conversationId/read` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/threads` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/evaluations` | `messages:r` |
@@ -158,6 +159,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |
 | `/my-assistants` | `personal_assistants:r`, trợ lý của người đang đăng nhập |
 | `/app-chat/chats`, `/app-chat/files`, `/app-chat/agents`, `/app-chat/news`, `/agent-memories` | Thành viên, giới hạn theo tài khoản và phạm vi dữ liệu |
+| `POST /app-chat/voice` | Thành viên. Thân là file WAV 16 bit, 16 kHz, một kênh, tối đa 2 phút, `Content-Type: audio/wav`; trả về `{"text": "…"}`. Tối đa 12 lần mỗi phút |
 | `/app-chat/telegram` | Thành viên có quyền Sửa **Hỏi CQA qua Telegram**; ngắt kết nối thì ai có bot cũng làm được |
 | `/agent-guard-decisions` | `crm:r` |
 

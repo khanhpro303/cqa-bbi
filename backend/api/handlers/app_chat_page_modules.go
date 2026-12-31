@@ -137,6 +137,10 @@ var appPageModules = []appPageModule{
 		Shows: []string{"customer_name", "channel_name", "channel_type", "thread_type", "last_message_at", "last_message.sender_type", "last_message.sender_name", "last_message.content_type", "last_message.text", "unread_count"},
 	},
 	{
+		Name: "scheduled_messages", What: "tin nhắn người dùng đã hẹn giờ gửi cho khách và chưa gửi, tin gần giờ nhất trước", Path: "/scheduled-messages", Rows: "messages", Title: "title",
+		Shows: []string{"when", "customer_name", "text", "channel_name", "conversation_id"},
+	},
+	{
 		Name: "service_quality", What: "hội thoại Messenger đang chờ trả lời (Chất lượng CSKH)", Path: "/service-quality", Rows: "rows", Next: "next_cursor", Title: "customer_name",
 		Ask: func(look appPageLook) url.Values {
 			if look.ID != "" {

@@ -34,6 +34,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
       { value: 'job.delete', label: 'log_job_delete', icon: 'mdi-delete-outline' },
       { value: 'sync', label: 'al_area_sync', icon: 'mdi-sync' },
       { value: 'channel', label: 'log_channel', icon: 'mdi-forum-outline' },
+      { value: 'conversation', label: 'nav_messages', icon: 'mdi-message-text-outline' },
       { value: 'import', label: 'al_area_import', icon: 'mdi-message-arrow-left-outline' },
       { value: 'personal_zalo', label: 'al_area_personal_zalo', icon: 'mdi-account-check-outline' },
       { value: 'zalo_whitelist', label: 'al_area_whitelist', icon: 'mdi-card-account-phone-outline' },

@@ -493,15 +493,15 @@ func TestDiscardAndDeletesMySQL(t *testing.T) {
 		return n
 	}
 	row := f.must(f.in)[0]
-	if err := f.Discard(t.Context(), row.TenantID, "minh", row.ConversationID, row.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := f.Discard(t.Context(), row.TenantID, "minh", row.ConversationID, row.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a colleague drops it: %v", err)
 	}
 	db.DB.Model(&models.InboxOutgoing{}).Where("id = ?", row.ID).Update("status", Sending)
-	if err := f.Discard(t.Context(), row.TenantID, "lan", row.ConversationID, row.ID); !errors.Is(err, ErrNotFound) || files() != 1 {
+	if _, err := f.Discard(t.Context(), row.TenantID, "lan", row.ConversationID, row.ID); !errors.Is(err, ErrNotFound) || files() != 1 {
 		t.Errorf("dropped while it is sent: %v", err)
 	}
 	db.DB.Model(&models.InboxOutgoing{}).Where("id = ?", row.ID).Update("status", Failed)
-	if err := f.Discard(t.Context(), row.TenantID, "lan", row.ConversationID, row.ID); err != nil || files() != 0 || len(f.rows()) != 0 {
+	if _, err := f.Discard(t.Context(), row.TenantID, "lan", row.ConversationID, row.ID); err != nil || files() != 0 || len(f.rows()) != 0 {
 		t.Errorf("not dropped: %v, %d files", err, files())
 	}
 

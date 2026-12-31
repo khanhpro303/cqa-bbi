@@ -151,7 +151,8 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 	case err == nil && engine.IsZaloQuietReply(reply):
 		return "", true, nil
 	case err == nil:
-		return reply, true, nil
+		return withQuotedWorkStatus(reply, engine.QuotedWorkStatus(ctx, turn.channel.TenantID, works),
+			turn.channel.ChannelType == "personal_zalo_import", false), true, nil
 	case !turn.lastTry && !errors.Is(err, agents.ErrPermanent):
 		return "", false, fmt.Errorf("answer about the work of a group: %w", err)
 	}
@@ -170,6 +171,23 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 		}
 	}
 	return fmt.Sprintf(groupWorkFailedReply, strings.Join(refs, ", ")) + rest, true, nil
+}
+
+// withQuotedWorkStatus puts status, how the cards of the quoted works stand
+// (engine.QuotedWorkStatus), under what the agent said about them. oneMessage: the
+// chat takes one message of limited length, so a long answer gives way to it.
+// draftBelow: a draft to approve goes under both, and what gives way to that is
+// the end of the answer, so the status comes first.
+func withQuotedWorkStatus(reply, status string, oneMessage, draftBelow bool) string {
+	switch {
+	case status == "" || strings.TrimSpace(reply) == "":
+		return reply
+	case draftBelow:
+		return status + "\n\n" + strings.TrimSpace(reply)
+	case oneMessage:
+		return agents.AddNoteDraft(reply, status)
+	}
+	return strings.TrimSpace(reply) + "\n\n" + status
 }
 
 // groupWorkAgent is the channel's Đồng nghiệp agent with nothing but the tools

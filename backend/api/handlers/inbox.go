@@ -43,13 +43,15 @@ var inboxSender *inbox.Service
 
 // NewInbox is the inbox with the channels it can answer on.
 func NewInbox(cfg *config.Config) *inbox.Service {
-	return inbox.New(db.DB, map[string]inbox.Route{
+	service := inbox.New(db.DB, map[string]inbox.Route{
 		"personal_zalo_import": inbox.PersonalZalo{GatewayURL: cfg.PersonalZaloGatewayBaseURL},
 		"zalo_oa":              inbox.ZaloOA{EncryptionKey: cfg.EncryptionKey},
 		"facebook":             inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
 		"instagram":            inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
 		"shopee":               inbox.Pancake{EncryptionKey: cfg.EncryptionKey},
 	})
+	service.Tell = tellScheduledMessage
+	return service
 }
 
 // SetInbox has the routes send with service.
@@ -479,15 +481,24 @@ type inboxOutgoing struct {
 	Error       string      `json:"error"`
 	CreatedAt   string      `json:"created_at"`
 	SentBy      inboxSentBy `json:"sent_by"`
+	// SendAt is the time the member chose, on the company's clock.
+	SendAt string `json:"send_at,omitempty"`
 }
 
 func inboxOutgoingViews(rows []models.InboxOutgoing) []inboxOutgoing {
 	views := make([]inboxOutgoing, len(rows))
+	var zone *time.Location // read once, and only for a time to show
 	for i, row := range rows {
 		views[i] = inboxOutgoing{ID: row.ID, ClientID: row.ClientID, Text: row.Text, ContentType: row.Kind, Attachments: []gin.H{},
 			Status: row.Status, Error: row.Error, CreatedAt: pkg.ToVN(row.CreatedAt).Format(inboxTime), SentBy: inboxSentBy{row.UserID, row.SenderName}}
 		if row.Kind != inbox.Text {
 			views[i].Attachments = append(views[i].Attachments, gin.H{"type": row.Kind, "name": row.FileName, "size": row.FileSize})
+		}
+		if row.SendAt != nil {
+			if zone == nil {
+				zone = tenantLocation(row.TenantID)
+			}
+			views[i].SendAt = row.SendAt.In(zone).Format(time.RFC3339)
 		}
 	}
 	return views
@@ -518,6 +529,10 @@ func inboxFail(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	case errors.Is(err, inbox.ErrInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_message"})
+	case errors.Is(err, inbox.ErrWhen):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_send_at"})
+	case errors.Is(err, inbox.ErrTooLate):
+		c.JSON(http.StatusConflict, gin.H{"error": "too_late"})
 	case errors.Is(err, inbox.ErrFile):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file_unsupported"})
 	case errors.Is(err, inbox.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
@@ -528,7 +543,11 @@ func inboxFail(c *gin.Context, err error) {
 	}
 }
 
-// SendConversationMessage answers the customer in the member's name.
+// inboxWhen is how a time is said, as on the cards of the chat.
+const inboxWhen = "15:04 02/01/2006"
+
+// SendConversationMessage answers the customer in the member's name, at once or
+// at send_at.
 func SendConversationMessage(c *gin.Context) {
 	if inboxSender == nil {
 		inboxFail(c, inbox.CannotSend{Reason: inbox.ReasonNotConfigured})
@@ -538,6 +557,10 @@ func SendConversationMessage(c *gin.Context) {
 		ClientID string `json:"client_id"`
 		Text     string `json:"text"`
 		ThreadID string `json:"thread_id"`
+		// SendAt schedules the text. Replaces is a scheduled message of the
+		// member that this one takes the place of.
+		SendAt   *time.Time `json:"send_at"`
+		Replaces string     `json:"replaces"`
 	}
 	var files []inbox.NewFile
 	var err error
@@ -557,21 +580,33 @@ func SendConversationMessage(c *gin.Context) {
 	ctx, person := c.Request.Context(), requestPerson(c)
 	if in.ThreadID != "" {
 		var own int64
-		if err := db.DB.WithContext(ctx).Model(&models.AppChat{}).Where("id = ? AND tenant_id = ? AND user_id = ? AND conversation_id = ?",
-			in.ThreadID, person.tenantID, person.userID, c.Param("conversationId")).Count(&own).Error; err != nil || own == 0 {
+		if err := db.DB.WithContext(ctx).Model(&models.AppChat{}).Where("id = ? AND tenant_id = ? AND user_id = ?",
+			in.ThreadID, person.tenantID, person.userID).Count(&own).Error; err != nil || own == 0 {
 			inboxFail(c, cmp.Or(err, inbox.ErrInvalid))
+			return
+		}
+	}
+	var sendAt time.Time
+	if in.SendAt != nil {
+		if sendAt = *in.SendAt; sendAt.IsZero() { // not "at once"
+			inboxFail(c, inbox.ErrWhen)
 			return
 		}
 	}
 	rows, err := inboxSender.Send(ctx, inbox.Request{TenantID: person.tenantID, UserID: person.userID,
 		SenderName:     cmp.Or(loadAgentTaskUserNames(ctx, []string{person.userID})[person.userID], "Nhân viên"),
-		ConversationID: c.Param("conversationId"), ClientID: cmp.Or(in.ClientID, uuid.NewString()), Text: in.Text, ThreadID: in.ThreadID, Files: files})
+		ConversationID: c.Param("conversationId"), ClientID: cmp.Or(in.ClientID, uuid.NewString()), Text: in.Text, ThreadID: in.ThreadID, Files: files,
+		SendAt: sendAt, Replaces: in.Replaces})
 	if err != nil {
 		inboxFail(c, err)
 		return
 	}
 	// What was written stays out of the log that managers read.
-	person.log("conversation.reply", "conversation", c.Param("conversationId"), "Trả lời khách từ trang Tin nhắn")
+	detail := "Trả lời khách từ trang Tin nhắn"
+	if in.SendAt != nil {
+		detail = "Hẹn gửi tin cho khách lúc " + sendAt.In(tenantLocation(person.tenantID)).Format(inboxWhen)
+	}
+	person.log("conversation.reply", "conversation", c.Param("conversationId"), detail)
 	c.JSON(http.StatusAccepted, gin.H{"outgoing": inboxOutgoingViews(rows)})
 }
 
@@ -608,11 +643,73 @@ func DiscardConversationMessage(c *gin.Context) {
 		return
 	}
 	person := requestPerson(c)
-	if err := inboxSender.Discard(c.Request.Context(), person.tenantID, person.userID, c.Param("conversationId"), c.Param("outgoingId")); err != nil {
+	gone, err := inboxSender.Discard(c.Request.Context(), person.tenantID, person.userID, c.Param("conversationId"), c.Param("outgoingId"))
+	if err != nil {
 		inboxFail(c, err)
 		return
 	}
+	if gone.SendAt != nil && gone.Status == inbox.Scheduled {
+		person.log("conversation.unschedule", "conversation", gone.ConversationID, "Hủy tin hẹn gửi cho khách lúc "+gone.SendAt.In(tenantLocation(person.tenantID)).Format(inboxWhen))
+	}
 	c.Status(http.StatusNoContent)
+}
+
+// scheduledMessage is a message that waits for its time, for the chat's tools.
+type scheduledMessage struct {
+	ID             string `json:"id"`
+	ConversationID string `json:"conversation_id"`
+	CustomerName   string `json:"customer_name"`
+	ChannelName    string `json:"channel_name"`
+	ChannelType    string `json:"channel_type"`
+	Text           string `json:"text"`
+	SendAt         string `json:"send_at"`
+	// When is SendAt as a member says it, Title that with whom it is for.
+	When  string `json:"when"`
+	Title string `json:"title"`
+}
+
+// ListScheduledMessages lists what the member scheduled for customers and has
+// not gone out, the next one first.
+func ListScheduledMessages(c *gin.Context) {
+	messages, err := scheduledMessages(c.Request.Context(), requestPerson(c), "")
+	if err != nil {
+		inboxFail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"messages": messages})
+}
+
+func scheduledMessages(ctx context.Context, person workspacePerson, conversationID string) ([]scheduledMessage, error) {
+	views := []scheduledMessage{}
+	if inboxSender == nil {
+		return views, nil
+	}
+	rows, err := inboxSender.Scheduled(ctx, person.tenantID, person.userID, conversationID)
+	if err != nil || len(rows) == 0 {
+		return views, err
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ConversationID
+	}
+	var about []struct{ ID, CustomerName, Name, ChannelType string }
+	if err := db.DB.WithContext(ctx).Table("conversations AS v").Select("v.id, v.customer_name, c.name, c.channel_type").
+		Joins("LEFT JOIN channels c ON c.id = v.channel_id").Where("v.tenant_id = ? AND v.id IN ?", person.tenantID, ids).Scan(&about).Error; err != nil {
+		return nil, err
+	}
+	zone := tenantLocation(person.tenantID)
+	for _, row := range rows {
+		at := row.SendAt.In(zone)
+		view := scheduledMessage{ID: row.ID, ConversationID: row.ConversationID, Text: row.Text, SendAt: at.Format(time.RFC3339), When: at.Format(inboxWhen)}
+		for _, conversation := range about {
+			if conversation.ID == row.ConversationID {
+				view.CustomerName, view.ChannelName, view.ChannelType = conversation.CustomerName, conversation.Name, conversation.ChannelType
+			}
+		}
+		view.Title = view.When + ", " + cmp.Or(view.CustomerName, "khách") + ": " + dongNghiepShort(strings.Join(strings.Fields(row.Text), " "), 80)
+		views = append(views, view)
+	}
+	return views, nil
 }
 
 // ReadConversation notes how far the member has read. It never goes back.
@@ -678,7 +775,7 @@ func ListConversationThreads(c *gin.Context) {
 	}
 	if len(ids) > 0 {
 		if err := conn.Model(&models.InboxOutgoing{}).Select("thread_id, MAX(updated_at) AS at").
-			Where("tenant_id = ? AND thread_id IN ? AND status = ?", person.tenantID, ids, inbox.Sent).Group("thread_id").Scan(&sent).Error; err != nil {
+			Where("tenant_id = ? AND conversation_id = ? AND thread_id IN ? AND status = ?", person.tenantID, conversationID, ids, inbox.Sent).Group("thread_id").Scan(&sent).Error; err != nil {
 			inboxFail(c, err)
 			return
 		}

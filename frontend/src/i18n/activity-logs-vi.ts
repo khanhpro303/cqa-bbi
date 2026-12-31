@@ -190,6 +190,8 @@ export default {
   al_ev_campaign_send_now: 'Gửi chiến dịch ngay',
   al_ev_campaign_status_changed: 'Đổi trạng thái chiến dịch',
   al_ev_campaign_auto_paused: 'Chiến dịch tự tạm dừng',
+  al_ev_conversation_reply: 'Nhắn tin cho khách',
+  al_ev_conversation_unschedule: 'Hủy tin hẹn gửi khách',
   al_ev_channel_create: 'Thêm kênh chat',
   al_ev_channel_delete: 'Xoá kênh chat',
   al_ev_channel_credentials_updated: 'Gia hạn kết nối kênh',

@@ -31,6 +31,10 @@ type Service struct {
 	Routes map[string]Route // by channel type
 	// FilesRoot is where conversations keep their files.
 	FilesRoot string
+	// Tell has a member know that a message they scheduled did not go out, or
+	// may not have. claim, in the transaction that tells them, is true once.
+	// An error asks for it again.
+	Tell func(ctx context.Context, row models.InboxOutgoing, claim func(tx *gorm.DB) (bool, error)) error
 
 	kick chan struct{}
 }
@@ -52,6 +56,12 @@ type Request struct {
 	ConversationID, ClientID     string
 	Text, ThreadID               string
 	Files                        []NewFile
+	// SendAt schedules the text, for the member can take it back until then;
+	// zero for at once.
+	SendAt time.Time
+	// Replaces is a message the member scheduled in this conversation: it is
+	// taken back and this one takes its place, or neither happens.
+	Replaces string
 }
 
 // Ability is what the member can send into the conversation.
@@ -171,6 +181,9 @@ func (s *Service) check(ctx context.Context, in Request) (conversation models.Co
 	if !able.Allowed {
 		return conversation, able, nil, CannotSend{able.Reason}
 	}
+	if err := in.when(time.Now()); err != nil {
+		return conversation, able, nil, err
+	}
 	rows, err = s.rows(in, conversation, able)
 	return conversation, able, rows, err
 }
@@ -207,10 +220,20 @@ func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing,
 				return ErrInvalid
 			}
 			saved = before
-			return again(tx, saved)
+			return again(tx, saved, in.SendAt)
 		}
 		if len(rows) == 0 {
 			return ErrInvalid
+		}
+		if in.Replaces != "" {
+			old := tx.Where("id = ? AND tenant_id = ? AND user_id = ? AND conversation_id = ? AND status = ?", in.Replaces, in.TenantID, in.UserID, conversation.ID, Scheduled).
+				Delete(&models.InboxOutgoing{})
+			if old.Error != nil {
+				return old.Error
+			}
+			if old.RowsAffected == 0 {
+				return ErrTooLate
+			}
 		}
 		for i, row := range rows {
 			if row.Kind == Text || slices.Contains(written, row.FilePath) {
@@ -243,22 +266,48 @@ func (s *Service) Send(ctx context.Context, in Request) ([]models.InboxOutgoing,
 	return slices.DeleteFunc(saved, func(row models.InboxOutgoing) bool { return row.Status == Sent }), nil
 }
 
+// when checks the time a request is to be sent at.
+func (in Request) when(now time.Time) error {
+	switch {
+	case in.SendAt.IsZero():
+		return nil
+	case !in.SendAt.After(now) || in.SendAt.After(now.Add(MaxAhead)):
+		return ErrWhen
+	case len(in.Files) > 0: // words only
+		return ErrInvalid
+	}
+	return nil
+}
+
+// timed has a row wait for at, or for its turn when at is zero. A scheduled one
+// counts as queued since its time, however late a server comes to it: how long
+// it may wait then (waitFor) begins at the time the member was promised.
+func timed(row *models.InboxOutgoing, at, now time.Time) {
+	row.Status, row.SendAt, row.Told = Queued, nil, false
+	row.NextAt, row.QueuedAt, row.UpdatedAt = now, now, now
+	if !at.IsZero() {
+		at = at.UTC().Truncate(time.Millisecond)
+		row.Status, row.SendAt, row.NextAt, row.QueuedAt = Scheduled, &at, at, at
+	}
+}
+
 func (s *Service) request(tx *gorm.DB, in Request) *gorm.DB {
 	return tx.Where("tenant_id = ? AND user_id = ? AND client_id = ?", in.TenantID, in.UserID, in.ClientID)
 }
 
-// again puts the messages that did not certainly arrive back in the queue.
-func again(tx *gorm.DB, rows []models.InboxOutgoing) error {
+// again puts the messages that did not certainly arrive back in the queue, or
+// has them wait for at.
+func again(tx *gorm.DB, rows []models.InboxOutgoing, at time.Time) error {
 	now := time.Now().UTC()
 	for i := range rows {
 		row := &rows[i]
 		if row.Status != Failed && row.Status != Unknown {
 			continue
 		}
-		row.Status, row.Error, row.Tried = Queued, "", false
+		row.Error, row.Tried = "", false
 		row.Attempt++
-		row.NextAt, row.QueuedAt, row.UpdatedAt = now, now, now
-		if err := tx.Model(row).Select("status", "error", "tried", "attempt", "next_at", "queued_at", "updated_at").Updates(row).Error; err != nil {
+		timed(row, at, now)
+		if err := tx.Model(row).Select("status", "error", "tried", "attempt", "send_at", "told", "next_at", "queued_at", "updated_at").Updates(row).Error; err != nil {
 			return err
 		}
 	}
@@ -277,8 +326,8 @@ func (s *Service) rows(in Request, conversation models.Conversation, able Abilit
 		row.TenantID, row.UserID, row.ClientID, row.Seq = in.TenantID, in.UserID, in.ClientID, len(rows)
 		row.ConversationID, row.ChannelID = conversation.ID, conversation.ChannelID
 		row.SenderName, row.ThreadID = in.SenderName, in.ThreadID
-		row.Status, row.Attempt = Queued, 1
-		row.NextAt, row.QueuedAt, row.CreatedAt, row.UpdatedAt = now, now, now, now
+		row.Attempt, row.CreatedAt = 1, now
+		timed(&row, in.SendAt, now)
 		rows = append(rows, row)
 	}
 	if in.Text != "" {
@@ -325,23 +374,53 @@ func (s *Service) Waiting(ctx context.Context, tenantID, conversationID string) 
 	return rows, err
 }
 
-// Discard removes a message of the member that is not being sent.
-func (s *Service) Discard(ctx context.Context, tenantID, userID, conversationID, id string) error {
+// Scheduled are the messages that wait for their time, the next one first: of a
+// member, of a conversation, or of a member in one.
+func (s *Service) Scheduled(ctx context.Context, tenantID, userID, conversationID string) ([]models.InboxOutgoing, error) {
+	query := s.DB.WithContext(ctx).Where("tenant_id = ? AND status = ?", tenantID, Scheduled)
+	if userID != "" {
+		query = query.Where("user_id = ?", userID)
+	}
+	if conversationID != "" {
+		query = query.Where("conversation_id = ?", conversationID)
+	}
+	rows := []models.InboxOutgoing{}
+	err := query.Order("send_at, created_at, id").Limit(200).Find(&rows).Error
+	return rows, err
+}
+
+// Expected counts the messages a member scheduled of which it is not known yet
+// that they went out, or told them that they did not.
+func (s *Service) Expected(ctx context.Context, tenantID, userID string) (n int64, err error) {
+	err = s.DB.WithContext(ctx).Model(&models.InboxOutgoing{}).
+		Where("tenant_id = ? AND user_id = ? AND send_at IS NOT NULL AND told = ? AND status <> ?", tenantID, userID, false, Sent).Count(&n).Error
+	return n, err
+}
+
+// Discard removes a message of the member that is not being sent, and returns
+// it. ErrTooLate: a scheduled one is on its way or was sent.
+func (s *Service) Discard(ctx context.Context, tenantID, userID, conversationID, id string) (models.InboxOutgoing, error) {
 	var row models.InboxOutgoing
 	mine := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND user_id = ? AND conversation_id = ?", id, tenantID, userID, conversationID)
 	if err := found(mine.Take(&row).Error); err != nil {
-		return err
+		return row, err
 	}
-	gone := s.DB.WithContext(ctx).Where("id = ? AND status IN ?", row.ID, []string{Queued, Failed, Unknown}).Delete(&models.InboxOutgoing{})
+	// Who takes a scheduled message back is told that the customer will not get
+	// it, which nobody knows of one that was handed to the channel.
+	gone := s.DB.WithContext(ctx).Where("id = ? AND status IN ?", row.ID, []string{Scheduled, Queued, Failed, Unknown}).
+		Where("NOT (status = ? AND tried AND send_at IS NOT NULL)", Queued).Delete(&models.InboxOutgoing{})
 	if gone.Error != nil {
-		return gone.Error
+		return row, gone.Error
 	}
 	if gone.RowsAffected == 0 {
-		return ErrNotFound
+		if row.SendAt != nil {
+			return row, ErrTooLate
+		}
+		return row, ErrNotFound
 	}
 	s.remove(row.FilePath)
 	changed(tenantID)
-	return nil
+	return row, nil
 }
 
 // record puts a delivered message into its conversation. The channel's own copy
@@ -461,13 +540,20 @@ func earlyCopy(tx *gorm.DB, row models.InboxOutgoing, messageID, content string,
 }
 
 // DeleteConversations removes what the inbox keeps of conversations being
-// deleted, in tx. Their files go with the conversation's folder.
+// deleted, in tx. Their files go with the conversation's folder. A message that
+// was to go out by itself stays until its member was told that it will not, or
+// may have; one being sent in this moment ends as any other.
 func DeleteConversations(tx *gorm.DB, tenantID string, ids []string) error {
 	for part := range slices.Chunk(ids, 500) {
-		for _, model := range []any{&models.InboxOutgoing{}, &models.InboxRead{}} {
-			if err := tx.Where("tenant_id = ? AND conversation_id IN ?", tenantID, part).Delete(model).Error; err != nil {
-				return err
-			}
+		theirs := tx.Where("tenant_id = ? AND conversation_id IN ?", tenantID, part).Session(&gorm.Session{})
+		gone := gorm.Expr("CASE WHEN status = ? OR (status = ? AND tried) THEN ? ELSE ? END", Unknown, Queued, Unknown, Failed)
+		if err := theirs.Model(&models.InboxOutgoing{}).Where("send_at IS NOT NULL AND told = ? AND status NOT IN ?", false, []string{Sending, Sent}).
+			Updates(map[string]any{"status": gone, "error": CodeConversationGone, "updated_at": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		if err := errors.Join(theirs.Where("NOT (send_at IS NOT NULL AND told = ? AND (error = ? OR status = ?))", false, CodeConversationGone, Sending).Delete(&models.InboxOutgoing{}).Error,
+			theirs.Delete(&models.InboxRead{}).Error); err != nil {
+			return err
 		}
 		if err := tx.Model(&models.AppChat{}).Where("tenant_id = ? AND conversation_id IN ?", tenantID, part).
 			UpdateColumns(map[string]any{"conversation_id": "", "anchor_message_id": ""}).Error; err != nil {

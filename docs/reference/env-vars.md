@@ -173,4 +173,6 @@ Kiểm tra mã khách và kỳ nhận diện được trên tệp mẫu trước
 
 **Browser MCP** chạy qua Steel hoặc Kitesurf (Cloudflare) không cần biến nào: image của app đặt sẵn `BROWSER_MCP_EMBEDDED_DIR`, còn key của nhà cung cấp lưu theo từng công ty trong app. Chỉ đặt `BROWSER_TASK_RUNNER_URL` khi dùng runner riêng có Chromium. Xem [Tác vụ trình duyệt](/admin/browser-tasks#configure-the-runner).
 
+**[Nói với trợ lý](/admin/app-chat#noi-voi-tro-ly)** không cần đặt biến nào: image của app đặt sẵn `VOICE_DIR=/opt/voice`. Muốn tắt thì ghi `VOICE_DIR=` (trống) trong `.env` rồi chạy `docker compose up -d app`: nút micro ẩn đi và bot Telegram không nhận tin thoại.
+
 Không sao chép endpoint, tenant ID hoặc credential từ một môi trường khác chỉ vì chúng xuất hiện trong file ví dụ cũ. Mỗi môi trường phải có giá trị riêng được chủ hệ thống xác nhận.

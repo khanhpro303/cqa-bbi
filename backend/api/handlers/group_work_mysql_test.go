@@ -265,7 +265,7 @@ func TestGroupWorkReplyUpdatesItsWorkMySQL(t *testing.T) {
 			t.Fatalf("tools=%v", chat.tools)
 		}
 		if strings.Contains(chat.prompt, first.DisplayRef()) || !strings.Contains(chat.prompt, "việc: Kiểm kho nón LS2 | trạng thái: Cần làm") ||
-			!strings.Contains(chat.prompt, "tin trả lời: xong rồi") || !strings.Contains(chat.prompt, "Người đang nhắn: Bbi Mia Mỹ Anh") {
+			!strings.Contains(chat.prompt, `tin trả lời: "xong rồi"`) || !strings.Contains(chat.prompt, "Người đang nhắn: Bbi Mia Mỹ Anh") {
 			t.Fatalf("prompt:\n%s", chat.prompt)
 		}
 		written := len(caseEvents(t, second.ID))
@@ -297,6 +297,9 @@ func TestGroupWorkRefusesOthersMySQL(t *testing.T) {
 		if len(*refused) != 1 || (*refused)[0]["error"] != "not_in_charge" || (*refused)[0]["assignee"] != "Bbi Mia Mỹ Anh" || !strings.Contains(reply, "do Bbi Mia Mỹ Anh phụ trách") ||
 			chat.status(t, work) != "open" || len(caseEvents(t, work.ID)) != 0 {
 			t.Fatalf("reply=%q refused=%v status=%s", reply, *refused, chat.status(t, work))
+		}
+		if !strings.HasSuffix(reply, "việc #"+work.DisplayRef()+" đang ở Cần làm.") {
+			t.Fatalf("a colleague is not told how the card stands, or is asked to report on it: %q", reply)
 		}
 
 		// Nor is a work cancelled or opened again in the group, whoever asks.
@@ -505,6 +508,38 @@ func TestGroupWorkWithoutDongNghiepMySQL(t *testing.T) {
 		if events := caseEvents(t, work.ID); !strings.Contains(reply, "Đã ghi chú vào việc #"+work.DisplayRef()) || len(chat.agents) != 0 ||
 			chat.status(t, work) != "open" || len(events) != 1 || events[0].Text != "chiều mai em xong" {
 			t.Fatalf("reply=%q agents=%v events=%+v", reply, chat.agents, events)
+		}
+	})
+}
+
+// An agent that says a work is done without having written it: the group reads
+// how the card stands, of the works that did not change and of no other.
+func TestGroupWorkDoneThatTheAgentDidNotWriteMySQL(t *testing.T) {
+	eachZaloGroupChannel(t, func(t *testing.T, chat *groupWorkChat) {
+		first, second := chat.give(t, "Báo khách 3 CTKM", "801"), chat.give(t, "Kiểm kho nón LS2", "802")
+		claim := "Dạ, việc " + first.DisplayRef() + " đã đóng."
+		chat.answer = func(func(string, map[string]any) (map[string]any, bool), string) string { return claim }
+
+		reply := chat.write(t, dongNghiepFixtureMia, "901", "801", "Đã xong", false)
+
+		if reply != claim+"\n\nTrạng thái trên thẻ lúc này: việc #"+first.DisplayRef()+" đang ở Cần làm.\nViệc đã xong thì bạn trả lời (trích dẫn) lại tin báo việc, hoặc đổi trạng thái ở trang Việc nội bộ nhé." ||
+			chat.status(t, first) != "open" {
+			t.Fatalf("status=%s reply=%q", chat.status(t, first), reply)
+		}
+		if !strings.Contains(chat.prompt, "trạng thái: Cần làm (thẻ đang mở)") || !strings.Contains(chat.prompt, `tin trả lời: "Đã xong"`) {
+			t.Fatalf("prompt:\n%s", chat.prompt)
+		}
+
+		// Of two works, the one that the agent forgot.
+		chat.answer = func(call func(string, map[string]any) (map[string]any, bool), _ string) string {
+			if body, refused := call(agents.ToolInternalWorkProgress, map[string]any{"ref": first.DisplayRef(), "status": "resolved"}); refused {
+				t.Errorf("progress = %v", body)
+			}
+			return "Cả hai việc đã xong."
+		}
+		reply = chat.write(t, dongNghiepFixtureMia, "902", "", first.DisplayRef()+" với "+second.DisplayRef()+" xong rồi nha", true)
+		if !strings.Contains(reply, "việc #"+second.DisplayRef()+" đang ở Cần làm") || strings.Contains(reply, "#"+first.DisplayRef()) || chat.status(t, first) != "resolved" {
+			t.Fatalf("first=%s reply=%q", chat.status(t, first), reply)
 		}
 	})
 }

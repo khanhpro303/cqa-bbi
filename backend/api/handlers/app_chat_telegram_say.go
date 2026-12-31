@@ -29,7 +29,7 @@ const (
 		"Cứ nhắn như trong ứng dụng: hỏi số liệu, gửi ảnh hoặc file, nhờ soạn đơn, giao việc cho trợ lý. Việc nào làm thay đổi dữ liệu đều chờ bạn bấm xác nhận.\n\n" +
 		"/moi để bắt đầu cuộc trò chuyện mới, /trogiup để xem thêm."
 	telegramHelp = "<b>Hỏi CQA trên Telegram</b>\n\n" +
-		"• Nhắn chữ, ảnh hoặc file (PDF, Word, Excel, CSV, TXT, MD; tối đa 5 file, mỗi file 5 MB).\n" +
+		"• Nhắn chữ, ảnh hoặc file (PDF, Word, Excel, CSV, TXT, MD; tối đa 5 file, mỗi file 5 MB).\n%s" +
 		"• Chuyển tiếp tin nhắn vào đây kèm câu hỏi để mình đọc giúp.\n" +
 		"• Gõ @ và tên trợ lý để giao việc. Trợ lý xong việc sẽ báo ngay tại đây.\n" +
 		"• Cuộc trò chuyện cũng nằm trong Lịch sử của Hỏi CQA trên ứng dụng.\n\n" +
@@ -341,7 +341,7 @@ func (l telegramLine) card(action models.AppChatAction, note string) []telegramP
 		card = appChatCard{}
 	}
 	status := appchat.ActionStatus(action, time.Now())
-	lines := []string{"<b>" + telegrambot.Escape(appChatWordOf(appChatToolWord(action.Tool), "apc_a_"+card.Action)) + "</b> · " + telegrambot.Escape(appChatWord("apc_act_"+status))}
+	lines := []string{"<b>" + telegrambot.Escape(appChatWordOf(appChatToolWord(action.Tool), "apc_a_"+cmp.Or(card.Title, card.Action))) + "</b> · " + telegrambot.Escape(appChatWord("apc_act_"+status))}
 	escaped := func(text string) []string {
 		var out []string
 		for _, piece := range telegrambot.SplitText(text, 3000) {
@@ -447,7 +447,12 @@ func (l telegramLine) report(ctx context.Context, message models.AppChatMessage,
 	if asks && !waits {
 		state = "answered"
 	}
-	head := "<b>" + telegrambot.Escape(cmp.Or(report.Agent, appChatWord("apc_f_agent"))) + "</b> · " + telegrambot.Escape(appChatWord("apc_report_"+state))
+	scheduled := report.Kind == appchat.ReportUnsent || report.Kind == appchat.ReportUnsure
+	from := cmp.Or(report.Agent, appChatWord("apc_f_agent"))
+	if scheduled {
+		from = appChatWord("apc_report_scheduled")
+	}
+	head := "<b>" + telegrambot.Escape(from) + "</b> · " + telegrambot.Escape(appChatWord("apc_report_"+state))
 	if report.Title != "" {
 		head += "\n" + telegrambot.Escape(report.Title)
 	}
@@ -478,12 +483,15 @@ func (l telegramLine) report(ctx context.Context, message models.AppChatMessage,
 		}
 	}
 	last := &parts[len(parts)-1]
-	if base := l.base(); base != "" {
+	if base := l.base(); base != "" && (!scheduled || report.ConversationID != "") {
 		page := fmt.Sprintf("/%s/ai-agents?tab=tasks&task=%s", url.PathEscape(l.link.TenantID), url.QueryEscape(message.TaskRootID))
 		if report.Personal {
 			page = fmt.Sprintf("/%s/my-assistants?task=%s", url.PathEscape(l.link.TenantID), url.QueryEscape(message.TaskRootID))
 		}
 		label := appChatWord("apc_report_open")
+		if scheduled {
+			page, label = fmt.Sprintf("/%s/messages?conv=%s", url.PathEscape(l.link.TenantID), url.QueryEscape(report.ConversationID)), appChatWord("apc_report_conversation")
+		}
 		if waits {
 			label = appChatWord("apc_report_reply_" + report.Kind)
 		}

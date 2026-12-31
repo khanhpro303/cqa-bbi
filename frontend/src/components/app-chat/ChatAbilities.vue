@@ -24,6 +24,10 @@
         </div>
       </dl>
     </section>
+    <section v-if="chat.abilities?.voice" data-testid="chat-abilities-voice">
+      <h3>{{ t('apc_can_voice') }}</h3>
+      <p>{{ t('apc_can_voice_text') }}</p>
+    </section>
     <section v-if="chat.abilities?.telegram" data-testid="chat-abilities-telegram">
       <h3 class="chat-abilities__brand"><img :src="TELEGRAM_LOGO_URL" alt="" width="18" height="18" />{{ t('apc_tg') }}</h3>
       <p>{{ t('apc_tg_can') }} <button type="button" @click="chat.view = 'telegram'">{{ t('apc_tg_see') }}</button></p>
@@ -62,7 +66,7 @@ function under<T>(list: T[], heading: (item: T) => string, name: (item: T) => st
   for (const item of list) found.set(heading(item), [...(found.get(heading(item)) ?? []), name(item)])
   return [...found]
 }
-const pages = computed(() => under(chat.abilities?.actions ?? [], a => a.module, a => t(`apc_a_${a.name}`)).map(([module, names]) => ({ module, names })))
+const pages = computed(() => under(chat.abilities?.actions ?? [], a => a.module, a => t(te(`apc_can_a_${a.name}`) ? `apc_can_a_${a.name}` : `apc_a_${a.name}`)).map(([module, names]) => ({ module, names })))
 const blocked = computed(() => under(chat.abilities?.orders_blocked ?? [], b => b.why, b => chatToolLabel(b.tool, { t, te })).map(([why, names]) => ({ why, names })))
 </script>
 
