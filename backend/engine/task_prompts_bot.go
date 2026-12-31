@@ -249,7 +249,7 @@ var personalZaloPrompts = []TaskPrompt{
 		Key:          PromptInternalWork,
 		Group:        "chatbot",
 		Title:        "Zalo phân loại và phân công việc nội bộ",
-		Description:  "Nhận diện yêu cầu cần nhân viên xử lý và nối tiếp việc đang mở. Khi khách tag nhân viên đã xác minh, việc luôn được giao cho một người được tag; prompt này chỉ chọn người chính khi tag nhiều người (để 0 thì giao người được tag đầu tiên). Khi chọn Dùng model mặc định, bước phân loại dùng model mặc định của tenant.",
+		Description:  "Nhận diện yêu cầu cần nhân viên xử lý và nối tiếp việc đang mở. AI đọc tin mới, tin được trích dẫn, vài tin gần đó và các việc đang mở. Tin trích dẫn hoặc nêu mã của một việc thì ghi vào việc đó; chỉ giống một việc đang mở thì vẫn tạo thẻ, kèm dòng \"Có thể trùng với #mã việc\". Khi khách tag nhân viên đã xác minh, việc luôn được giao cho một người được tag; prompt này chỉ chọn người chính khi tag nhiều người (để 0 thì giao người được tag đầu tiên). Khi chọn Dùng model mặc định, bước phân loại dùng model mặc định của tenant.",
 		Instructions: internalWorkInstructions,
 		Format:       internalWorkDecisionFormat,
 	},

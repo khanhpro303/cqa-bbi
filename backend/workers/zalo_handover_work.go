@@ -184,7 +184,7 @@ func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID
 // durable work item that was opened by that exact message. It is independent
 // of the six-hour live handover cache.
 func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, groupID, reporterName string,
-	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource) (bool, []casework.Result, error) {
+	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource, history func() string) (bool, []casework.Result, error) {
 	if len(payload.ResolvedReplies) == 0 {
 		return false, nil, nil
 	}
@@ -270,6 +270,9 @@ func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, g
 		original := payload
 		original.Message.MsgID, original.Message.AlternateID = originalID, ""
 		turn.LinkEvidence = caselink.Evidence{Messages: []caselink.Message{{ID: replyID, Text: text, QuoteID: originalID}}}
+		if history != nil {
+			turn.LoadContext = func() (string, string) { return history(), replyContext }
+		}
 		out, err := recordZaloOAReplyWork(ctx, turn, originalID, complaintTurnID(channel.ID, original))
 		if err != nil {
 			return false, outcomes, err
