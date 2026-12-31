@@ -27,7 +27,7 @@ var reportTaskPrompts = []TaskPrompt{
 		Key:   PromptOpsReportDigest,
 		Group: "reports",
 		Title: "Báo cáo ngày: tóm tắt hội thoại Zalo chưa có tóm tắt",
-		Description: "Dùng cho hội thoại Zalo có tin trong ngày nhưng chưa có tóm tắt phiên của Insights khách " +
+		Description: "Dùng cho hội thoại Zalo có tin trong ngày nhưng chưa có tóm tắt phiên trong Quản trị " +
 			"(Zalo cá nhân, chat do nhân viên tự trả lời, tin trong nhóm khi bot không mở phiên). Mỗi hội thoại một lần gọi.",
 		Instructions: `Bạn đọc tin nhắn trong một ngày của một hội thoại Zalo giữa doanh nghiệp bán hàng BBI và khách (có thể là nhóm của một cửa hàng).
 

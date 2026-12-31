@@ -104,11 +104,16 @@
             </v-sheet>
 
             <div class="case-section-heading mb-1">{{ $t(internalWork ? 'iw_detail' : 'cc_detail') }}</div>
-            <p class="mb-3 pre-wrap text-body-2 case-detail-body">{{ displayDetail || '—' }}</p>
+            <div v-if="relatedWork" class="case-related mb-2" data-testid="case-related">
+              <span>{{ $t('iw_related') }}</span>
+              <RelatedWorkLink :tenant-id="tenantId" :related="relatedWork" @open="openRelated" @failed="notify($event, 'error')" />
+              <span v-if="relatedWork.title" class="case-related-title" :title="relatedWork.title">{{ relatedWork.title }}</span>
+            </div>
+            <MessageText v-if="displayDetail || !relatedWork" class="mb-3 pre-wrap text-body-2 case-detail-body" :text="displayDetail || '—'" :mentions="mentions.detail" />
 
             <template v-if="displayEvidence">
               <div class="case-section-heading mb-1">{{ $t(internalWork ? 'iw_evidence' : 'cc_evidence') }}</div>
-              <v-sheet class="case-quote-card px-3 py-2 mb-3 pre-wrap text-body-2">“{{ displayEvidence }}”</v-sheet>
+              <v-sheet class="case-quote-card px-3 py-2 mb-3 pre-wrap text-body-2"><MessageText :text="`“${displayEvidence}”`" :mentions="mentions.evidence" /></v-sheet>
             </template>
             <template v-if="internalWork && (workAttachments.length || attachmentsUnavailable)">
               <div class="text-subtitle-2 mb-1">{{ $t('iw_attachments') }}</div>
@@ -243,7 +248,7 @@
                       <span class="tabular-nums">{{ formatDateOnly(e.created_at) }}</span>
                     </span>
                   </div>
-                  <div v-if="eventDisplayText(e)" class="pre-wrap text-body-2 case-event-text">{{ eventDisplayText(e) }}</div>
+                  <MessageText v-if="eventDisplayText(e)" class="pre-wrap text-body-2 case-event-text" :text="eventDisplayText(e)" :mentions="mentions[e.id]" />
                 </div>
               </div>
             </div>
@@ -434,6 +439,7 @@ import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import MessageText from '../channels/MessageText.vue'
 import UserListItem, { type UserOption } from '../users/UserListItem.vue'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
@@ -441,6 +447,9 @@ import {
   buildSystemUserOptions, inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
+import RelatedWorkLink from './RelatedWorkLink.vue'
+import { splitRelatedWork } from './related-work'
+import type { MessageMention } from '../../utils/mentions'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -460,11 +469,14 @@ const emit = defineEmits<{
   (e: 'deleted', id: string): void
   (e: 'open-session', id: string): void
   (e: 'open-conversation', c: CustomerCase): void
+  (e: 'open-related', c: CustomerCase): void
 }>()
 
 const { t } = useI18n()
 const item = ref<CustomerCase | null>(null)
 const events = ref<CaseEvent[]>([])
+/** The people tagged in `detail`, in `evidence` and in each event, by its ID. */
+const mentions = ref<Record<string, MessageMention[]>>({})
 const streams = ref<CaseStream[]>([])
 const alerts = ref<CaseAlert[]>([])
 const alertsUnavailable = ref(false)
@@ -562,10 +574,14 @@ const showDistinctReporter = computed(() => {
   const reporter = (item.value?.reporter_name || '').trim()
   return Boolean(reporter && reporter !== primaryParty.value)
 })
+const detailParts = computed(() => internalWork.value
+  ? splitRelatedWork(item.value?.detail)
+  : { related: null, rest: (item.value?.detail || '').trim() })
+const relatedWork = computed(() => detailParts.value.related)
 const displayDetail = computed(() => {
   const c = item.value
   if (!c) return ''
-  const raw = (c.detail || '').trim()
+  const raw = detailParts.value.rest
   if (!raw || !internalWork.value) return raw
   const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   const titleNorm = normalizeComparableText(c.title)
@@ -879,6 +895,7 @@ async function load(refreshSessionEvidence = false) {
     assigneeSearch.value = ''
   }
   events.value = []
+  mentions.value = {}
   streams.value = []
   alerts.value = []
   alertsUnavailable.value = false
@@ -890,7 +907,7 @@ async function load(refreshSessionEvidence = false) {
   workAttachments.value = []
   attachmentsUnavailable.value = false
   try {
-    const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean; managed?: ManagedWorkDetail; reminders?: ManagedReminderReceipt[] }>(
+    const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean; managed?: ManagedWorkDetail; reminders?: ManagedReminderReceipt[]; mentions?: Record<string, MessageMention[]> }>(
       `${caseEndpoint.value}/${props.caseId}`,
     )
     if (seq !== loadSeq) return
@@ -902,6 +919,7 @@ async function load(refreshSessionEvidence = false) {
       fill(data.case)
     }
     events.value = data.events || []
+    mentions.value = data.mentions || {}
     streams.value = Array.isArray(data.streams) ? data.streams : []
     alerts.value = Array.isArray(data.alerts) ? data.alerts : []
     alertsUnavailable.value = data.alerts_unavailable === true
@@ -992,6 +1010,15 @@ function changedFields(c: CustomerCase) {
   if (form.resolution !== (c.resolution || '')) body.resolution = form.resolution
   if (form.note.trim()) body.note = form.note
   return body
+}
+
+function openRelated(work: CustomerCase) {
+  // The dialog turns to the other work, which would drop what is typed here.
+  if (managedEta.value || managedReminderAt.value || reminderChannelChanged.value || (item.value && Object.keys(changedFields(item.value)).length)) {
+    notify(t('iw_related_unsaved'), 'warning')
+    return
+  }
+  emit('open-related', work)
 }
 
 async function save() {
@@ -1234,6 +1261,18 @@ defineExpose({ form, save, item, images, streams, alerts, internalWork, workAtta
   line-height: 1.5;
   color: rgb(var(--v-theme-on-surface));
 }
+.case-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  color: rgba(var(--v-theme-on-surface), 0.76);
+  background: rgba(var(--v-theme-warning), 0.1);
+}
+.case-related-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .case-quote-card {
   border-left: 3px solid rgba(var(--v-theme-primary), 0.55);
   background: rgba(var(--v-theme-on-surface), 0.035);

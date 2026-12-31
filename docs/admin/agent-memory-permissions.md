@@ -1,6 +1,6 @@
 # Trí nhớ AI
 
-Đây là các ghi nhớ nhân viên chủ động dạy AI. Khi cần xem điều app rút ra từ những lần trao đổi với khách, vào [Insights khách](/usage/customer-insights).
+Đây là các ghi nhớ nhân viên chủ động dạy AI. Khi cần xem điều app rút ra từ những lần trao đổi với khách, vào [Quản trị](/usage/customer-insights).
 
 ## Thêm và kiểm tra ghi nhớ
 

@@ -1,4 +1,4 @@
-# Khiếu nại thành case (Insights khách → Khiếu nại)
+# Khiếu nại thành case (Quản trị → Khiếu nại)
 
 Khi khách báo một vấn đề cần nhân viên xử lý (hàng lỗi, giao sai/thiếu/chậm, sai tiền, lỗi chứng từ, phàn nàn, đòi gặp nhân viên), bot ghi lại thành một **case** để nhân viên theo dõi tới khi xong. Khách không bao giờ thấy mã case hay chữ "ticket": bot chỉ nói đã ghi nhận và chuyển bộ phận phụ trách.
 
@@ -40,7 +40,7 @@ Cảnh báo case gửi vào **nhóm cảnh báo handover** của kênh (Kênh �
 
 ## Nhân viên xử lý
 
-Trang **Insights khách** (trước là "Trí nhớ khách"), tab **Khiếu nại**: lọc theo trạng thái (Mới, Đang xử lý, Đã xử lý, Đã đóng), loại, mức độ. Mở một case để:
+Trang **Quản trị** (trước là "Insights khách"), tab **Khiếu nại**: lọc theo trạng thái (Mới, Đang xử lý, Đã xử lý, Đã đóng), loại, mức độ. Mở một case để:
 
 - xem chi tiết, lời khách, ảnh khách gửi (kèm nội dung AI đọc được), lịch sử, và mở phiên chat gốc;
 - đổi trạng thái, mức độ, loại, người phụ trách;

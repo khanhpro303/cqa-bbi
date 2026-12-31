@@ -2,7 +2,7 @@
 // heads: one block per Zalo customer chat (summary, open/resolved issues,
 // complaints, confirmed orders) and the Messenger pages' volume by lead
 // potential, needs and service quality. It reads what other parts already
-// store (chat sessions of Insights khách, complaint cases, Cloudify order
+// store (chat sessions of Quản trị, complaint cases, Cloudify order
 // confirmations, bot orders, Messenger insights and QC results); AI is only
 // asked to summarize Zalo chats that have no session summary yet and to
 // write the two short narrative parts. The report runs as the job type

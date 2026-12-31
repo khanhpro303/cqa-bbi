@@ -26,7 +26,7 @@ export default {
   al_area_assistant: 'Trợ lý riêng',
   al_area_app_chat: 'Chat trong app',
   al_area_assistant_chat: 'Trợ lý riêng qua Zalo',
-  al_area_memory: 'Insights khách',
+  al_area_memory: 'Phiên chat và hồ sơ khách',
   al_area_banner: 'Banner trang chủ',
   al_area_log: 'Nhật ký hệ thống',
   al_area_other: 'Sự kiện khác',

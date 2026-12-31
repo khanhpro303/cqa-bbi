@@ -34,7 +34,7 @@
           <div>
             <div class="font-weight-medium">AI soạn riêng cho từng khách</div>
             <div class="text-caption text-medium-emphasis">
-              AI đọc Insights của khách (cách xưng hô, các lần chat gần đây, khiếu nại đang mở) để viết lời nhắn hợp với khách.
+              AI đọc hồ sơ khách ở trang Quản trị (cách xưng hô, các lần chat gần đây, khiếu nại đang mở) để viết lời nhắn hợp với khách.
               AI lỗi thì tự dùng lời nhắn mẫu.
             </div>
           </div>

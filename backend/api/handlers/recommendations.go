@@ -532,7 +532,7 @@ func loadCustomerInsightBreakdowns(ctx context.Context, tenantID, runID string) 
 	return buildRFMSegmentSummary(segRows, dueMap), cycleSummary, nil
 }
 
-// ListRecommendCustomerInsights returns the Insights khách overview:
+// ListRecommendCustomerInsights returns the Quản trị overview:
 // RFM segment breakdown, cycle status breakdown, and a paginated customer list
 // with taste groups and repurchase urgency.
 func ListRecommendCustomerInsights(c *gin.Context) {

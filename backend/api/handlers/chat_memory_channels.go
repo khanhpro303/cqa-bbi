@@ -5,11 +5,11 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// Insights khách lists the memory of every bot together. Each row says
+// Quản trị lists the memory of every bot together. Each row says
 // which channel and which kind of bot it comes from, and the page filters
 // by channel.
 
-// Bot kinds shown on Insights khách.
+// Bot kinds shown on Quản trị.
 const (
 	chatMemoryKindOA           = "zalo_oa"
 	chatMemoryKindPersonalZalo = "personal_zalo"

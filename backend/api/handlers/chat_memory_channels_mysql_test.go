@@ -7,7 +7,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// Insights khách labels each memory row with its channel and bot: Zalo OA,
+// Quản trị labels each memory row with its channel and bot: Zalo OA,
 // personal Zalo chatbot or Internbot (from the channel's mode, or the
 // session's own source when the channel changed mode since).
 func TestChatMemoryChannelLabelsMySQL(t *testing.T) {

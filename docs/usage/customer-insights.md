@@ -1,6 +1,6 @@
-# Insights khách
+# Quản trị
 
-Mở **Insights khách** khi muốn xem việc cần xử lý, thông tin đã tóm tắt về khách hoặc từng phiên chat. Muốn đọc nguyên văn một tin, mở [Tin nhắn](/usage/messages). Muốn xem điều nhân viên chủ động dạy bot, mở [Trí nhớ AI](/admin/agent-memory-permissions).
+Mở **Quản trị** (trước là **Insights khách**) khi muốn xem khiếu nại, việc nội bộ, thông tin đã tóm tắt về khách, từng phiên chat hoặc gợi ý sản phẩm. Muốn đọc nguyên văn một tin, mở [Tin nhắn](/usage/messages). Muốn xem điều nhân viên chủ động dạy bot, mở [Trí nhớ AI](/admin/agent-memory-permissions).
 
 ## Chọn đúng tab
 

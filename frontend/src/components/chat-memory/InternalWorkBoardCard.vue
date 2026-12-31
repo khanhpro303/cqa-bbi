@@ -19,7 +19,9 @@
       <button type="button" class="work-card-open" :aria-label="`${item.title}, ${item.assignee_name || 'chưa giao'}, cột ${listName}. Mở chi tiết`"
         @click.stop="$emit('open')">{{ item.title }}</button>
     </h3>
-    <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
+    <RelatedWorkLink v-if="words.related && tenantId" class="work-card-related" compact :tenant-id="tenantId" :related="words.related"
+      @open="$emit('open-related', $event)" @failed="$emit('related-failed', $event)" />
+    <p v-if="words.rest" class="work-card-detail" :title="words.rest">{{ words.rest }}</p>
     <div v-if="showDueDate || item.eta || showReminder || item.attachment_count" class="work-card-badges">
       <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && dueAt }" :title="dueAt ? `Hạn hoàn thành: ${fullDate(dueAt)}` : 'Chưa có hạn'">
         <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ dueAt ? shortDate(dueAt) : 'Chưa có hạn' }}
@@ -67,6 +69,9 @@
 import { computed } from 'vue'
 import { boardColorHex, type BoardList } from './internal-work-board'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import RelatedWorkLink from './RelatedWorkLink.vue'
+import { splitRelatedWork } from './related-work'
+import type { CustomerCase } from './labels'
 
 export interface BoardCardItem {
   id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
@@ -86,9 +91,13 @@ const props = withDefaults(defineProps<{
   canMoveDown: boolean
   canMove?: boolean
   showDueDate?: boolean
+  /** Set for internal work, whose card may link to the work it repeats. */
+  tenantId?: string
 }>(), { canMove: true, showDueDate: true })
 defineEmits<{
   open: []
+  'open-related': [work: CustomerCase]
+  'related-failed': [message: string]
   'move-to': [listId: string]
   'move-up': []
   'move-down': []
@@ -96,6 +105,7 @@ defineEmits<{
   dragend: [event: DragEvent]
 }>()
 
+const words = computed(() => props.tenantId ? splitRelatedWork(props.item.detail) : { related: null, rest: props.item.detail || '' })
 const done = computed(() => props.item.status === 'resolved' || props.item.status === 'cancelled')
 const dueAt = computed(() => props.item.complaint_due_at || props.item.due_at)
 const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
@@ -204,6 +214,8 @@ function fullDate(value?: string | null) {
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+
+.work-card-related { align-self: flex-start; }
 
 .work-card-badges { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .work-badge {

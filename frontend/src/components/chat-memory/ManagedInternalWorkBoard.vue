@@ -140,7 +140,10 @@
                 :show-due-date="!isComplaint || !!item.complaint_due_at"
                 :can-move-up="index > 0"
                 :can-move-down="index < (visibleCards[list.id]?.length ?? 0) - 1"
+                :tenant-id="isComplaint ? undefined : tenantId"
                 @open="openDetail(item)"
+                @open-related="openRelated"
+                @related-failed="showSnack($event, 'error')"
                 @move-to="listId => moveToList(item, listId)"
                 @move-up="shiftCard(item, list, -1)"
                 @move-down="shiftCard(item, list, 1)"
@@ -190,6 +193,7 @@
       @deleted="caseDeleted"
       @open-session="emit('open-session', $event)"
       @open-conversation="emit('open-conversation', $event)"
+      @open-related="openRelated"
     />
     <v-dialog v-model="createDialog" max-width="720" persistent>
       <v-card><v-card-title>Tạo việc nội bộ</v-card-title><v-card-text>
@@ -824,6 +828,12 @@ watch(() => props.deletedCaseId, id => {
 })
 
 function openDetail(item: ManagedWorkItem) { selectedId.value = item.id; selectedVersion.value = item.version || 0; detailDialog.value = true }
+/** Work linked from another one may be off the board: closed, or in a list that is gone. */
+function openRelated(work: CustomerCase) {
+  selectedId.value = work.id
+  selectedVersion.value = items.value.find(item => item.id === work.id)?.version || 0
+  detailDialog.value = true
+}
 function openCreate(list?: BoardList) {
   draft.value = emptyDraft(); createError.value = ''; clientRequestId.value = crypto.randomUUID()
   createTarget.value = list && serverLists.value && list.status === 'open' ? list : null

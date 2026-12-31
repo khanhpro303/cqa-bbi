@@ -1,6 +1,6 @@
 # Việc nội bộ
 
-Trang **Insights khách → Việc nội bộ** giúp giao việc, theo dõi tiến độ và nhắc nhân viên qua Zalo. Mỗi người phụ trách nhận một thẻ riêng, nên một lần giao cho ba người tạo ba thẻ có cùng nội dung.
+Trang **Quản trị → Việc nội bộ** giúp giao việc, theo dõi tiến độ và nhắc nhân viên qua Zalo. Mỗi người phụ trách nhận một thẻ riêng, nên một lần giao cho ba người tạo ba thẻ có cùng nội dung.
 
 ## Ai thấy và làm được gì
 
@@ -48,7 +48,9 @@ Khi việc chuyển sang **Đã xong** hoặc **Đã hủy**, các lịch nhắc
 
 ## Việc do bot ghi nhận
 
-Bot có thể tạo việc từ chat Zalo OA, Zalo cá nhân hoặc Internbot khi kênh đã bật và có người nhận hợp lệ. Việc từ chat vẫn xuất hiện trong cùng tab, kèm nguồn hội thoại, bằng chứng và tệp nếu có. Tin nói tiếp một việc đã có thì bot ghi chú vào thẻ cũ, kể cả khi không trích dẫn. Không chắc thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, xem [Tin nối tiếp hay việc mới](/admin/staff-alerts#tin-noi-tiep).
+Bot có thể tạo việc từ chat Zalo OA, Zalo cá nhân hoặc Internbot khi kênh đã bật và có người nhận hợp lệ. Việc từ chat vẫn xuất hiện trong cùng tab, kèm nguồn hội thoại, bằng chứng và tệp nếu có. Tin nói tiếp một việc đã có thì bot ghi chú vào thẻ cũ, kể cả khi không trích dẫn. Không chắc thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, xem [Tin nối tiếp hay việc mới](/admin/staff-alerts#tin-noi-tiep). Rê chuột vào mã đó để xem nhanh việc kia (trạng thái, nội dung, người phụ trách), bấm để mở. Trên điện thoại, chạm vào mã rồi bấm **Mở việc này**. Việc kia đã bị xoá hoặc ngoài phạm vi bạn được xem thì app báo không mở được.
+
+Người được tag trong **Yêu cầu gốc** và **Nhật ký xử lý** hiện kèm ảnh đại diện như ở trang [Tin nhắn](/usage/messages), áp dụng cho việc và khiếu nại từ nhóm Zalo cá nhân.
 
 Người phụ trách, chủ workspace và quản trị viên tra và báo tiến độ các việc này được ngay trong chat: nhắn riêng [Đồng nghiệp](../admin/dong-nghiep.md) trên Zalo (kể cả kênh chế độ [Internbot](../admin/dong-nghiep.md#internbot)), hỏi ở [Hỏi CQA](../admin/app-chat.md) hoặc bot Telegram của mình, ví dụ «tôi có việc gì», «việc soạn áo FF399 xong rồi». Trạng thái ghi thẳng vào bảng này, bảng đang mở thì tải lại trang để thấy. Việc bot ghi nhận chỉ có trạng thái và ghi chú, không có hạn, giờ dự kiến hay lịch nhắc; người phụ trách được tự hủy hoặc mở lại, như trên trang này.
 

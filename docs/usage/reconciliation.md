@@ -34,7 +34,7 @@ Nguồn Drive phải được bật trên máy chủ. Nếu màn hình báo ngu�
 | Lựa chọn | Cách dùng |
 | --- | --- |
 | **Lời nhắn mẫu** | Một mẫu chung, tự điền tên, mã khách và kỳ đối soát. |
-| **AI soạn riêng** | AI dùng Insights của đúng khách để điều chỉnh cách xưng hô và nội dung. Nếu AI lỗi, CQA dùng lời nhắn mẫu. |
+| **AI soạn riêng** | AI dùng hồ sơ của đúng khách để điều chỉnh cách xưng hô và nội dung. Nếu AI lỗi, CQA dùng lời nhắn mẫu. |
 | **Chỉ gửi file** | Chỉ có trên Zalo. Email luôn cần nội dung thư. |
 
 Có thể kèm các số liệu chính của file vào lời nhắn. Prompt và mẫu được chỉnh ở **AI Engines → Prompt cho các tác vụ AI → Gửi đối soát định kỳ cho khách**. Model dùng cho nội dung AI nằm ở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Đối soát**.
