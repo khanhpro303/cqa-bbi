@@ -15,6 +15,18 @@ Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân
 
 Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
 
+## Cách đọc tin báo lỗi {#tin-bao-loi}
+
+Tin báo AI gặp trục trặc và tin báo tác vụ chạy lỗi đều viết theo một khuôn:
+
+- **Nguyên nhân**: viết bằng lời thường, ví dụ *Gemini đã hết hạn mức sử dụng*. Tác vụ có model dự phòng thì ghi cả model chính lẫn model dự phòng.
+- **Cần làm**: việc của nhân viên (trả lời giúp người đang chờ) và việc của quản trị viên (kiểm tra khóa API, hạn mức, model). Lỗi tự hết được thì tin nói rõ.
+- **Mã cho kỹ thuật**: mã lỗi ngắn, kèm nhà cung cấp và model khi biết, để chụp gửi người phụ trách kỹ thuật. Lỗi không có mã thì ghi một đoạn ngắn của lỗi gốc, đã ẩn khóa.
+
+Nguyên văn lỗi của tác vụ xem ở **Lịch sử chạy** của tác vụ đó. Tin báo chiến dịch gửi lỗi, tin chủ nhóm chưa nhận được, bot chưa mở lời được và trợ lý riêng chưa làm được việc cũng ghi lý do bằng lời thường.
+
+Sửa tin báo AI ở **AI Engines › Prompt cho các tác vụ AI › Cảnh báo hệ thống**. Công ty đã tự sửa tin này thì bản đã sửa được giữ nguyên; bấm khôi phục mặc định để dùng mẫu mới. Mã `{loi}` và `{model}` cũ vẫn dùng được.
+
 Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của **khách**, không phải nhóm nhân viên.
 
 ## Tên người nhắn trong tin báo {#ten-nguoi-nhan}
@@ -77,3 +89,22 @@ Nhân viên **trích dẫn (Trả lời)** tin về việc trong chat riêng v�
 **Trong nhóm nội bộ đã bật [Báo tiến độ việc ngay trong nhóm](./dong-nghiep.md#trong-nhom)**, trích dẫn tin việc của bot cũng đổi trạng thái đúng việc và bot trả lời ngay tại nhóm.
 
 **Trong các nhóm khác**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.
+
+#### Tin nối tiếp hay việc mới {#tin-noi-tiep}
+
+Khi đọc hội thoại, AI thấy tin mới, tin được trích dẫn, vài tin gần đó và các việc đang mở của cuộc chat, rồi chọn:
+
+| Tin mới | Kết quả |
+|---|---|
+| Trích dẫn tin đã có thẻ, hoặc nêu mã việc, và nói tiếp chuyện đó | Ghi chú vào thẻ cũ |
+| Trích dẫn tin đã có thẻ nhưng nhờ một việc khác | Tạo thẻ mới |
+| Không trích dẫn hay nêu mã, nhưng AI đọc hiểu và chắc là nói tiếp một việc đang mở | Ghi chú vào thẻ cũ |
+| Nhờ thêm việc khác trên cùng đơn, hoặc tag nhờ một nhân viên khác người phụ trách thẻ cũ | Tạo thẻ mới |
+| Có vẻ giống một việc đang mở nhưng AI chưa chắc | Tạo thẻ mới, dòng đầu phần chi tiết ghi **Có thể trùng với #mã việc** để nhân viên đối chiếu |
+| Trích dẫn tin của một việc đã đóng mà vẫn cần xử lý | Tạo thẻ mới, có dòng **Có thể trùng với #mã việc** |
+| Chỉ trả lời hay giải thích, không rõ của việc nào và không còn việc cần ai làm | Không tạo thẻ |
+| Cảm ơn, "dạ", hỏi tiến độ hoặc nhắc lại mà không có gì mới | Không ghi gì |
+
+Khi kênh bật **Báo việc nội bộ mới**, dòng này cũng nằm trong tin báo. Đối chiếu thấy trùng thì hủy thẻ mới, không trùng thì xử lý như việc bình thường. Bot không tự gộp và không tự đóng thẻ. Tin gửi qua Internbot, tin bot đang chuyển cho nhân viên và tin nhân viên gọi bot nhờ chuyển việc thì chỉ ghi vào thẻ cũ khi có trích dẫn hoặc mã việc, để giữ bản nháp trả lời và tin bàn giao. AI có thể hiểu nhầm một yêu cầu mới là tin nói tiếp; khi đó nội dung tin nằm trong lịch sử của thẻ cũ (ảnh không kèm chữ thì lưu mô tả AI đọc được).
+
+Tin AI tự ghi vào thẻ cũ chỉ báo **Cập nhật việc** khi kênh bật **Báo việc nội bộ mới** và người nhắn là khách, hoặc tin có tag nhân viên. Nhân viên trao đổi với nhau thì chỉ ghi vào thẻ, không báo. Cách AI phân loại sửa ở prompt **Zalo phân loại và phân công việc nội bộ**.

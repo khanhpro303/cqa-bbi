@@ -9,6 +9,21 @@
 - Trên điện thoại, phiên mở thành một màn hình riêng; quay lại thì danh sách ở đúng chỗ cũ.
 - Quyền xem, dữ liệu đã lưu và cách chatbot trả lời không đổi.
 
+## 31/12/2026 · Việc nội bộ ít thẻ trùng hơn
+
+- Nhân viên hoặc khách trích dẫn một tin đã có thẻ việc rồi nói tiếp chuyện đó thì bot [ghi chú vào thẻ cũ](/admin/staff-alerts#tin-noi-tiep), không tạo thẻ mới chỉ vì AI chép lệch một chữ.
+- AI đọc được cả tin được trích dẫn và vài tin gần đó, trên nhóm Zalo OA, Zalo cá nhân và Internbot.
+- Không trích dẫn mà AI đọc hiểu và chắc là chuyện của một việc đang mở thì cũng ghi vào thẻ đó. Nhân viên trao đổi với nhau thì không phát sinh tin báo.
+- Không chắc là việc cũ thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, nên không sót việc.
+- Quyền, người nhận tin báo và cách chatbot trả lời không đổi.
+
+## 31/12/2026 · Tin báo lỗi dễ hiểu hơn
+
+- [Tin báo AI gặp trục trặc và tác vụ chạy lỗi](/admin/staff-alerts#tin-bao-loi) ghi **nguyên nhân**, **việc cần làm** và một **mã ngắn cho kỹ thuật**, thay cho nguyên văn lỗi tiếng Anh.
+- Tin báo chiến dịch gửi lỗi, tin chủ nhóm chưa nhận được, bot chưa mở lời được và trợ lý riêng chưa làm được việc, cùng phần lưu ý của báo cáo vận hành và báo cáo gửi đối soát, ghi lý do bằng lời thường.
+- Tin kết quả đánh giá chat ghi **Nghiêm trọng**, **Cần cải thiện** thay cho mã.
+- Ai nhận tin, khi nào gửi và cách bot trả lời không đổi.
+
 ## 30/12/2026 · Agent mới chạy thẳng AI, không cần Langflow
 
 - **Agent mới** và hai trợ lý tạo sẵn khi bật [Agents AI](/admin/agents) lần đầu chạy native bằng model mặc định của công ty. Công ty chưa lưu khóa AI mà có flow Langflow thì vẫn bắt đầu ở Langflow.

@@ -16,4 +16,8 @@ TUÂN THỦ TUYỆT ĐỐI:
 11. Hệ thống và chatbot AI luôn cân nhắc xây dựng theo hướng phân biệt được tính xác thực của nhân viên whitelist và khách hàng để làm việc cho đúng tránh nhầm lẫn
 12. Luôn trả lời câu hỏi của tôi một cách ngắn gọn và trọng tâm dễ quyết định và bắt vấn đề
 
+## Relay 9Router trên VPS
+
+Khi relay cấp quyền theo IP, `cqa-app` phải dùng IP tĩnh khai báo trong Docker Compose production. Relay chỉ cho phép đúng IP đó. Sau mỗi lần deploy, tạo lại container hoặc reboot VPS, kiểm tra IP thực tế khớp cấu hình và xác nhận `GET /v1/models` từ `cqa-app` với API key đã lưu trả HTTP 200.
+
 @AGENTS.md

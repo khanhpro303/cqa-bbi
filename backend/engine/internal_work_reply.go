@@ -29,15 +29,14 @@ func RecordInternalWorkReplyOutcome(ctx context.Context, turn InternalWorkTurn, 
 	if text == "" && len(turn.Attachments) == 0 {
 		return casework.ReplyResult{}, nil
 	}
-	input := casework.ReplyInput{
-		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
-		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, Text: text,
-		OriginalMessageID: originalMessageID, OriginalTurnID: originalTurnID, MessageIDs: turn.MessageIDs,
-		Attachments: turn.Attachments, At: turn.At,
-	}
+	input := internalWorkReplyInput(turn, originalMessageID, originalTurnID)
 	target, err := casework.FindReplyTarget(ctx, input)
 	if err != nil || target.ID == "" {
 		return casework.ReplyResult{}, err
+	}
+	if turn.LoadContext != nil {
+		// Few quotes are of a work, so the chat around one is only read here.
+		turn.History, turn.ReplyContext = turn.LoadContext()
 	}
 	turn.SuppressAlert = true
 	saved, err := trackInternalWorkOutcome(ctx, turn, target, &input, "")
@@ -53,4 +52,13 @@ func RecordInternalWorkReplyOutcome(ctx context.Context, turn InternalWorkTurn, 
 		Open:    work.Status == "open" || work.Status == "in_progress",
 		Updated: saved.Event.Kind == "followup" && !saved.Repeated,
 	}, nil
+}
+
+func internalWorkReplyInput(turn InternalWorkTurn, originalMessageID, originalTurnID string) casework.ReplyInput {
+	return casework.ReplyInput{
+		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
+		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, Text: strings.TrimSpace(RedactPersonalZaloSecrets(turn.Text)),
+		OriginalMessageID: originalMessageID, OriginalTurnID: originalTurnID, MessageIDs: turn.MessageIDs,
+		Attachments: turn.Attachments, At: turn.At,
+	}
 }

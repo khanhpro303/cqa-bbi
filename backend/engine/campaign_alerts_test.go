@@ -7,7 +7,7 @@ import (
 )
 
 // TestFriendlyRunError covers the sentinel→Vietnamese mapping and the image
-// partial-failure parse, with raw errors passing through unchanged.
+// partial-failure parse, and raw errors put in words.
 func TestFriendlyRunError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -17,9 +17,12 @@ func TestFriendlyRunError(t *testing.T) {
 		{"group not found", "group_not_found", "Nhóm không tồn tại"},
 		{"group has no zalo group", "group_has_no_zalo_group", "Nhóm chưa liên kết nhóm Zalo"},
 		{"channel inactive", "channel_inactive", "Kênh gửi đang tắt"},
-		{"image partial failure", "text sent but 2/3 image(s) failed: image 1/3: boom", "Gửi chữ OK nhưng 2/3 ảnh lỗi"},
+		{"image partial failure", "text sent but 2/3 image(s) failed: image 1/3: boom", "Đã gửi tin nhưng 2/3 ảnh chưa gửi được"},
 		{"empty", "", "Lỗi không xác định"},
-		{"raw passthrough", "zalo error code 213", "zalo error code 213"},
+		{"zalo refusal", "zalo api error 213: invalid", "Zalo từ chối gửi tin (mã 213)"},
+		{"offer refusal", "offer_zalo_rejected (-213)", "Zalo từ chối gửi tin (mã -213)"},
+		{"debt refusal", "debt_zalo_rejected (-213)", "Zalo từ chối gửi tin (mã -213)"},
+		{"new code", "debt_something_new", "Lỗi hệ thống (mã debt_something_new)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
