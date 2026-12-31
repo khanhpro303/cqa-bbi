@@ -14,7 +14,7 @@ func TestZaloProductRequestPrompts(t *testing.T) {
 			t.Errorf("shared Zalo guide omitted %q", want)
 		}
 	}
-	for _, key := range []string{PromptUnansweredHandover, PromptPZHandover, PromptPZInternbotDraft} {
+	for _, key := range []string{PromptUnansweredHandover, PromptPZHandover, PromptPZInternbotDraft, PromptPZInternbotStaffDraft} {
 		prompt := TaskPromptText("", key)
 		if !strings.Contains(prompt, HumanReviewMarker) || !strings.Contains(prompt, ZaloProductRequestPrefix) {
 			t.Errorf("%s omitted the product request output format", key)

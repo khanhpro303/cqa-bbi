@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
@@ -99,7 +100,7 @@ func useCompanyDrive(t *testing.T) (*companyDrive, map[string]string) {
 // itself, whatever the model says, and a bare "ok" reaches the agent and sends
 // exactly that.
 func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
-	for _, surface := range []string{"zalo_oa", "zalo_oa_collected", "chatbot", "internbot"} {
+	for _, surface := range []string{"zalo_oa", "zalo_oa_collected", "chatbot", "internbot", "internbot_complaints"} {
 		t.Run(surface, func(t *testing.T) {
 			f := newChatFixture(t)
 			testRedis(t)
@@ -115,6 +116,12 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			f.scope(t, "customers", "all")
 			f.member(t, "user-2", `{"crm":"rw","second_brain":"rw"}`)
 			channel, message := personalZaloStaffChat(t, f)
+			internbot := strings.HasPrefix(surface, "internbot")
+			// Complaints of an Internbot's turn are simulated: an email is not.
+			simulated, tools := surface == "internbot_complaints", `["email_customer"]`
+			if simulated {
+				tools = `["email_customer","complaint_record"]`
+			}
 			if err := db.DB.Create(&models.DriveKnowledgeSource{TenantID: f.tenant, Enabled: true}).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +131,7 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			for _, row := range []any{
 				&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: f.tenant, ERP_ID: 77, MA: "S701 - Huy", HO_VA_TEN: "Huy", EMAIL: "huy@shop.vn"},
 				&models.AIAgent{ID: agent, TenantID: f.tenant, Key: "viet-mail", Name: "Viết mail", Audience: agents.AudienceStaff, IsActive: true, Runtime: agents.RuntimeNative,
-					Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn viết mail.", Tools: `["email_customer"]`, KnowledgeTags: "[]", Options: "{}"},
+					Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn viết mail.", Tools: tools, KnowledgeTags: "[]", Options: "{}"},
 				&models.AIAgent{ID: first, TenantID: f.tenant, Key: "tra-hang", Name: "Tra cứu", Audience: agents.AudienceStaff, IsActive: true, Runtime: agents.RuntimeNative,
 					Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn tra cứu.", Tools: `["find_customer"]`, KnowledgeTags: "[]", Options: "{}"},
 				&models.AITeam{ID: team, TenantID: f.tenant, Name: "Nội bộ", IsActive: true, Options: "{}", DefaultAgentID: first},
@@ -164,8 +171,8 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 				}
 				if p, err := engine.VerifyPermissionToken(in.PermissionToken, f.cfg.EncryptionKey); err != nil {
 					t.Error(err)
-				} else {
-					brain = p.SecondBrain
+				} else if brain = p.SecondBrain; in.Agent.Key == "viet-mail" && (p.Simulate != simulated || p.Complaints != simulated) {
+					t.Errorf("simulate = %v, complaints = %v", p.Simulate, p.Complaints)
 				}
 				text := script(func(args map[string]any) (map[string]any, bool) {
 					body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": agents.ToolEmailCustomer, "arguments": args}})
@@ -198,10 +205,10 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 				say = f.sayToOA(t, team, surface == "zalo_oa_collected", &lost)
 			default:
 				config := `{"casual_full_agent_turns":0,"session_keyword":"Chào Bull"}` // small talk never costs the agent a turn
-				if surface == "internbot" {
+				if internbot {
 					raw, _ := json.Marshal(personalZaloInternbotConfig{Mode: personalZaloInternbotMode, Enabled: true, SupervisorGroupID: "5009", Version: "v1",
 						ActivatedAt: time.Now().Add(-time.Hour), SupervisorAccountID: channel.ExternalID})
-					config = strings.Replace(string(raw), "{", `{"casual_full_agent_turns":0,`, 1)
+					config = strings.Replace(string(raw), "{", fmt.Sprintf(`{"casual_full_agent_turns":0,%q:%v,`, customercases.MetaEnabled, simulated), 1)
 					if err := db.DB.Create(&models.PersonalZaloInternbotRoster{ChannelID: channel.ID, AccountExternalID: channel.ExternalID, CapturedAt: time.Now(), Groups: `[{"id":"5009","name":"Giám sát"}]`}).Error; err != nil {
 						t.Fatal(err)
 					}

@@ -15,13 +15,14 @@ import (
 )
 
 // chatMemoryTurn describes the chat a webhook belongs to for chat memory.
-// agentType follows the routing rule used for the Langflow call: "private"
-// only for whitelisted staff outside a GMF group. customerCode and
-// customerCodes are the chat's memory scope (zaloOAMemoryScope).
+// staff: the sender is whitelisted staff. agentType follows the routing rule
+// used for the Langflow call: "private" only for staff outside a GMF group; in
+// one, what they write is kept apart from its customers' words. customerCode
+// and customerCodes are the chat's memory scope (zaloOAMemoryScope).
 func chatMemoryTurn(tenantID, channelID, sessionID, zaloUserID, zaloGroupID, groupName, customerName, customerCode string,
-	customerCodes []string, staffOutsideGroup bool) chatmemory.Turn {
+	customerCodes []string, staff bool) chatmemory.Turn {
 	agentType := "public"
-	if staffOutsideGroup {
+	if staff && zaloGroupID == "" {
 		agentType = "private"
 	}
 	return chatmemory.Turn{
@@ -35,6 +36,7 @@ func chatMemoryTurn(tenantID, channelID, sessionID, zaloUserID, zaloGroupID, gro
 		CustomerCode:  customerCode,
 		CustomerCodes: customerCodes,
 		AgentType:     agentType,
+		StaffInGroup:  staff && zaloGroupID != "",
 	}
 }
 

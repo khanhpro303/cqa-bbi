@@ -104,9 +104,11 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 		if count != 1 {
 			return deny, nil
 		}
-	} else if sibling, err := isSiblingZaloBot(tx, ch, senderID); err != nil || sibling {
+	} else if ours, err := isSiblingZalo(tx, ch, senderID); err != nil || ours {
 		// Our other bot in the same group: answering it, or taking what it
 		// writes as the customer's order, would have two bots talk to each other.
+		// Or a colleague's own Zalo that has no owner in the workspace now: we
+		// do not know whom to serve, only that it is no customer.
 		return deny, err
 	}
 	access.Allowed = true
@@ -120,7 +122,8 @@ const ZaloOwnerStaffPrefix = "owner:"
 // ZaloStaffID returns the staff key of a staff sender on this channel, or "":
 // the one staff definition for every surface. The key is the active whitelist
 // record, or ZaloOwnerStaffPrefix + user id for the owner of one of a personal
-// channel's accounts. Whether staff may use the bot in a particular group is
+// channel's accounts, or of the staff member's own Zalo that writes, when they
+// have no such record. Whether staff may use the bot in a particular group is
 // ResolveZaloGroupAccess's question.
 func ZaloStaffID(ctx context.Context, ch models.Channel, senderID string) (string, error) {
 	if db.DB == nil {
@@ -149,7 +152,7 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 		if ch.ExternalID == "" {
 			return "", errors.New("missing personal Zalo account")
 		}
-		q = tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: ch.TenantID, ChannelID: ch.ID})).
+		q = tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: ch.TenantID, ChannelID: ch.ID, OwnZalo: true})).
 			Select("peer.whitelist_id").Where("peer.peer_id = ? AND peer.link_account IN ?", senderID, []string{"", ch.ExternalID})
 	}
 	if err := q.Limit(2).Find(&staff).Error; err != nil {
@@ -167,35 +170,58 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 	return zaloAccountOwner(tx, ch, senderID)
 }
 
-// isSiblingZaloBot tells whether a sender is another bot account of the
-// workspace. Someone linked that account as staff on this channel: then it is
-// staff, and callers ask for staff first.
-func isSiblingZaloBot(tx *gorm.DB, ch models.Channel, senderID string) (bool, error) {
+// isSiblingZalo tells whether a sender is another account of the workspace that
+// writes for us: a bot, or a staff member's own Zalo. A sender who is staff may
+// write from either, so callers ask for staff first.
+func isSiblingZalo(tx *gorm.DB, ch models.Channel, senderID string) (bool, error) {
 	var bots int64
-	err := db.SiblingZaloBots(tx, ch, senderID).Count(&bots).Error
-	return bots > 0, err
+	if err := db.SiblingZaloBots(tx, ch, senderID).Count(&bots).Error; err != nil || bots > 0 {
+		return bots > 0, err
+	}
+	theirs, err := db.StaffZaloSenders(tx, ch, senderID)
+	return len(theirs) > 0, err
 }
 
 // IsCompanyZaloSender tells whether a group sender writes for us rather than
-// as the customer: staff, or another bot account of the workspace (typed by
-// hand or sent by the bot). It labels who said what in a group's history.
+// as the customer: staff, or another account of the workspace (a bot, typed by
+// hand or sent by the bot, or a colleague's own Zalo). It labels who said what
+// in a group's history.
 func IsCompanyZaloSender(ctx context.Context, ch models.Channel, senderID string) (bool, error) {
 	staff, err := ZaloStaffID(ctx, ch, senderID)
 	if err != nil || staff != "" {
 		return staff != "", err
 	}
-	return isSiblingZaloBot(db.DB.WithContext(ctx), ch, senderID)
+	return isSiblingZalo(db.DB.WithContext(ctx), ch, senderID)
 }
 
 // zaloAccountOwner returns "owner:<user id>" when the sender is one of the
-// channel's own personal Zalo accounts and its owner is still a CQA member of
-// the tenant (Kênh chat › Chủ tài khoản): staff writing from that account.
+// channel's own personal Zalo accounts, or a staff member's own Zalo, and its
+// owner is still a CQA member of the tenant (Kênh chat › Chủ tài khoản): staff
+// writing from that account.
 func zaloAccountOwner(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
 	owners, err := db.ZaloAccountOwners(tx, ch, senderID)
-	if err != nil || owners[senderID] == "" {
+	if err != nil {
+		return "", err
+	}
+	if owners[senderID] != "" {
+		return ZaloOwnerStaffPrefix + owners[senderID], nil
+	}
+	theirs, err := db.StaffZaloSenders(tx, ch, senderID)
+	if err != nil || theirs[senderID] == "" {
 		return "", err // A former member's account grants nothing.
 	}
-	return ZaloOwnerStaffPrefix + owners[senderID], nil
+	// Nor does that of someone whose staff records were all turned off: who is
+	// on the list is told by db.ZaloStaffPeers before this. The account speaks
+	// for those who never had a record.
+	var statuses []string
+	if err := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ?", ch.TenantID, theirs[senderID]).
+		Distinct().Pluck("status", &statuses).Error; err != nil {
+		return "", err
+	}
+	if len(statuses) > 0 && !slices.Contains(statuses, "active") {
+		return "", nil
+	}
+	return ZaloOwnerStaffPrefix + theirs[senderID], nil
 }
 
 // CurrentZaloGroupChannel reloads mutable switches before a group write or

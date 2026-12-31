@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -22,12 +24,22 @@ const maxZaloChats = 1000
 
 func chatKey(channelID, externalID string) string { return channelID + "|" + externalID }
 
+// zaloNumber splits the external ID of a conversation into what kind of chat it
+// is and the number of its group or person. Only personal Zalo names the kind.
+func zaloNumber(externalID string) (kind, number string) {
+	if kind, number, ok := strings.Cut(externalID, ":"); ok && (kind == "group" || kind == "user") {
+		return kind, number
+	}
+	return "", externalID
+}
+
 // collectZalo gathers every Zalo chat with messages, a chatbot session, a
-// complaint case or a confirmed order in [from, to). It makes no AI call;
+// complaint case or a confirmed order in [from, to), but for those among
+// colleagues. It makes no AI call;
 // chats that still need one are marked by needsDigest.
 func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channelIDs []string, from, to time.Time) (ZaloSection, error) {
 	database = database.WithContext(ctx)
-	section := ZaloSection{Included: true, Chats: []ZaloChat{}, Channels: []ChannelID{}}
+	section := ZaloSection{Included: true, CustomersOnly: true, Chats: []ZaloChat{}, Channels: []ChannelID{}}
 	var channels []models.Channel
 	q := database.Where("tenant_id = ? AND channel_type IN ?", tenantID, zaloChannelTypes)
 	if len(channelIDs) > 0 {
@@ -46,10 +58,10 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		return section, nil
 	}
 	ids := make([]string, 0, len(channels))
-	names := map[string]string{}
+	names, personal := map[string]string{}, map[string]bool{}
 	for _, ch := range channels {
 		ids = append(ids, ch.ID)
-		names[ch.ID] = ch.Name
+		names[ch.ID], personal[ch.ID] = ch.Name, ch.ChannelType == "personal_zalo_import"
 		section.Channels = append(section.Channels, ChannelID{ID: ch.ID, Name: ch.Name, Type: ch.ChannelType})
 	}
 
@@ -59,15 +71,32 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		if c := chats[key]; c != nil {
 			return c
 		}
-		c := &ZaloChat{ChannelID: channelID, ChannelName: names[channelID], externalID: externalID,
+		kind, _ := zaloNumber(externalID)
+		c := &ZaloChat{ChannelID: channelID, ChannelName: names[channelID], Kind: kind, externalID: externalID,
 			OpenIssues: []string{}, ResolvedIssues: []string{}, ChatComplaints: []string{}, Cases: []CaseItem{}, Orders: []OrderItem{}, ChatOrders: []string{}}
 		chats[key] = c
 		return c
 	}
+	// A session, a complaint and an order name their group or person by number
+	// alone; the conversation of a personal Zalo says which of the two it is.
+	about := func(channelID, kind, number string) *ZaloChat {
+		if personal[channelID] && kind != "" {
+			number = chatmemory.PersonalConversationExternalID(kind, number)
+		}
+		return get(channelID, number)
+	}
+
+	// What colleagues write to each other and to the bots is no chat with a
+	// customer. A complaint or an order they recorded from there still is one.
+	internal, err := db.LoadInternalChats(database, tenantID)
+	if err != nil {
+		return section, fmt.Errorf("chats among colleagues: %w", err)
+	}
 
 	// 1. Message activity per conversation. Bot replies carry
 	// raw_data.cqa_source = chatbot; messages without a cqa_session_id came
-	// from outside any chatbot session (sync, personal Zalo, group lines).
+	// from outside any chatbot session (sync, personal Zalo, group lines). A
+	// synced group keeps the lines of colleagues as the customer's.
 	type activity struct {
 		ConversationID string
 		ChannelID      string
@@ -77,13 +106,16 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		Staff          int
 		Outside        int
 	}
+	const ours = "((c.channel_id, " + db.MessageSenderSQL + ") IN ?)"
+	places := internal.Zalos.Places()
 	var acts []activity
 	if err := database.Table("messages AS m").
 		Select(`m.conversation_id AS conversation_id, c.channel_id AS channel_id, c.external_conversation_id AS external_id,
-			SUM(CASE WHEN m.sender_type = 'customer' THEN 1 ELSE 0 END) AS customer,
+			SUM(CASE WHEN m.sender_type = 'customer' AND NOT `+ours+` THEN 1 ELSE 0 END) AS customer,
 			SUM(CASE WHEN m.sender_type <> 'customer' AND JSON_UNQUOTE(JSON_EXTRACT(m.raw_data, '$.cqa_source')) = 'chatbot' THEN 1 ELSE 0 END) AS bot,
-			SUM(CASE WHEN m.sender_type <> 'customer' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.raw_data, '$.cqa_source')), '') <> 'chatbot' THEN 1 ELSE 0 END) AS staff,
-			SUM(CASE WHEN JSON_EXTRACT(m.raw_data, '$.cqa_session_id') IS NULL THEN 1 ELSE 0 END) AS outside`).
+			SUM(CASE WHEN (m.sender_type = 'customer' AND `+ours+`)
+				OR (m.sender_type <> 'customer' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.raw_data, '$.cqa_source')), '') <> 'chatbot') THEN 1 ELSE 0 END) AS staff,
+			SUM(CASE WHEN JSON_EXTRACT(m.raw_data, '$.cqa_session_id') IS NULL THEN 1 ELSE 0 END) AS outside`, places, places).
 		Joins("JOIN conversations AS c ON c.id = m.conversation_id").
 		Where("c.tenant_id = ? AND c.channel_id IN ? AND m.tenant_id = ? AND m.sent_at >= ? AND m.sent_at < ?", tenantID, ids, tenantID, from, to).
 		Group("m.conversation_id, c.channel_id, c.external_conversation_id").
@@ -91,6 +123,9 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		return section, fmt.Errorf("message activity: %w", err)
 	}
 	for _, a := range acts {
+		if internal.Conversation(a.ChannelID, a.ExternalID) {
+			continue
+		}
 		c := get(a.ChannelID, a.ExternalID)
 		c.ConversationID = a.ConversationID
 		c.CustomerMessages, c.BotMessages, c.StaffMessages, c.outside = a.Customer, a.Bot, a.Staff, a.Outside
@@ -104,7 +139,10 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 	}
 	var summaries = map[*ZaloChat][]string{}
 	for _, s := range sessions {
-		c := get(s.ChannelID, s.SubjectID)
+		if internal.Subject(s.ChannelID, s.SubjectType, s.SubjectID) {
+			continue
+		}
+		c := about(s.ChannelID, s.SubjectType, s.SubjectID)
 		if c.ConversationID == "" {
 			c.ConversationID = s.ConversationID
 		}
@@ -158,7 +196,7 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		if cs.SubjectID == "" {
 			continue
 		}
-		c := get(cs.ChannelID, cs.SubjectID)
+		c := about(cs.ChannelID, cs.SubjectType, cs.SubjectID)
 		if c.Kind == "" {
 			c.Kind = cs.SubjectType
 		}
@@ -185,7 +223,7 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 	}
 	totals := orderTotals(database, tenantID, confirmations)
 	for _, oc := range confirmations {
-		c := get(oc.ChannelID, oc.ZaloGroupID)
+		c := about(oc.ChannelID, "group", oc.ZaloGroupID)
 		c.Kind = "group"
 		if c.Name == "" {
 			c.Name = oc.GroupName
@@ -209,7 +247,7 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 		if ext == "" {
 			continue
 		}
-		c := get(oa.ChannelID, ext)
+		c := about(oa.ChannelID, kind, ext)
 		if c.Kind == "" {
 			c.Kind = kind
 		}
@@ -255,9 +293,10 @@ func fillChatNames(database *gorm.DB, tenantID string, channelIDs []string, chat
 	if len(chats) == 0 {
 		return nil
 	}
-	externalIDs := make([]string, 0, len(chats))
+	externalIDs, numbers := make([]string, 0, len(chats)), make([]string, 0, len(chats))
 	for _, c := range chats {
-		externalIDs = append(externalIDs, c.externalID)
+		_, number := zaloNumber(c.externalID)
+		externalIDs, numbers = append(externalIDs, c.externalID), append(numbers, number)
 	}
 	var convs []models.Conversation
 	if err := database.Select("id, channel_id, external_conversation_id, external_user_id, customer_name, metadata").
@@ -287,7 +326,7 @@ func fillChatNames(database *gorm.DB, tenantID string, channelIDs []string, chat
 	// Archived CRM groups keep their name for the report too.
 	var groups []models.CRMGroup
 	if err := database.Unscoped().Select("id, name, zalo_group_id, customer_code").
-		Where("tenant_id = ? AND zalo_group_id IN ?", tenantID, externalIDs).Find(&groups).Error; err != nil {
+		Where("tenant_id = ? AND zalo_group_id IN ?", tenantID, numbers).Find(&groups).Error; err != nil {
 		return fmt.Errorf("crm groups: %w", err)
 	}
 	byGroup := map[string]models.CRMGroup{}
@@ -295,7 +334,8 @@ func fillChatNames(database *gorm.DB, tenantID string, channelIDs []string, chat
 		byGroup[g.ZaloGroupID] = g
 	}
 	for _, c := range chats {
-		if g, ok := byGroup[c.externalID]; ok {
+		kind, number := zaloNumber(c.externalID)
+		if g, ok := byGroup[number]; ok && kind != "user" {
 			c.Kind = "group"
 			if strings.TrimSpace(g.Name) != "" {
 				c.Name = g.Name
@@ -308,7 +348,7 @@ func fillChatNames(database *gorm.DB, tenantID string, channelIDs []string, chat
 			c.Kind = "user"
 		}
 		if strings.TrimSpace(c.Name) == "" {
-			c.Name = "Khách " + shortID(c.externalID)
+			c.Name = "Khách " + shortID(number)
 		}
 	}
 	return nil

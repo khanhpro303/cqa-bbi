@@ -16,12 +16,14 @@ Khoảng ngày dùng múi giờ của công ty và tính trọn ngày kết thú
 
 | Chỉ số | Cách hiểu |
 | --- | --- |
-| Tổng hội thoại | Số hội thoại có phát sinh trong khoảng ngày |
+| Tổng hội thoại | Số hội thoại với khách có phát sinh trong khoảng ngày |
 | Vi phạm QC trong kỳ | Số bản ghi vi phạm QC, không phải số hội thoại. Một hội thoại có thể có nhiều vi phạm |
 | Công việc đang chạy | Số tác vụ đang bật, kể cả khi đang chờ đến lịch. Muốn biết tác vụ nào đang thực thi, kiểm tra lịch sử chạy |
 | Kênh hoạt động | Số kênh chat đang hoạt động |
-| Tổng tin nhắn | Tổng tin nhắn của 30 ngày gần nhất |
+| Tổng tin nhắn | Tổng tin nhắn trong các hội thoại với khách của 30 ngày gần nhất |
 | Chi phí AI trong kỳ | Chi phí AI phát sinh trong khoảng ngày đã chọn, quy đổi sang VND theo tỷ giá cấu hình |
+
+**Tổng hội thoại**, **Tổng tin nhắn** và biểu đồ tin nhắn không tính chat riêng của nhân viên với bot và nhóm nội bộ. Trước bản cập nhật 31/12/2026 các số này có tính, nên số mới thấp hơn. Ai là nhân viên được xét theo liên kết hiện tại: liên kết thêm người thì chat cũ của họ cũng ra khỏi số liệu. Riêng đường **Cuộc chat** trên biểu đồ vẫn tính nhóm khách trên Zalo cá nhân mà hôm đó chỉ có nhân viên nhắn.
 
 Kết quả QC được tạo khi chạy lại vẫn được tính theo thời điểm phân tích. Chỉ số vi phạm không mang nghĩa “vấn đề chưa xử lý”.
 

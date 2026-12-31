@@ -51,7 +51,8 @@ type personalZaloChatbotRequest struct {
 	ThreadID          string    `json:"thread_id" binding:"required"`
 	ThreadType        string    `json:"thread_type"`
 	SenderID          string    `json:"sender_id"`
-	SenderChannelID   string    `json:"sender_channel_id,omitempty" binding:"max=36"` // Set when the sender is another account of the workspace.
+	SenderChannelID   string    `json:"sender_channel_id,omitempty" binding:"max=36"` // Set when the sender is another account of the workspace,
+	SenderAccountID   string    `json:"sender_account_id,omitempty" binding:"max=64"` // and this account.
 	MessageID         string    `json:"message_id" binding:"required,max=128"`
 	SentAt            time.Time `json:"sent_at" binding:"required"`
 	Text              string    `json:"text"`
@@ -98,7 +99,8 @@ type personalZaloChatbotRequest struct {
 	groupAccess            *engine.ZaloGroupAccess // Server-resolved scope, never supplied by the gateway.
 	// staffSender: the sender of this 1:1 chat is staff of the channel. Set once,
 	// where the turn recognises them (personalZaloOrderIdentity); every text that
-	// says who is writing reads it.
+	// says who is writing reads it. What they sent is fromStaff's to say, in a
+	// group too.
 	staffSender bool
 	// quotedWorks are the works that messages of this 1:1 staff turn reply to,
 	// for the Đồng nghiệp agent; quotedWorkMessages are those messages' IDs.
@@ -246,6 +248,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
+		if stopPersonalZaloSibling(c, ctx, req) {
+			return
+		}
 		if req.TextTooLong && !preflight && req.DeliveryReceipt == "" {
 			if status := ai.answerPersonalZaloLongText(c, ctx, req, internbotOnly); !c.Writer.Written() {
 				c.Status(status)

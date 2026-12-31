@@ -35,6 +35,7 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptInternalWorkUnlinked, "Thay cho hướng dẫn Đồng nghiệp khi Zalo của nhân viên chưa gắn tài khoản CQA: lượt đó không có công cụ việc nội bộ."},
 	{engine.PromptInternalWorkQuoted, "Khi tin nhắn riêng đó trích dẫn tin bot đã gửi về một việc (kèm mã, tên và trạng thái của việc)."},
 	{engine.PromptInternalWorkGroup, "Khi nhân viên trích dẫn tin việc hoặc gọi bot kèm mã việc trong nhóm nội bộ đã bật Báo tiến độ việc ngay trong nhóm. Lượt đó chỉ có công cụ tra việc và cập nhật tiến độ."},
+	{engine.PromptInternalWorkInternbot, "Thay cho hướng dẫn Đồng nghiệp khi nhân viên đã liên kết nhắn riêng với tài khoản Zalo cá nhân ở chế độ Internbot. Lượt đó chỉ có công cụ tra việc và cập nhật tiến độ."},
 }
 
 // conditionalParts are the previewContextParts plan's agent can get, among

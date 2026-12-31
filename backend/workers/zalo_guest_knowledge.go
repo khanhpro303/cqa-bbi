@@ -118,7 +118,7 @@ func handleZaloOAGuestKnowledge(
 			return err
 		}
 		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
-		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload)
+		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
 	}
 	ctx, memTurn, memoryEnabled := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, text)
 	if opening || ending {
@@ -189,7 +189,7 @@ func handleZaloOAGuestKnowledge(
 		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
 	}
 	if canAnswer && meta.GuestFileReadingEnabled {
-		if files := zaloOAChatFiles(ctx, cfg, channel, "", 0, payload); files != "" {
+		if files := zaloOAChatFiles(ctx, cfg, channel, "", 0, payload, false); files != "" {
 			prompt = strings.TrimSpace(prompt + "\n\n" + files)
 			if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
 				return fmt.Errorf("guest session lock not renewed after reading files (sender=%s): %v", payload.Sender.ID, err)

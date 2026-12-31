@@ -927,7 +927,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// permission token so scope="own" can aggregate debt/orders across shops.
 		var customerCodes []string
 		var customerRec models.ZaloCustomer
-		if !groupAccess.Internal {
+		// Staff writing 1:1 are staff only, also when a customer record carries
+		// their Zalo: that shop's name and codes stay out of a staff turn, as on
+		// personal Zalo.
+		if !groupAccess.Internal && (groupEvent || !isWhitelisted) {
 			if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, payload.Sender.ID, "approved").First(&customerRec).Error; err == nil {
 				isCustomer = true
 				customerCode = customerRec.CustomerCode
@@ -1261,6 +1264,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			memSenderName = whitelistRec.Name
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
+		if isWhitelisted {
+			workAttachments = casework.StaffAttachments(workAttachments)
+		}
 		// Staff reporting on the group's work, in an internal group that takes it.
 		if handleGroupWork != nil && groupMember && groupAccess.Internal && isWhitelisted && payload.SignatureVerified && !payload.CollectedTurn &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
@@ -1587,13 +1593,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if len(urls) == 0 {
 				return nil
 			}
-			videos := readInboundVideos(ctx, matchedChannel.TenantID, matchedChannel.ID, urls, messageText)
+			videos := readInboundVideos(ctx, matchedChannel.TenantID, matchedChannel.ID, urls, messageText, isWhitelisted)
 			if lockToken != "" {
 				if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
 					return fmt.Errorf("session lock not renewed after reading videos (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := videosText(videos, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
+			if text := videosText(videos, isWhitelisted); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -1764,7 +1770,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			durableReply = !orderReply
 		}
 		if durableReply {
-			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
+			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName, isWhitelisted,
 				payload, nativeMentions, workAttachments, func() string {
 					if matchedGroup.ZaloGroupID == "" {
 						return ""
@@ -1789,7 +1795,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					if activeSessionID != "" && !staffGroupReply {
 						startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 							payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
-							isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
+							isWhitelisted), payload, userText, memSenderName)
 					} else {
 						recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
 							matchedGroup.Name, messageText, memSenderName, isWhitelisted)
@@ -1846,7 +1852,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
-		describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload)
+		describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload, isWhitelisted && !groupEvent)
 		replyContext = zaloOAReplyContext(payload)
 		if lockToken != "" && len(payload.ResolvedReplyMedia) > 0 {
 			if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
@@ -1967,7 +1973,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				// lands in the same chat-memory session.
 				ctx = startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
-					isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
+					isWhitelisted), payload, userText, memSenderName)
 				// Send welcome message
 				var sendErr error
 				if matchedGroup.ZaloGroupID != "" {
@@ -1998,7 +2004,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// rest of the turn (classifier, bot, chat memory) sees it as text.
 		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
-			isWhitelisted && matchedGroup.ZaloGroupID == "")
+			isWhitelisted)
 		chooseCollectionWait := func() time.Duration {
 			if !publicChat {
 				return conversationturn.Wait(payload.Message.Text, false)
@@ -2041,7 +2047,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						payload.Sender.ID, turnID, sourceURL, img.MediaType, img.Data)
 				}
 			}
-			images = readInboundImages(ctx, matchedChannel.TenantID, matchedChannel.ID, urls, strings.TrimSpace(payload.Message.Text), archive)
+			images = readInboundImages(ctx, matchedChannel.TenantID, matchedChannel.ID, urls, strings.TrimSpace(payload.Message.Text), isWhitelisted, archive)
 			// Reading images can take up to imageReadTimeout of the lock's
 			// lease; renew it so the classifier and Langflow call that follow
 			// still finish under the lock.
@@ -2052,7 +2058,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return fmt.Errorf("session lock not renewed after reading images (sender=%s): %v", payload.Sender.ID, err)
 				}
 			}
-			if text := imagesText(images, isWhitelisted && matchedGroup.ZaloGroupID == ""); text != "" {
+			if text := imagesText(images, isWhitelisted); text != "" {
 				if userText == "" {
 					userText = text
 				} else {
@@ -3668,7 +3674,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."
 		}
-		if files := zaloOAChatFiles(ctx, cfg, *matchedChannel, matchedGroup.ZaloGroupID, groupAccess.GroupUpdatedMillis, payload); files != "" {
+		if files := zaloOAChatFiles(ctx, cfg, *matchedChannel, matchedGroup.ZaloGroupID, groupAccess.GroupUpdatedMillis, payload, isWhitelisted); files != "" {
 			rules.ReplyContext += "\n\n" + files
 			// Reading files takes from the lock's lease, as images do.
 			if lockToken != "" {

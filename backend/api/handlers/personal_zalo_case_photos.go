@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log"
 	"slices"
 	"strings"
 
@@ -68,8 +69,9 @@ func personalZaloMessagePhotoURL(message personalZaloRecentMessage) string {
 
 // personalZaloCasePhotoCandidates lists the photos that may be evidence for a
 // complaint in this turn: the sender's own photos of the last two hours
-// (this turn's included), and other members' photos of the last minutes.
-// Photos already claimed by another complaint are left out.
+// (this turn's included), also when staff report for a customer, and other
+// members' photos of the last minutes. What other staff posted is never a
+// customer's evidence. Photos already claimed by another complaint are left out.
 func personalZaloCasePhotoCandidates(ctx context.Context, req personalZaloChatbotRequest) []personalZaloCasePhoto {
 	turn := personalZaloTurnMessages(req)
 	start := req.SentAt
@@ -96,6 +98,7 @@ func personalZaloCasePhotoCandidates(ctx context.Context, req personalZaloChatbo
 		}
 	}
 	var recent []personalZaloRecentMessage
+	var peers []string
 	for _, message := range req.RecentMessages {
 		if message.FromAccount || inTurn[message.MessageID] || message.SenderID == "" {
 			continue
@@ -110,8 +113,19 @@ func personalZaloCasePhotoCandidates(ctx context.Context, req personalZaloChatbo
 		}
 		if personalZaloMessagePhotoURL(message) != "" {
 			recent = append(recent, message)
+			if !own {
+				peers = append(peers, message.SenderID)
+			}
 		}
 	}
+	staff, err := personalZaloGroupStaffAmong(ctx, req, peers)
+	if err != nil {
+		// Without knowing who posted them, only the reporter's own photos count.
+		log.Printf("[complaint-photos] personal Zalo channel %s: %v", req.ChannelID, err)
+	}
+	recent = slices.DeleteFunc(recent, func(message personalZaloRecentMessage) bool {
+		return message.SenderID != req.SenderID && (err != nil || staff[message.SenderID])
+	})
 	slices.SortFunc(recent, func(a, b personalZaloRecentMessage) int { return a.SentAt.Compare(b.SentAt) })
 	for _, message := range recent {
 		add(message, message.SenderID == req.SenderID)

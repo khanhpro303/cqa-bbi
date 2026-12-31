@@ -106,7 +106,7 @@ Mỗi hội thoại Zalo thuộc về một tài khoản, và tin luôn đi bằ
 
 - **Đổi tài khoản trong nhóm:** nhóm có cả Zalo của bạn và Zalo công ty thì bấm vào nhãn để chuyển. CQA mở hội thoại của tài khoản kia với cùng nhóm đó, và chữ, file bạn đang soạn cho khách đi theo. Tin nhờ agent thì ở lại. Danh sách chỉ có Zalo bạn được phép nhắn và đã có hội thoại với nhóm đó.
 - **Chat riêng không đổi được:** khách nhắn cho Zalo nào thì trả lời bằng Zalo đó. Muốn dùng Zalo khác, mở hội thoại của khách trên Zalo đó.
-- **Bot trong nhóm không dừng** khi bạn nhắn bằng Zalo của mình: với bot, bạn là một thành viên của nhóm, giống khi bạn gõ trên điện thoại. Muốn bot nhường, nhắn bằng chính Zalo của bot. Nhờ admin [liên kết bạn là nhân viên](./personal-zalo.md#lien-ket-nhan-vien-va-khach) ở kênh của bot, nếu không bot xem bạn như khách, hoặc bỏ qua tin của bạn nếu Zalo này từng chạy bot.
+- **Bot trong nhóm không dừng** khi bạn nhắn bằng Zalo của mình: với bot, bạn là một thành viên của nhóm, giống khi bạn gõ trên điện thoại. Muốn bot nhường, nhắn bằng chính Zalo của bot. Bot trên Zalo cá nhân của công ty tự nhận ra Zalo riêng đã gắn cho bạn và không xem bạn là khách. Trong nhóm của Zalo OA hoặc khi nhắn riêng với bot, xem [Zalo này của ai](./personal-zalo.md#zalo-nay-cua-ai).
 - Hỏi CQA và Telegram theo đúng các quyền này. Thẻ xác nhận gửi tin có dòng **Gửi bằng** cho biết là Zalo nào.
 - Chiến dịch, nhiệm vụ bán hàng và tin tự động gửi bằng Zalo công ty đi theo quyền riêng của các trang đó.
 - Quyền này chỉ nói ai **nhắn** được. Ai có quyền Xem **Hội thoại** vẫn đọc được hội thoại của mọi kênh, kể cả Zalo riêng của nhân viên.

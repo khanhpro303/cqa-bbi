@@ -33,7 +33,7 @@
         type="success" variant="tonal" density="compact" role="status" class="mb-4">
         {{ $t('personal_zalo_identity_approved', { name: approvalNotice.name }) }}
       </v-alert>
-      <form v-if="quickLink" class="identity-form" @submit.prevent="approve">
+      <form v-if="quickLink" ref="linkForm" tabindex="-1" class="identity-form" :aria-label="$t('personal_zalo_identity_quick_link')" @submit.prevent="approve">
         <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('personal_zalo_identity_quick_help') }}</p>
         <v-alert v-if="conversationError" type="error" variant="tonal" density="compact" class="mb-3">
           {{ $t('personal_zalo_identity_chat_load_error') }}
@@ -152,6 +152,8 @@
         <p class="text-caption text-medium-emphasis mt-2">{{ expiry(issued.expires_at) }}</p>
       </v-sheet>
 
+      <PersonalZaloUnlinkedStaff v-if="!staffZalo && !loading && !loadFailed" :staff="options.staff" :links="links" :disabled="busy" @pick="linkStaff" />
+
       <ul v-if="links.length" class="identity-list">
         <li v-for="{ link, person, name } in pagedRows" :key="link.id" class="identity-row">
           <IdentityAvatar :name="name" :src="person?.avatar" :customer="link.kind === 'customer'" />
@@ -195,14 +197,16 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios'
-import { computed, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import IdentityAvatar from './IdentityAvatar.vue'
+import PersonalZaloUnlinkedStaff from './PersonalZaloUnlinkedStaff.vue'
+import type { StaffOption } from './unlinkedStaff'
 
 type IdentityKind = 'staff' | 'customer'
 type IdentityOption = { id: string; name: string; avatar?: string; channel_name?: string; customer_code?: string }
-type IdentityOptions = { staff: IdentityOption[]; customers: IdentityOption[]; pairing_enabled: boolean }
+type IdentityOptions = { staff: (IdentityOption & StaffOption)[]; customers: IdentityOption[]; pairing_enabled: boolean }
 type DirectConversation = { id: string; name: string; sender_id: string }
 type GroupSender = { sender_id: string; name: string; group_name?: string }
 type ContactSource = 'friend' | 'request_received' | 'request_sent' | 'group_member'
@@ -234,7 +238,14 @@ type IdentityLink = {
 }
 type IssuedLink = IdentityLink & { verification_command: string; name: string }
 
-const props = defineProps<{ tenantId: string; channelId: string; accountBound: boolean; channelAllowsPairing: boolean }>()
+const props = defineProps<{
+  tenantId: string
+  channelId: string
+  accountBound: boolean
+  channelAllowsPairing: boolean
+  // A staff member's own Zalo: no bot runs there, so nobody is missing.
+  staffZalo?: boolean
+}>()
 const { t, locale } = useI18n()
 const endpoint = computed(() => `/tenants/${props.tenantId}/channels/${props.channelId}/personal-zalo/identity-links`)
 const formId = useId()
@@ -266,11 +277,13 @@ const contactsShown = ref(0)
 let rereadContacts = false
 const pendingRevoke = ref<IdentityLink | null>(null)
 const loading = ref(false)
+const loadFailed = ref(false) // the links or the people on screen may not be all
 const issuing = ref(false)
 const revoking = ref('')
 const error = ref('')
 const copied = ref(false)
 const sectionHeading = ref<HTMLElement | null>(null)
+const linkForm = ref<HTMLElement | null>(null)
 let revokeActivator: HTMLElement | null = null
 
 const busy = computed(() => loading.value || issuing.value || approving.value || revoking.value !== '')
@@ -371,9 +384,27 @@ function toggleQuickLink() {
   error.value = ''
 }
 
+// Opens the link form for a person of the "not linked yet" list. Who they are
+// on Zalo is still picked by hand: names alone do not prove it.
+async function linkStaff(id: string) {
+  if (busy.value) return
+  if (quickLink.value) {
+    selectKind('staff')
+    // The chat picked before is somebody else's.
+    conversationId.value = null
+    conversationSearch.value = ''
+  } else {
+    toggleQuickLink()
+  }
+  targetId.value = id
+  await nextTick()
+  linkForm.value?.focus()
+}
+
 async function refresh() {
   if (!props.accountBound || loading.value) return
   loading.value = true
+  loadFailed.value = false
   error.value = ''
   conversationRefresh.value++
   const [linksResult, optionsResult] = await Promise.allSettled([
@@ -399,10 +430,12 @@ async function refresh() {
       issued.value = null
     }
     if (linksResult.status === 'rejected' || optionsResult.status === 'rejected') {
+      loadFailed.value = true
       error.value = 'personal_zalo_identity_load_error'
     }
   } catch {
     options.value = { staff: [], customers: [], pairing_enabled: false }
+    loadFailed.value = true
     error.value = 'personal_zalo_identity_load_error'
   } finally {
     loading.value = false
@@ -700,7 +733,8 @@ onMounted(refresh)
   line-height: 1.5;
 }
 .identity-description { margin: 12px 0 16px; }
-.identity-form { background: var(--cqa-tint); padding: 16px; border-radius: 12px; }
+.identity-form { background: var(--cqa-tint); padding: 16px; border-radius: 12px; scroll-margin-top: 80px; }
+.identity-form:focus { outline: 2px solid rgba(var(--v-theme-primary), .5); }
 .identity-fields { display: grid; align-items: center; grid-template-columns: 1fr 1.5fr auto; gap: 12px; }
 .identity-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; margin-bottom: 6px; }
 .identity-choice-label { font-size: .8125rem; color: var(--cqa-muted); min-width: 5.5rem; }

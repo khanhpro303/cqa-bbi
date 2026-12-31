@@ -30,8 +30,9 @@ func zaloOATurnHasFile(payload ZaloWebhookPayload) bool {
 // zaloOAChatFiles is what the answering agent is told about the files the
 // sender sent, in this turn or earlier in this chat (package chatfiles).
 // groupID is "" in a 1:1 chat; groupUpdated is when the group's customer was
-// last changed, in milliseconds: earlier files are not carried over.
-func zaloOAChatFiles(ctx context.Context, cfg *config.Config, channel models.Channel, groupID string, groupUpdated int64, payload ZaloWebhookPayload) string {
+// last changed, in milliseconds: earlier files are not carried over. staff: the
+// sender is staff.
+func zaloOAChatFiles(ctx context.Context, cfg *config.Config, channel models.Channel, groupID string, groupUpdated int64, payload ZaloWebhookPayload, staff bool) string {
 	if !payload.SignatureVerified || payload.Sender.ID == "" {
 		return ""
 	}
@@ -56,7 +57,7 @@ func zaloOAChatFiles(ctx context.Context, cfg *config.Config, channel models.Cha
 			files = append(files, chatfiles.File{Name: document.Name, URL: document.URL, SentAt: row.SentAt})
 		}
 	}
-	return chatfiles.Context(ctx, chatfiles.Chat{Cfg: cfg, TenantID: channel.TenantID, ChannelID: channel.ID}, files, now)
+	return chatfiles.Context(ctx, chatfiles.Chat{Cfg: cfg, TenantID: channel.TenantID, ChannelID: channel.ID, Staff: staff}, files, now)
 }
 
 // keepZaloOAGuestFile archives the file an unverified sender sends while their

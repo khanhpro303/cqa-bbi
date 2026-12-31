@@ -47,9 +47,11 @@ func conversationSenders(channel models.Channel, conversation models.Conversatio
 	default:
 		return nil
 	}
+	// In a group, staff write under their own ID; what the OA itself sent has the OA's.
+	oaGroup := channel.ChannelType == "zalo_oa" && direct == ""
 	senders := make(map[string]string, len(messages))
 	for _, message := range messages {
-		if message.SenderType == "system" || (!personalZalo && message.SenderType != "customer") {
+		if message.SenderType == "system" || (!personalZalo && !oaGroup && message.SenderType != "customer") {
 			continue
 		}
 		var id string

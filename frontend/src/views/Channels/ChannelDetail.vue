@@ -213,6 +213,7 @@
           :channel-id="channelId"
           :account-bound="Boolean(channel.external_id)"
           :channel-allows-pairing="channel.is_active && channel.auto_reply_enabled && metadata.sync_scope !== 'group'"
+          :staff-zalo="Boolean(channel.staff_account)"
         />
 
         <PersonalZaloSalesAssignmentSettings class="cqa-floating"

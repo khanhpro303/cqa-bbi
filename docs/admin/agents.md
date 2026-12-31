@@ -80,7 +80,7 @@ Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi
 | Tra đơn của khách | `lookup_order` |
 | Mô tả công cụ tra bảng kê giao hàng (đơn đang đi giao) | `lookup_delivery` |
 | [Soạn mail cho khách](./customer-email.md) | `email_customer` |
-| Đồng nghiệp: giao việc qua chat; Zalo của nhân viên chưa gắn tài khoản CQA | một công cụ **Việc nội bộ** |
+| Đồng nghiệp: giao việc qua chat; Zalo của nhân viên chưa gắn tài khoản CQA; tra và báo tiến độ qua Internbot | một công cụ **Việc nội bộ** |
 | Lên đơn qua chatbot (giỏ hàng) | một công cụ `order_cart_*` |
 | Gửi kèm ảnh từ tài liệu (Zalo OA, Zalo cá nhân), khách chưa xác thực | `search_knowledge` |
 | Hướng dẫn khiếu nại và mọi prompt khiếu nại của Zalo cá nhân | `complaint_record` |

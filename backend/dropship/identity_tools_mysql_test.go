@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipNotice{},
 		&models.DropshipVoucherJob{}, &models.Tenant{}, &models.Channel{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
-		&models.CRMGroupOwner{}, &models.ZaloCustomer{}, &models.CachedCustomer{}, &models.AppSetting{}, &models.User{}, &models.UserTenant{},
+		&models.CRMGroupOwner{}, &models.ZaloCustomer{}, &models.CachedCustomer{}, &models.AppSetting{}, &models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{},
 		&models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.CloudifyOrderExportSnapshot{}, &models.CloudifyDeliverySnapshot{}); err != nil {
 		t.Fatal(err)
 	}
@@ -368,32 +369,32 @@ func TestAssignForAgentMySQL(t *testing.T) {
 
 	row := f.parcel(carrierOrigin, "DH-AI-1", nil)
 	// The order names the customer; a staff member scoped to KH2 may not.
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, "", AgentAssignment{Code: row.CarrierCode, OrderCode: "DH-AI-1",
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{}, AgentAssignment{Code: row.CarrierCode, OrderCode: "DH-AI-1",
 		MayActFor: func(code string) bool { return code == "KH2" }}); !errors.Is(err, errAgentScope) {
 		t.Fatalf("out of scope err = %v", err)
 	}
-	done, err := f.service.AssignForAgent(ctx, f.tenant, "", AgentAssignment{Code: row.TrackingCode, OrderCode: "DH-AI-1", MayActFor: onlyKH1})
+	done, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{}, AgentAssignment{Code: row.TrackingCode, OrderCode: "DH-AI-1", MayActFor: onlyKH1})
 	if err != nil || done.Action != "assigned" || done.View.CustomerCode != "KH1" || done.View.GroupName != "Nhóm KH1" || done.View.AssignedVia != assignedByAI {
 		t.Fatalf("assigned = %+v, %v", done, err)
 	}
-	if again, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "kh1"}); err != nil || again.Action != "unchanged" {
+	if again, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: row.CarrierCode, CustomerCode: "kh1"}); err != nil || again.Action != "unchanged" {
 		t.Fatalf("again = %+v, %v", again, err)
 	}
 	// A code typed in another letter case takes the company's spelling, and
 	// with it the customer's group.
 	lower := f.parcel(carrierOrigin, "", nil)
-	if typed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: lower.CarrierCode, CustomerCode: "kh1"}); err != nil ||
+	if typed, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: lower.CarrierCode, CustomerCode: "kh1"}); err != nil ||
 		typed.View.CustomerCode != "KH1" || typed.View.CRMGroupID != f.solo.ID {
 		t.Fatalf("typed in lower case = %+v, %v", typed, err)
 	}
 	// Wrong customer: corrected, with the group named by its name.
-	fixed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH2", Group: "nhóm chung"})
+	fixed, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH2", Group: "nhóm chung"})
 	if err != nil || fixed.Action != "replaced" || fixed.View.CustomerCode != "KH2" || fixed.View.CRMGroupID != f.shared.ID || fixed.View.OrderCode != "" ||
 		fixed.View.AssignedByName != "Alice" {
 		t.Fatalf("replaced = %+v, %v", fixed, err)
 	}
 	// A staff member scoped to KH1 cannot take KH2's parcel.
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", MayActFor: onlyKH1}); !errors.Is(err, errAgentScope) {
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", MayActFor: onlyKH1}); !errors.Is(err, errAgentScope) {
 		t.Fatalf("taking another customer's parcel err = %v", err)
 	}
 
@@ -406,7 +407,7 @@ func TestAssignForAgentMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.db.Create(&models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: f.tenant, GroupID: f.second.ID, CustomerCode: "KH7", CreatedAt: time.Now(), UpdatedAt: time.Now()})
-	completed, err := f.service.AssignForAgent(ctx, f.tenant, f.bob, AgentAssignment{Code: bare.CarrierCode, Group: "Nhóm KH2 phụ"})
+	completed, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.bob}, AgentAssignment{Code: bare.CarrierCode, Group: "Nhóm KH2 phụ"})
 	if err != nil || completed.Action != "completed" || completed.View.CRMGroupID != f.second.ID || completed.View.AssignedByName != "Alice" {
 		t.Fatalf("completed = %+v, %v", completed, err)
 	}
@@ -414,27 +415,77 @@ func TestAssignForAgentMySQL(t *testing.T) {
 	// A code on several parcels lists them.
 	f.parcel(carrierOrigin, "DH-TWO", nil)
 	f.parcel(carrierOrigin, "DH-TWO", func(row *models.DropshipShipment) { row.CreatedAt = time.Now().Add(-time.Minute) })
-	if done, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "DH-TWO", CustomerCode: "KH1"}); !errors.Is(err, errAgentAmbiguous) || len(done.Matches) != 2 {
+	if done, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: "DH-TWO", CustomerCode: "KH1"}); !errors.Is(err, errAgentAmbiguous) || len(done.Matches) != 2 {
 		t.Fatalf("ambiguous = %+v, %v", done, err)
 	}
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "NOPE", CustomerCode: "KH1"}); !errors.Is(err, errMissing) {
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: "NOPE", CustomerCode: "KH1"}); !errors.Is(err, errMissing) {
 		t.Fatalf("missing err = %v", err)
 	}
 	// Parcels of customers outside the scope are neither listed nor taken.
 	now := time.Now()
 	f.parcel(carrierOrigin, "DH-MIX", func(row *models.DropshipShipment) { row.CustomerCode, row.AssignedAt = "KH2", &now })
 	free := f.parcel(carrierOrigin, "DH-MIX", func(row *models.DropshipShipment) { row.CreatedAt = now.Add(-time.Minute) })
-	if mixed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "DH-MIX", CustomerCode: "KH1", MayActFor: onlyKH1}); err != nil ||
+	if mixed, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: "DH-MIX", CustomerCode: "KH1", MayActFor: onlyKH1}); err != nil ||
 		mixed.View.ID != free.ID || len(mixed.Matches) != 0 {
 		t.Fatalf("scoped match = %+v, %v", mixed, err)
 	}
 	f.parcel(carrierOrigin, "DH-HIDDEN", func(row *models.DropshipShipment) { row.CustomerCode, row.AssignedAt = "KH2", &now })
-	if hidden, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "DH-HIDDEN", CustomerCode: "KH1", MayActFor: onlyKH1}); !errors.Is(err, errAgentScope) || len(hidden.Matches) != 0 {
+	if hidden, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: "DH-HIDDEN", CustomerCode: "KH1", MayActFor: onlyKH1}); !errors.Is(err, errAgentScope) || len(hidden.Matches) != 0 {
 		t.Fatalf("hidden = %+v, %v", hidden, err)
 	}
 }
 
 // A preview says what the same call then does, and saves nothing.
+// A Zalo that is staff without a CQA account still has a name: the parcel says
+// who assigned it, not that the assistant did.
+func TestAssignForAgentNamesZaloStaffMySQL(t *testing.T) {
+	f := newIdentityFixture(t)
+	ctx := t.Context()
+	other := models.Channel{ID: uuid.NewString(), TenantID: uuid.NewString(), ChannelType: "zalo_oa", CredentialsEncrypted: []byte("x"), Metadata: "{}"}
+	if err := f.db.Create(&models.Tenant{ID: other.TenantID, Name: "Công ty khác", Slug: other.TenantID, Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	lan := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: f.tenant, ChannelID: f.solo.ChannelID, ZaloUserID: "30003", Name: "Lan kho", Status: "active"}
+	elsewhere := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: other.TenantID, ChannelID: other.ID, ZaloUserID: "30004", Name: "Người công ty khác", Status: "active"}
+	if err := f.db.Create([]models.ZaloWhitelist{lan, elsewhere}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("id IN ?", []string{lan.ID, elsewhere.ID}).Delete(&models.ZaloWhitelist{})
+		f.db.Delete(&other)
+		f.db.Where("id = ?", other.TenantID).Delete(&models.Tenant{})
+	})
+	for _, tc := range []struct {
+		name          string
+		by            AgentStaff
+		want, wantVia string
+	}{
+		{"no account", AgentStaff{WhitelistID: lan.ID}, "Lan kho", ""},
+		{"an account comes first", AgentStaff{UserID: f.alice, WhitelistID: lan.ID}, "Alice", ""},
+		{"nobody known", AgentStaff{}, "", assignedByAI},
+		{"another company's record", AgentStaff{WhitelistID: elsewhere.ID}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := f.parcel(carrierOrigin, "", nil)
+			done, err := f.service.AssignForAgent(ctx, f.tenant, tc.by, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1"})
+			if err != nil || done.View.AssignedByName != tc.want || done.View.AssignedVia != tc.wantVia {
+				t.Fatalf("assigned by %q via %q, %v", done.View.AssignedByName, done.View.AssignedVia, err)
+			}
+		})
+	}
+	// The list's staff filter offers and finds them by that name.
+	filters, err := f.service.ListFilters(ctx, f.tenant)
+	if err != nil || !slices.ContainsFunc(filters.Staff, func(o FilterOption) bool { return o.Value == lan.ID && o.Label == "Lan kho" }) {
+		t.Fatalf("staff filter = %+v, %v", filters.Staff, err)
+	}
+	if rows, err := f.service.Find(ctx, f.tenant, ShipmentFilter{Staff: lan.ID}); err != nil || len(rows) != 1 {
+		t.Fatalf("Lan's parcels = %d, %v", len(rows), err)
+	}
+}
+
 func TestPreviewAssignForAgentMySQL(t *testing.T) {
 	f := newIdentityFixture(t)
 	ctx := t.Context()
@@ -444,7 +495,7 @@ func TestPreviewAssignForAgentMySQL(t *testing.T) {
 		t.Helper()
 		before := f.reload(row.ID)
 		in.Preview = true
-		seen, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, in)
+		seen, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, in)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -455,7 +506,7 @@ func TestPreviewAssignForAgentMySQL(t *testing.T) {
 			t.Errorf("%s: was = %+v", name, seen.Was)
 		}
 		in.Preview, in.ExpectVersion = false, &before.Version
-		done, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, in)
+		done, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, in)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -468,15 +519,15 @@ func TestPreviewAssignForAgentMySQL(t *testing.T) {
 	check("assigned by its order", AgentAssignment{Code: row.CarrierCode, OrderCode: "DH-PV-1"})
 	check("corrected to another customer", AgentAssignment{Code: row.CarrierCode, CustomerCode: "kh2", Group: "nhóm chung"})
 	check("another group of the same customer", AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH2", Group: "Nhóm KH2 phụ"})
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", ExpectVersion: &first}); !errors.Is(err, errState) {
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", ExpectVersion: &first}); !errors.Is(err, errState) {
 		t.Errorf("a parcel that changed since: err = %v", err)
 	}
 	// What the assignment refuses, the preview refuses.
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: f.parcel(carrierOrigin, "", nil).CarrierCode, CustomerCode: "KH2", Preview: true}); !errors.Is(err, errIdentityChoice) {
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: f.parcel(carrierOrigin, "", nil).CarrierCode, CustomerCode: "KH2", Preview: true}); !errors.Is(err, errIdentityChoice) {
 		t.Errorf("two groups to choose from: err = %v", err)
 	}
 	f.db.Model(&models.DropshipShipment{}).Where("id = ?", row.ID).Updates(map[string]any{"bill_shipping": true, "debt_state": "awaiting_fee"})
-	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", Preview: true}); !errors.Is(err, errState) {
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, AgentStaff{UserID: f.alice}, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", Preview: true}); !errors.Is(err, errState) {
 		t.Errorf("a billed parcel: err = %v", err)
 	}
 }

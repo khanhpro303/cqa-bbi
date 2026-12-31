@@ -283,7 +283,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	}
 	if req.Text == "" {
 		who := "Khách"
-		if req.staffSender {
+		if req.fromStaff() {
 			who = "Nhân viên"
 		}
 		if personalZaloTurnHasPhoto(req) {
@@ -338,7 +338,8 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		// OA: how to answer it is in the prompt (personal_zalo_direct_turn),
 		// not a word list here.
 		var target personalZaloComplaintTarget
-		staffComplaint := options.complaint && !options.draft && options.identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser
+		staffChat := options.identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser
+		staffComplaint := options.complaint && !options.draft && staffChat
 		if staffComplaint {
 			target = resolvePersonalZaloComplaintTarget(flowCtx, req, options.identity.ID, options.scope)
 			if target.recorded {
@@ -389,7 +390,11 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			return result, err
 		}
 		if options.draft {
-			grant.draftGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft)
+			draftGuide := engine.PromptPZInternbotDraft
+			if staffChat {
+				draftGuide = engine.PromptPZInternbotStaffDraft
+			}
+			grant.draftGuide = engine.TaskPromptText(req.TenantID, draftGuide)
 			if options.memory != "" {
 				grant.draftGuide += "\n\n" + options.memory
 			}
@@ -407,12 +412,15 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		// Đồng nghiệp: a verified staff member chatting 1:1 with the agent
 		// that holds the internal work tools.
-		if !options.draft && options.identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser &&
-			plan.UsesRule(engine.PromptInternalWorkGuide) {
+		if staffChat && plan.UsesRule(engine.PromptInternalWorkGuide) {
+			appendGuide := engine.AppendInternalWorkGuide
+			if options.draft {
+				appendGuide = engine.AppendInternbotWorkGuide
+			}
 			// The guide comes with the tools it is about, never without them.
-			switch served, linked := personalZaloInternalWorkServed(ctx, channel, req, plan); {
+			switch served, linked := personalZaloInternalWorkServed(ctx, channel, req, plan, options.draft); {
 			case served:
-				grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
+				grant.replyGuide = appendGuide(grant.replyGuide, req.TenantID,
 					dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
 			case !linked:
 				grant.replyGuide = engine.AppendInternalWorkUnlinked(grant.replyGuide, req.TenantID)

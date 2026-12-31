@@ -24,6 +24,15 @@ func TestWorkAttachmentNoticeUsesExactOpaqueReference(t *testing.T) {
 		valid[2].Type != "video" || valid[2].Name != "Video khách gửi" {
 		t.Fatalf("unexpected normalized attachments: %+v", valid)
 	}
+	// Staff sent the same files: only the ones without a name say who did, also
+	// when they were normalized as a customer's before.
+	for _, sent := range [][]models.WorkAttachmentSource{sources, valid} {
+		ours := StaffAttachments(sent)
+		if len(ours) != 3 || ours[0].Name != "bảng giá.xlsx" || ours[1].Name != "Ảnh nhân viên gửi" || ours[2].Name != "Video nhân viên gửi" ||
+			valid[2].Name != "Video khách gửi" {
+			t.Fatalf("staff files: %+v, the customer's: %+v", ours, valid)
+		}
+	}
 	notice := AttachmentNotice(work, sources)
 	if strings.Contains(notice, "private") || !strings.HasPrefix(notice, "Xem ảnh/video/tệp gốc: ") {
 		t.Fatalf("unexpected notice: %s", notice)

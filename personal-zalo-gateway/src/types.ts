@@ -195,8 +195,10 @@ export interface IncomingGatewayMessage {
   senderGlobalId?: string;
   groupGlobalId?: string;
   // Set when stored: the channel whose own Zalo account wrote this message,
-  // when that is another account of the same workspace.
+  // when that is another account of the same workspace, and that account: the
+  // channel may have signed in with another one since.
   senderChannelId?: string;
+  senderAccountId?: string;
   mentions?: { uid: string; pos: number; len: number }[];
   attachments?: GatewayAttachment[];
   rawData?: Record<string, unknown>;

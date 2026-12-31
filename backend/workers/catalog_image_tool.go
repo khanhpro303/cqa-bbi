@@ -78,7 +78,8 @@ func recentOAOutboundCatalogImages(ctx context.Context, payload ZaloWebhookPaylo
 // signed Zalo webhook in this exact OA conversation. Group conversations may
 // include both customer and staff photos because either may be the product
 // image the customer refers to later. staffSender: senderID is staff in their
-// own chat, not a customer.
+// own chat, whose photos are stored as a customer's. In a group what staff
+// wrote is stored as theirs.
 func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, conversationExtID, senderID string, through time.Time, staffSender bool) []catalogimage.Message {
 	if db.DB == nil || tenantID == "" || channelID == "" || conversationExtID == "" || senderID == "" {
 		return nil
@@ -91,8 +92,12 @@ func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, co
 		Take(&conversation).Error; err != nil {
 		return nil
 	}
-	var rows []models.Message
-	if err := db.DB.WithContext(ctx).Select("external_message_id, sender_type, attachments, sent_at").
+	var rows []struct {
+		models.Message
+		StaffAsker bool
+	}
+	if err := db.DB.WithContext(ctx).Model(&models.Message{}).
+		Select("external_message_id, sender_type, attachments, sent_at, (sender_type = 'agent' AND "+db.MessageWrittenBy+") AS staff_asker", senderID).
 		Where("tenant_id = ? AND conversation_id = ? AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
 			tenantID, conversation.ID, through.Add(-catalogimage.ImageLifetime), through).
 		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.webhook.cqa_signature_verified')) = 'true'").
@@ -129,10 +134,10 @@ func recentCatalogImageToolMessages(ctx context.Context, tenantID, channelID, co
 			messageID = "oa-image-" + hex.EncodeToString(digest[:8])
 		}
 		sender := "khách"
-		if staffSender {
+		switch {
+		case row.StaffAsker || (staffSender && row.SenderType != "agent"):
 			sender = chatmemory.SenderLabel(true)
-		}
-		if row.SenderType == "agent" {
+		case row.SenderType == "agent":
 			sender = "nhân viên"
 		}
 		messages = append(messages, catalogimage.Message{ID: messageID, Sender: sender, SentAt: row.SentAt, URLs: urls})

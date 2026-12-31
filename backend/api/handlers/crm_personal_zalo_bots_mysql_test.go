@@ -143,9 +143,10 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		t.Helper()
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		var access engine.ZaloGroupAccess
-		stopped := enforcePersonalZaloGroupAccess(c, t.Context(), personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID,
+		req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID,
 			AccountExternalID: channel.ExternalID, ThreadType: personalZaloThreadGroup, ThreadID: groupID, SenderID: senderID,
-			SenderChannelID: senderChannelID, SentAt: time.Now()}, &access)
+			SenderChannelID: senderChannelID, SentAt: time.Now()}
+		stopped := stopPersonalZaloSibling(c, t.Context(), req) || enforcePersonalZaloGroupAccess(c, t.Context(), req, &access)
 		if stopped && c.Writer.Status() != http.StatusNoContent {
 			t.Fatalf("group turn failed with %d", c.Writer.Status())
 		}

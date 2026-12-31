@@ -22,12 +22,22 @@ func TestWebhookTime(t *testing.T) {
 	}
 }
 
-func TestChatMemoryTurnAgentType(t *testing.T) {
-	if got := chatMemoryTurn("t", "c", "s", "u", "", "", "", "", nil, true).AgentType; got != "private" {
-		t.Fatalf("staff 1:1 = %s", got)
-	}
-	if got := chatMemoryTurn("t", "c", "s", "u", "g", "", "", "", nil, false).AgentType; got != "public" {
-		t.Fatalf("group = %s", got)
+func TestChatMemoryTurnTellsStaffFromCustomers(t *testing.T) {
+	for _, tc := range []struct {
+		name, group  string
+		staff        bool
+		agentType    string
+		staffInGroup bool
+	}{
+		{"staff 1:1", "", true, "private", false},
+		{"customer 1:1", "", false, "public", false},
+		{"staff in a group", "g", true, "public", true},
+		{"customer in a group", "g", false, "public", false},
+	} {
+		got := chatMemoryTurn("t", "c", "s", "u", tc.group, "", "", "", nil, tc.staff)
+		if got.AgentType != tc.agentType || got.StaffInGroup != tc.staffInGroup {
+			t.Errorf("%s = %s, staff in group %v", tc.name, got.AgentType, got.StaffInGroup)
+		}
 	}
 }
 

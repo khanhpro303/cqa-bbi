@@ -52,6 +52,7 @@
             </v-card>
           </v-col>
         </v-row>
+        <p v-if="r.zalo.customers_only" class="text-caption text-medium-emphasis mb-3">Chỉ tính chat với khách, không tính chat của nhân viên với bot và nhóm nội bộ.</p>
         <v-card v-if="r.zalo.overview" variant="tonal" color="primary" class="pa-4 mb-4">
           <div class="text-subtitle-2 mb-1">Tổng quan</div>
           <div v-ascii-reveal="r.zalo.overview" class="text-body-2" style="white-space: pre-wrap">{{ r.zalo.overview }}</div>

@@ -1104,9 +1104,10 @@ func (c dongNghiepCaller) noteWrite(ctx context.Context, receipt string) {
 }
 
 // ensureDongNghiepCaller checks again, at the time of the call, that the
-// personal Zalo chat is approved (the OA inbox is verified per message).
+// personal Zalo chat is approved (the OA inbox is verified per message, and an
+// Internbot answers its staff in any chat).
 func ensureDongNghiepCaller(ctx context.Context, caller dongNghiepCaller, now time.Time) error {
-	if caller.scope.channel.ChannelType != "personal_zalo_import" {
+	if caller.scope.channel.ChannelType != "personal_zalo_import" || caller.scope.internbot {
 		return nil
 	}
 	approved, err := personalZaloThreadApproved(ctx, caller.req(now))

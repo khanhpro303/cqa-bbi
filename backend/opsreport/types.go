@@ -31,11 +31,14 @@ type Report struct {
 
 // ZaloSection covers every Zalo chat with activity in the day.
 type ZaloSection struct {
-	Included bool        `json:"included"`
-	Overview string      `json:"overview"`
-	Totals   ZaloTotals  `json:"totals"`
-	Chats    []ZaloChat  `json:"chats"`
-	Channels []ChannelID `json:"channels"`
+	Included bool `json:"included"`
+	// CustomersOnly: chats among colleagues are left out. Reports saved before
+	// that was so do not say it.
+	CustomersOnly bool        `json:"customers_only"`
+	Overview      string      `json:"overview"`
+	Totals        ZaloTotals  `json:"totals"`
+	Chats         []ZaloChat  `json:"chats"`
+	Channels      []ChannelID `json:"channels"`
 }
 
 // ChannelID names a channel the report read.

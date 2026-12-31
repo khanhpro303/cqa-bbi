@@ -20,7 +20,7 @@ func HandleZaloOADongNghiep(ctx context.Context, turn workers.ZaloOAInboxTurn) (
 		SenderID: turn.SenderID, ThreadType: personalZaloThreadUser, ThreadID: turn.SenderID,
 		MessageID: turn.MessageID, Text: turn.Text, SentAt: turn.SentAt, SourceAttachments: turn.Attachments, Mentions: turn.Mentions,
 	}
-	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "zalo_oa")
+	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "zalo_oa", dongNghiepChannelEnabled)
 	if err != nil || channel.ID == "" {
 		return false, err
 	}

@@ -1,12 +1,16 @@
 package handlers
 
 import (
+	"fmt"
+	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
@@ -198,5 +202,61 @@ func TestOnboardingCountsASavedAIKeyMySQL(t *testing.T) {
 				t.Fatal("another company counts this key")
 			}
 		})
+	}
+}
+
+// The overview counts chats with customers. What colleagues write to the bots
+// and among themselves is in none of its numbers, on the page or for the
+// assistant that reads it out.
+func TestOverviewLeavesColleaguesOutMySQL(t *testing.T) {
+	tenant := connectAgentsConsoleMySQL(t)
+	now := time.Now()
+	save := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			if err := db.DB.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() {
+		for _, model := range []any{&models.Message{}, &models.Conversation{}, &models.CRMGroup{}, &models.ZaloWhitelist{}, &models.Channel{}} {
+			db.DB.Unscoped().Where("tenant_id = ?", tenant).Delete(model)
+		}
+	})
+	channel := func(kind string) string {
+		id := pkg.NewUUID()
+		save(&models.Channel{ID: id, TenantID: tenant, Name: kind, ChannelType: kind, ExternalID: id, CredentialsEncrypted: []byte("x"), Metadata: "{}", IsActive: true})
+		return id
+	}
+	oa, bot, page := channel("zalo_oa"), channel("personal_zalo_import"), channel("facebook")
+	save(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa, ZaloUserID: "staff", Name: "Hòa", Status: "active"},
+		&models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: bot, Name: "Kho", ZaloGroupID: "room", BotInternal: true})
+	for _, chat := range [][2]string{{oa, "staff"}, {bot, "group:room"}, {oa, "customer"}, {bot, "user:7"}, {page, "staff"}} {
+		id := pkg.NewUUID()
+		save(&models.Conversation{ID: id, TenantID: tenant, ChannelID: chat[0], ExternalConversationID: chat[1], ExternalUserID: chat[1], LastMessageAt: &now, Metadata: "{}"})
+		for _, sender := range []string{"customer", "agent"} {
+			save(&models.Message{ID: pkg.NewUUID(), TenantID: tenant, ConversationID: id, ExternalMessageID: pkg.NewUUID(), SenderType: sender, Content: "x", Attachments: "[]", RawData: "{}", SentAt: now})
+		}
+	}
+
+	w, home := agentsTestRequest(t, GetDashboard, http.MethodGet, "", tenant, "owner", nil)
+	if w.Code != http.StatusOK || home["total_conversations"] != 3.0 {
+		t.Fatalf("overview = %d %v", w.Code, home["total_conversations"])
+	}
+	channels := map[string]any{}
+	for _, row := range home["conversations_by_channel"].([]any) {
+		channels[row.(map[string]any)["channel_type"].(string)] = row.(map[string]any)["count"]
+	}
+	if want := map[string]any{"zalo_oa": 1.0, "personal_zalo_import": 1.0, "facebook": 1.0}; !maps.Equal(channels, want) {
+		t.Errorf("by channel = %v, want %v", channels, want)
+	}
+	days := home["messages_by_day"].([]any)
+	if day := days[len(days)-1].(map[string]any); len(days) != 1 || day["count"] != 6.0 || day["chat_count"] != 3.0 || fmt.Sprint(day["reply_count"]) != "3" {
+		t.Errorf("messages by day = %v", days)
+	}
+	read, err := readAppOverview(t.Context(), appReadInput{appReadPerson: appReadPerson{tenantID: tenant}, args: map[string]string{}, now: now})
+	if err != nil || fmt.Sprint(read["conversations"]) != "3" {
+		t.Errorf("read by the assistant = %v, error %v", read, err)
 	}
 }

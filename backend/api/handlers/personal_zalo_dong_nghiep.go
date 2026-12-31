@@ -41,24 +41,37 @@ type dongNghiepScope struct {
 	channel models.Channel
 	agent   agents.Agent
 	binding string
+	// internbot: the channel is an Internbot that answers this staff member
+	// itself (internbotWorkMCPScope), not a bot that answers customers.
+	internbot bool
+}
+
+// serves reports whether channel still answers staff the way the scope says.
+func (s dongNghiepScope) serves(channel models.Channel) bool {
+	if s.internbot {
+		return internbotAnswersStaff(channel)
+	}
+	return dongNghiepChannelEnabled(channel)
 }
 
 func loadDongNghiepScope(ctx context.Context, req personalZaloChatbotRequest) (dongNghiepScope, bool, error) {
-	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "personal_zalo_import")
+	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "personal_zalo_import", dongNghiepChannelEnabled)
 	if err != nil || channel.ID == "" {
 		return dongNghiepScope{}, false, err
 	}
 	return dongNghiepScopeForChannel(ctx, channel)
 }
 
-func loadDongNghiepChannel(database *gorm.DB, req personalZaloChatbotRequest, channelType string) (models.Channel, error) {
+// loadDongNghiepChannel is the channel of req when it is active and open
+// accepts it, else an empty one.
+func loadDongNghiepChannel(database *gorm.DB, req personalZaloChatbotRequest, channelType string, open func(models.Channel) bool) (models.Channel, error) {
 	var channel models.Channel
 	err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND external_id = ?",
 		req.ChannelID, req.TenantID, channelType, true, req.AccountExternalID).Take(&channel).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return models.Channel{}, nil
 	}
-	if err != nil || !dongNghiepChannelEnabled(channel) {
+	if err != nil || !open(channel) {
 		return models.Channel{}, err
 	}
 	if channelType == "personal_zalo_import" && !personalZaloIdentityAccountMatches(channel, req) {
@@ -215,7 +228,7 @@ func recordDongNghiepInbox(ctx context.Context, scope dongNghiepScope, sender st
 	if err != nil || userID == "" {
 		return false, err
 	}
-	files = casework.NormalizeAttachments(files)
+	files = casework.StaffAttachments(files)
 	if len(files) == 0 && len(mentions) == 0 {
 		return true, nil
 	}
@@ -316,7 +329,8 @@ func saveDongNghiepSession(database *gorm.DB, previous uint64, row models.DongNg
 var dongNghiepStatusLabels = map[string]string{"open": "Cần làm", "in_progress": "Đang làm", "resolved": "Đã xong", "cancelled": "Đã hủy"}
 
 // dongNghiepStaffUser resolves a current tenant member through an active,
-// channel-bound staff whitelist or a verified identity link. Ambiguity fails closed.
+// channel-bound staff whitelist, a verified identity link or their own Zalo.
+// Ambiguity fails closed.
 func dongNghiepStaffUser(database *gorm.DB, channel models.Channel, sender string, lock bool) (string, error) {
 	lockRows := func(query *gorm.DB) *gorm.DB {
 		if lock {
@@ -336,13 +350,20 @@ func dongNghiepStaffUser(database *gorm.DB, channel models.Channel, sender strin
 		err = lockRows(personalZaloIdentityLinks(database, channel)).
 			Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL", personalZaloStaffIdentity, sender).
 			Pluck("target_id", &targetIDs).Error
-		if err != nil || len(targetIDs) == 0 {
-			return "", err
-		}
-		err = lockRows(personalZaloStaffOptions(database, channel)).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
-			Where("zalo_whitelist.id IN ?", targetIDs).Find(&staff).Error
 		if err != nil {
 			return "", err
+		}
+		if len(targetIDs) > 0 {
+			err = lockRows(personalZaloStaffOptions(database, channel)).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
+				Where("zalo_whitelist.id IN ?", targetIDs).Find(&staff).Error
+			if err != nil {
+				return "", err
+			}
+		}
+		if len(staff) == 0 {
+			if staff, err = ownZaloStaff(database, channel, sender, lock); err != nil {
+				return "", err
+			}
 		}
 	}
 	userIDs := map[string]struct{}{}
@@ -369,7 +390,7 @@ func dongNghiepStaffUser(database *gorm.DB, channel models.Channel, sender strin
 
 func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope dongNghiepScope, userID string) error {
 	locked := tx.Clauses(clause.Locking{Strength: "SHARE"})
-	channel, err := loadDongNghiepChannel(locked.Session(&gorm.Session{}), req, scope.channel.ChannelType)
+	channel, err := loadDongNghiepChannel(locked.Session(&gorm.Session{}), req, scope.channel.ChannelType, scope.serves)
 	if err != nil {
 		return err
 	}
@@ -391,6 +412,8 @@ func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope d
 
 // confirmDongNghiepChannel checks inside a write that the same Đồng nghiệp
 // agent still serves the channel, just read as channel, and the chat of req.
+// Approving chats is for a bot that answers customers: an Internbot answers
+// its staff without it.
 func confirmDongNghiepChannel(tx *gorm.DB, channel models.Channel, req personalZaloChatbotRequest, scope dongNghiepScope) error {
 	locked := tx.Clauses(clause.Locking{Strength: "SHARE"})
 	active, err := agentswitch.Enabled(locked.Session(&gorm.Session{}), req.TenantID)
@@ -400,7 +423,7 @@ func confirmDongNghiepChannel(tx *gorm.DB, channel models.Channel, req personalZ
 	if !active {
 		return casework.ErrManagedForbidden
 	}
-	if channel.ChannelType == "personal_zalo_import" {
+	if channel.ChannelType == "personal_zalo_import" && !scope.internbot {
 		approved, err := personalZaloThreadApprovedFor(locked.Session(&gorm.Session{}), req)
 		if err != nil {
 			return err

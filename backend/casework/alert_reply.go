@@ -118,7 +118,7 @@ var alertReplyTxOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 func RecordAlertReply(ctx context.Context, input AlertReply) (AlertReplyResult, error) {
 	input.QuotedID, input.TurnID = strings.TrimSpace(input.QuotedID), strings.TrimSpace(input.TurnID)
 	input.Text = clip(strings.TrimSpace(input.Text), 6000)
-	input.Attachments = NormalizeAttachments(input.Attachments)
+	input.Attachments = StaffAttachments(input.Attachments)
 	if input.Text == "" && len(input.Attachments) > 0 {
 		input.Text = "Gửi ảnh hoặc tệp đính kèm."
 	}

@@ -221,6 +221,9 @@ func personalZaloComplaintMentions(req personalZaloChatbotRequest) []engine.Inte
 
 func buildPersonalZaloWorkTurn(channel models.Channel, req personalZaloChatbotRequest, attachments []models.WorkAttachmentSource, source, ref, history, action string, options personalZaloInternalWorkOptions) engine.InternalWorkTurn {
 	text := redactPersonalZaloInternbotSecrets(req.Text)
+	if req.fromStaff() {
+		attachments = casework.StaffAttachments(attachments)
+	}
 	hasVideo := personalZaloHasVideo(attachments)
 	if strings.TrimSpace(text) == "" {
 		text = "[Ảnh đính kèm]"
@@ -425,6 +428,9 @@ func personalZaloRecordQuotes(ctx context.Context, channel models.Channel, req *
 	var outcomes []casework.Result
 	for _, quoted := range turns {
 		attachments := personalZaloWorkAttachments(quoted.req)
+		if quoted.req.fromStaff() {
+			attachments = casework.StaffAttachments(attachments)
+		}
 		text := strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text))
 		if text == "" && len(attachments) > 0 {
 			text = "[Ảnh đính kèm]"

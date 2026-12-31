@@ -311,8 +311,12 @@ func pendingQCCandidates(ctx context.Context, job models.Job) ([]staleQCCandidat
 	if err := json.Unmarshal([]byte(job.InputChannelIDs), &channelIDs); err != nil {
 		return nil, fmt.Errorf("invalid input_channel_ids: %w", err)
 	}
+	internal, err := db.InternalConversations(db.DB.WithContext(ctx), job.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("chats among colleagues: %w", err)
+	}
 	var candidates []staleQCCandidate
-	err := db.DB.WithContext(ctx).Table("conversations AS c").
+	err = db.WithCustomers(db.DB.WithContext(ctx).Table("conversations AS c"), "c.id", internal).
 		Select("c.id, c.last_message_at, j.id AS evaluation_id, j.created_at AS evaluated_at, j.detail").
 		Joins(`LEFT JOIN job_results AS j ON j.id = (
 			SELECT newest.id FROM job_results AS newest
@@ -523,13 +527,22 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 		}
 	}
 
-	// Fetch conversations with messages in time range
+	// Fetch conversations with messages in time range. A job judges how customers
+	// are served, so it leaves out what colleagues write to each other.
+	chats, err := db.LoadInternalChats(db.DB.WithContext(ctx), job.TenantID)
+	if err != nil {
+		return a.failRun(&run, fmt.Errorf("chats among colleagues: %w", err))
+	}
 	var conversations []models.Conversation
 	q := db.DB.Where("tenant_id = ?", job.TenantID)
 	if conversationIDs != nil {
 		q = q.Where("id IN ?", conversationIDs)
 	} else {
-		q = q.Where("channel_id IN ?", channelIDs)
+		internal, err := chats.Conversations(db.DB.WithContext(ctx), job.TenantID)
+		if err != nil {
+			return a.failRun(&run, fmt.Errorf("chats among colleagues: %w", err))
+		}
+		q = db.WithCustomers(q.Where("channel_id IN ?", channelIDs), "id", internal)
 	}
 	if !since.IsZero() {
 		q = q.Where("last_message_at > ?", since)
@@ -597,7 +610,7 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 	firstAIErr := ""
 
 	if batchMode {
-		issuesFound, passCount, analyzedCount, errorCount, firstAIErr = a.runBatchMode(ctx, provider, job, run, conversations, transcriptSince, batchSize, systemPrompt)
+		issuesFound, passCount, analyzedCount, errorCount, firstAIErr = a.runBatchMode(ctx, provider, job, run, conversations, chats.Zalos, transcriptSince, batchSize, systemPrompt)
 	} else {
 
 		for _, conv := range conversations {
@@ -609,13 +622,8 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 			default:
 			}
 
-			// Load messages
-			var messages []models.Message
-			mq := db.DB.Where("conversation_id = ?", conv.ID)
-			if !transcriptSince.IsZero() {
-				mq = mq.Where("sent_at > ?", transcriptSince)
-			}
-			if err := mq.Order("sent_at ASC").Find(&messages).Error; err != nil {
+			messages, err := transcriptMessages(conv, transcriptSince, chats.Zalos)
+			if err != nil {
 				errorCount++
 				if firstAIErr == "" {
 					firstAIErr = fmt.Sprintf("load messages: %v", err)
@@ -1392,8 +1400,28 @@ func mapBatchResults(conversationIDs []string, results []json.RawMessage) ([]map
 	return mapped, len(conversationIDs) - len(mapped)
 }
 
+// transcriptMessages are the messages of a conversation a job reads. An imported
+// or synced group keeps what a colleague wrote there as the customer's: the job
+// reads it as staff's.
+func transcriptMessages(conv models.Conversation, since time.Time, ours db.CompanyZalos) ([]models.Message, error) {
+	query := db.DB.Where("conversation_id = ?", conv.ID)
+	if !since.IsZero() {
+		query = query.Where("sent_at > ?", since)
+	}
+	var messages []models.Message
+	if err := query.Order("sent_at ASC").Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	for i := range messages {
+		if ours.Wrote(conv.ChannelID, messages[i]) {
+			messages[i].SenderType = "agent"
+		}
+	}
+	return messages, nil
+}
+
 // runBatchMode processes conversations in batches of batchSize, sending multiple conversations per AI call.
-func (a *Analyzer) runBatchMode(ctx context.Context, provider ai.AIProvider, job models.Job, run models.JobRun, conversations []models.Conversation, since time.Time, batchSize int, systemPrompt string) (issuesFound, passCount, analyzedCount, errorCount int, firstErr string) {
+func (a *Analyzer) runBatchMode(ctx context.Context, provider ai.AIProvider, job models.Job, run models.JobRun, conversations []models.Conversation, ours db.CompanyZalos, since time.Time, batchSize int, systemPrompt string) (issuesFound, passCount, analyzedCount, errorCount int, firstErr string) {
 	if systemPrompt == "" {
 		return
 	}
@@ -1406,12 +1434,8 @@ func (a *Analyzer) runBatchMode(ctx context.Context, provider ai.AIProvider, job
 	}
 	var prepared []convWithTranscript
 	for _, conv := range conversations {
-		var messages []models.Message
-		bmq := db.DB.Where("conversation_id = ?", conv.ID)
-		if !since.IsZero() {
-			bmq = bmq.Where("sent_at > ?", since)
-		}
-		if err := bmq.Order("sent_at ASC").Find(&messages).Error; err != nil {
+		messages, err := transcriptMessages(conv, since, ours)
+		if err != nil {
 			errorCount++
 			if firstErr == "" {
 				firstErr = fmt.Sprintf("load messages: %v", err)

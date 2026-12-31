@@ -3178,11 +3178,8 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			//    shops returns one profile per shop so the LLM can present them
 			//    grouped by mã/tên cửa hàng.
 			ownCodes := resolveOwnCustomerCodes(permCtx, tenantID)
-			if len(ownCodes) == 0 && permCtx.ZaloUserID != "" && !permCtx.PersonalZalo {
-				var customerRec models.ZaloCustomer
-				if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", tenantID, permCtx.ZaloUserID, "approved").First(&customerRec).Error; err == nil {
-					ownCodes = db.GetZaloCustomerCodes(tenantID, customerRec.ID, customerRec.CustomerCode)
-				}
+			if len(ownCodes) == 0 {
+				ownCodes = zaloSenderCustomerCodes(c.Request.Context(), permCtx, tenantID)
 			}
 
 			if len(ownCodes) > 0 {

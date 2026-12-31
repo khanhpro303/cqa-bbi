@@ -33,12 +33,22 @@ func DongNghiepNow(tenantID string, now time.Time) (string, string) {
 // Việc nội bộ) to a staff agent's prompt. sender is the verified staff
 // member's name.
 func AppendInternalWorkGuide(prompt, tenantID, sender string, now time.Time) string {
+	return appendWorkGuide(prompt, tenantID, PromptInternalWorkGuide, sender, now)
+}
+
+// AppendInternbotWorkGuide is AppendInternalWorkGuide for a staff member who
+// writes 1:1 to an Internbot, where only looking up and updating is possible.
+func AppendInternbotWorkGuide(prompt, tenantID, sender string, now time.Time) string {
+	return appendWorkGuide(prompt, tenantID, PromptInternalWorkInternbot, sender, now)
+}
+
+func appendWorkGuide(prompt, tenantID, key, sender string, now time.Time) string {
 	current, zone := DongNghiepNow(tenantID, now)
 	sender = strings.Join(strings.Fields(sender), " ")
 	if sender == "" {
 		sender = "nhân viên đã xác thực"
 	}
-	guide := BuildTaskPrompt(tenantID, PromptInternalWorkGuide, map[string]string{
+	guide := BuildTaskPrompt(tenantID, key, map[string]string{
 		"now": current, "timezone": zone, "sender": sender,
 	})
 	if strings.TrimSpace(prompt) == "" {

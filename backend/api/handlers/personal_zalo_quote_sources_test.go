@@ -62,7 +62,7 @@ func TestPersonalZaloQuoteSourcesFollowArchivedChainIntoBothBotPrompts(t *testin
 func TestPersonalZaloQuoteVideoReachesBotContextWithoutExposingSourceURL(t *testing.T) {
 	previous := describePersonalZaloVideo
 	t.Cleanup(func() { describePersonalZaloVideo = previous })
-	describePersonalZaloVideo = func(_ context.Context, _ *config.Config, _, _, sourceURL, caption string) (string, error) {
+	describePersonalZaloVideo = func(_ context.Context, _ *config.Config, _, _, sourceURL, caption string, _ bool) (string, error) {
 		if sourceURL != testPersonalVideoURL || caption != "Kiểm tra giúp em clip này" {
 			t.Fatalf("unexpected quoted video request: %q, %q", sourceURL, caption)
 		}

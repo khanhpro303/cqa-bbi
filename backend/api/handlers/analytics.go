@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -89,8 +90,12 @@ func (f aiCostFilter) rows(database *gorm.DB) *gorm.DB {
 		case value == "":
 			q = q.Where("COALESCE(" + column + ", '') = ''")
 		case name == "employee":
-			q = q.Where("(sender_external_id = ? OR sender_external_id IN (SELECT zalo_user_id FROM zalo_whitelist"+
-				" WHERE tenant_id = ? AND user_id <> '' AND zalo_user_id <> '' GROUP BY zalo_user_id HAVING MAX(user_id) = ?))", value, f.tenantID, value)
+			staff, err := loadAICostStaff(database, f.tenantID)
+			if err != nil {
+				_ = q.AddError(err)
+				continue
+			}
+			q = staff.calls(q, value)
 		default:
 			// To the letter, as the parts are told apart (readAICost).
 			q = q.Where("BINARY "+column+" = BINARY ?", value)
@@ -99,17 +104,50 @@ func (f aiCostFilter) rows(database *gorm.DB) *gorm.DB {
 	return q
 }
 
-// aiCostStaff is the app account behind each Zalo ID of the staff: a member
-// has one ID per Zalo they chat with and one in the app, and is one person.
-func aiCostStaff(database *gorm.DB, tenantID string) (map[string]string, error) {
-	var list []models.ZaloWhitelist
-	err := database.Select("zalo_user_id", "MAX(user_id) AS user_id").Where("tenant_id = ? AND user_id <> '' AND zalo_user_id <> ''", tenantID).
-		Group("zalo_user_id").Find(&list).Error
-	staff := make(map[string]string, len(list))
-	for _, person := range list {
-		staff[person.ZaloUserID] = person.UserID
+// aiCostStaff tells which member a sender in the log is: one has an ID per Zalo
+// they chat with and one in the app, and is one person.
+type aiCostStaff struct {
+	// onChannel are the Zalos of staff as the channels number them, now.
+	onChannel db.CompanyZalos
+	// byZalo are the staff records of any time, for older calls.
+	byZalo map[string]string
+}
+
+func loadAICostStaff(database *gorm.DB, tenantID string) (aiCostStaff, error) {
+	zalos, err := db.LoadCompanyZalos(database, tenantID)
+	if err != nil {
+		return aiCostStaff{}, err
 	}
-	return staff, err
+	maps.DeleteFunc(zalos, func(_ db.ZaloPlace, userID string) bool { return userID == "" })
+	var list []models.ZaloWhitelist
+	if err := database.Select("zalo_user_id", "MAX(user_id) AS user_id").Where("tenant_id = ? AND user_id <> '' AND zalo_user_id <> ''", tenantID).
+		Group("zalo_user_id").Find(&list).Error; err != nil {
+		return aiCostStaff{}, err
+	}
+	staff := aiCostStaff{onChannel: zalos, byZalo: make(map[string]string, len(list))}
+	for _, person := range list {
+		staff.byZalo[person.ZaloUserID] = person.UserID
+	}
+	return staff, nil
+}
+
+// person is the member behind a sender, or the sender when it is none.
+func (s aiCostStaff) person(channelID, sender string) string {
+	return cmp.Or(s.onChannel[db.ZaloPlace{ChannelID: channelID, Number: sender}], s.byZalo[sender], sender)
+}
+
+// calls narrows the log to those of one person, as person tells them.
+func (s aiCostStaff) calls(q *gorm.DB, person string) *gorm.DB {
+	theirs := maps.Clone(s.onChannel)
+	maps.DeleteFunc(theirs, func(_ db.ZaloPlace, userID string) bool { return userID != person })
+	senders := []string{person}
+	for sender, userID := range s.byZalo {
+		if userID == person {
+			senders = append(senders, sender)
+		}
+	}
+	const place = "(COALESCE(channel_id, ''), sender_external_id)"
+	return q.Where("("+place+" IN ? OR (sender_external_id IN ? AND "+place+" NOT IN ?))", theirs.Places(), senders, s.onChannel.Places())
 }
 
 // aiCostSum is what a group of calls came to.
@@ -188,7 +226,7 @@ const aiCostQuery = "/*+ MAX_EXECUTION_TIME(20000) */ created_at, COALESCE(sourc
 // readAICost adds the calls of a slice up in one pass over the log. Finding
 // the calls is what takes time, so one query per split would cost a multiple.
 func readAICost(database *gorm.DB, f aiCostFilter, p aiCostPeriod, buckets []sepayCashflowBucket) (*aiCostReading, error) {
-	staff, err := aiCostStaff(database, f.tenantID)
+	staff, err := loadAICostStaff(database, f.tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +258,7 @@ func readAICost(database *gorm.DB, f aiCostFilter, p aiCostPeriod, buckets []sep
 		reading.total.add(call)
 		purpose := aiCostPurposeOf(aiCostPurposeKey(source, agentType, task))
 		// Its key on each of aiCostDimensions, and what else names or draws it.
-		for i, part := range [...][2]string{{purpose.Area}, {purpose.Key}, {cmp.Or(staff[sender], sender), senderName}, {agent}, {channel}, {model, provider}} {
+		for i, part := range [...][2]string{{purpose.Area}, {purpose.Key}, {staff.person(channel, sender), senderName}, {agent}, {channel}, {model, provider}} {
 			parts := reading.parts[aiCostDimensions[i]]
 			row := parts[part[0]]
 			if row == nil {

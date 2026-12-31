@@ -286,10 +286,12 @@ export class GatewayStore {
 
       // An old record of the account can be left from a channel that is gone, so it comes last.
       const rank = (other: GatewayAccountRecord) => (other.syncBlockedReason ? 2 : 0) + (other.status === 'connected' ? 0 : 1);
-      message.senderChannelId = message.isSelf ? undefined : Object.values(state.accounts)
+      const writer = message.isSelf ? undefined : Object.values(state.accounts)
         .filter((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
           isAccountOwner(other, message.senderGlobalId))
-        .sort((a, b) => rank(a) - rank(b))[0]?.channelId;
+        .sort((a, b) => rank(a) - rank(b))[0];
+      message.senderChannelId = writer?.channelId;
+      message.senderAccountId = writer?.accountExternalId || undefined;
 
       const threadKey = buildThreadKey(message.threadType, message.threadId);
       const sentAt = new Date(message.timestamp || Date.now()).toISOString();

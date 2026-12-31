@@ -131,7 +131,7 @@ func TestPersonalZaloDongNghiepAgentToolsMySQL(t *testing.T) {
 		zalo           string
 		served, linked bool
 	}{{managerZalo, true, true}, {unlinkedZalo, false, false}} {
-		if served, linked := personalZaloInternalWorkServed(ctx, channel, personalZaloChatbotRequest{SenderID: tc.zalo}, turnPlan); served != tc.served || linked != tc.linked {
+		if served, linked := personalZaloInternalWorkServed(ctx, channel, personalZaloChatbotRequest{SenderID: tc.zalo}, turnPlan, false); served != tc.served || linked != tc.linked {
 			t.Fatalf("%s: served=%v linked=%v", tc.zalo, served, linked)
 		}
 		// One recognition: the 1:1 turn and the transactional recheck agree.

@@ -82,25 +82,26 @@ func allowedImageURL(u string) bool { return customercases.AllowedImageURL(u) }
 var downloadImage = zaloimage.NewDownloader(allowedImageURL)
 
 // describeImage is replaced in tests.
-var describeImage = func(ctx context.Context, tenantID, channelID string, img ai.ImageInput, caption string) (string, error) {
+var describeImage = func(ctx context.Context, tenantID, channelID string, img ai.ImageInput, caption string, staff bool) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err
 	}
-	return zaloimage.Describe(ctx, cfg, tenantID, channelID, img, caption)
+	return zaloimage.Describe(ctx, cfg, tenantID, channelID, img, caption, staff)
 }
 
-var describeVideo = func(ctx context.Context, tenantID, channelID, sourceURL, caption string) (string, error) {
+var describeVideo = func(ctx context.Context, tenantID, channelID, sourceURL, caption string, staff bool) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err
 	}
-	return zaloimage.DescribeVideo(ctx, cfg, tenantID, channelID, sourceURL, caption)
+	return zaloimage.DescribeVideo(ctx, cfg, tenantID, channelID, sourceURL, caption, staff)
 }
 
 // readInboundImages downloads and reads the images of a message, in
 // parallel. An image that cannot be read keeps its URL with no description.
-func readInboundImages(ctx context.Context, tenantID, channelID string, urls []string, caption string, archive func(context.Context, string, ai.ImageInput) (string, error)) []inboundImage {
+// staff: staff sent them, in their own chat or in a group.
+func readInboundImages(ctx context.Context, tenantID, channelID string, urls []string, caption string, staff bool, archive func(context.Context, string, ai.ImageInput) (string, error)) []inboundImage {
 	if len(urls) == 0 {
 		return nil
 	}
@@ -127,7 +128,7 @@ func readInboundImages(ctx context.Context, tenantID, channelID string, urls []s
 				}
 				out[i].ImageID = id
 			}
-			desc, err := describeImage(ctx, tenantID, channelID, img, caption)
+			desc, err := describeImage(ctx, tenantID, channelID, img, caption, staff)
 			if err != nil {
 				log.Printf("[image-reader] read failed: %v", err)
 				return
@@ -139,8 +140,8 @@ func readInboundImages(ctx context.Context, tenantID, channelID string, urls []s
 	return out
 }
 
-// imagesText is what the bot reads for the images in a message. staff: they
-// come from staff in their own chat (chatmemory.MediaLine).
+// imagesText is what the bot reads for the images in a message. staff: staff
+// sent them (chatmemory.MediaLine).
 func imagesText(images []inboundImage, staff bool) string {
 	var lines []string
 	for _, im := range images {
@@ -162,7 +163,7 @@ func imageAttachments(images []inboundImage) []customercases.ImageAttachment {
 	return out
 }
 
-func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []string, caption string) []inboundVideo {
+func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []string, caption string, staff bool) []inboundVideo {
 	if len(urls) == 0 {
 		return nil
 	}
@@ -175,7 +176,7 @@ func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []s
 		wg.Add(1)
 		go func(i int, url string) {
 			defer wg.Done()
-			description, err := describeVideo(ctx, tenantID, channelID, url, caption)
+			description, err := describeVideo(ctx, tenantID, channelID, url, caption, staff)
 			if err != nil {
 				log.Printf("[video-reader] read failed: %v", err)
 				return

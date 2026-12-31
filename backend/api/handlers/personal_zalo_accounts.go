@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/contracts"
@@ -100,6 +101,13 @@ func PutPersonalZaloAccountOwners(c *gin.Context) {
 			return err
 		}
 		if latest.Metadata, err = markStaffZalo(latest.Metadata, staff); err != nil {
+			return err
+		}
+		// Whoever the accounts that know this Zalo take it for, counts from now
+		// (agents.PersonalChat).
+		if err := tx.Model(&models.PersonalZaloIdentityLink{}).
+			Where("tenant_id = ? AND kind = ? AND target_id = ?", latest.TenantID, models.PersonalZaloSiblingIdentity, latest.ID).
+			Update("verified_at", time.Now().UTC()).Error; err != nil {
 			return err
 		}
 		return tx.Model(&latest).Update("metadata", latest.Metadata).Error

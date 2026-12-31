@@ -1,5 +1,21 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Bot và báo cáo không còn nhầm nhân viên với khách
+
+**Số liệu thay đổi:** Trang chủ, Báo cáo vận hành, tác vụ chấm hội thoại và danh sách chờ trả lời nay chỉ tính chat với khách. Số mới thường **thấp hơn** số trước ngày cập nhật, không phải do ít khách hơn. Báo cáo đã lưu không tự tính lại.
+
+- **[Trang chủ](/usage/dashboard)** và câu trả lời của bot về [số liệu trong app](/admin/app-read): không tính chat của nhân viên với bot và nhóm nội bộ.
+- **[Báo cáo vận hành](/usage/ops-reports#doc-bao-cao-zalo)**: trong nhóm khách, tin của nhân viên tính là tin nhân viên. Khiếu nại và đơn nhân viên ghi hộ khách vẫn có. Một cuộc chat trên Zalo cá nhân có phiên bot hoặc khiếu nại không còn bị liệt kê thành hai dòng, và nhóm có tên, mã khách theo CRM.
+- **Tác vụ chấm hội thoại**: không chấm chat nội bộ, và đọc đúng tin nào là của nhân viên. Kết quả đã chấm trước đây vẫn giữ.
+- **[Nhật ký chi phí](/usage/cost-logs)**: gộp đúng về từng nhân viên, kể cả khi họ nhắn từ Zalo đã liên kết trên từng bot hoặc Zalo riêng.
+- **[Zalo riêng của nhân viên](/usage/personal-zalo#zalo-nay-cua-ai)**: bot trên Zalo cá nhân tự nhận ra, trong nhóm lẫn chat riêng, và áp dụng đúng quyền của nhân viên đó. Trước đây bot xem họ là khách của nhóm hoặc người lạ.
+- **Người vừa là nhân viên vừa là khách đã duyệt** trên Zalo OA: khi nhắn với vai nhân viên, bot không còn lấy tên và mã khách của họ. Nhân viên có phạm vi ERP "của mình" vì vậy không còn xem được dữ liệu qua mã khách riêng.
+- **Nhân viên gọi bot trong nhóm khách**: lời, ảnh và video của họ không còn được ghi là của khách, không bị chọn làm ảnh khiếu nại của khách. Nhãn ảnh trong khiếu nại và việc nội bộ đổi thành tên trung tính.
+- **Gán vận đơn qua Zalo**: ghi đúng tên người gán, kể cả khi họ chưa có tài khoản CQA. Các dòng cũ vẫn ghi là AI.
+- **Khung mới [Chưa liên kết trên bot này](/usage/personal-zalo#nhan-vien-chua-lien-ket)** ở tab **Nhân viên và khách** cho biết ai còn bị bot xem là người lạ. Bấm tên để liên kết.
+- **[Internbot](/admin/dong-nghiep#internbot)**: nhân viên nhắn riêng tra được việc và báo tiến độ, **ghi thật** vào Việc nội bộ. Lời dặn cho bot viết riêng cho đồng nghiệp, không còn như soạn cho khách. Giao việc mới, đơn hàng và khiếu nại không đổi.
+- **[Gửi mail cho khách](/admin/customer-email) qua Internbot** chạy lại trên kênh đang bật ghi khiếu nại. Trước đây bị từ chối nhầm.
+
 ## 31/12/2026 · Gỡ Langflow khỏi giao diện, chuyển agent bằng một nút
 
 - [Agents AI](/admin/agents#chuyen-agent-khoi-langflow) có thẻ liệt kê agent còn chạy Langflow, gợi ý model cho từng agent và chuyển từng agent hoặc tất cả. App gọi thử model trước; model không trả lời thì agent giữ nguyên.

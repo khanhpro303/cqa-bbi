@@ -23,12 +23,18 @@ import (
 // account owner) who chats 1:1 with an Internbot account gets the Internbot
 // draft as a direct reply, like an internal assistant. Everything else is the
 // Internbot draft as it is: the same identity and ERP grant (the staff
-// member's own, as in Chatbot mode), the same prompts from AI Engine
-// (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
-// the same tools, the same wait for a turn written in several bubbles, and
-// the same simulation: order and complaint writes are only simulated, cancel
-// stays refused. What they have their personal assistants do is real, and so
-// is an email to a customer they approve. Staff in group chats stay silent.
+// member's own, as in Chatbot mode), the same tools, the same wait for a turn
+// written in several bubbles, and the same simulation: order and complaint
+// writes are only simulated, cancel stays refused. Its prompts from AI Engine
+// are written for a colleague who reads the answer, not for a customer
+// (PromptPZInternbotStaffDraft, PromptPZInternbotStaffRecent,
+// PromptPZInternbotStaffHandover). What they have their personal assistants do
+// is real, and so is what the tools of internbotStaffTools do in their name.
+// Staff in group chats stay silent.
+
+// internbotStaffTools act for real in the name of the staff member an Internbot
+// answers. Their turn is signed with who they are (engine.StaffMessage).
+var internbotStaffTools = append([]string{agents.ToolEmailCustomer}, internbotWorkTools...)
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
 // and answers them in the same chat. The gateway sends it like a Chatbot
@@ -85,7 +91,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
-	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, lines))
+	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotStaffRecent, lines))
 	if !req.SentAt.IsZero() {
 		conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
 	}
@@ -137,7 +143,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 			handover = true
 			reply = handoverReply
 			if reply == "" {
-				reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+				reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotStaffHandover)
 			}
 			if staffAction != "" {
 				reply += "\n\nViệc cần làm: " + staffAction

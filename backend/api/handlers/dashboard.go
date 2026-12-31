@@ -145,6 +145,14 @@ func GetDashboard(c *gin.Context) {
 		return
 	}
 
+	// The conversations and messages below are those with customers.
+	internal, err := db.InternalConversations(db.DB.WithContext(c.Request.Context()), tenantID)
+	if err != nil {
+		log.Printf("dashboard: chats among colleagues: tenant=%s: %v", tenantID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "dashboard_query_failed"})
+		return
+	}
+
 	// Static stats (not time-dependent)
 	var activeChannels, activeJobs int64
 	db.DB.Model(&models.Channel{}).Where("tenant_id = ? AND is_active = true", tenantID).Count(&activeChannels)
@@ -152,7 +160,7 @@ func GetDashboard(c *gin.Context) {
 
 	// Time-dependent stats
 	var totalConversations, issuesToday int64
-	db.DB.Model(&models.Conversation{}).Where("tenant_id = ? AND last_message_at >= ? AND last_message_at < ?", tenantID, from, to).Count(&totalConversations)
+	db.WithCustomers(db.DB.Model(&models.Conversation{}).Where("tenant_id = ? AND last_message_at >= ? AND last_message_at < ?", tenantID, from, to), "id", internal).Count(&totalConversations)
 	if err := dashboardQCResults(db.DB, tenantID, from, to).Count(&issuesToday).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "dashboard_query_failed"})
 		return
@@ -164,7 +172,7 @@ func GetDashboard(c *gin.Context) {
 		Count       int64  `json:"count"`
 	}
 	var channelCounts []ChannelCount
-	db.DB.Model(&models.Conversation{}).
+	db.WithCustomers(db.DB.Model(&models.Conversation{}), "conversations.id", internal).
 		Joins("JOIN channels ON channels.id = conversations.channel_id").
 		Where("conversations.tenant_id = ? AND conversations.last_message_at >= ? AND conversations.last_message_at < ?", tenantID, from, to).
 		Select("channels.channel_type, COUNT(*) as count").
@@ -198,7 +206,10 @@ func GetDashboard(c *gin.Context) {
 	}
 	var messagesByDay []DayMessages
 	thirtyDaysAgo := today.Add(-30 * 24 * time.Hour)
-	db.DB.Model(&models.Message{}).
+	// A customer's group in which only colleagues wrote that day counts as a chat
+	// too where it is synced: telling them apart takes each message's raw data,
+	// which idx_msg_tenant_sent spares this query (5 times slower without it).
+	db.WithCustomers(db.DB.Model(&models.Message{}), "conversation_id", internal).
 		Where("tenant_id = ? AND sent_at >= ?", tenantID, thirtyDaysAgo).
 		Select(`DATE(sent_at) as date,
 			COUNT(*) as count,

@@ -13,9 +13,10 @@ import (
 )
 
 // Settled tells which of the conversations need no answer although the customer
-// wrote last (db.WaitingConversations): somebody marked them as handled, or all
-// the customer said soon after the reply was a sticker or a thank-you, or they
-// never sent anything but stickers. It follows Calculate for the lists of every
+// wrote last (db.WaitingConversations): somebody marked them as handled, or it
+// was a colleague who wrote last in a customer's group, or all the customer said
+// soon after the reply was a sticker or a thank-you, or they never sent anything
+// but stickers. It follows Calculate for the lists of every
 // channel without reading whole histories, and goes further in one case: an "ok"
 // to what the company wrote first needs no answer either.
 func Settled(conn *gorm.DB, tenantID string, ids []string) (map[string]bool, error) {
@@ -38,10 +39,20 @@ func Settled(conn *gorm.DB, tenantID string, ids []string) (map[string]bool, err
 			settled[m.ConversationID] = true
 		}
 	}
+	chats, err := db.LoadInternalChats(conn, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for id, m := range last {
+		// Among colleagues it is a question of one to another, which may wait.
+		if chats.Zalos.Wrote(m.channelID, m.Message) && !chats.Conversation(m.channelID, m.externalID) {
+			settled[id] = true
+		}
+	}
 
 	var closing []string
 	for id, m := range last {
-		if !settled[id] && IsClosing(m) {
+		if !settled[id] && IsClosing(m.Message) {
 			closing = append(closing, id)
 		}
 	}
@@ -88,20 +99,32 @@ func Settled(conn *gorm.DB, tenantID string, ids []string) (map[string]bool, err
 	return settled, nil
 }
 
-func lastMessages(conn *gorm.DB, tenantID string, ids []string) (map[string]models.Message, error) {
-	var lastIDs []string
+type lastMessage struct {
+	models.Message
+	channelID, externalID string // of its conversation
+}
+
+func lastMessages(conn *gorm.DB, tenantID string, ids []string) (map[string]lastMessage, error) {
+	var found []struct{ ID, ChannelID, ExternalID, LastID string }
 	if err := conn.Model(&models.Conversation{}).Where("conversations.tenant_id = ? AND conversations.id IN ?", tenantID, ids).
-		Pluck("COALESCE((SELECT m.id"+db.LastMessage+"), '')", &lastIDs).Error; err != nil {
+		Select("conversations.id, conversations.channel_id, conversations.external_conversation_id AS external_id, COALESCE((SELECT m.id" + db.LastMessage + "), '') AS last_id").Scan(&found).Error; err != nil {
 		return nil, fmt.Errorf("find last messages: %w", err)
 	}
+	last, lastIDs := make(map[string]lastMessage, len(found)), make([]string, len(found))
+	for i, row := range found {
+		last[row.ID], lastIDs[i] = lastMessage{channelID: row.ChannelID, externalID: row.ExternalID}, row.LastID
+	}
 	var messages []models.Message
-	if err := conn.Select("id", "conversation_id", "sent_at", "content_type", "content").Where("id IN ?", lastIDs).Find(&messages).Error; err != nil {
+	if err := conn.Select("id", "conversation_id", "sent_at", "content_type", "content", "sender_type", "sender_external_id", "raw_data").
+		Where("id IN ?", lastIDs).Find(&messages).Error; err != nil {
 		return nil, fmt.Errorf("read last messages: %w", err)
 	}
-	last := make(map[string]models.Message, len(messages))
 	for _, m := range messages {
-		last[m.ConversationID] = m
+		one := last[m.ConversationID]
+		one.Message = m
+		last[m.ConversationID] = one
 	}
+	maps.DeleteFunc(last, func(_ string, m lastMessage) bool { return m.ID == "" }) // nobody wrote there
 	return last, nil
 }
 

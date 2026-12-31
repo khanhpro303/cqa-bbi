@@ -92,7 +92,7 @@ export default {
   guide_users_org_text: 'Choose Who assigns work, then drag a person onto their manager, check the change, then save.',
   guide_users_org_text_phone: 'Choose Who assigns work, tap a person, then Work assignment settings to change their manager.',
   guide_users_zalo_title: 'Link staff on Zalo OA',
-  guide_users_zalo_text: 'Add your staff to this list and pick the CQA account of each, so the bot on Zalo OA knows who they are. For a personal Zalo, open that channel under Channels and link them in its staff and customers tab.',
+  guide_users_zalo_text: 'Add your staff to this list and pick the CQA account of each, so the bot on Zalo OA knows who they are. For a personal Zalo, open that channel under Channels and link them in its staff and customers tab, which lists who is not linked yet.',
   guide_cases_title: 'Customer complaints',
   guide_cases_text: 'Complaints the bot recorded are here. Open a card to see what the customer said and how far it is.',
   guide_work_assign_title: 'Give work to your staff',

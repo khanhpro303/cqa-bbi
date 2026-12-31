@@ -26,7 +26,8 @@ const (
 	autoIdentityJob = "auto_identity"
 	// assignedByAuto and assignedByAI stand in assigned_by when no person
 	// assigned the parcel: CQA from its order code, or a staff chat assistant
-	// whose sender has no CQA account.
+	// that does not know its sender. Until 2026-12-31 it also stood for staff
+	// without a CQA account, who are now named by their whitelist record.
 	assignedByAuto = "auto"
 	assignedByAI   = "ai"
 )

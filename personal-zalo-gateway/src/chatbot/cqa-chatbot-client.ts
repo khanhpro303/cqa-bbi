@@ -305,7 +305,10 @@ export function buildChatbotRequest(
     text,
     ...(oversized ? { text_too_long: true } : {}),
   };
-  if (message.threadType === 'group' && message.senderChannelId) payload.sender_channel_id = message.senderChannelId;
+  if (message.senderChannelId) {
+    payload.sender_channel_id = message.senderChannelId;
+    if (message.senderAccountId) payload.sender_account_id = message.senderAccountId;
+  }
   if (anchorImages.length && !deliveryRequest) payload.image_attachments = anchorImages;
   if (anchorSources.length && !deliveryRequest) payload.source_attachments = anchorSources;
   if (!deliveryRequest) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
@@ -27,11 +28,15 @@ func TestRecentChatShowsWhatEarlierPhotosSaid(t *testing.T) {
 		return senderID == "30003", nil
 	}
 	t.Cleanup(func() { isInternbotGroupStaff = savedStaff })
+	withGroupStaff(t, "30003")
 	var reads atomic.Int32
 	savedDescribe := describePersonalZaloPhotos
 	describePersonalZaloPhotos = func(_ context.Context, _ *config.Config, _, _ string, photos []zaloimage.PersonalPhoto) []string {
 		out := make([]string, len(photos))
 		for i := range photos {
+			if !photos[i].Staff {
+				t.Error("a photo staff posted was read as a customer's")
+			}
 			reads.Add(1)
 			out[i] = "Phiếu xuất kho đơn DHWS060488, khách S052, tổng cộng 12.880.000"
 		}
@@ -67,7 +72,7 @@ func TestRecentChatShowsWhatEarlierPhotosSaid(t *testing.T) {
 		!strings.Contains(got, "Khách Mỹ Nữ: (trả lời tin 09:47 của Nhân viên Bbi Mia) @Bbi Mia đơn này") {
 		t.Fatalf("lines after the quoted read:\n%s", got)
 	}
-	prompt := internbotConversation(req.TenantID, lines)
+	prompt := internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, lines)
 	if !strings.Contains(prompt, "[ảnh: …]") || !strings.Contains(prompt, "dùng công cụ tra đơn của khách trước khi hỏi lại") {
 		t.Fatalf("recent chat prompt must explain photo reads and order lookups:\n%s", prompt)
 	}

@@ -21,6 +21,8 @@ type PersonalPhoto struct {
 	LocalPath      string
 	ConversationID string
 	Caption        string
+	// Staff: a member of staff sent it, not a customer.
+	Staff bool
 }
 
 var downloadPersonalPhoto = NewDownloader(channels.AllowedPersonalZaloAttachmentURL)
@@ -93,7 +95,7 @@ func DescribePersonal(ctx context.Context, cfg *config.Config, tenantID, channel
 					continue
 				}
 				caption := engine.UntrustedText(engine.RedactPersonalZaloSecrets(photo.Caption))
-				description, err := Describe(ctx, cfg, tenantID, channelID, image, caption)
+				description, err := Describe(ctx, cfg, tenantID, channelID, image, caption, photo.Staff)
 				if err == nil {
 					descriptions[i] = engine.UntrustedText(engine.RedactPersonalZaloSecrets(description))
 				}

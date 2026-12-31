@@ -34,7 +34,7 @@ Nếu QR hết hạn, bấm **Lấy mã QR mới**. Nếu đã có phiên nhưng
 | Tab | Nội dung chính |
 | --- | --- |
 | **Chung** | Trạng thái gateway, QR, tài khoản đã kết nối, phạm vi và chu kỳ đồng bộ. |
-| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và chọn [Zalo này của ai](#zalo-nay-cua-ai). |
+| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, xem [ai chưa liên kết trên bot này](#nhan-vien-chua-lien-ket), cấu hình giao nhiệm vụ và chọn [Zalo này của ai](#zalo-nay-cua-ai). |
 | **Duyệt truy cập** | Owner/admin duyệt hoặc từ chối chat 1:1 và nhóm được phép dùng các luồng bot. Tab chỉ hiện khi chế độ hiện tại cần duyệt. |
 | **Kỹ thuật** | Endpoint và trạng thái tích hợp dành cho người vận hành hệ thống. Không chia sẻ mã bảo mật kết nối. |
 | **Lịch sử** | Các lần nhập dữ liệu thành công hoặc lỗi, có bộ lọc chỉ xem lỗi. |
@@ -58,6 +58,8 @@ Thẻ **Zalo này của ai?** trong tab **Nhân viên và khách** quyết đị
 
 - Zalo đang làm việc cho công ty thì dừng việc đó trước rồi mới chọn được **Zalo riêng của nhân viên**: tắt Chatbot hoặc Internbot, tắt nhận giao việc Sales, bỏ chọn các nhóm nhận thông báo trong cài đặt kênh. Sau khi chọn, bot, giao việc Sales và nhóm nhận thông báo không bật lại được trên kênh đó.
 - Người đó rời workspace hoặc kênh nối sang tài khoản Zalo khác thì không ai nhắn được bằng Zalo này cho tới khi chọn lại chủ. Kênh không tự trở thành Zalo công ty.
+- **Bot trên Zalo cá nhân của công ty tự nhận ra Zalo này là của nhân viên đã chọn**, không cần liên kết thêm và không xem họ là khách. Trong nhóm khách, bot áp dụng đúng quyền của nhân viên đó. Nhắn riêng với bot thì họ cần có trong **Người dùng → Whitelist nhân viên Zalo OA**, với cột **Người dùng hệ thống** là đúng tài khoản CQA của họ; chưa có, hoặc Zalo chưa có chủ, thì bot im lặng. Tắt người đó trong whitelist thì bot thôi trả lời họ cả trong nhóm.
+- Trong nhóm của Zalo OA, bot chưa tự nhận ra Zalo này vì OA dùng loại mã khác. Thêm họ vào Whitelist nhân viên Zalo OA.
 - Zalo riêng của nhân viên không có trong danh sách chọn kênh của chiến dịch, nhiệm vụ bán hàng và lịch bật bot, không nhận thêm nhóm khách trong CRM. Báo cáo vận hành để mặc định lấy mọi kênh cũng bỏ qua; chọn đích danh kênh đó thì báo cáo vẫn lấy.
 - Lịch bật bot đã chọn đích danh kênh này từ trước sẽ báo lỗi ở lần chạy kế tiếp, để bạn mở lịch và bỏ chọn kênh đó.
 - Tin báo nội bộ gửi riêng cho một nhân viên được liên kết trên kênh này vẫn đi từ Zalo đó. Muốn đổi, chọn người nhận trên kênh khác.
@@ -72,6 +74,15 @@ Liên kết danh tính giúp hệ thống biết một tài khoản Zalo là nh�
 2. Chọn chat hoặc người gửi đã được đồng bộ.
 3. Chọn loại **Nhân viên** hoặc **Khách hàng** và bản ghi tương ứng trong CQA.
 4. Kiểm tra đúng người rồi lưu liên kết.
+
+### Nhân viên chưa liên kết trên bot này {#nhan-vien-chua-lien-ket}
+
+Mỗi bot nhận ra nhân viên theo liên kết của chính kênh đó, nên một người đã liên kết ở bot này vẫn có thể là người lạ ở bot khác. Khung **Chưa liên kết trên bot này** trong tab **Nhân viên và khách** liệt kê những người còn thiếu.
+
+- Bấm tên để liên kết. Ai đã nhận mã mà chưa gửi cho bot thì hiện riêng ở dòng đang chờ.
+- Ai đã liên kết, hoặc nhắn bằng [Zalo riêng](#zalo-nay-cua-ai) đã gắn cho họ, thì không nằm trong danh sách. Người vừa được gắn Zalo riêng có thể còn hiện tên cho tới tin nhắn đầu tiên của họ với bot.
+- Thiếu người chưa liên kết thì kiểm tra họ đã có trong Whitelist nhân viên Zalo OA và đang bật ở mục **Người dùng**.
+- Kênh đặt là **Zalo riêng của nhân viên** không có khung này vì không chạy bot.
 
 Không liên kết chỉ dựa vào tên hiển thị. Hai tài khoản có thể trùng tên, và danh tính Zalo khác với tài khoản đăng nhập CQA.
 

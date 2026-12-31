@@ -80,6 +80,7 @@
         </p>
       </div>
       <HomeFigures :stats="stats" :channels="channelCounts" :total-messages="totalMessages" :cost="vnd(costPeriod)" :loading="showInitialSkeleton" />
+      <p class="text-caption text-medium-emphasis px-4 px-md-5 py-2" data-testid="customers-only">{{ $t('dashboard_customers_only') }}</p>
     </v-card>
 
     <div class="home-work">

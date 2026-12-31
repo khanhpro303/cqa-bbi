@@ -53,10 +53,11 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 	// Đồng nghiệp: assigning and following up internal work by chat.
-	engine.PromptInternalWorkGuide:    {groups: []string{ToolGroupInternalWork}},
-	engine.PromptInternalWorkUnlinked: {groups: []string{ToolGroupInternalWork}},
-	engine.PromptInternalWorkQuoted:   {groups: []string{ToolGroupInternalWork}},
-	engine.PromptInternalWorkGroup:    {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkGuide:     {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkUnlinked:  {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkQuoted:    {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkGroup:     {groups: []string{ToolGroupInternalWork}},
+	engine.PromptInternalWorkInternbot: {groups: []string{ToolGroupInternalWork}},
 	// The pre-loaded customer data: only the answers of these read tools.
 	engine.PromptSalesCustomerContext: {tools: SalesContextTools},
 
@@ -130,6 +131,8 @@ var sharedRules = []string{
 	engine.PromptPZHandover,
 	engine.PromptPZInternbotDraft,
 	engine.PromptPZInternbotRecent,
+	engine.PromptPZInternbotStaffDraft,
+	engine.PromptPZInternbotStaffRecent,
 	engine.PromptPZGuestChannelLead,
 }
 
@@ -137,6 +140,7 @@ var messageTemplates = []string{
 	engine.PromptZaloScopeWaitMessage,
 	engine.PromptPZInternbotFrame,
 	engine.PromptPZInternbotHandover,
+	engine.PromptPZInternbotStaffHandover,
 	engine.PromptAIFailureAlert,
 	engine.PromptSePayTransferAlert,
 	engine.PromptSePayReplyAnswer,

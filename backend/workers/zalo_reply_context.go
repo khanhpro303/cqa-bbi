@@ -274,7 +274,8 @@ var readZaloOASyncedPhoto = zaloimage.ReadSyncedPhoto
 // describeZaloOAReplyMedia prepares a separate evidence block for the quote.
 // Direct replies and current-message attachments remain unchanged,
 // so quoted media cannot activate work commands or attachment deduplication.
-func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, payload *ZaloWebhookPayload) {
+// staffChat: it is staff's own chat, where nobody is a customer.
+func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, payload *ZaloWebhookPayload, staffChat bool) {
 	if payload == nil || len(payload.ResolvedReplyChain) == 0 || len(payload.ResolvedReplyMedia) == 0 {
 		return
 	}
@@ -299,7 +300,7 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 				description, tried := localDescriptions[key]
 				if !tried {
 					if content, err := readZaloOASyncedPhoto(tenantID, media.ConversationID, image.LocalPath); err == nil {
-						description, _ = describeImage(readCtx, tenantID, channelID, content, "")
+						description, _ = describeImage(readCtx, tenantID, channelID, content, "", staffChat)
 					}
 					localDescriptions[key] = strings.TrimSpace(description)
 				}
@@ -314,7 +315,7 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 		}
 	}
 	readDescriptions := make(map[string]string, len(unreadURLs))
-	for _, image := range readInboundImages(readCtx, tenantID, channelID, unreadURLs, "", nil) {
+	for _, image := range readInboundImages(readCtx, tenantID, channelID, unreadURLs, "", staffChat, nil) {
 		readDescriptions[image.URL] = strings.TrimSpace(image.Description)
 	}
 	remainingImages := imageMaxPerMessage

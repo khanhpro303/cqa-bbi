@@ -36,6 +36,9 @@ import (
 // tells chatbot replies apart from staff replies.
 const BotSenderName = "Chatbot AI"
 
+// staffSource is the raw_data.cqa_source of what staff wrote in a group.
+const staffSource = "staff"
+
 const recordTimeout = 10 * time.Second
 
 // turnRecordTimeout bounds the synchronous write of a reply sent inside a
@@ -58,6 +61,9 @@ type Turn struct {
 	// serves several codes (GroupMemoryScope); CustomerCode is then empty.
 	CustomerCodes []string
 	AgentType     string
+	// StaffInGroup: ZaloUserID is staff of the channel writing in the group, so
+	// what they write is ours, not the group's customer's.
+	StaffInGroup bool
 }
 
 // Subject returns who the chat is with: a GMF group or a single Zalo user.
@@ -129,9 +135,13 @@ func RecordInbound(ctx context.Context, t Turn, in Inbound) {
 	if in.ContentType == "" {
 		in.ContentType = "text"
 	}
+	senderType, source := "customer", "customer"
+	if t.StaffInGroup {
+		senderType, source = "agent", staffSource
+	}
 	raw := map[string]interface{}{
 		"cqa_live":       true,
-		"cqa_source":     "customer",
+		"cqa_source":     source,
 		"cqa_session_id": t.SessionID,
 	}
 	if in.Raw != nil {
@@ -153,7 +163,7 @@ func RecordInbound(ctx context.Context, t Turn, in Inbound) {
 	if err := record(ctx, t, recordedMessage{
 		ExternalID:  in.MessageID,
 		Attachments: attachments,
-		SenderType:  "customer",
+		SenderType:  senderType,
 		SenderName:  senderName,
 		SenderExtID: t.ZaloUserID,
 		Content:     in.Text,
@@ -432,6 +442,10 @@ func touchSession(tx *gorm.DB, t Turn, convID string, at time.Time, inbound, cou
 	if !count {
 		in, out = 0, 0
 	}
+	customerName := firstNonEmpty(t.GroupName, t.CustomerName)
+	if t.StaffInGroup {
+		customerName = t.GroupName // CustomerName is the staff member's.
+	}
 	now := time.Now()
 	sess := models.ChatSession{
 		ID:             t.SessionID,
@@ -442,7 +456,7 @@ func touchSession(tx *gorm.DB, t Turn, convID string, at time.Time, inbound, cou
 		SubjectID:      subjectID,
 		ZaloUserID:     t.ZaloUserID,
 		ZaloGroupID:    t.ZaloGroupID,
-		CustomerName:   firstNonEmpty(t.GroupName, t.CustomerName),
+		CustomerName:   customerName,
 		CustomerCode:   t.CustomerCode,
 		CustomerCodes:  t.CustomerCodes,
 		AgentType:      t.AgentType,
@@ -547,7 +561,7 @@ func RecordZaloOALine(ctx context.Context, line GroupLine) error {
 	}
 	senderType, source := "customer", "customer"
 	if line.Staff {
-		senderType, source = "agent", "staff"
+		senderType, source = "agent", staffSource
 	} else if line.Outbound {
 		senderType, source = "agent", "oa_outbound"
 	}

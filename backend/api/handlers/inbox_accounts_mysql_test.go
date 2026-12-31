@@ -364,7 +364,7 @@ func TestInboxGroupsMySQL(t *testing.T) {
 		}
 	}
 
-	f.says(t, atLan["800"], "customer", 90, "Kho còn hàng không?")
+	asked := f.says(t, atLan["800"], "customer", 90, "Kho còn hàng không?")
 	f.says(t, atBot["901"], "customer", 91, "Giao chưa em?")
 	f.says(t, f.huy, "customer", 92, "Alo")
 	for _, query := range []string{"", "?group=internal", "?view=waiting"} {
@@ -380,5 +380,23 @@ func TestInboxGroupsMySQL(t *testing.T) {
 		t.Errorf("the views of a kind = %v", list["counts"])
 	} else if next := lan.page(http.MethodGet, "/conversations?group=internal&per_page=1&cursor="+list["next_cursor"].(string), nil, 200); len(inboxNames(next)) != 1 || next["group_unread"] != nil {
 		t.Errorf("further down = %v", next)
+	}
+
+	// Who asked there is on the staff list. In a customer's group that would mean
+	// that a colleague answered; among colleagues their question still waits.
+	var room models.Conversation
+	if err := db.DB.Take(&room, "id = ?", atLan["800"]).Error; err != nil {
+		t.Fatal(err)
+	}
+	colleague := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: room.ChannelID, ZaloUserID: "77", Name: "Hòa", Status: "active"}
+	if err := db.DB.Create(&colleague).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&colleague) })
+	if err := db.DB.Model(&models.Message{}).Where("id = ?", asked).Update("sender_external_id", "77").Error; err != nil {
+		t.Fatal(err)
+	}
+	if list := lan.page(http.MethodGet, "/conversations?group=internal&view=waiting", nil, 200); fmt.Sprint(list["counts"]) != "map[unread:1 waiting:1]" || len(inboxNames(list)) != 1 {
+		t.Errorf("a colleague's question among colleagues = %v %v", inboxNames(list), list["counts"])
 	}
 }

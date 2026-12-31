@@ -180,6 +180,8 @@ func parsePersonalZaloInternbotHandover(reply string) (bool, string, string) {
 		switch {
 		case strings.HasPrefix(line, "Phản hồi khách:"):
 			customerReply = strings.TrimSpace(strings.TrimPrefix(line, "Phản hồi khách:"))
+		case strings.HasPrefix(line, "Phản hồi:"): // to a colleague (PromptPZInternbotStaffDraft)
+			customerReply = strings.TrimSpace(strings.TrimPrefix(line, "Phản hồi:"))
 		case strings.HasPrefix(line, "Việc cần làm:"):
 			staffAction = strings.TrimSpace(strings.TrimPrefix(line, "Việc cần làm:"))
 		case staffAction == "" && line != "":
@@ -193,12 +195,13 @@ func parsePersonalZaloInternbotHandover(reply string) (bool, string, string) {
 	return true, sanitize(customerReply, 500), sanitize(staffAction, 240)
 }
 
-// internbotConversation fills the draft prompt with the lines already read for classification.
-func internbotConversation(tenantID string, lines []string) string {
+// internbotConversation fills the draft's recent chat prompt, named by key, with
+// the lines already read for classification.
+func internbotConversation(tenantID, key string, lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return engine.BuildTaskPrompt(tenantID, engine.PromptPZInternbotRecent, map[string]string{
+	return engine.BuildTaskPrompt(tenantID, key, map[string]string{
 		"doan_chat": html.EscapeString(strings.Join(lines, "\n")),
 	})
 }

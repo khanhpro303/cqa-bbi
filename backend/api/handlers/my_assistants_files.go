@@ -50,7 +50,7 @@ var readSentFile = channels.NewPersonalZaloAttachmentArchive("").ReadSource
 // which the bot is about to answer as Chatbot or as Internbot, for what they
 // may do with them (agents.NoteSentFiles).
 func notePersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotRequest) error {
-	files := casework.NormalizeAttachments(personalZaloWorkAttachments(req))
+	files := casework.StaffAttachments(personalZaloWorkAttachments(req))
 	if len(files) == 0 {
 		return nil
 	}

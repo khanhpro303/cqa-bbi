@@ -236,7 +236,8 @@ func VerifiedMentionAssignee(tx *gorm.DB, tenantID, channelID, zaloID, name stri
 // linkedAssignee resolves a tagged Zalo ID to staff of the receiving channel.
 // Only a verified staff identity counts: an active whitelist row (Zalo OA),
 // a whitelist row or verified staff link of the receiving personal Zalo
-// account, or one of the channel's own personal Zalo accounts. A CQA user
+// account, one of the channel's own personal Zalo accounts, or a colleague's
+// own Zalo (db.StaffZaloSenders). A CQA user
 // mapping then names the person but never verifies an identity by itself.
 func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	if item.AssigneeZaloID == "" {
@@ -254,6 +255,13 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 		return workAssignee{}, err
 	}
 	mapping := assigneeMappings(channel, item)
+	if whitelist.ID == "" && mapping.ownerUserID == "" && item.Source != "zalo_oa" && hasModelTable(tx, &models.PersonalZaloIdentityLink{}) {
+		theirs, err := db.StaffZaloSenders(tx, channel, item.AssigneeZaloID)
+		if err != nil {
+			return workAssignee{}, err
+		}
+		mapping.ownerUserID = theirs[item.AssigneeZaloID]
+	}
 	if whitelist.ID == "" && mapping.ownerUserID == "" {
 		return workAssignee{}, nil
 	}
@@ -298,7 +306,7 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 
 type assigneeMapping struct {
 	userID      string // internal_work_assignees: names the CQA user of verified staff
-	ownerUserID string // account_owners: one of the channel's own personal Zalo accounts
+	ownerUserID string // the owner of a personal Zalo: the channel's own account, or a colleague's
 }
 
 func assigneeMappings(channel models.Channel, item Input) assigneeMapping {

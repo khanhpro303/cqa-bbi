@@ -143,10 +143,12 @@ func conversationImages(ctx context.Context, tenantID, conversationID, senderID 
 	q := db.DB.WithContext(ctx).Select("id, external_message_id, attachments, sent_at").
 		// Only images from webhooks with a verified Zalo signature.
 		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.webhook.cqa_signature_verified')) = 'true'").
-		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'customer' AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
+		Where("tenant_id = ? AND conversation_id = ? AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
 			tenantID, conversationID, from, to)
 	if senderID != "" {
-		q = q.Where("sender_external_id = ?", senderID)
+		q = q.Where(db.MessageWrittenBy, senderID)
+	} else {
+		q = q.Where("sender_type = 'customer'")
 	}
 	var msgs []models.Message
 	q.Order("sent_at DESC, id DESC").Limit(maxImagesPerCase).Find(&msgs)

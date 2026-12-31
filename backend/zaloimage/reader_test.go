@@ -73,7 +73,7 @@ func TestDescribeUsesSharedVisionTaskAndSendsImageBytes(t *testing.T) {
 		{SettingKey: ai.ProviderAPIKeySettingKey("openai"), ValuePlain: "fixture-key"},
 	})
 	img := ai.ImageInput{MediaType: "image/png", Data: []byte("photo")}
-	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", img, "Xem phiếu này")
+	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", img, "Xem phiếu này", false)
 	if err != nil || description != "Phiếu xuất kho DH-TEST" {
 		t.Fatalf("vision description = %q, err=%v", description, err)
 	}
@@ -141,7 +141,7 @@ func TestDescribeCompressesImageBeforeProviderFallback(t *testing.T) {
 		{SettingKey: ai.ProviderAPIKeySettingKey("9router"), ValuePlain: "fixture-key"},
 	})
 	caption := strings.Repeat("<", 7_500)
-	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", ai.ImageInput{MediaType: "image/jpeg", Data: original}, caption)
+	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", ai.ImageInput{MediaType: "image/jpeg", Data: original}, caption, false)
 	if err != nil || description != "Đã đọc ảnh" {
 		t.Fatalf("fallback description = %q, err=%v", description, err)
 	}

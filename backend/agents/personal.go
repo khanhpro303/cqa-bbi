@@ -91,7 +91,8 @@ func TurnAssistants(ctx context.Context, chat PersonalChat, turnID string, first
 }
 
 // linkedSince is when the company last said whose the account is. Its staff
-// record holds the Zalo account itself, or a verified link names the record. A
+// record holds the Zalo account itself, a verified link names the record, or the
+// account is the person's own Zalo, whose link is as old as its owner. A
 // record that is deleted leaves no time behind: an older link that then counts
 // is as old as it says.
 func (c PersonalChat) linkedSince(ctx context.Context) (time.Time, error) {
@@ -104,8 +105,11 @@ func (c PersonalChat) linkedSince(ctx context.Context) (time.Time, error) {
 		UNION ALL
 		SELECT GREATEST(link.verified_at, staff.updated_at) FROM personal_zalo_identity_links AS link
 		JOIN zalo_whitelist AS staff ON staff.id = link.target_id AND staff.tenant_id = link.tenant_id
-		WHERE link.tenant_id = ? AND link.channel_id = ? AND link.sender_id = ? AND link.kind = 'staff' AND link.verified_at IS NOT NULL`,
-		c.TenantID, c.ChannelID, c.SenderID, c.TenantID, c.ChannelID, c.SenderID).Scan(&said).Error
+		WHERE link.tenant_id = ? AND link.channel_id = ? AND link.sender_id = ? AND link.kind = 'staff' AND link.verified_at IS NOT NULL
+		UNION ALL
+		SELECT verified_at FROM personal_zalo_identity_links
+		WHERE tenant_id = ? AND channel_id = ? AND sender_id = ? AND kind = 'bot' AND verified_at IS NOT NULL`,
+		c.TenantID, c.ChannelID, c.SenderID, c.TenantID, c.ChannelID, c.SenderID, c.TenantID, c.ChannelID, c.SenderID).Scan(&said).Error
 	if err != nil || len(said) == 0 {
 		return time.Now(), err // unlinked just now
 	}
