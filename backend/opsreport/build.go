@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"gorm.io/gorm"
 )
 
@@ -114,7 +115,7 @@ func Build(ctx context.Context, database *gorm.DB, ask AskFunc, tenantID string,
 			if input, err := zaloOverviewInput(r); err == nil {
 				system := engine.BuildTaskPrompt(tenantID, engine.PromptOpsReportZaloOverview, nil)
 				if text, err := ask(ctx, tenantID, engine.PromptOpsReportZaloOverview, system, input); err != nil {
-					r.Warnings = append(r.Warnings, "AI không viết được phần tổng quan Zalo: "+err.Error())
+					r.Warnings = append(r.Warnings, "AI không viết được phần tổng quan Zalo: "+plainerr.Reason(err.Error()))
 				} else {
 					r.Zalo.Overview = clip(text, maxNoteRunes)
 				}
@@ -133,7 +134,7 @@ func Build(ctx context.Context, database *gorm.DB, ask AskFunc, tenantID string,
 			if input, err := messengerNoteInput(r); err == nil && input != "" {
 				system := engine.BuildTaskPrompt(tenantID, engine.PromptOpsReportMessengerNote, nil)
 				if text, err := ask(ctx, tenantID, engine.PromptOpsReportMessengerNote, system, input); err != nil {
-					r.Warnings = append(r.Warnings, "AI không viết được nhận xét Messenger: "+err.Error())
+					r.Warnings = append(r.Warnings, "AI không viết được nhận xét Messenger: "+plainerr.Reason(err.Error()))
 				} else {
 					r.Messenger.Note = clip(text, maxNoteRunes)
 				}

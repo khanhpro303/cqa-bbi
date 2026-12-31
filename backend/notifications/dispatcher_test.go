@@ -52,7 +52,7 @@ func TestBuildErrorBody(t *testing.T) {
 		if strings.Contains(body, "<b>") {
 			t.Errorf("zalo body should be plain text: %q", body)
 		}
-		for _, want := range []string{"Job X", "ERP timeout"} {
+		for _, want := range []string{"Job X", "Nguyên nhân: ERP phản hồi quá chậm.", "Cần làm: Thử chạy lại sau ít phút.", "Mã cho kỹ thuật: quá thời gian chờ"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("zalo body missing %q: %q", want, body)
 			}
@@ -64,8 +64,23 @@ func TestBuildErrorBody(t *testing.T) {
 		if !strings.Contains(body, "<b>") {
 			t.Errorf("telegram body should contain <b>: %q", body)
 		}
-		if !strings.Contains(body, "ERP timeout") {
-			t.Errorf("telegram body missing error message: %q", body)
+		if !strings.Contains(body, "ERP phản hồi quá chậm") {
+			t.Errorf("telegram body missing the cause: %q", body)
+		}
+	})
+
+	t.Run("sentence written for staff", func(t *testing.T) {
+		own := models.JobRun{Status: "error", ErrorMessage: "không tìm thấy kênh Zalo gửi đi (có thể đã bị xoá)"}
+		body := d.buildErrorBody(job, own, "zalo")
+		if !strings.Contains(body, "Nguyên nhân: Không tìm thấy kênh Zalo gửi đi (có thể đã bị xoá).") || strings.Contains(body, "Mã cho kỹ thuật") {
+			t.Errorf("body = %q", body)
+		}
+	})
+
+	t.Run("markup in an error", func(t *testing.T) {
+		body := d.buildErrorBody(job, models.JobRun{Status: "error", ErrorMessage: "bad page <html>"}, "telegram")
+		if strings.Contains(body, "<html>") || !strings.Contains(body, "&lt;html&gt;") {
+			t.Errorf("telegram body must escape the error: %q", body)
 		}
 	})
 

@@ -15,6 +15,18 @@ Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân
 
 Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
 
+## Cách đọc tin báo lỗi {#tin-bao-loi}
+
+Tin báo AI gặp trục trặc và tin báo tác vụ chạy lỗi đều viết theo một khuôn:
+
+- **Nguyên nhân**: viết bằng lời thường, ví dụ *Gemini đã hết hạn mức sử dụng*. Tác vụ có model dự phòng thì ghi cả model chính lẫn model dự phòng.
+- **Cần làm**: việc của nhân viên (trả lời giúp người đang chờ) và việc của quản trị viên (kiểm tra khóa API, hạn mức, model). Lỗi tự hết được thì tin nói rõ.
+- **Mã cho kỹ thuật**: mã lỗi ngắn, kèm nhà cung cấp và model khi biết, để chụp gửi người phụ trách kỹ thuật. Lỗi không có mã thì ghi một đoạn ngắn của lỗi gốc, đã ẩn khóa.
+
+Nguyên văn lỗi của tác vụ xem ở **Lịch sử chạy** của tác vụ đó. Tin báo chiến dịch gửi lỗi, tin chủ nhóm chưa nhận được, bot chưa mở lời được và trợ lý riêng chưa làm được việc cũng ghi lý do bằng lời thường.
+
+Sửa tin báo AI ở **AI Engines › Prompt cho các tác vụ AI › Cảnh báo hệ thống**. Công ty đã tự sửa tin này thì bản đã sửa được giữ nguyên; bấm khôi phục mặc định để dùng mẫu mới. Mã `{loi}` và `{model}` cũ vẫn dùng được.
+
 Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của **khách**, không phải nhóm nhân viên.
 
 ## Tên người nhắn trong tin báo {#ten-nguoi-nhan}

@@ -2545,7 +2545,7 @@ export default {
   personal_zalo_chat_memory_issue_alerts_hint: "Sends high-severity issues in chat sessions, including Internbot, to the recipient selected below.",
   ai_failure_settings_title: "When the AI fails",
   ai_failure_alerts_enabled: "Alert staff when the AI fails",
-  ai_failure_alerts_enabled_hint: "Sends an \"AI is failing\" message to the recipient selected below when the answering bot or a side AI task fails. At most one message per task every 15 minutes. Edit the text in AI Engine › System alerts.",
+  ai_failure_alerts_enabled_hint: "Sends an \"AI is having trouble\" message to the recipient selected below when the answering bot or a side AI task fails. It gives the cause in plain words, what to do and an error code for support. At most one message per task every 15 minutes. Edit the text in AI Engine › System alerts.",
   ai_failure_handover_enabled: "Hand the customer to staff when the bot fails",
   ai_failure_handover_enabled_hint: "If the bot fails to answer, forward the customer message using the channel’s default handover route. The customer is told after a successful handover.",
   task_prompt_search: "Search by name, text or tool code",

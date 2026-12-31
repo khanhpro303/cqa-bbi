@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"os"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
@@ -95,7 +97,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 	failed := total - passed
 	issues := int(getFloat(summary, "issues_found"))
 
-	subject := fmt.Sprintf("[CQA] %s - %d issues found", job.Name, issues)
+	subject := fmt.Sprintf("[CQA] %s: %d vấn đề cần xem", job.Name, issues)
 
 	for i, output := range outputs {
 		output.DeliveryKey = fmt.Sprintf("job:results:%s:%d", run.ID, i)
@@ -149,7 +151,7 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 		return nil
 	}
 
-	subject := fmt.Sprintf("[CQA] %s - CHẠY LỖI", job.Name)
+	subject := fmt.Sprintf("[CQA] Tác vụ chạy lỗi: %s", job.Name)
 	link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), tenantpath.For(job.TenantID), job.ID)
 
 	for i, output := range outputs {
@@ -180,17 +182,40 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 	return nil
 }
 
-// buildErrorBody renders the failure-alert body. Zalo gets plain text; telegram
+// buildErrorBody renders the failure-alert body: the cause in plain words,
+// what to do, and a short code; the run keeps the full error. Zalo gets plain text; telegram
 // and email get HTML (<b>), matching buildNotificationBody.
 func (d *Dispatcher) buildErrorBody(job models.Job, run models.JobRun, outputType string) string {
-	msg := strings.TrimSpace(run.ErrorMessage)
-	if msg == "" {
-		msg = "Không có thông tin lỗi chi tiết."
+	words := func(s string) string {
+		if outputType == "zalo" {
+			return s
+		}
+		return html.EscapeString(s)
 	}
-	body := htmlBold(outputType, "⚠️ Tác vụ chạy lỗi: "+job.Name) + "\n\n"
-	body += "Lỗi: " + msg + "\n"
+	cause, action, code := "Không có thông tin lỗi chi tiết", "Mở Lịch sử chạy của tác vụ trong app để xem, rồi chạy lại.", ""
+	if msg := strings.TrimSpace(run.ErrorMessage); msg != "" {
+		cause = plainerr.Sentence(strings.TrimRight(plainerr.Reason(msg), "."))
+		if !plainerr.Written(msg) {
+			found := plainerr.Diagnose(msg, "", "", 0)
+			if len(found.Fixes) > 0 {
+				action = "Nhờ quản trị viên " + strings.Join(found.Fixes, ", ") + ", rồi chạy lại tác vụ."
+			} else if found.Known {
+				action = "Thử chạy lại sau ít phút. Nếu vẫn lỗi, nhờ quản trị viên xem Lịch sử chạy của tác vụ."
+			}
+			code = strings.Join(found.Codes, "; ")
+		}
+	}
+	body := htmlBold(outputType, words("⚠️ Tác vụ chạy lỗi: "+job.Name)) + "\n\n"
+	body += words("Nguyên nhân: "+cause+".") + "\n"
+	body += words("Cần làm: "+action) + "\n"
 	if run.FinishedAt != nil {
 		body += "Thời điểm: " + run.FinishedAt.Format("15:04 02/01/2006") + "\n"
+	}
+	if code != "" {
+		body += words("Mã cho kỹ thuật: "+code) + "\n"
+	}
+	if outputType == "email" {
+		body = strings.ReplaceAll(body, "\n", "<br>\n")
 	}
 	return body
 }
@@ -320,13 +345,24 @@ func (d *Dispatcher) buildNotificationBody(job models.Job, results []models.JobR
 			if r.Severity == "NGHIEM_TRONG" {
 				emoji = "🔴"
 			}
-			body += fmt.Sprintf("%s %s — %s\n📌 %s\n\n", emoji, htmlBold(outputType, r.Severity), r.RuleName, r.Evidence)
+			body += fmt.Sprintf("%s %s — %s\n📌 %s\n\n", emoji, htmlBold(outputType, severityLabel(r.Severity)), r.RuleName, r.Evidence)
 		case "classification_tag":
 			body += fmt.Sprintf("🏷 %s (%.0f%%)\n📌 %s\n\n", htmlBold(outputType, r.RuleName), r.Confidence*100, r.Evidence)
 		}
 	}
 
 	return body
+}
+
+// severityLabel is a QC severity as the app's pages name it.
+func severityLabel(severity string) string {
+	switch severity {
+	case "NGHIEM_TRONG":
+		return "Nghiêm trọng"
+	case "CAN_CAI_THIEN":
+		return "Cần cải thiện"
+	}
+	return severity
 }
 
 func splitComma(s string) []string {

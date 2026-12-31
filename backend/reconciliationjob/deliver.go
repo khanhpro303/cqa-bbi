@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -11,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
 )
 
@@ -73,7 +75,8 @@ func sendOA(ctx context.Context, cfg *config.Config, d ZaloDelivery) SendResult 
 			err = adapter.SendTextMessage(ctx, d.Destination.ThreadID, text)
 		}
 		if err != nil {
-			return SendResult{Outcome: OutcomeFailed, Reason: "Zalo OA không nhận lời nhắn: " + clipRunes(err.Error(), 200)}
+			log.Printf("[reconciliation-send] Zalo OA message failed: %v", err)
+			return SendResult{Outcome: OutcomeFailed, Reason: "Zalo OA không nhận lời nhắn: " + plainerr.Reason(err.Error())}
 		}
 		textSent = true
 	}
@@ -104,6 +107,7 @@ func emailResult(err error) SendResult {
 	case errors.Is(err, notifications.ErrEmailRouteUnusable):
 		return SendResult{Outcome: OutcomeFailed, Reason: "Email gửi đi chưa cấu hình đủ (Cài đặt › Thông báo)."}
 	default:
-		return SendResult{Outcome: OutcomeFailed, Reason: "Máy chủ email từ chối: " + clipRunes(err.Error(), 200)}
+		log.Printf("[reconciliation-send] email failed: %v", err)
+		return SendResult{Outcome: OutcomeFailed, Reason: "Chưa gửi được email: " + plainerr.Reason(err.Error())}
 	}
 }

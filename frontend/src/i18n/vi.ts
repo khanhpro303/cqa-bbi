@@ -2545,7 +2545,7 @@ export default {
   personal_zalo_chat_memory_issue_alerts_hint: "Gửi vấn đề mức cao trong phiên chat, gồm cả Internbot, tới người nhận được chọn riêng bên dưới.",
   ai_failure_settings_title: "Khi AI bị lỗi",
   ai_failure_alerts_enabled: "Báo nhân viên khi AI lỗi",
-  ai_failure_alerts_enabled_hint: "Gửi tin \"AI đang lỗi\" tới người nhận được chọn riêng bên dưới khi bot trả lời khách hay một tác vụ AI phụ bị lỗi. Tối đa một tin mỗi 15 phút cho mỗi tác vụ. Sửa nội dung tin ở AI Engine › Cảnh báo hệ thống.",
+  ai_failure_alerts_enabled_hint: "Gửi tin \"AI đang gặp trục trặc\" tới người nhận được chọn riêng bên dưới khi bot trả lời khách hay một tác vụ AI phụ bị lỗi. Tin ghi nguyên nhân dễ hiểu, việc cần làm và mã lỗi cho kỹ thuật. Tối đa một tin mỗi 15 phút cho mỗi tác vụ. Sửa nội dung tin ở AI Engine › Cảnh báo hệ thống.",
   ai_failure_handover_enabled: "Chuyển khách cho nhân viên khi bot lỗi",
   ai_failure_handover_enabled_hint: "Khi bot gặp lỗi, chuyển tin của khách theo đường chuyển tiếp mặc định của kênh. Khách được báo sau khi tin chuyển thành công.",
   task_prompt_search: "Tìm theo tên, nội dung hoặc mã công cụ",

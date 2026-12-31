@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/servicequality"
 	"gorm.io/gorm"
 )
@@ -37,7 +39,8 @@ func collectMessenger(ctx context.Context, database *gorm.DB, tenantID string, c
 	}
 	policy, err := servicequality.LoadPolicy(database, tenantID)
 	if err != nil {
-		warnings = append(warnings, "Cấu hình CSKH lỗi, dùng mặc định: "+err.Error())
+		log.Printf("[ops-report] tenant %s: service quality policy: %v", tenantID, err)
+		warnings = append(warnings, "Cấu hình CSKH lỗi, dùng mặc định: "+plainerr.Reason(err.Error()))
 		policy = servicequality.DefaultPolicy()
 	}
 
@@ -95,7 +98,8 @@ func collectMessenger(ctx context.Context, database *gorm.DB, tenantID string, c
 		}
 		quality, err := pageQuality(ctx, database, tenantID, page.ID, now, from, to, policy)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("Không tính được chất lượng CSKH của %s: %v", page.Name, err))
+			log.Printf("[ops-report] page %s: service quality: %v", page.ID, err)
+			warnings = append(warnings, fmt.Sprintf("Không tính được chất lượng CSKH của %s: %s", page.Name, plainerr.Reason(err.Error())))
 		} else {
 			pr.Quality = quality
 		}

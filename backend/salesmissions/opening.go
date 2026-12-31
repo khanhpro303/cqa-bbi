@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -546,7 +547,7 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := sendToContact(sendCtx, c, text, since); err != nil {
-		return fail(OpeningFailed, text, c.Label(), "gửi qua "+c.Label()+" không được ("+truncate(err.Error(), 200)+")", c.Key, err)
+		return fail(OpeningFailed, text, c.Label(), "gửi qua "+c.Label()+" không được ("+plainerr.Reason(err.Error())+")", c.Key, err)
 	}
 	if !ScopeAllows(m.ChatScope, c.Kind == ContactGroup) {
 		if err := conn(context.WithoutCancel(ctx)).Model(&models.SalesMission{}).Where("id = ?", m.ID).Update("chat_scope", ScopeAll).Error; err != nil {

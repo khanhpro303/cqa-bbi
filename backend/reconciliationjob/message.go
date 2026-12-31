@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"gorm.io/gorm"
 )
 
@@ -143,7 +144,7 @@ func (rn *Runner) compose(ctx context.Context, mode, extra string, l letter) Com
 				c.Text, c.Source = text, MessageAI
 				return c
 			}
-			c.Warning = "AI chưa soạn được (" + err.Error() + "), đã dùng nội dung email mặc định."
+			c.Warning = "AI chưa soạn được (" + plainerr.Reason(err.Error()) + "), đã dùng nội dung email mặc định."
 		}
 		c.Text, c.Source = fillTemplate(l.TenantID, engine.PromptReconSendEmailText, l), MessageTemplate
 		return c
@@ -161,7 +162,7 @@ func (rn *Runner) compose(ctx context.Context, mode, extra string, l letter) Com
 		}
 		return Composed{
 			Text: clipRunes(fillTemplate(l.TenantID, engine.PromptReconSendZaloText, l), 1900), Source: MessageTemplate,
-			Warning: "AI chưa soạn được (" + err.Error() + "), đã dùng lời nhắn mặc định.",
+			Warning: "AI chưa soạn được (" + plainerr.Reason(err.Error()) + "), đã dùng lời nhắn mặc định.",
 		}
 	default:
 		return Composed{Text: clipRunes(fillTemplate(l.TenantID, engine.PromptReconSendZaloText, l), 1900), Source: MessageTemplate}
