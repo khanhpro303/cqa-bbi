@@ -4086,6 +4086,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = engine.ZaloProductRequestReply(replyText, savedProductRequest)
 		}
 		modelAnswers := replyText == modelReplyText
+		if !action && !permissionHandover && !caseState.Recorded && replyText != botEmptyAnswerMessage && strings.TrimSpace(replyText) != "" {
+			// What the agent says about a work, beside how its card stands.
+			if status := engine.QuotedWorkStatus(ctx, matchedChannel.TenantID, quotedWorks); status != "" {
+				replyText = strings.TrimSpace(replyText) + "\n\n" + status
+			}
+		}
 		replyText = emailDrafts.Under(replyText)
 
 		// Handover and work classification may have waited on another model.

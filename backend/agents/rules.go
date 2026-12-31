@@ -147,6 +147,7 @@ var messageTemplates = []string{
 	engine.PromptInternalWorkAlert,
 	engine.PromptInternalWorkAssignedMessage,
 	engine.PromptInternalWorkReminderMessage,
+	engine.PromptInternalWorkUnchanged,
 	engine.PromptInternalWorkManagerProgress,
 	engine.PromptInternalWorkManagerDue,
 	engine.PromptMyAssistantAsks,

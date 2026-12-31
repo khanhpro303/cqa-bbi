@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,6 +115,52 @@ func answerAssignedWork(ctx context.Context, reply casework.AlertReply, userID s
 	return &QuotedWork{Work: work, Text: reply.Text, Files: files}, err
 }
 
+// QuotedWorkStatus is what to say under the agent's answer about works: how those
+// stand on their cards that the turn left as they were. The agent may say that a
+// work is done without having written it, and the person takes its word. So the
+// cards are read again, whatever the answer says and on whatever channel. Only
+// the status and the expected time count as a change: a note alone does not
+// finish a work. It is empty when every card changed. The agent has written by
+// now, so a failed read is logged and does not fail the turn.
+func QuotedWorkStatus(ctx context.Context, tenantID string, works []QuotedWork) string {
+	var ids []string
+	for _, quoted := range works {
+		if !slices.Contains(ids, quoted.Work.ID) {
+			ids = append(ids, quoted.Work.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	cards, err := casework.CardStates(ctx, tenantID, ids)
+	if err != nil {
+		log.Printf("[dong-nghiep] tenant %s: read how the quoted works stand: %v", tenantID, err)
+		return ""
+	}
+	var lines []string
+	open := false // a work the person can still report on
+	for _, id := range ids {
+		quoted := works[slices.IndexFunc(works, func(w QuotedWork) bool { return w.Work.ID == id })].Work
+		card, found := cards[id]
+		if !found || card.Status != quoted.Status || !sameTime(card.ETA, quoted.ETA) {
+			continue
+		}
+		lines = append(lines, "việc #"+quoted.DisplayRef()+" đang ở "+firstNonEmpty(dongNghiepStatusLabels[card.Status], card.Status))
+		open = open || workCardOpen(card.Status) && quoted.CanProgress
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(FillMessageTemplate(TaskPromptText(tenantID, PromptInternalWorkUnchanged),
+		map[string]string{"cac_viec": strings.Join(lines, ", ")}, map[string]bool{"neu_dang_mo": open}))
+}
+
+func workCardOpen(status string) bool { return status == "open" || status == "in_progress" }
+
+func sameTime(a, b *time.Time) bool {
+	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
+}
+
 // AppendQuotedWorkGuide adds to a staff agent's prompt the works that the
 // turn's messages reply to, with how to handle them (AI Engine › Việc nội bộ).
 func AppendQuotedWorkGuide(prompt, tenantID string, works []QuotedWork) string {
@@ -147,8 +195,14 @@ func quotedWorkLines(tenantID string, works []QuotedWork) string {
 
 func (q QuotedWork) line(tenantID string) string {
 	work := q.Work
+	// The status says which rule applies, and the message stands in quotes:
+	// "Đã xong" is both a status and what people write.
+	card := " (thẻ đã đóng)"
+	if workCardOpen(work.Status) {
+		card = " (thẻ đang mở)"
+	}
 	parts := []string{"ref: " + work.DisplayRef(), "việc: " + UntrustedText(clipRunes(work.Title, 160)),
-		"trạng thái: " + firstNonEmpty(dongNghiepStatusLabels[work.Status], work.Status)}
+		"trạng thái: " + firstNonEmpty(dongNghiepStatusLabels[work.Status], work.Status) + card}
 	if work.AssigneeName != "" {
 		parts = append(parts, "phụ trách: "+UntrustedText(work.AssigneeName))
 	}
@@ -160,7 +214,7 @@ func (q QuotedWork) line(tenantID string) string {
 		parts = append(parts, "bot tự ghi từ chat")
 	}
 	if q.Text != "" {
-		parts = append(parts, "tin trả lời: "+UntrustedText(clipRunes(q.Text, 300)))
+		parts = append(parts, `tin trả lời: "`+UntrustedText(clipRunes(q.Text, 300))+`"`)
 	}
 	if q.Files > 0 {
 		parts = append(parts, fmt.Sprintf("đã lưu %d tệp gửi kèm vào việc", q.Files))
