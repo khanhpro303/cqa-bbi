@@ -52,13 +52,13 @@ Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm
 
 ### Sửa cách bot lên đơn
 
-AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Lời dặn của từng công cụ giỏ hàng, tạo, sửa và huỷ đơn nằm ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu). Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
+AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Lời dặn của từng công cụ giỏ hàng, tạo, sửa và huỷ đơn nằm ở nhóm [Công cụ của bot](../usage/ai-engines.md#loi-dan-ve-cong-cu). Phần này cần agent có system prompt.
 
-Lượt chạy theo agent tự nhận danh sách mới. Với flow Langflow cũ chạy không theo agent, mở node MCP Tools trong các flow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
+Agent tự nhận danh sách tool mới. Các lượt Zalo dùng giỏ từ chối `draft_order_create`: bot tạo đơn qua 4 tool `order_cart_*`.
 
 ## Luồng xử lý (bản nháp sửa, huỷ đơn)
 
-1. Agent trong Langflow gọi một trong ba tool MCP của `/mcp/erp/:tenantId`:
+1. Agent gọi một trong ba tool MCP của `/mcp/erp/:tenantId`:
    - `draft_order_create`: tham số `items` [{sku, quantity}], `note` và `parent_order_code` nếu đặt thêm theo mã cụ thể. Nhân viên đặt hộ khách thì truyền thêm `customer_code`.
    - `draft_order_update`: tham số `order_code`, `items` (chỉ các dòng cần đổi; quantity là số lượng mới, 0 để bỏ dòng), `note`, `note_mode` (`append` mặc định: thêm vào sau ghi chú cũ; `replace`: thay hẳn, chỉ khi người dùng nói rõ). Nhân viên được truyền thêm `status`. Giỏ hàng (`order_cart_update`, `order_cart_checkout`) cũng nhận `note_mode`.
    - `draft_order_cancel`: tham số `order_code`, `reason`. Huỷ đơn là chuyển `TRANG_THAI` sang `3`, không xoá đơn.
@@ -117,4 +117,4 @@ Ba quyền mới, **mặc định tắt**: `order_create`, `order_update`, `orde
 - Nhân viên (bot nội bộ): AI Engines → phân quyền bot nội bộ → bật "Tạo đơn / Sửa đơn / Huỷ đơn (chatbot)". Khác với quyền đọc, bot nội bộ chưa cấu hình thì **không** có quyền ghi.
 - Khách hàng: CRM → nhóm → phân quyền ERP → bật các quyền trên cho nhóm.
 
-Lượt chạy theo agent tự nhận danh sách mới. Với flow Langflow cũ chạy không theo agent, mở node MCP Tools và làm mới danh sách tool, để agent thấy ba tool `draft_order_*`.
+Agent tự nhận danh sách tool mới, gồm ba tool `draft_order_*`.

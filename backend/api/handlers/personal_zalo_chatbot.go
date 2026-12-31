@@ -890,7 +890,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				generation.complaint = !noteFailed
 			}
 			if err != nil && !generation.complaint && !staffRequest {
-				reportPersonalZaloAIFailure(ctx, req, err)
+				reportPersonalZaloAIFailure(ctx, req, generation.agent, err)
 			}
 			if noteFailed {
 				// Who trains the vault is told so, or shown the draft that was

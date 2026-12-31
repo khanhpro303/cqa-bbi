@@ -1,7 +1,12 @@
-# Langflow flows (source of truth in git)
+# Langflow flows (legacy)
 
-The Zalo chatbot runs two flows on the self-hosted Langflow instance. The active
-flow IDs are set on the app's **AI Engine** page, not here.
+> The app runs its agents natively and no longer has a screen for Langflow. This
+> folder documents the flows for agents that have not been moved yet and for the
+> backup made before Langflow is removed: see
+> [docs/admin/langflow-to-native.md](../docs/admin/langflow-to-native.md).
+
+Before the native runtime the Zalo chatbot ran two flows on the self-hosted
+Langflow instance.
 
 | Flow | Used for | Langflow ID |
 | --- | --- | --- |

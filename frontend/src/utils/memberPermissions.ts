@@ -33,7 +33,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', icon: 'mdi-bullseye-arrow', area: 'sales', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
   { key: 'logs', label: 'Nhật ký', icon: 'mdi-history', area: 'system', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
   { key: 'settings', label: 'Cài đặt hệ thống', icon: 'mdi-cog-outline', area: 'system', hint: 'Cài đặt chung, lịch làm việc, địa bàn, thông báo, danh sách người dùng và kết nối AI ngoài (MCP)' },
-  { key: 'ai_engines', label: 'AI Engines', icon: 'mdi-engine-outline', area: 'ai', hint: 'Langflow, prompt hệ thống, tích hợp ERP, KiotViet và SePay MCP', protected: true },
+  { key: 'ai_engines', label: 'AI Engines', icon: 'mdi-engine-outline', area: 'ai', hint: 'Sức khoẻ chatbot, prompt tác vụ, bộ nhớ, tích hợp ERP, KiotViet và SePay MCP', protected: true },
   { key: 'ai_agent_management', label: 'AI Agents', icon: 'mdi-robot-outline', area: 'ai', hint: 'Agent, bộ điều phối, gán kênh và công cụ của bot', protected: true },
   { key: 'ai_configuration', label: 'Cấu hình AI', icon: 'mdi-tune-variant', area: 'ai', hint: 'Kết nối nhà cung cấp, model, định tuyến dự phòng và chế độ phân tích', protected: true },
   { key: 'sales_agent_management', label: 'Sales agent', icon: 'mdi-robot-happy-outline', area: 'ai', hint: 'Agent và bộ điều phối bán hàng', protected: true },

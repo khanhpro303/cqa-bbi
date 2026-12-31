@@ -22,7 +22,7 @@ export default {
   at_send_hint: '{key} to give',
   at_goal_too_long: '{n}/{max} characters. Please shorten it.',
   at_runner_off: 'This server cannot run tasks yet (Redis is required). Tasks are kept and run once the background runner is on.',
-  at_no_agents: 'No agent can take tasks yet. It must be active, run natively and serve staff (not a sales or customer agent).',
+  at_no_agents: 'No agent can take tasks yet. It must be active and serve staff (not a sales or customer agent, nor one still on Langflow).',
   at_no_assistants: 'No assistant is on to take tasks.',
   at_load_failed: 'Could not load tasks.',
   at_not_found: 'This task no longer exists.',

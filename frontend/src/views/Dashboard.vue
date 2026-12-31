@@ -246,6 +246,7 @@ import { useChatbotStore } from '../stores/chatbot'
 import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
 import AiCostCard from '../components/dashboard/AiCostCard.vue'
 import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
+import { fieldErrorOf } from '../components/ai-agents/types'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import type { TenantBanner } from '../components/dashboard/banners'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
@@ -320,7 +321,7 @@ async function toggleChatbot() {
     await chatbotStore.updateStatus(tenantId.value, pendingChatbot.value)
     confirmChatbot.value = false
   } catch (e: any) {
-    alert(t('chatbot_toggle_error') + ': ' + (e.response?.data?.error || e.message))
+    alert(t('chatbot_toggle_error') + ': ' + (fieldErrorOf(e)?.message || e.response?.data?.error || e.message))
   }
 }
 

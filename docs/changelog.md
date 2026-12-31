@@ -1,5 +1,15 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Gỡ Langflow khỏi giao diện, chuyển agent bằng một nút
+
+- [Agents AI](/admin/agents#chuyen-agent-khoi-langflow) có thẻ liệt kê agent còn chạy Langflow, gợi ý model cho từng agent và chuyển từng agent hoặc tất cả. App gọi thử model trước; model không trả lời thì agent giữ nguyên.
+- **Không agent nào tự chuyển khi cập nhật.** Agent còn chạy Langflow vẫn trả lời như cũ cho tới khi quản trị viên bấm chuyển.
+- Prompt, công cụ, kênh, Bộ điều phối và quyền trình duyệt giữ nguyên khi chuyển. Agent phục vụ nhân viên chuyển xong thì nhận được việc ở tab [Giao việc](/admin/agent-tasks).
+- Cửa sổ sửa agent còn một mục **[Model AI](/admin/agents#cua-so-cau-hinh-agent)** để chọn nhà cung cấp và model, không còn lựa chọn Langflow.
+- Bỏ các ô cấu hình Langflow ở AI Engines, Model tác vụ và cửa sổ sửa kênh. [AI Engines](/usage/ai-engines) mở vào **Sức khoẻ chatbot**.
+- Bật Agents AI lần đầu mà nhà cung cấp mặc định chưa có khóa API thì app báo còn thiếu gì, thay vì bật xong bot vẫn im lặng.
+- Người vận hành máy chủ: hướng dẫn [chuyển sang native](/admin/langflow-to-native) có thêm phần gỡ Langflow khỏi máy chủ.
+
 ## 31/12/2026 · Giao diện mới cho Phiên agent
 
 - [Agents AI → Phiên agent](/admin/agent-sessions#man-hinh) chia hai cột kín màn hình: danh sách bên trái, nội dung phiên bên phải, mỗi bên cuộn riêng.

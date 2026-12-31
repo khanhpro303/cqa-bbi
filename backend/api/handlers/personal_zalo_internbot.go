@@ -351,7 +351,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 		if err != nil {
-			reportPersonalZaloAIFailure(ctx, req, err)
+			reportPersonalZaloAIFailure(ctx, req, result.agent, err)
 			if !lookupBlocked && !engine.AIFailureHandoverEnabled(channel.Metadata) {
 				return http.StatusBadGateway
 			}

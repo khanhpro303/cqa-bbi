@@ -50,6 +50,6 @@ Chủ đơn vị hoặc quản trị viên bật cho từng nhóm: **CRM → Nh�
 | Zalo chưa gắn tài khoản CQA | Không ghi, báo cần gắn tài khoản |
 | Trò chuyện khác trong nhóm | Như trước. Bot không tự đoán việc từ câu chuyện |
 
-Kênh cần bật chatbot, bật bot trả lời trong nhóm và có agent Đồng nghiệp. Chưa có agent Đồng nghiệp (hoặc agent chạy trên Langflow) thì bot chỉ ghi chú nội dung vào việc được trích dẫn, không đổi trạng thái.
+Kênh cần bật chatbot, bật bot trả lời trong nhóm và có agent Đồng nghiệp. Chưa có agent Đồng nghiệp (hoặc agent còn chạy trên Langflow) thì bot chỉ ghi chú nội dung vào việc được trích dẫn, không đổi trạng thái.
 
 Lượt trong nhóm chỉ có hai công cụ `internal_work_find` và `internal_work_progress`, trong phạm vi việc của nhóm, và chỉ ghi vào đúng việc mà tin nhắn trích dẫn hoặc nêu mã. Ngay lúc ghi, hệ thống kiểm tra lại nhóm còn là nội bộ, công tắc còn bật và người nhắn còn là nhân viên. Tin giao việc và tin nhắc gửi vào nhóm đã bật ghi «trả lời (trích dẫn) ngay tin này» thay cho «nhắn riêng chatbot». Cách AI xử lý sửa ở prompt **Đồng nghiệp: nhân viên báo tiến độ trong nhóm nội bộ**.

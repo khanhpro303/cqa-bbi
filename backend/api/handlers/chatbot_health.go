@@ -148,7 +148,7 @@ func GetChatbotHealth(c *gin.Context) {
 		if onLangflow && !personal && !ov.IsEmpty() {
 			add(HealthCheck{Key: "channel_override", Channel: ch.Name, Label: "Cấu hình Langflow cũ trên kênh", Status: "warn",
 				Detail: "Kênh còn lưu Langflow riêng (kiểu cũ). Giá trị này chỉ được dùng khi AI Engine để trống.",
-				Fix:    "Lưu URL, khoá và flow phù hợp trong AI Engines để ưu tiên cấu hình chung."})
+				Fix:    leaveLangflowFix})
 		}
 	}
 
@@ -169,7 +169,7 @@ func GetChatbotHealth(c *gin.Context) {
 
 	if usesLangflow && tenantCfg.APIKeyWarning != "" {
 		add(HealthCheck{Key: "langflow_api_key", Label: "Langflow API key", Status: "warn",
-			Detail: "Không giải mã được API key đã lưu.", Fix: tenantCfg.APIKeyWarning})
+			Detail: "Không giải mã được API key đã lưu.", Fix: leaveLangflowFix})
 	}
 
 	// 4. ERP (Cloudify) — needed for stock/price/order/debt answers.
@@ -253,7 +253,7 @@ func (b backendChecker) check(plan agents.Plan, tier string, lf engine.LangflowC
 			see("refused|"+refused, a.Name, func() HealthCheck {
 				h := flowRow(tier)
 				h.Status, h.Detail = "error", refused
-				h.Fix = "Chọn flow cho khách khác flow nội bộ ở trang AI Engine và ở mục Chạy trên của agent, hoặc chuyển agent sang chạy native ở trang Agents AI."
+				h.Fix = leaveLangflowFix
 				return h
 			})
 			continue
@@ -267,7 +267,7 @@ func (b backendChecker) check(plan agents.Plan, tier string, lf engine.LangflowC
 				see("guest", a.Name, func() HealthCheck {
 					return HealthCheck{Key: "langflow_guest", Label: guestFlowLabel, Status: "warn",
 						Detail: "khách chưa xác thực chưa được trả lời từ tài liệu, vì flow cho khách và khoá Langflow chưa lưu ở AI Engine hoặc flow này trùng flow nội bộ",
-						Fix:    "Lưu khoá Langflow và một flow cho khách khác flow nội bộ ở trang AI Engine, hoặc chuyển agent sang chạy native ở trang Agents AI."}
+						Fix:    leaveLangflowFix}
 				})
 			} else if flow != b.tenant.PublicFlowID || lf.APIURL != b.tenant.APIURL || lf.APIKey != b.tenant.APIKey {
 				see("guest", a.Name, func() HealthCheck {
@@ -344,7 +344,7 @@ func (b backendChecker) flow(turn agents.Plan, tier string, lf engine.LangflowCo
 	}
 	h.Status = "error"
 	h.Detail = fmt.Sprintf("%s — flow %s (nguồn flow: %s, nguồn key: %s)", r.Detail, flow, sourceLabel(src), sourceLabel(lf.APIKeySource))
-	h.Fix = langflowFixHint(r, lf, src)
+	h.Fix = langflowFixHint(r)
 	// The worker self-heals to the AI Engine config when Langflow rejects a
 	// channel override (not when it cannot be reached, see
 	// engine.IsLangflowConfigError); report that as a warning, not an outage.
@@ -388,31 +388,15 @@ func sourceLabel(src string) string {
 	}
 }
 
-func langflowFixHint(r engine.FlowCheck, eff engine.LangflowConfig, flowSrc string) string {
-	where := func(src string) string {
-		switch src {
-		case engine.LangflowSourceChannel:
-			return "trang AI Engine (giá trị hiện lấy từ cấu hình cũ của kênh; mở kênh và bấm Lưu để xoá)"
-		case engine.LangflowSourceEnv:
-			return "trang AI Engine (giá trị hiện lấy từ .env)"
-		case workers.FlowSourceAgent:
-			return "trang Agents AI, mục Chạy trên của agent"
-		default:
-			return "trang AI Engine"
-		}
+// leaveLangflowFix is what to do about any Langflow problem: the app has no
+// Langflow settings to correct any more, the agent moves off it.
+const leaveLangflowFix = "Chuyển agent sang gọi thẳng AI ở trang Agents AI, tab Agent chuyên môn."
+
+func langflowFixHint(r engine.FlowCheck) string {
+	if r.Problem == "unreachable" {
+		return leaveLangflowFix + " Cần bot trả lời lại ngay thì khởi động lại server Langflow."
 	}
-	switch r.Problem {
-	case "bad_key":
-		return "Sửa Langflow API key ở " + where(eff.APIKeySource) + "."
-	case "flow_missing":
-		return "Flow ID không còn tồn tại. Chọn lại Flow ID ở " + where(flowSrc) + "."
-	case "unreachable":
-		return "Không kết nối được Langflow. Kiểm tra Langflow URL ở " + where(eff.APIURLSource) + " và server Langflow."
-	case "not_configured":
-		return "Nhập Langflow URL và Flow ID ở trang AI Engine, hoặc chuyển agent sang chạy native ở trang Agents AI."
-	default:
-		return "Kiểm tra cấu hình Langflow ở trang AI Engine."
-	}
+	return leaveLangflowFix
 }
 
 func queueHealth(cfg *config.Config) HealthCheck {
@@ -438,7 +422,7 @@ func queueHealth(cfg *config.Config) HealthCheck {
 	h.Detail = fmt.Sprintf("%d worker · chờ %d · đang retry %d · thất bại %d", len(servers), info.Pending, info.Retry, info.Archived)
 	switch {
 	case info.Pending > 50:
-		h.Status, h.Fix = "warn", "Hàng đợi đang dồn; kiểm tra Langflow hoặc nhà cung cấp AI có chậm không."
+		h.Status, h.Fix = "warn", "Hàng đợi đang dồn. Kiểm tra nhà cung cấp AI của agent có chậm hoặc hết hạn mức không."
 	case info.Retry > 0:
 		h.Status, h.Fix = "warn", "Có tin đang retry; xem log [zalo-drop]/[worker] để biết lý do."
 	default:

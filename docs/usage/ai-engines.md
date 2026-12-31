@@ -6,7 +6,7 @@ Trang **AI Engines** gom các kết nối và hướng dẫn mà chatbot, agent 
 
 - Cần quyền **AI Engines — Xem** để mở trang.
 - Cần quyền **AI Engines — Sửa** để lưu prompt và các cấu hình được phép.
-- Chỉ **Owner** được xem hoặc đổi khóa kết nối Langflow, Astra DB, parser, Firecrawl, Steel và Kitesurf (Cloudflare), đồng thời chạy kiểm tra kết nối Langflow.
+- Chỉ **Owner** được xem hoặc đổi khóa kết nối Astra DB, parser, Firecrawl, Steel và Kitesurf (Cloudflare).
 - **Owner** và **Admin** có quyền phù hợp mới thấy các mục KiotViet, SePay và Trình duyệt MCP.
 
 Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công ty đang mở](../admin/users.md) trước khi yêu cầu thay đổi.
@@ -17,17 +17,17 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 
 | Mục | Dùng để làm gì | Kiểm tra sau khi đổi |
 | --- | --- | --- |
-| **Chatbot & Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ **Sức khoẻ AI chatbot Zalo** phía trên kiểm tra từng kênh theo cách agent đang chạy: agent Langflow thì kiểm tra đúng flow của nó, agent native thì kiểm tra model và khóa đã lưu (không gọi thử model). Không còn agent nào chạy Langflow thì thẻ không báo lỗi Langflow nữa. Xem [cách chuyển sang native](../admin/langflow-to-native.md). | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
+| **Sức khoẻ chatbot** | Kiểm tra công tắc, agent, model và API key mà bot đang dùng ở từng kênh, cùng hàng đợi và Cloudify. Với model, thẻ chỉ kiểm tra đã lưu khoá, không gọi thử. Chỗ nào hỏng có ghi cách sửa. | Bấm **Kiểm tra lại**. Không tốn lượt AI. |
 | **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ, và [lời dặn bot về từng công cụ](#loi-dan-ve-cong-cu). Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
 | **Trình duyệt MCP** | Nhà cung cấp trình duyệt ([Steel hoặc Kitesurf của Cloudflare](../admin/browser-tasks.md#chon-nha-cung-cap-trinh-duyet)) và key, website agent được mở, đăng nhập website đã lưu, công tắc bật và giới hạn mỗi tác vụ. Dùng chung cho mọi agent. Quyền của từng agent nằm ở **Agents AI**. | Trang ghi **Đã thiết lập xong** khi đủ bước. Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 
-Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent Native nằm ở [Agents AI](../admin/agents.md).
+Để chọn model mặc định và thứ tự nhà cung cấp dự phòng, mở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ** hoặc **Agents AI → Model tác vụ**. Cả hai đều dùng quyền [Cấu hình AI](./ai-settings.md). Công tắc bật chatbot và model riêng của từng agent nằm ở [Agents AI](../admin/agents.md). Agent còn chạy Langflow thì [chuyển sang gọi thẳng AI](../admin/agents.md#chuyen-agent-khoi-langflow) cũng ở đó.
 
 #### Lời dặn về công cụ của bot {#loi-dan-ve-cong-cu}
 
 Nhóm **Công cụ của bot** có lời dặn của các công cụ mà CQA đưa cho bot: khi nào gọi, trả lời ra sao. Các mục xếp theo loại công cụ (sản phẩm, đơn hàng, công nợ, việc nội bộ, SePay...). Tìm được bằng tên, nội dung hoặc mã công cụ, ví dụ `lookup_order`.
 
-- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo. Riêng flow Langflow cũ chạy không theo agent vẫn dùng bảng công cụ lưu trong flow, nên cần làm mới danh sách trên node MCP Tools.
+- **Lưu là có hiệu lực** từ lượt chat kế tiếp, ở mọi kênh: Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA (trong app và Telegram), việc giao cho agent và Chat thử. Chỉ công ty đang mở đổi theo.
 - **Quy tắc và lời dặn**: tra sản phẩm, đơn hàng, công nợ có thêm các mục **Quy tắc chung khi tra...** và quy tắc theo người hỏi (khách, nhân viên, Internbot, việc được giao). Khi quy tắc và lời dặn của một công cụ trái nhau thì bot theo quy tắc, nên hãy sửa cả hai nếu bạn đổi cách làm.
 - **Quy tắc nằm trong prompt khác**: tư vấn sản phẩm, khách hỏi qua ảnh, tra không ra hàng, đặt hàng khi chưa chốt được mã, gom hàng và chốt giỏ, báo tin nội bộ. Mở prompt chứa quy tắc đó, dưới **Phần cố định** có nút dẫn tới đúng mục để sửa.
 - **Ô trong ngoặc nhọn** như `{gioi_han_ngay}` là phần hệ thống tự điền: tham số, giới hạn, quy tắc an toàn mà công cụ đang chạy theo. Đặt ô ở đâu trong câu cũng được, nhưng phải giữ đủ các ô thì mới lưu được. Phần **Bot sẽ đọc** hiện câu hoàn chỉnh; phần hệ thống điền có thể khác theo người hỏi, kênh và quyền của lượt chat.
@@ -84,4 +84,4 @@ Tài liệu chatbot, Google Drive và quyền đọc tài liệu được quản
 - KiotViet và SePay không hiện cho thành viên thường.
 - Nút mở **Agents AI** chỉ hiện khi người dùng có quyền xem AI Agents.
 
-Nếu lưu được nhưng bot chưa dùng cấu hình mới, kiểm tra tiếp công tắc Agents AI, agent hoặc Bộ điều phối đang gắn với kênh, runtime của agent, và quyền công cụ trong lượt chat.
+Nếu lưu được nhưng bot chưa dùng cấu hình mới, kiểm tra tiếp công tắc Agents AI, agent hoặc Bộ điều phối đang gắn với kênh, model của agent, và quyền công cụ trong lượt chat.

@@ -110,6 +110,29 @@ func (p Policies) Save(ctx context.Context, tenant string, policy Policy) (Polic
 	return policy, err
 }
 
+// MoveGrant keeps an agent's browser permission when the agent moves to
+// another runtime: a permission counts only on the runtime it names. The
+// flow id stays stored for a move back to Langflow; native does not read it.
+func (p Policies) MoveGrant(ctx context.Context, tenant, agentID, runtime string) error {
+	const attempts = 3 // another settings screen may save in between
+	for attempt := 1; ; attempt++ {
+		policy, err := p.Load(ctx, tenant)
+		if err != nil {
+			return err
+		}
+		grant, ok := policy.Grants[agentID]
+		if !ok || grant.Runtime == runtime {
+			return nil
+		}
+		grant.Runtime = runtime
+		policy.Grants = maps.Clone(policy.Grants)
+		policy.Grants[agentID] = grant
+		if _, err = p.Save(ctx, tenant, policy); !errors.Is(err, ErrVersion) || attempt == attempts {
+			return err
+		}
+	}
+}
+
 func (p Policy) Settings(tenant string) Settings {
 	s := Settings{MaxTokens: p.MaxTokens, MaxSeconds: p.MaxSeconds}
 	if p.Enabled {

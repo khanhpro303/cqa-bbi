@@ -166,7 +166,7 @@ export default {
   as_err_steel_no_credit: 'The Steel account has no credit left. Top up at app.steel.dev, then assign the task again.',
   as_err_browser_login_required: 'This website needs a new sign-in. Sign in under AI Engines › Browser MCP, then assign the task again.',
   as_err_browser_runner_outdated: 'The runner does not support this browser vendor. Update browser-mcp-runner.',
-  as_err_upstream_error: 'The external AI service (model or Langflow) returned an error.',
+  as_err_upstream_error: 'The external AI service returned an error.',
   as_err_timeout: 'The agent took too long.',
   as_err_canceled: 'The session was canceled.',
   as_err_interrupted: 'The session stopped midway without a final result.',

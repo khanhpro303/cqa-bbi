@@ -97,8 +97,6 @@ nhóm của OA, hãy liên kết tài khoản đó là nhân viên.
   đã sửa prompt này trong AI Engines thì cần thêm quy tắc đó hoặc bấm khôi phục mặc
   định.
 - **Trợ lý nhóm: cách trả lời trong nhóm**: nối vào system prompt của agent.
-  Agent chạy Langflow mà để trống system prompt thì flow dùng prompt riêng của nó và
-  phần này không được nối.
 
 ## Chi phí và lưu ý
 

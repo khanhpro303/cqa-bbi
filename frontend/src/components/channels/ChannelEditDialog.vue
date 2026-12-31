@@ -197,14 +197,6 @@
                   </v-col>
                 </v-row>
               </template>
-              <v-divider class="my-4" />
-              <div class="text-subtitle-2 mb-2">{{ $t('langflow_integration') }}</div>
-              <v-alert type="info" variant="tonal" density="compact" class="mb-3">
-                {{ $t('langflow_managed_in_ai_engines') }}
-              </v-alert>
-              <v-alert v-if="hasLegacyLangflowOverride" type="warning" variant="tonal" density="compact" class="mb-3">
-                {{ $t('langflow_legacy_override_notice') }}
-              </v-alert>
             </v-window-item>
             <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-groups'" value="groups" role="tabpanel" :aria-labelledby="dialogId + '-groups-tab'" class="channel-editor__panel">
               <ZaloGroupSettings
@@ -402,8 +394,6 @@ const editInternalWorkAlerts = computed({
 })
 let editOriginalMeta: Record<string, unknown> = {}
 let initialSettings: Record<string, unknown> = {}
-const hasLegacyLangflowOverride = ref(false)
-const LEGACY_LANGFLOW_META_KEYS = ['langflow_api_url', 'langflow_api_key', 'langflow_flow_id', 'langflow_public_flow_id']
 const syncIntervalOptions = computed(() => [
   { title: t('sync_1m'), value: 1 },
   { title: t('sync_5m'), value: 5 },
@@ -488,7 +478,6 @@ watch(open, (isOpen, _, onCleanup) => {
   if (channel.channel_type === 'personal_zalo_import' && savedBotSettings.value.chatbot_mode === 'internbot' && canManageBotMode.value) {
     void chatbotStore.fetchStatus(props.tenantId)
   }
-  hasLegacyLangflowOverride.value = channel.has_legacy_langflow_override === true || LEGACY_LANGFLOW_META_KEYS.some((key) => Boolean(metadata[key]))
   Object.assign(editForm, {
     name: channel.name,
     is_active: channel.is_active,

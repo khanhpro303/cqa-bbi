@@ -70,7 +70,7 @@
         <v-divider />
         <div class="pa-4 pt-3">
           <div class="text-body-2 text-grey-darken-1 mb-3">
-            Kiểm tra đúng cấu hình bot đang dùng thật cho từng kênh (gồm cả ghi đè trên kênh), không tốn lượt AI.
+            Kiểm tra công tắc, agent, model và API key bot đang dùng thật cho từng kênh, cùng hàng đợi và Cloudify. Không tốn lượt AI.
           </div>
 
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
@@ -127,7 +127,11 @@ import api from '../api'
 import AIProviderIcon from './AIProviderIcon.vue'
 import { formatTime } from './agent-sessions/sessionFormat'
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{
+  tenantId: string
+  // Show the checks at once, where the card is what the page is about.
+  open?: boolean
+}>()
 
 interface HealthCheck { key: string; label: string; status: 'ok' | 'warn' | 'error'; detail?: string; fix?: string; channel?: string; provider?: string }
 interface HealthReport { status: 'ok' | 'warn' | 'error'; checks: HealthCheck[]; checked: string }
@@ -135,7 +139,7 @@ interface HealthReport { status: 'ok' | 'warn' | 'error'; checks: HealthCheck[];
 const report = ref<HealthReport | null>(null)
 const loading = ref(false)
 const error = ref('')
-const expanded = ref(false)
+const expanded = ref(props.open)
 
 const summary = computed(() => {
   if (!report.value || !report.value.checks) {

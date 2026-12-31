@@ -28,7 +28,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 | Nguồn | Từ đâu |
 | --- | --- |
-| Chat | Lượt chat Zalo OA / Zalo cá nhân do agent Native hoặc Langflow trả lời |
+| Chat | Lượt chat Zalo OA / Zalo cá nhân do agent trả lời |
 | Console thử | Lượt thử trên console agent, xem thử tài liệu và console Sales (handler gắn nhãn `agentsession.WithSource`) |
 | Việc giao | Lượt chạy của agent khi xử lý [việc được giao](./agent-tasks.md) trong app |
 | Trình duyệt | Tác vụ Trình duyệt MCP: kế hoạch, từng thao tác, bước chờ duyệt |
@@ -37,7 +37,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 - Mỗi lượt agent là một **phiên** (`agent_sessions`) với các **sự kiện**
   (`agent_session_events`): `request`, `thinking`, `tool`, `answer`, `error`.
-- Runtime Native và Langflow cùng trình một token quyền đã ký cho ERP MCP. Mỗi
+- Mọi lượt agent trình một token quyền đã ký cho ERP MCP. Mỗi
   token có mã riêng (`jti`), phiên lấy khóa từ token này, nên lời gọi tool qua
   MCP (trong tiến trình hoặc qua HTTP) tự vào đúng phiên của lượt đó. Không cần
   sửa từng tool. Lời gọi MCP lẻ (không có lượt nào bắt đầu) thành một phiên đã xong.
@@ -62,8 +62,8 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   - Không gồm mô tả agent: chỉ Bộ điều phối đọc, và nhiệm vụ bán hàng ghi thêm
     việc của từng khách vào đó.
   - Không gồm phần viết riêng cho từng lượt (tra cứu ERP theo khách và ngày, tư
-    vấn sản phẩm, ảnh, khuyến mãi, trí nhớ), chữ của cẩm nang có sẵn trong app và
-    nội dung flow trên Langflow. Cẩm nang nào đã đọc thì xem ở các bước của phiên.
+    vấn sản phẩm, ảnh, khuyến mãi, trí nhớ) và chữ của cẩm nang có sẵn trong app.
+    Cẩm nang nào đã đọc thì xem ở các bước của phiên.
   - Lượt của khách chưa xác thực (nhắn riêng trên Zalo OA và Zalo cá nhân) ghi
     thêm mọi quy tắc cố định của lượt đó: trả lời khách chưa xác thực, tư vấn sản
     phẩm, khiếu nại, ảnh tài liệu, khuyến mãi. Mọi khách như vậy của một agent dùng
@@ -78,7 +78,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 - Xem: owner/admin có quyền `ai_agent_management` (đọc). Phiên của Sales agent
   cần thêm `sales_agent_management`. Phiên được xét theo id agent đã ghi (phiên
-  Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
+  Langflow cũ đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
   không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
 - Phiên của [trợ lý riêng](./my-assistants.md#ai-thay-va-lam-đuoc-gi) chỉ chủ của trợ lý đó và chủ
   tài khoản thấy, mở, soát hay xóa được; admin khác không thấy.
@@ -86,7 +86,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   khoản luôn thấy, admin khác chỉ thấy khi có quyền xem dữ liệu mà việc đã đọc. Việc đã đọc ghi chú Google Drive không mở cho
   mọi nhân viên thì admin khác không thấy. Việc đã xóa thì không còn biết đã đọc gì, nên cũng chỉ người giao và chủ tài khoản thấy.
 - Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
-  dịch vụ ngoài (model, Langflow) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
+  dịch vụ ngoài (như model AI) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong
   danh mục tool). Tool chỉ dành cho nhân viên và tool ngoài danh mục (SePay,
   báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).

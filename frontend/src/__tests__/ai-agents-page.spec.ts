@@ -4,6 +4,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AIAgents from '../views/AIAgents.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
+import NativeMoveCard from '../components/ai-agents/NativeMoveCard.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
@@ -120,6 +121,28 @@ describe('Agents AI page', () => {
     const agent = wrapper.get('[data-testid="agent-row-tro-ly-noi-bo"]')
     expect(agent.text()).toContain('SePay')
     expect(agent.text()).not.toContain('ag_no_tools')
+    wrapper.unmount()
+  })
+
+  it('offers to move agents off Langflow until the last one is moved', async () => {
+    const wrapper = shallowMount(AIAgents, stubs)
+    await flushPromises()
+    const card = wrapper.getComponent(NativeMoveCard)
+    expect(card.props()).toMatchObject({ tenantId: 'tenant-1', count: 3 })
+    const native = [customerAgent, staffAgent, debtAgent].map(agent => ({ ...agent, runtime: 'native' }))
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/ai-agents': { agents: native } }))
+    card.vm.$emit('moved')
+    await flushPromises()
+    expect(wrapper.findComponent(NativeMoveCard).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers no move to someone who may only look', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { ai_agent_management: 'r' } }
+    const wrapper = shallowMount(AIAgents, stubs)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="panel-agents"]').exists()).toBe(true)
+    expect(wrapper.findComponent(NativeMoveCard).exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -419,6 +442,22 @@ describe('Agent switch', () => {
     expect(viewer.find('[data-testid="agent-migrate"]').exists()).toBe(false)
     expect(viewer.get('[data-testid="agent-switch"]').attributes('disabled')).toBe('true')
   })
+
+  it('says why the first agents cannot be made, in the words of the server', async () => {
+    const message = 'Chưa lưu API key của nhà cung cấp này.'
+    const refusal = { response: { status: 400, data: { error: 'invalid_agent', field: 'provider', message } } }
+    mocks.put.mockRejectedValueOnce(refusal).mockRejectedValueOnce(new Error('offline'))
+    mocks.post.mockRejectedValueOnce(refusal)
+    const wrapper = shallowMount(AgentSwitchCard, { props: { ...props, settings: { enabled: false, has_agents: false } }, ...stubs })
+    const vm = wrapper.vm as any
+    vm.askSwitch(true)
+    await vm.applySwitch()
+    await vm.migrate()
+    await vm.applySwitch()
+    expect(wrapper.emitted('notify')).toEqual([[message, 'error'], [message, 'error'], ['ag_switch_failed', 'error']])
+    expect(vm.confirmSwitch).toBe(true)
+    expect(wrapper.emitted('update:settings')).toBeUndefined()
+  })
 })
 
 describe('AI Engines page', () => {
@@ -455,6 +494,6 @@ describe('AI Engines page', () => {
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-engines', {
       system_prompt_crm_analysis: 'new crm',
     })
-    expect(vm.langflow.systemPromptCrmAnalysis).toBe('new crm')
+    expect(vm.crmPrompts.crmAnalysis).toBe('new crm')
   })
 })

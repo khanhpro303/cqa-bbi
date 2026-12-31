@@ -63,7 +63,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 
 | Quyền | Phạm vi |
 |-------|---------|
-| **AI Engines** | Langflow, prompt hệ thống, tích hợp ERP, cảnh báo đơn Cloudify, KiotViet, SePay MCP, cấu hình parser và Firecrawl. |
+| **AI Engines** | Sức khoẻ chatbot, prompt hệ thống, tích hợp ERP, cảnh báo đơn Cloudify, KiotViet, SePay MCP, cấu hình parser và Firecrawl. |
 | **AI Agents** | Agent, bộ điều phối, gán kênh và công cụ của bot. Bật/tắt Agents AI và tạo hai agent đầu tiên cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Riêng tắt ở trang Tổng quan chỉ cần quyền Sửa AI Engines. |
 | **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
 | **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
@@ -71,7 +71,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 | **Train second brain** | Cần Sửa. Nhắn Hỏi CQA hoặc chatbot Zalo để thêm, sửa ghi chú trong [kho Google Drive](./drive-knowledge.md#train-bang-chat), kể cả [nạp từ file](./drive-knowledge.md#train-file). Bot chỉ ghi khi người đó xác nhận. |
 | **Sales agent** | Agent và bộ điều phối bán hàng. Quyền **Nhiệm vụ bán hàng** tiếp tục dùng để vận hành nhiệm vụ. |
 
-Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Langflow, Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.
+Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.
 
 Admin và Member hiện hữu cần được Owner cấp quyền trước khi vào các khu vực trên. Cấu hình đã lưu và các bot đang chạy tiếp tục được sử dụng. Quyền **Gợi ý sản phẩm** phục vụ riêng cho cấu hình và vận hành gợi ý.
 

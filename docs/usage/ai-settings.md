@@ -48,7 +48,7 @@ Dòng **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** dùng chung
 ### Khi nào cần đổi ở nơi khác?
 
 - **Agent chạy trong app** có thể dùng model riêng trong hộp sửa agent. Kiểm tra mục đó nếu đã đổi mặc định nhưng bot vẫn dùng model cũ.
-- **Chatbot Langflow** dùng model nằm trong flow. Chỉ flow app quản lý được mới cho đồng bộ. Xem cảnh báo các vai trò dùng chung flow trước khi bấm **Đồng bộ vào Langflow**. Thao tác này thay đổi flow được chỉ định.
+- **Agent còn chạy Langflow** dùng model nằm trong flow, app không đổi được nữa. [Chuyển agent sang gọi thẳng AI](/admin/agents#chuyen-agent-khoi-langflow) rồi chọn model.
 - Các bước phụ như phân tích và tóm tắt có cấu hình riêng. Tắt công tắc Agents AI không đồng nghĩa với việc dừng tất cả tác vụ dùng AI.
 
 ## 3. Chọn cách phân tích hội thoại

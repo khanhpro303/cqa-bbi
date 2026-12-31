@@ -23,7 +23,7 @@ export default {
   at_send_hint: '{key} để giao',
   at_goal_too_long: 'Dài {n}/{max} ký tự, hãy rút gọn bớt.',
   at_runner_off: 'Máy chủ này chưa chạy được việc giao (cần Redis). Việc vẫn được lưu và sẽ chạy khi bộ chạy nền bật.',
-  at_no_agents: 'Chưa có agent nào nhận được việc giao. Cần agent đang bật, chạy native, phục vụ nhân viên (không phải bán hàng hay khách hàng).',
+  at_no_agents: 'Chưa có agent nào nhận được việc giao. Cần agent đang bật và phục vụ nhân viên (không phải agent bán hàng, phục vụ khách hay còn chạy Langflow).',
   at_no_assistants: 'Chưa có trợ lý nào đang bật để nhận việc.',
   at_load_failed: 'Không tải được danh sách việc.',
   at_not_found: 'Không còn việc này.',

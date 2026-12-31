@@ -349,7 +349,7 @@ describe('AI provider brand logos', () => {
     expect(wrapper.find('tbody .is-model .v-icon-stub').text()).toBe('mdi-creation-outline')
   })
 
-  it('renders provider logos across TaskModelsPanel dropdowns, flow selectors, subheaders, and native agent rows', async () => {
+  it('renders provider logos across TaskModelsPanel dropdowns, subheaders, and agent rows', async () => {
     api.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/settings')) {
         return {
@@ -383,26 +383,6 @@ describe('AI provider brand logos', () => {
               { id: 'ag/gemini-2.5-flash', vision: true },
               { id: 'ag/claude-sonnet-4-6' },
             ],
-          },
-        }
-      }
-      if (url.endsWith('/settings/ai/flows')) {
-        return {
-          data: {
-            flows: {
-              internal: {
-                role: 'internal',
-                flow_id: 'f1',
-                name: 'Internal Bot',
-                model: 'gpt-5.4',
-                provider: 'OpenAI',
-                managed: true,
-                options: [
-                  { name: 'gpt-5.4', provider: 'OpenAI' },
-                  { name: 'gemini-4-hydrogen', provider: '9router' },
-                ],
-              },
-            },
           },
         }
       }
@@ -440,13 +420,6 @@ describe('AI provider brand logos', () => {
       '/assets/brand/openai-logo.svg',
       '/assets/brand/gemini-logo.svg',
       '/assets/brand/claude-logo.svg',
-    ])
-    expect(wrapper.get('[data-testid="ai-flow-internal"] .v-autocomplete-prepend img').attributes('src')).toBe('/assets/brand/openai-logo.svg')
-    expect(wrapper.findAll('[data-testid="ai-flow-internal"] .v-autocomplete-items img').map(img => img.attributes('src'))).toEqual([
-      '/assets/brand/openai-logo.svg',
-      '/assets/brand/openai-logo.svg',
-      '/assets/brand/gemini-logo.svg',
-      '/assets/brand/9router-logo.svg',
     ])
     expect(wrapper.findAll('[data-testid="tm-agent-cong-no"] img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/9router-logo.svg',

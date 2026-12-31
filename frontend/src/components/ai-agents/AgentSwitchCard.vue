@@ -66,7 +66,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useChatbotStore } from '../../stores/chatbot'
 import AgentSwitchDialog from './AgentSwitchDialog.vue'
-import type { AgentSettings, Team } from './types'
+import { fieldErrorOf, type AgentSettings, type Team } from './types'
 
 const props = defineProps<{
   tenantId: string
@@ -99,6 +99,11 @@ function askSwitch(value: boolean) {
   confirmSwitch.value = true
 }
 
+// The first agents need a model that can answer: the server says what is missing.
+function failure(err: unknown) {
+  return fieldErrorOf(err)?.message || t('ag_switch_failed')
+}
+
 async function applySwitch() {
   busy.value = true
   try {
@@ -108,8 +113,8 @@ async function applySwitch() {
     emit('changed')
     emit('notify', pendingValue.value ? t('ag_switched_on') : t('ag_switched_off'), 'success')
     confirmSwitch.value = false
-  } catch {
-    emit('notify', t('ag_switch_failed'), 'error')
+  } catch (err) {
+    emit('notify', failure(err), 'error')
   } finally {
     busy.value = false
   }
@@ -122,8 +127,8 @@ async function migrate() {
     emit('changed')
     emit('notify', data.created ? t('ag_migrated') : t('ag_migrate_nothing'), 'success')
     await reloadSettings()
-  } catch {
-    emit('notify', t('ag_switch_failed'), 'error')
+  } catch (err) {
+    emit('notify', failure(err), 'error')
   } finally {
     busy.value = false
   }
