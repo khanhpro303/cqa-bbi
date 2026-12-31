@@ -148,7 +148,7 @@ func (f appPageField) read(value any, loc *time.Location) (any, bool) {
 }
 
 // prepareAppPageAction checks what an action would do and puts it on a card.
-func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, error) {
+func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePerson, chatID string, args map[string]json.RawMessage) (appChatDraft, error) {
 	var none appChatDraft
 	var in struct {
 		Action string `json:"action"`
@@ -184,7 +184,7 @@ func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePer
 			return none, appChatRefusal{"invalid_arguments", "Thiếu id. Tìm id bằng app_find module=" + action.Module + "."}
 		}
 	}
-	call, err := p.appPageCall(ctx, person, action, stored)
+	call, err := p.appPageCall(ctx, person, chatID, action, stored)
 	if err != nil {
 		return none, appPageRefusal(err)
 	}
@@ -207,8 +207,14 @@ func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePer
 	if action.Show != nil {
 		action.Show(ctx, call, &card)
 	}
-	arguments, err := json.Marshal(stored)
-	return appChatDraft{Arguments: arguments, Card: card}, err
+	draft := appChatDraft{Card: card}
+	if action.Until != nil {
+		if until := action.Until(call); !until.IsZero() && until.Before(call.Now.Add(appchat.ActionTTL)) {
+			draft.ExpiresAt = until
+		}
+	}
+	draft.Arguments, err = json.Marshal(stored)
+	return draft, err
 }
 
 func orAppPageNull(raw json.RawMessage) json.RawMessage {
@@ -220,8 +226,8 @@ func orAppPageNull(raw json.RawMessage) json.RawMessage {
 
 // appPageCall reads what an action is about: the row as it is now, and the
 // things its fields refer to, which the member must be able to see.
-func (p *appPages) appPageCall(ctx context.Context, person workspacePerson, action appPageAction, stored appPageStored) (appPageCall, error) {
-	call := appPageCall{Person: person, ID: stored.ID, In: stored.Fields, Refs: map[string]appPageRow{}, Row: appPageRow{}, Now: time.Now()}
+func (p *appPages) appPageCall(ctx context.Context, person workspacePerson, chatID string, action appPageAction, stored appPageStored) (appPageCall, error) {
+	call := appPageCall{Person: person, ChatID: chatID, ID: stored.ID, In: stored.Fields, Refs: map[string]appPageRow{}, Row: appPageRow{}, Now: time.Now()}
 	if customers, ok := findAppPageModule("customers"); ok {
 		call.Names = p.allows(person, http.MethodGet, customers.Path)
 	}
@@ -368,13 +374,13 @@ func (p *appPages) runAppPageAction(ctx context.Context, person workspacePerson,
 		return appChatRefused("Thao tác này không còn được hỗ trợ.")
 	}
 	stored.Fields = fields
-	call, err := p.appPageCall(ctx, person, does, stored)
+	call, err := p.appPageCall(ctx, person, action.ChatID, does, stored)
 	var refused appChatRefusal
 	switch {
 	case errors.Is(err, errAppPageClosed):
 		return appChatRefused(appPageNoRight)
 	case errors.Is(err, errAppPageGone), errors.As(err, &refused):
-		return appChatRefused(appPageChanged)
+		return appChatRefused(does.gone(call))
 	case err != nil:
 		log.Printf("[app-chat] action %s: read %s: %v", action.ID, does.Module, err)
 		return appChatAgain()
@@ -425,7 +431,7 @@ func appPageOutcome(does appPageAction, answer appPageAnswer) appChatOutcome {
 	said := appPageRow{}
 	_ = decodeAppPage(answer.body, &said) // a list or nothing says no more than the status
 	switch {
-	case answer.status == http.StatusAccepted:
+	case answer.status == http.StatusAccepted && does.Done == nil:
 		return appChatDone("Đã bắt đầu. Việc này chạy nền, xem kết quả ở trang của nó trong ứng dụng.")
 	case answer.status < 300 && does.Done != nil:
 		return appChatDone(does.Done(said))
@@ -454,6 +460,8 @@ var appPageProblems = map[string]string{
 	"personal_zalo_approval_changed": appPageChanged,
 	"cannot_send":                    "Hội thoại này hiện chưa gửi tin từ ứng dụng được. Mở trang Tin nhắn để xem lý do.",
 	"invalid_message":                "Tin trống hoặc dài quá mức kênh này cho gửi.",
+	"invalid_send_at":                "Giờ hẹn đã qua hoặc quá xa nên chưa hẹn tin này. Nhờ trợ lý soạn lại với giờ khác.",
+	"too_late":                       appPageMessageGone,
 }
 
 func appPageProblem(said appPageRow) string {
@@ -474,7 +482,9 @@ func appPageProblem(said appPageRow) string {
 }
 
 // supersede takes back the member's earlier cards for the same action on the
-// same thing: one press must not be followed by another of an older wish.
+// same thing: one press must not be followed by another of an older wish. The
+// messages one answer schedules for different times ("9h gửi A, 15h gửi B") are
+// one wish.
 func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, action models.AppChatAction) {
 	same := db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ? AND tool = ? AND status = ? AND id <> ?", person.tenantID, person.userID, action.Tool, appchat.Pending, action.ID)
 	switch stored, _, ok := readAppPageStored(action.Arguments); {
@@ -485,6 +495,9 @@ func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, ac
 		return
 	default:
 		same = same.Where("JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.action')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.id')) = ?", stored.Action, stored.ID)
+		if at, _ := stored.Fields["send_at"].(string); stored.Action == "message_send" && at != "" {
+			same = same.Where("NOT (message_id = ? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.fields.send_at')), ?) <> ?)", action.MessageID, at, at)
+		}
 	}
 	var older []models.AppChatAction
 	if err := same.Find(&older).Error; err != nil {

@@ -50,7 +50,7 @@ var appPageNotHere = []struct {
 	{"it cannot be taken back, or clears much at once", []string{
 		"DELETE ", "DELETE /activity-logs", "* /agent-sessions*", "DELETE /agent-tasks/:taskId", "DELETE /channels/:channelId", "DELETE /channels/:channelId/conversations",
 		"* /chat-memory/*", "DELETE /crm/groups/:id", "POST /crm/groups/:id/clear-session", "DELETE /demo/reset", "DELETE /jobs/:jobId/*", "DELETE /knowledge/:docId",
-		"DELETE /notification-logs", "DELETE /conversations/:conversationId/outgoing/:outgoingId", "DELETE /settings/sepay/transactions/:txId", "* /erp/*/import", "* /knowledge/import-astra"}},
+		"DELETE /notification-logs", "DELETE /settings/sepay/transactions/:txId", "* /erp/*/import", "* /knowledge/import-astra"}},
 	{"files and pictures are sent on the page", []string{
 		"POST /crm/campaigns/upload", "POST /crm/order-tracking/:id/evidence", "* /knowledge/:docId/images*", "POST /knowledge/upload", "* /product-advisory*", "* /banners*"}},
 	{"a test, a preview or a search of its page", []string{

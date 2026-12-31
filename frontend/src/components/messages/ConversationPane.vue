@@ -92,6 +92,7 @@
         <MessageTools :list="list" :text-of="wordsOf" @ask="emit('ask', $event)" />
       </template>
       <template #foot>
+        <ScheduledMessages :tenant-id="tenantId" :conversation-id="conversationId" :items="store.scheduled" @gone="toReply" />
         <ReplyBox ref="reply" :conversation-id="conversationId" :customer="customer" :app="app" @send="emit('send', $event)" @work="emit('work', $event)" @ask="emit('ask', '')" @account="emit('account', $event)" />
       </template>
     </ChatThread>
@@ -114,6 +115,7 @@ import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ChatThread from './ChatThread.vue'
 import MessageTools from './MessageTools.vue'
 import ReplyBox from './ReplyBox.vue'
+import ScheduledMessages from './ScheduledMessages.vue'
 import SendState from './SendState.vue'
 import WorkChip from './WorkChip.vue'
 import { messageWords } from './sendWords'
@@ -189,14 +191,15 @@ const ownPhoto = computed(() => {
 })
 const asMessage = (item: OutgoingMessage): Message => ({
   id: item.id, client_id: item.client_id, status: item.status, sender_type: 'agent', sender_name: store.send?.sender_name ?? '', sender_avatar_url: ownPhoto.value, sent_by: item.sent_by,
-  content: item.text, content_type: item.content_type, attachments: JSON.stringify(item.attachments), sent_at: item.created_at,
+  content: item.text, content_type: item.content_type, attachments: JSON.stringify(item.attachments), sent_at: item.send_at ?? item.created_at,
 })
 const unsent = computed(() => new Map(store.outgoing.filter(o => o.status === 'failed' || o.status === 'unknown').map(o => [o.id, o])))
 function discard(item: OutgoingMessage) {
   void store.discard(props.tenantId, props.conversationId, item)
-  // The button is gone with it.
-  void nextTick(() => { if (!touch) reply.value?.focus() })
+  toReply()
 }
+/** The button that was pressed is gone with its message. */
+function toReply() { void nextTick(() => { if (!touch) reply.value?.focus() }) }
 const touch = window.matchMedia?.('(pointer: coarse)').matches
 const byId = computed(() => new Map(store.messages.map(m => [m.id, m])))
 const wordsOf = (id: string) => { const message = byId.value.get(id); return message ? messageWords(message, t) : '' }

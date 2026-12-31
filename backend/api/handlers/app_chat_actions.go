@@ -47,6 +47,8 @@ type appChatDraft struct {
 type appChatCard struct {
 	// Action is the button of a page (appPageAction) that the card presses.
 	Action string `json:"action,omitempty"`
+	// Title names it in place of Action where that says too little: apc_a_<title>.
+	Title string `json:"title,omitempty"`
 	// Subject names the thing in a few words, for the history the model reads.
 	Subject string         `json:"subject,omitempty"`
 	Fields  []appChatField `json:"fields,omitempty"`
@@ -126,7 +128,7 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 		draft, err = prepareAppChatAgentWork(ctx, person, chatID, args)
 		return draft, nil, err
 	case agents.ToolAppDo:
-		draft, err = pages.prepareAppPageAction(ctx, person, args)
+		draft, err = pages.prepareAppPageAction(ctx, person, chatID, args)
 		return draft, nil, err
 	case agents.ToolAssignShipment:
 		return prepareAppChatShipment(ctx, person, scope, args)
@@ -585,6 +587,9 @@ func appChatActionTitle(action models.AppChatAction) string {
 	title := appChatActionNames[action.Tool]
 	if does, ok := findAppPageAction(card.Action); ok {
 		title = strings.TrimSuffix(does.Name+": "+does.Does, ".")
+		if does.Name == "message_send" { // what it says, so that a new wish can change a part of it
+			return appChatMessageTitle(card)
+		}
 	}
 	if card.Subject != "" {
 		title += ", " + appChatShort(card.Subject)

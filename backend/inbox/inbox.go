@@ -7,6 +7,7 @@ package inbox
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -18,6 +19,9 @@ const (
 	Text  = "text"
 	Image = "image"
 	File  = "file"
+
+	// Scheduled: it waits for its time (InboxOutgoing.SendAt), in nobody's way.
+	Scheduled = "scheduled"
 
 	Queued  = "queued"
 	Sending = "sending"
@@ -67,13 +71,22 @@ const (
 	// CodeNoPermission: the member lost the right to write with this account
 	// between pressing send and the message's turn.
 	CodeNoPermission = "no_permission"
+	// CodeConversationGone: the conversation of a scheduled message was deleted.
+	CodeConversationGone = "conversation_gone"
 )
+
+// MaxAhead is how far ahead a message can be scheduled.
+const MaxAhead = 30 * 24 * time.Hour
 
 var (
 	ErrNotFound = errors.New("inbox: not found")
 	ErrInvalid  = errors.New("inbox: invalid message")
 	ErrFile     = errors.New("inbox: this kind of file cannot be sent")
 	ErrTooLarge = errors.New("inbox: file too large")
+	// ErrWhen: the time to send at has passed or is too far ahead.
+	ErrWhen = errors.New("inbox: invalid time to send at")
+	// ErrTooLate: the message is being sent, may have been, or was.
+	ErrTooLate = errors.New("inbox: too late to take the message back")
 	// ErrUnavailable: the channel cannot be reached and nothing was sent.
 	ErrUnavailable = errors.New("inbox: channel unavailable")
 	// ErrUnknown: nobody will ever know whether it was sent.

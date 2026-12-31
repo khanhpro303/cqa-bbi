@@ -108,7 +108,7 @@ export default {
   guide_messages_title: 'Every conversation in one list',
   guide_messages_text: 'New messages of every channel appear here on their own. Click Unread or To answer to see who needs you, then click a line to open it. With Zalo groups, the row on top goes between internal, customer and other groups.',
   guide_messages_reply_title: 'Answer the customer right here',
-  guide_messages_reply_text: 'Open a conversation, type in the box at the bottom and press Send. The customer gets it from the account named above the box: your own Zalo, the company Zalo, a fanpage, Instagram or Shopee. Writing with the company Zalo takes its own permission. If the box is locked, the reason is written there.',
+  guide_messages_reply_text: 'Open a conversation, type in the box at the bottom and press Send. The customer gets it from the account named above the box: your own Zalo, the company Zalo, a fanpage, Instagram or Shopee. Writing with the company Zalo takes its own permission. If the box is locked, the reason is written there. To send at another time, use Ask CQA, for example “send this customer a greeting at 9 tomorrow”.',
   guide_messages_work_title: 'Have an agent work alongside',
   guide_messages_work_text: 'Open a conversation, type {\'@\'} in the reply box or click Threads (the branch icon), to have an agent look things up and draft while you go on chatting. The customer sees none of it. AI Agents must be on.',
   guide_messages_work_text_phone: 'Open a conversation, type {\'@\'} in the reply box or tap the branch icon at the top, to have an agent look things up and draft. The customer sees none of it. AI Agents must be on.',

@@ -35,7 +35,9 @@ export interface ChatMention { id: string; name: string; personal: boolean }
 /** An agent the person can tag. */
 export interface ChatAgent extends ChatMention { description: string }
 
-export type ReportKind = 'done' | 'failed' | 'cancelled' | 'question' | 'approval' | 'budget'
+export type ReportKind = 'done' | 'failed' | 'cancelled' | 'question' | 'approval' | 'budget' | 'unsent' | 'unsure'
+/** Of a message to a customer that was scheduled here, not of an agent's work. */
+export const ofScheduled = (kind?: ReportKind): boolean => kind === 'unsent' || kind === 'unsure'
 /** What an agent tells of work it was given in the chat (backend/appchat/reports.go); the message has the text. */
 export interface ChatReport {
   kind: ReportKind
@@ -52,6 +54,8 @@ export interface ChatReport {
   open?: boolean
   task_id: string
   root_id: string
+  /** Where an unsent message was to go; missing when the person cannot open it. */
+  conversation_id?: string
 }
 /** A chat with a report the person has not seen. */
 export interface ChatNews { id: string; title: string; news_at: string; kind?: ReportKind; agent: string; work: string }
@@ -94,6 +98,8 @@ export interface ChatMessage {
 export interface ChatCard {
   /** What it does on a page of the app (apc_a_<action>). */
   action?: string
+  /** Names it in place of `action`, where that says too little. */
+  title?: string
   subject?: string
   /** A coded value is one the app has words for (apc_v_<value>). */
   fields?: { key: string; value: string; coded?: boolean }[]

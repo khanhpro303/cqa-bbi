@@ -49,7 +49,7 @@ const tones: Record<ActionStatus, string> = {
   pending: 'is-warning', executing: 'is-info is-live', done: 'is-success', failed: 'is-error', unknown: 'is-warning', dismissed: 'is-quiet', expired: 'is-quiet',
 }
 const title = computed(() => {
-  const key = `apc_a_${props.action.card.action}`
+  const key = `apc_a_${props.action.card.title || props.action.card.action}`
   return te(key) ? t(key) : chatToolLabel(props.action.tool, { t, te })
 })
 /** What the person should know before they press. */

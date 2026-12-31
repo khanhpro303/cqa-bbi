@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -201,13 +202,28 @@ type taskUnsentMessage struct {
 	File   string `json:"file,omitempty"`
 	SentBy string `json:"sent_by"`
 	Status string `json:"status"`
+	// SendAt is when a scheduled one goes out by itself.
+	SendAt string `json:"send_at,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 func taskUnsent(ctx context.Context, person workspacePerson, conversationID string) ([]taskUnsentMessage, error) {
 	rows, err := inboxSender.Waiting(ctx, person.tenantID, conversationID)
-	var out []taskUnsentMessage
-	for _, row := range rows[max(0, len(rows)-10):] {
-		out = append(out, taskUnsentMessage{Text: truncateRunes(row.Text, 300), File: row.FileName, SentBy: row.SenderName, Status: row.Status})
+	var out, scheduled []taskUnsentMessage
+	var zone *time.Location
+	for _, row := range rows {
+		view := taskUnsentMessage{Text: truncateRunes(row.Text, 300), File: row.FileName, SentBy: row.SenderName, Status: row.Status}
+		if row.Status != inbox.Scheduled {
+			out = append(out, view)
+			continue
+		}
+		if zone == nil {
+			zone = tenantLocation(person.tenantID)
+		}
+		view.SendAt = row.SendAt.In(zone).Format(inboxWhen)
+		view.Note = "Đã hẹn giờ: đến lúc đó hệ thống tự gửi. Không soạn lại tin này."
+		scheduled = append(scheduled, view)
 	}
+	out = append(out[max(0, len(out)-10):], scheduled[:min(len(scheduled), 10)]...)
 	return out, err
 }

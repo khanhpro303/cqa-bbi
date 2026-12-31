@@ -577,7 +577,8 @@ const chatSetup = (keeps: boolean) => () => {
       if (now !== visit) return ''
       show(data.action)
       feel(data.action.status === 'done' ? 'happy' : 'sad')
-      if (['my_assistant_work', 'give_agent_work'].includes(data.action.tool)) void checkNews()
+      // What has news of its own later: an agent's work, a message that is scheduled.
+      if (['my_assistant_work', 'give_agent_work'].includes(data.action.tool) || data.action.card.action === 'message_send') void checkNews()
       return ''
     } catch (error) {
       if (now !== visit) return ''
