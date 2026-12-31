@@ -38,6 +38,36 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /catalog-image-sync ./cmd/catalog-image-sync && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /redis-copy ./cmd/redis-copy
 
+# Speech recognition for speaking to the in-app chat (backend/voice): a small
+# program around TinyASR and its Vietnamese model, on the CPU. The pinned commit
+# is under Apache 2.0; crates.io still has a release under GPL. That repository
+# holds the models of all languages, so only what is used here is fetched: git
+# checks each file against the commit.
+FROM rust:1.101-bookworm AS voice-builder
+WORKDIR /src/tinyasr
+# A copy of the repository serves as well: the commit says what is in it.
+ARG TINYASR_REPOSITORY=https://github.com/dkaraush/tinyasr.git
+ARG TINYASR_COMMIT=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+RUN git init -q && \
+    git remote add origin "$TINYASR_REPOSITORY" && \
+    git sparse-checkout set --no-cone /Cargo.toml /LICENSE /src/ /models/vi.tzf.gz /models/silero_vad.onnx.gz && \
+    for wait in 5 15 30 0; do \
+      if git fetch -q --depth 1 --filter=blob:none origin "$TINYASR_COMMIT" && git checkout -q FETCH_HEAD; then break; fi; \
+      sleep "$wait"; \
+    done && \
+    test "$(git rev-parse HEAD)" = "$TINYASR_COMMIT" && \
+    mkdir -p /opt/voice && \
+    gunzip -c models/vi.tzf.gz > /opt/voice/vi.tzf && \
+    gunzip -c models/silero_vad.onnx.gz > /opt/voice/silero_vad.onnx && \
+    cp LICENSE /opt/voice/LICENSE
+COPY voice-recognizer/Cargo.toml voice-recognizer/Cargo.lock /src/voice-recognizer/
+COPY voice-recognizer/src /src/voice-recognizer/src
+COPY voice-recognizer/NOTICE /opt/voice/NOTICE
+RUN cd /src/voice-recognizer && \
+    cargo build --release --locked --offline && \
+    install -m 0755 target/release/voice-recognizer /opt/voice/voice-recognizer && \
+    chmod -R a+rX /opt/voice
+
 # PyTorch CPU uses glibc. Keep the encoder in the app's network namespace so
 # image bytes travel only to its numeric loopback endpoint.
 FROM node:22-bookworm-slim AS catalog-encoder-runtime
@@ -69,9 +99,10 @@ FROM catalog-encoder-runtime
 WORKDIR /app
 
 # pdftotext, pdfinfo and pdftoppm read the PDF files given to personal
-# assistants (package fileread).
+# assistants (package fileread); opusdec opens Telegram's voice messages
+# (package voice).
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends poppler-utils && \
+    apt-get install -y --no-install-recommends opus-tools poppler-utils && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=backend-builder /cqa-server /app/cqa-server
@@ -80,12 +111,15 @@ COPY --from=backend-builder /redis-copy /app/redis-copy
 COPY --from=frontend-builder /app/frontend/dist /app/static
 COPY --from=vietqr-builder /app/vietqr-node /app/vietqr-node
 COPY --from=browser-runner-builder /app/browser-mcp-runner /app/browser-mcp-runner
+COPY --from=voice-builder /opt/voice /opt/voice
 COPY --chmod=0755 scripts/start_cqa_app.sh /app/start-cqa-app
 
 RUN mkdir -p /var/lib/cqa/files && \
     install -d -o node -g node /var/lib/cqa-browser-mcp
 # The server starts this runner itself when a company uses rented browsers.
 ENV BROWSER_MCP_EMBEDDED_DIR=/app/browser-mcp-runner
+# Emptied in .env, nobody is offered to speak (package voice).
+ENV VOICE_DIR=/opt/voice
 
 EXPOSE 8080
 

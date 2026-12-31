@@ -24,6 +24,10 @@
         </div>
       </dl>
     </section>
+    <section v-if="chat.abilities?.voice" data-testid="chat-abilities-voice">
+      <h3>{{ t('apc_can_voice') }}</h3>
+      <p>{{ t('apc_can_voice_text') }}</p>
+    </section>
     <section v-if="chat.abilities?.telegram" data-testid="chat-abilities-telegram">
       <h3 class="chat-abilities__brand"><img :src="TELEGRAM_LOGO_URL" alt="" width="18" height="18" />{{ t('apc_tg') }}</h3>
       <p>{{ t('apc_tg_can') }} <button type="button" @click="chat.view = 'telegram'">{{ t('apc_tg_see') }}</button></p>

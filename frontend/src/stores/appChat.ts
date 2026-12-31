@@ -19,7 +19,11 @@ type View = 'chat' | 'history' | 'abilities' | 'telegram'
 /** What goes along with a text. */
 interface Along { files: File[]; mentions: ChatMention[] }
 /** Something written and not sent yet. */
-export interface ChatDraft extends Along { text: string }
+export interface ChatDraft extends Along {
+  text: string
+  /** Some of it was spoken: worth reading again before it is sent. */
+  heard?: boolean
+}
 /** An earlier question being written anew. */
 interface Edited extends ChatDraft {
   id: string
@@ -28,6 +32,8 @@ interface Edited extends ChatDraft {
   keep: ChatFile[]
 }
 const EMPTY: ChatDraft = { text: '', files: [], mentions: [] }
+/** What was being written when somebody began to speak: a draft, or the question being written anew. */
+export interface HeldPlace { visit: number; key: string; edited: string }
 
 /** The new chat whose first message is on its way while the person has moved on: it has no id yet. */
 const NAMELESS = 'nameless'
@@ -123,6 +129,27 @@ const chatSetup = (keeps: boolean) => () => {
     if (editing.value) editing.value = { ...editing.value, ...change }
     else setDraft(draftKey(shownId.value), change)
   }
+  // ---------- Words that come later: spoken ones (stores/voice.ts) ----------
+  const held = new Set<HeldPlace>()
+  function holdPlace(): HeldPlace {
+    const now = { visit, key: draftKey(shownId.value), edited: editing.value?.id ?? '' }
+    held.add(now)
+    return now
+  }
+  const letGo = (at: HeldPlace) => { held.delete(at) }
+  /** It is what is being written on screen now. */
+  const isHere = (at: HeldPlace) => at.visit === visit && at.key === draftKey(shownId.value) && at.edited === (editing.value?.id ?? '')
+  /** Writes words after what is written there; nowhere once the chats are somebody else's. */
+  function fill(at: HeldPlace, words: string) {
+    if (at.visit !== visit) return
+    const after = (text: string) => [text.trimEnd(), words].filter(Boolean).join(' ')
+    if (at.edited && isHere(at)) editing.value = { ...editing.value!, text: after(editing.value!.text), heard: true }
+    else setDraft(at.key, { text: after(drafts.value[at.key]?.text ?? ''), heard: true })
+  }
+  /** What a recording says. */
+  const hear = async (wav: ArrayBuffer, signal: AbortSignal) =>
+    (await api.post<{ text: string }>(`${base.value}/voice`, wav, { headers: { 'Content-Type': 'audio/wav' }, signal, timeout: 60000 })).data.text
+
   /** There is something new to look at, in any chat. */
   const alert = computed(() => unread.value || news.value.length > 0)
 
@@ -396,6 +423,7 @@ const chatSetup = (keeps: boolean) => () => {
       if (here()) {
         // What was written meanwhile belongs to the chat that now has an id.
         if (!chatId && drafts.value[key]) drafts.value = { ...drafts.value, [key]: EMPTY, [id]: drafts.value[key]! }
+        if (!chatId) for (const at of held) if (at.key === key) at.key = id
         chat.value = data.chat
         messages.value = [...stay, data.question, data.answer]
         // What was done already stands under the new answer, as on the server.
@@ -671,7 +699,7 @@ const chatSetup = (keeps: boolean) => () => {
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
     unread, news, tidings, awaited, alert, atEnd, called, agents, place, pulse, busy, running,
-    enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
+    enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, holdPlace, letGo, isHere, fill, hear, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
     telegramStatus, connectTelegram, renewTelegram, disconnectTelegram,
   }
 }

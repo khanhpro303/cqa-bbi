@@ -159,6 +159,7 @@ Các URL dưới đây là yêu cầu `GET`. Ghép đường dẫn với `/api/v
 | `/agent-tasks` | `ai_agent_management:r` hoặc `personal_assistants:r`, xét tiếp theo loại việc và người giao |
 | `/my-assistants` | `personal_assistants:r`, trợ lý của người đang đăng nhập |
 | `/app-chat/chats`, `/app-chat/files`, `/app-chat/agents`, `/app-chat/news`, `/agent-memories` | Thành viên, giới hạn theo tài khoản và phạm vi dữ liệu |
+| `POST /app-chat/voice` | Thành viên. Thân là file WAV 16 bit, 16 kHz, một kênh, tối đa 2 phút, `Content-Type: audio/wav`; trả về `{"text": "…"}`. Tối đa 12 lần mỗi phút |
 | `/app-chat/telegram` | Thành viên có quyền Sửa **Hỏi CQA qua Telegram**; ngắt kết nối thì ai có bot cũng làm được |
 | `/agent-guard-decisions` | `crm:r` |
 

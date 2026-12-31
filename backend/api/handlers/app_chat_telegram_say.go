@@ -29,7 +29,7 @@ const (
 		"Cứ nhắn như trong ứng dụng: hỏi số liệu, gửi ảnh hoặc file, nhờ soạn đơn, giao việc cho trợ lý. Việc nào làm thay đổi dữ liệu đều chờ bạn bấm xác nhận.\n\n" +
 		"/moi để bắt đầu cuộc trò chuyện mới, /trogiup để xem thêm."
 	telegramHelp = "<b>Hỏi CQA trên Telegram</b>\n\n" +
-		"• Nhắn chữ, ảnh hoặc file (PDF, Word, Excel, CSV, TXT, MD; tối đa 5 file, mỗi file 5 MB).\n" +
+		"• Nhắn chữ, ảnh hoặc file (PDF, Word, Excel, CSV, TXT, MD; tối đa 5 file, mỗi file 5 MB).\n%s" +
 		"• Chuyển tiếp tin nhắn vào đây kèm câu hỏi để mình đọc giúp.\n" +
 		"• Gõ @ và tên trợ lý để giao việc. Trợ lý xong việc sẽ báo ngay tại đây.\n" +
 		"• Cuộc trò chuyện cũng nằm trong Lịch sử của Hỏi CQA trên ứng dụng.\n\n" +

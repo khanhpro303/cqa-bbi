@@ -102,3 +102,20 @@ func TestSecurityHeadersAllowFacebookLoginSDK(t *testing.T) {
 		}
 	}
 }
+
+// The page can use the microphone only when both the app and nginx in front of
+// it allow that: a browser obeys the stricter of two such headers.
+func TestThePageMayUseTheMicrophone(t *testing.T) {
+	for _, file := range []string{"router.go", "../../docker/nginx.conf", "../../docker/nginx-ssl.conf"} {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(source), "Permissions-Policy"); n != 1 {
+			t.Errorf("%s names the policy %d times, want 1", file, n)
+		}
+		if !strings.Contains(string(source), `"camera=(), microphone=(self), geolocation=()"`) {
+			t.Errorf("%s does not allow the microphone", file)
+		}
+	}
+}

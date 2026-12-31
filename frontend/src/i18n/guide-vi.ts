@@ -174,6 +174,8 @@ export default {
   guide_chat_unavailable: 'Trợ lý hiện chưa sẵn sàng trả lời. Bạn vẫn có thể xem các bước hướng dẫn.',
   guide_chat_history_title: 'Tìm lại cuộc trò chuyện',
   guide_chat_history_text: 'Bấm biểu tượng đồng hồ để tìm và mở lại cuộc trò chuyện. Để xem lại các quyền của bạn, chọn ⋮ → {abilities}.',
+  guide_chat_voice_title: 'Nói thay vì gõ',
+  guide_chat_voice_text: 'Bấm micro, cho phép trình duyệt dùng micro, rồi nói tiếng Việt. Bấm dấu tích khi nói xong. Lời nói thành chữ trong ô soạn tin để bạn đọc lại, sửa nếu cần rồi mới gửi.',
   guide_chat_telegram_title: 'Hỏi CQA ngay trong Telegram',
   guide_chat_telegram_text: 'Chọn ⋮ → {telegram} để nối bot của riêng bạn, lần đầu làm theo ba bước trên màn hình. Bot trả lời đúng theo quyền của bạn.',
   guide_chat_brain_title: 'Dạy second brain của công ty',

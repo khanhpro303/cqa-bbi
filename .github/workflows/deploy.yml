@@ -65,8 +65,8 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             backend/cloudifyorders/vietqr-node/package-lock.json
-      - name: Install pdftotext for the file reading tests
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends poppler-utils
+      - name: Install pdftotext and opusdec for the file reading and speech tests
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends opus-tools poppler-utils
       - name: Install the VietQR helper for backend tests
         working-directory: backend/cloudifyorders/vietqr-node
         run: npm ci --omit=dev --ignore-scripts
@@ -81,6 +81,13 @@ jobs:
           go test -race ./messengerlabels
           go vet ./...
           CGO_ENABLED=0 go build -o /tmp/cqa-server .
+      - name: Verify that the speech recognition of the app image hears Vietnamese
+        run: |
+          docker build --target voice-builder --tag cqa-voice:ci .
+          docker create --name cqa-voice cqa-voice:ci
+          docker cp cqa-voice:/opt/voice "$RUNNER_TEMP/voice"
+          docker rm cqa-voice
+          cd backend && VOICE_TEST_DIR="$RUNNER_TEMP/voice" go test ./voice -run TestHearsVietnamese -count=1 -v
       - name: Test and build frontend
         working-directory: frontend
         env:

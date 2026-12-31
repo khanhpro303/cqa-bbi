@@ -61,6 +61,17 @@ export default {
   apc_attach_hint: 'PDF, pictures, Word, Excel, CSV, TXT, MD. At most 5 files of 5 MB each.',
   apc_attach_remove: 'Remove {name}',
   apc_attach_drop: 'Drop the files here',
+  apc_voice: 'Speak instead of typing',
+  apc_voice_asking: 'Opening the microphone…',
+  apc_voice_recording: 'Recording, go ahead',
+  apc_voice_left: '{n} seconds left',
+  apc_voice_done: 'Done, write it down',
+  apc_voice_cancel: 'Discard the recording',
+  apc_voice_writing: 'Writing down what you said…',
+  apc_voice_ready: 'What you said is in the message box',
+  apc_voice_note: 'A machine wrote down what you said. Check names, codes and numbers before you send.',
+  apc_voice_elsewhere: 'What you said is in the message box where you pressed the microphone.',
+  apc_voice_drop: 'Discard',
   apc_files: 'Attached files',
   apc_file_open: 'Open {name}',
 
@@ -187,6 +198,16 @@ export default {
   apc_err_ai_failed: 'The AI has a problem right now. Try again in a few minutes.',
   apc_err_empty_answer: 'The AI gave no answer. Please try again.',
   apc_err_interrupted: 'The answer was cut off because the system restarted. Please ask again.',
+  apc_err_voice_denied: 'The microphone is not allowed. Allow it for this site in your browser settings, then try again.',
+  apc_err_voice_no_mic: 'No microphone was found on this device.',
+  apc_err_voice_in_use: 'Another app is using the microphone. End the call or close that app, then try again.',
+  apc_err_voice_unsupported: 'This browser cannot record. Open CQA in Chrome or Safari and try again.',
+  apc_err_voice_silent: 'I heard no words. Move closer to the microphone and try again.',
+  apc_err_voice_long: 'The recording is too long. Speak for at most 2 minutes at a time.',
+  apc_err_voice_busy: 'Several people are speaking at once. Wait a few seconds and press Try again; no need to say it again.',
+  apc_err_voice_failed: 'What you said could not be written down. Press Try again, or type it.',
+  apc_err_voice_broken: 'That recording could not be opened. Please say it again, or type it.',
+  apc_err_voice_off: 'Speech is not set up on this server. Please type instead.',
 
   // Cards to confirm
   apc_act_pending: 'Waiting for your confirmation',
@@ -526,6 +547,8 @@ export default {
   apc_why_not_open: 'The company has not let the staff bot write this. An administrator opens it under AI Engines › Cloudify ERP.',
   apc_why_not_staff: 'Your account is not linked to an active Zalo staff member. An administrator links it in the Zalo staff list.',
   apc_can_none: 'No tool is open to your permissions yet. You can still talk to the assistant.',
+  apc_can_voice: 'Listen to you',
+  apc_can_voice_text: 'Press the microphone in the message box and speak Vietnamese, for at most 2 minutes at a time. Your words appear in the box for you to check and send. Brand names and product codes may come out wrong. The company’s own server writes it down and keeps no recording.',
 
   // Suggestions
   apc_try: 'Try asking',

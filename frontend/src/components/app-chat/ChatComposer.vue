@@ -1,7 +1,7 @@
 <!--
   The box to write in, for the in-app chat and for a thread beside a customer's
-  conversation: words, files, "@" for an agent, what waits for its turn. The
-  slot stands above it, inside the same frame.
+  conversation: words, typed or spoken, files, "@" for an agent, what waits for
+  its turn. The slot stands above it, inside the same frame.
 -->
 <template>
   <footer class="chat-foot">
@@ -9,13 +9,19 @@
     <p v-if="problem" class="chat-foot__problem" role="alert">
       <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(problem, { t, te }, chat.problemFile) }}
     </p>
+    <div v-if="unheard" class="chat-foot__problem" role="alert" data-testid="chat-voice-problem">
+      <v-icon size="16" aria-hidden="true">mdi-microphone-off</v-icon>
+      <span>{{ chatError(unheard, { t, te }) }}</span>
+      <button v-if="voice.kept" type="button" data-testid="chat-voice-retry" @click="voice.retry()">{{ t('apc_retry') }}</button>
+      <button type="button" data-testid="chat-voice-drop" @click="voice.drop()">{{ t('apc_voice_drop') }}</button>
+    </div>
     <div v-if="chat.waiting" class="chat-foot__queued">
       <v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>
       <span><strong>{{ t('apc_queued') }}</strong> {{ chat.waiting.text || chat.waiting.files.map(f => f.name).join(', ') }}</span>
       <button type="button" @click="chat.unqueue(); focusNext()">{{ t('apc_queued_edit') }}</button>
     </div>
     <ChatTagger ref="tagger" @pick="tag" />
-    <form class="chat-box" :class="{ 'is-editing': chat.editing, 'is-dropping': dropping }" @submit.prevent="submit">
+    <form ref="form" class="chat-box" :class="{ 'is-editing': chat.editing, 'is-dropping': dropping }" @submit.prevent="submit" @keydown.esc="onEscape">
       <div v-if="chat.editing" class="chat-box__chip is-editing">
         <v-icon size="15" aria-hidden="true">mdi-pencil-outline</v-icon><span>{{ t('apc_editing') }}</span>
         <button type="button" @click="cancelEdit">{{ t('apc_cancel') }}</button>
@@ -45,27 +51,42 @@
       />
       <ChatFiles class="chat-box__files" :files="shownFiles" removable @remove="detach" />
       <p v-if="noFiles" class="chat-box__hint" data-testid="chat-tag-files">{{ t('apc_tag_files', { name: noFiles }) }}</p>
-      <div class="chat-box__bar">
+      <!-- While someone speaks, the bar is about that alone. -->
+      <div v-if="speaking" class="chat-box__bar" data-testid="chat-voice-bar">
+        <button ref="giveUp" type="button" class="chat-box__tool" :aria-label="t('apc_voice_cancel')" :title="t('apc_voice_cancel')" data-testid="chat-voice-cancel" @click="stopSpeaking"><v-icon size="20">mdi-close</v-icon></button>
+        <template v-if="voice.phase === 'recording'">
+          <i class="chat-voice__dot" aria-hidden="true" />
+          <span class="chat-voice__levels" aria-hidden="true"><i v-for="(level, i) in voice.levels" :key="i" :style="{ height: `${Math.round(12 + level * 88)}%` }" /></span>
+          <span class="chat-voice__time" data-testid="chat-voice-time">{{ left <= 15 ? t('apc_voice_left', { n: left }) : clockOf(voice.seconds) }}</span>
+        </template>
+        <span v-else class="chat-voice__state"><v-progress-circular indeterminate size="16" width="2" aria-hidden="true" />{{ t(voice.phase === 'asking' ? 'apc_voice_asking' : 'apc_voice_writing') }}</span>
+        <v-spacer />
+        <button v-if="voice.phase === 'recording'" ref="spoken" type="button" class="chat-box__go" :aria-label="t('apc_voice_done')" :title="t('apc_voice_done')" data-testid="chat-voice-done" @click="voice.finish()"><v-icon size="20">mdi-check</v-icon></button>
+      </div>
+      <div v-else class="chat-box__bar">
         <input ref="picker" type="file" multiple hidden :accept="ATTACH_EXTENSIONS.join(',')" data-testid="chat-attach-input" @change="choose" />
         <button type="button" class="chat-box__tool" :aria-label="t('apc_attach')" :title="`${t('apc_attach')}. ${t('apc_attach_hint')}`" data-testid="chat-attach" @click="picker?.click()"><v-icon size="19">mdi-paperclip</v-icon></button>
         <button v-if="canTag" type="button" class="chat-box__tool" :aria-label="t('apc_tag')" :title="t('apc_tag')" data-testid="chat-tag" @mousedown.prevent @click="startTag"><v-icon size="19">mdi-at</v-icon></button>
         <button v-if="page.text && !withPage && !chat.editing" type="button" class="chat-box__add" data-guide="chat-page" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
         <small v-if="tooLong" class="chat-box__long" role="alert">{{ t('apc_too_long', { max: limit.toLocaleString(locale) }) }}</small>
         <v-spacer />
+        <button v-if="chat.abilities?.voice" ref="microphone" type="button" class="chat-box__tool" :disabled="voice.busy" :aria-label="t('apc_voice')" :title="t('apc_voice')" data-guide="chat-voice" data-testid="chat-voice" @mousedown.prevent @click="speak"><v-icon size="20">mdi-microphone-outline</v-icon></button>
         <button v-if="chat.running" type="button" class="chat-box__go is-stop" :aria-label="t('apc_stop')" :title="t('apc_stop')" data-testid="chat-stop" @click="chat.stop()"><v-icon size="18">mdi-stop</v-icon></button>
         <button v-if="!chat.running || written" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
       </div>
     </form>
-    <p class="chat-foot__note">{{ note || t('apc_note') }}</p>
+    <p class="chat-foot__note" :class="{ 'is-heard': heard || elsewhere }" data-testid="chat-note">{{ heard ? t('apc_voice_note') : elsewhere ? t('apc_voice_elsewhere') : note || t('apc_note') }}</p>
+    <span class="d-sr-only" role="status">{{ voiceSays }}</span>
   </footer>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatFiles from './ChatFiles.vue'
 import ChatTagger from './ChatTagger.vue'
 import { useChatHere } from '../../stores/appChat'
+import { useVoiceStore } from '../../stores/voice'
 import { ATTACH_EXTENSIONS, ATTACH_MAX_FILES, attachRefusal, sameFile } from '../agent-tasks/giveTask'
 import { taggedIn, type Tag } from './tagging'
 import type { ChatAgent, ChatFile, ChatMessage as Message } from './types'
@@ -92,7 +113,7 @@ const picker = useTemplateRef('picker')
 
 // ---------- Asking ----------
 /** What the field holds: the question being written anew, else the draft. */
-const text = computed({ get: () => chat.writing.text, set: value => { chat.write({ text: value }) } })
+const text = computed({ get: () => chat.writing.text, set: value => { chat.write(value.trim() ? { text: value } : { text: value, heard: false }) } })
 /** The files that go along: those the question had, and new ones. */
 const shownFiles = computed<ChatFile[]>(() => [...(chat.writing.keep ?? []), ...chat.writing.files.map(f => ({ id: '', name: f.name, size: f.size }))])
 const written = computed(() => !!text.value.trim() || shownFiles.value.length > 0)
@@ -104,13 +125,14 @@ const canAsk = computed(() => !blocked.value)
 /** What waited for its turn may come back to a draft that has files of its own. */
 const tooMany = computed(() => shownFiles.value.length > ATTACH_MAX_FILES)
 const problem = computed(() => chat.problem || blocked.value || (tooMany.value ? 'too_many_files' : ''))
-const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && !tooMany.value)
+const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && written.value && !tooMany.value && !speaking.value)
 
 async function submit() {
   if (!canSend.value) return
+  if (unheard.value && !voice.kept) voice.drop() // typed instead
   const asked = chat.editing, { text: words, files, mentions } = chat.writing
   if (asked) chat.editing = null
-  else chat.write({ text: '', files: [], mentions: [] })
+  else chat.write({ text: '', files: [], mentions: [], heard: false })
   tagger.value?.hide()
   void fit()
   chat.atEnd = true
@@ -184,14 +206,15 @@ function onKey(event: KeyboardEvent) {
   // The caret moves once the key is done.
   if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) setTimeout(look)
 }
-/** Puts words into the field at a place, with the caret after them. */
-function put(from: number, to: number, words: string) {
+/** Puts words into the field at a place, with the caret after them; `stay` leaves the focus where it is. */
+function put(from: number, to: number, words: string, stay = false) {
   const value = field.value?.value ?? text.value
   text.value = value.slice(0, from) + words + value.slice(to)
   // v-model leaves the field alone while a keyboard builds a word, and then reads the old text from it.
   if (field.value) field.value.value = text.value
   void fit()
   void nextTick(() => {
+    if (stay) return // choosing a place in the field gives it the focus in some browsers
     field.value?.focus({ preventScroll: true })
     field.value?.setSelectionRange(from + words.length, from + words.length)
     look()
@@ -209,6 +232,69 @@ function tag(agent: ChatAgent, { from, query }: Tag) {
   chat.write({ mentions: [...chat.writing.mentions.filter(m => m.id !== id && m.name !== name), { id, name, personal }] })
   put(from, from + 1 + query.length, `@${name} `)
 }
+
+// ---------- Speaking ----------
+const voice = useVoiceStore()
+const microphone = useTemplateRef('microphone')
+const spoken = useTemplateRef('spoken')
+const giveUp = useTemplateRef('giveUp')
+const form = useTemplateRef('form')
+/** What is said belongs to what is being written here now, not to another chat this box showed before. */
+const mine = computed(() => voice.chat === chat && voice.here)
+const speaking = computed(() => voice.busy && mine.value)
+const unheard = computed(() => (mine.value ? voice.problem : ''))
+const elsewhere = computed(() => voice.chat === chat && voice.elsewhere)
+const left = computed(() => Math.max(0, Math.ceil(voice.longest - voice.seconds)))
+const clockOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+const heard = computed(() => !!chat.writing.heard)
+/** Nobody is typing somewhere else, to a customer for one: Enter there would come here and send what nobody read. */
+const mayFocus = () => {
+  const at = document.activeElement
+  return !at || at === document.body || !!form.value?.contains(at)
+}
+let arrived = false
+const voiceSays = ref('')
+watch(() => (speaking.value ? (voice.phase === 'recording' && left.value <= 15 ? 'left' : voice.phase) : 'idle'), (now, before) => {
+  const key = { asking: 'apc_voice_asking', recording: 'apc_voice_recording', writing: 'apc_voice_writing', left: 'apc_voice_left', idle: '' }[now]
+  voiceSays.value = key ? t(key, { n: 15 }) : arrived ? t('apc_voice_ready') : ''
+  arrived = false
+  // The button that was pressed is gone; Escape is heard only from within.
+  void nextTick(() => {
+    if (!mayFocus()) return
+    if (now === 'recording' && before !== 'left') spoken.value?.focus({ preventScroll: true })
+    else if (document.activeElement === field.value || now === 'left') return // somebody writes there
+    else if (now !== 'idle') giveUp.value?.focus({ preventScroll: true })
+    else (touch ? microphone.value : field.value)?.focus({ preventScroll: true })
+  })
+})
+watch(elsewhere, now => { if (now) voiceSays.value = t('apc_voice_elsewhere') })
+watch(text, () => { if (elsewhere.value) voice.elsewhere = false })
+function speak() {
+  chat.problem = chat.problemFile = ''
+  // The press leaves the focus where it was: on a phone its keyboard is in the way, and Enter in another box would send what is written there.
+  if (touch || !mayFocus()) (document.activeElement as HTMLElement | null)?.blur()
+  void voice.start(chat, chat.abilities?.voice ?? 0)
+}
+function stopSpeaking() { voice.drop() }
+function onEscape(event: KeyboardEvent) {
+  if (!speaking.value || event.isComposing) return
+  event.preventDefault()
+  event.stopPropagation() // it would close the panel
+  stopSpeaking()
+}
+/** Puts spoken words where the caret is, apart from the words around them. */
+function putSpoken(words: string) {
+  const box = field.value, value = box?.value ?? text.value
+  const from = box?.selectionStart ?? value.length, to = box?.selectionEnd ?? from
+  const before = from && !/\s/.test(value[from - 1]!) ? ' ' : '', after = to < value.length && !/\s/.test(value[to]!) ? ' ' : ''
+  arrived = true
+  // On a phone the keyboard would cover what is to be read.
+  put(from, to, before + words + after, !mayFocus() || (touch && document.activeElement !== box))
+  chat.write({ heard: true })
+}
+let leave = () => {}
+onMounted(() => { leave = voice.attach(chat, putSpoken) })
+onBeforeUnmount(() => { leave() })
 
 // ---------- Writing ----------
 const touch = window.matchMedia?.('(pointer: coarse)').matches
@@ -253,9 +339,12 @@ defineExpose({ focus, edit, cancelEdit, onDrag, onDragLeave, onDrop })
 .chat-foot { position: relative; flex: none; padding: 6px 12px 8px; }
 .chat-foot__problem { display: flex; align-items: flex-start; gap: 6px; margin: 0 4px 8px; color: var(--chat-error); font-size: 0.8438rem; }
 .chat-foot__problem .v-icon { margin-top: 2px; }
+.chat-foot__problem span { flex: 1; min-width: 0; }
+.chat-foot__problem button { flex: none; color: var(--chat-link); font-weight: 600; cursor: pointer; }
 .chat-foot__queued { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; color: var(--cqa-muted); font-size: 0.8125rem; }
 .chat-foot__queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-foot__queued button, .chat-box__chip button:not(:has(.v-icon)) { flex: none; color: var(--chat-link); font-weight: 600; cursor: pointer; }
+.chat-foot__note.is-heard { color: rgb(var(--v-theme-on-surface)); }
 .chat-foot__note { margin: 6px 4px 0; color: var(--cqa-muted); font-size: 0.7188rem; text-align: center; }
 
 .chat-box { padding: 8px; border: 1px solid rgba(var(--v-theme-on-surface), 0.18); border-radius: 20px; background: rgb(var(--v-theme-surface)); transition: border-color 0.2s, box-shadow 0.2s; }
@@ -264,7 +353,8 @@ defineExpose({ focus, edit, cancelEdit, onDrag, onDragLeave, onDrop })
 .chat-box__files { margin: 2px 2px 8px; }
 .chat-box__hint { margin: 0 6px 6px; color: var(--cqa-muted); font-size: 0.78125rem; }
 .chat-box__tool { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--cqa-muted); cursor: pointer; }
-.chat-box__tool:hover { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }
+.chat-box__tool:disabled { opacity: 0.4; cursor: default; }
+.chat-box__tool:not(:disabled):hover { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }
 .chat-box__chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border-radius: 10px; background: var(--cqa-tint); color: var(--cqa-muted); font-size: 0.78125rem; }
 .chat-box__chip.is-editing { display: flex; background: rgba(var(--v-theme-warning), 0.12); color: inherit; }
 .chat-box__chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -280,14 +370,25 @@ defineExpose({ focus, edit, cancelEdit, onDrag, onDragLeave, onDrop })
 .chat-box__go:hover { transform: scale(1.06); }
 .chat-box__go:disabled { opacity: 0.35; transform: none; cursor: default; }
 .chat-box__go.is-stop { background: rgba(var(--v-theme-on-surface), 0.86); color: rgb(var(--v-theme-surface)); }
+.chat-voice__dot { flex: none; width: 9px; height: 9px; margin-left: 4px; border-radius: 50%; background: rgb(var(--v-theme-error)); animation: chat-voice-dot 1.6s ease-in-out infinite; }
+.chat-voice__levels { display: flex; flex: 0 1 140px; align-items: center; gap: 2px; min-width: 0; height: 24px; overflow: hidden; }
+.chat-voice__levels i { flex: 0 0 3px; border-radius: 2px; background: rgba(var(--v-theme-on-surface), 0.6); }
+.chat-voice__time { flex: none; font-size: 0.875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-voice__state { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--cqa-muted); font-size: 0.875rem; }
+@keyframes chat-voice-dot { 50% { opacity: 0.35; } }
 .chat-foot button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 
 @media (pointer: coarse) {
   /* Smaller than 16px and a phone zooms into the field. */
   .chat-box textarea { font-size: 16px; }
   .chat-box__go, .chat-box__tool { width: 40px; height: 40px; }
-  .chat-box__add, .chat-foot__queued button, .chat-box__chip button { min-width: 40px; height: 40px; }
+  .chat-foot__problem { align-items: center; }
+  .chat-box__add, .chat-foot__problem button, .chat-foot__queued button, .chat-box__chip button { min-width: 40px; height: 40px; }
   .chat-box__chip { padding-block: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .chat-box__go { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-box__go { transition: none; }
+  .chat-voice__dot { animation: none; }
+  .chat-voice__levels { display: none; }
+}
 </style>

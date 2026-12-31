@@ -69,6 +69,8 @@ type AppChatAPI struct {
 	pages *appPages
 	// telegram brings the chat to the members' Telegram bots.
 	telegram *appChatTelegram
+	// speech writes down what members say in place of typing.
+	speech *appChatVoice
 }
 
 // maxAppChatNamings bounds the chats named at once by this server, as the hub
@@ -79,7 +81,7 @@ const maxAppChatNamings = 8
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
 	a := &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()}, web: AssistantWeb{appChat: true}, drive: drivekb.New(cfg),
 		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
-		naming: make(chan struct{}, maxAppChatNamings)}
+		naming: make(chan struct{}, maxAppChatNamings), speech: newAppChatVoice()}
 	a.telegram = newAppChatTelegram(a)
 	return a
 }
@@ -104,6 +106,7 @@ func (a *AppChatAPI) Register(tenant *gin.RouterGroup) {
 	group.DELETE("/chats/:chatId", a.remove)
 	group.POST("/chats/:chatId/seen", a.seen)
 	group.POST("/messages", middleware.RateLimit(12), a.ask)
+	group.POST("/voice", middleware.RateLimit(12), a.voice)
 	group.GET("/messages/:messageId/events", a.events)
 	group.POST("/messages/:messageId/stop", a.stop)
 	group.POST("/actions/:actionId/confirm", middleware.RateLimit(30), a.confirm)
@@ -238,7 +241,7 @@ func (a *AppChatAPI) about(c *gin.Context) {
 		}
 		telegram = err == nil
 	}
-	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "telegram": telegram, "max_text": appchat.MaxText})
+	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "telegram": telegram, "max_text": appchat.MaxText, "voice": a.speech.longest()})
 }
 
 func (a *AppChatAPI) chats(c *gin.Context) {
@@ -372,7 +375,7 @@ func (a *AppChatAPI) start(ctx context.Context, person workspacePerson, in appCh
 		chat, question, answer, err := a.store().Ask(ctx, appChatOwner(person),
 			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page),
 				ConversationID: in.ConversationID, AnchorMessageID: in.AnchorMessageID, Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.onTelegram})
-		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer, telegram: in.onTelegram != nil}
+		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer, telegram: in.onTelegram != nil, heard: in.heard}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
 		if in.ChatID == "" {
@@ -426,6 +429,9 @@ type appChatTurn struct {
 	question, answer models.AppChatMessage
 	// telegram: asked, and answered, through the member's bot.
 	telegram bool
+	// heard: the question, or a part of it, was spoken, and nobody read over
+	// what was written down of it.
+	heard bool
 }
 
 // answer runs the turn and saves how it ended.
@@ -537,6 +543,9 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	known := a.context(ctx, t, &scope)
 	if t.telegram {
 		known = append(known, appChatTelegramNote)
+	}
+	if t.heard {
+		known = append(known, appChatHeardNote)
 	}
 	if beside != "" {
 		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatConversation)))

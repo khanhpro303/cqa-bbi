@@ -148,6 +148,20 @@ describe('guide for new users', () => {
     expect(wrapper.get('[data-testid="guide-progress"]').text()).toContain('1/6')
   })
 
+  it('shows the microphone only where the server writes speech down', async () => {
+    const { wrapper, press, target } = await open(true)
+    const chat = useAppChatStore()
+    chat.abilities = { ready: true, problem: '', max_text: 4000, voice: 120, tools: [] }
+    await press('guide-chapter-app-chat')
+    expect(wrapper.get('[data-testid="guide-progress"]').text()).toContain('1/6')
+    for (let step = 0; step < 5; step++) await press('guide-next')
+    expect(target()).toBe('chat-voice')
+    expect(wrapper.text()).toContain(vi_.guide_chat_voice_text)
+    chat.abilities = { ...chat.abilities, voice: 0 }
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(vi_.guide_chat_voice_text)
+  })
+
   it('does not advertise unavailable tools or ask to change an earlier message', async () => {
     const { wrapper, press, guide } = await open(true)
     const chat = useAppChatStore()

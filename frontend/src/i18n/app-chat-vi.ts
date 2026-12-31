@@ -61,6 +61,17 @@ export default {
   apc_attach_hint: 'PDF, ảnh, Word, Excel, CSV, TXT, MD. Tối đa 5 file, mỗi file 5 MB.',
   apc_attach_remove: 'Bỏ {name}',
   apc_attach_drop: 'Thả file vào đây',
+  apc_voice: 'Nói thay vì gõ',
+  apc_voice_asking: 'Đang mở micro…',
+  apc_voice_recording: 'Đang ghi âm, bạn nói đi',
+  apc_voice_left: 'Còn {n} giây',
+  apc_voice_done: 'Nói xong, chép thành chữ',
+  apc_voice_cancel: 'Bỏ đoạn ghi âm',
+  apc_voice_writing: 'Đang chép lời nói thành chữ…',
+  apc_voice_ready: 'Đã chép lời nói vào ô soạn tin',
+  apc_voice_note: 'Lời nói được máy chép lại. Đọc kỹ tên, mã hàng và con số rồi hãy gửi.',
+  apc_voice_elsewhere: 'Phần vừa nói nằm trong ô soạn tin lúc bạn bấm micro.',
+  apc_voice_drop: 'Bỏ',
   apc_files: 'File gửi kèm',
   apc_file_open: 'Xem {name}',
 
@@ -187,6 +198,16 @@ export default {
   apc_err_ai_failed: 'AI đang gặp lỗi. Hãy thử lại sau ít phút.',
   apc_err_empty_answer: 'AI không trả lời gì. Hãy thử lại.',
   apc_err_interrupted: 'Câu trả lời bị ngắt vì hệ thống vừa khởi động lại. Hãy hỏi lại.',
+  apc_err_voice_denied: 'Chưa được dùng micro. Cho phép micro với trang này trong cài đặt của trình duyệt rồi thử lại.',
+  apc_err_voice_no_mic: 'Không tìm thấy micro trên máy này.',
+  apc_err_voice_in_use: 'Micro đang bận ở ứng dụng khác. Tắt cuộc gọi hoặc ứng dụng đó rồi thử lại.',
+  apc_err_voice_unsupported: 'Trình duyệt này chưa ghi âm được. Mở CQA bằng Chrome hoặc Safari rồi thử lại.',
+  apc_err_voice_silent: 'Mình chưa nghe thấy lời nói nào. Nói gần micro hơn rồi thử lại.',
+  apc_err_voice_long: 'Đoạn ghi âm quá dài. Mỗi lần nói tối đa 2 phút.',
+  apc_err_voice_busy: 'Nhiều người đang nói cùng lúc. Đợi vài giây rồi bấm Thử lại, không cần nói lại.',
+  apc_err_voice_failed: 'Chưa chép được lời nói. Bấm Thử lại, hoặc gõ giúp mình nhé.',
+  apc_err_voice_broken: 'Không mở được đoạn vừa ghi. Nói lại giúp mình, hoặc gõ nhé.',
+  apc_err_voice_off: 'Máy chủ chưa bật phần chép lời nói. Bạn gõ giúp mình nhé.',
 
   // Thẻ chờ xác nhận
   apc_act_pending: 'Chờ bạn xác nhận',
@@ -526,6 +547,8 @@ export default {
   apc_why_not_open: 'Công ty chưa cho bot nội bộ ghi loại đơn này. Quản trị viên mở ở AI Engines › Cloudify ERP.',
   apc_why_not_staff: 'Tài khoản của bạn chưa gắn với một nhân viên Zalo đang hoạt động. Quản trị viên gắn ở danh sách nhân viên Zalo.',
   apc_can_none: 'Chưa có công cụ nào mở cho quyền của bạn. Bạn vẫn hỏi chuyện được với trợ lý.',
+  apc_can_voice: 'Nghe bạn nói',
+  apc_can_voice_text: 'Bấm nút micro trong ô soạn tin rồi nói tiếng Việt, mỗi lần tối đa 2 phút. Lời nói thành chữ trong ô để bạn đọc lại rồi tự gửi. Tên hãng và mã hàng có thể bị chép sai. Máy chủ của công ty chép ngay tại chỗ và không giữ lại đoạn ghi âm.',
 
   // Gợi ý
   apc_try: 'Thử hỏi',

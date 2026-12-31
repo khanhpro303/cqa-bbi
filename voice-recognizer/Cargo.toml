@@ -1,0 +1,15 @@
+[package]
+name = "voice-recognizer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Put beside this directory by the voice-builder stage of the Dockerfile, at a
+# pinned commit. crates.io has an older release under another licence.
+tinyasr = { path = "../tinyasr" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"

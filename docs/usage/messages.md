@@ -145,6 +145,7 @@ Có ba cách mở luồng:
 Một đường đỏ nối tin của khách với luồng đang xử lý tin đó. Đường chuyển màu cam khi luồng đang chờ bạn.
 
 - Agent biết bạn đang nói về hội thoại nào và tin nào, tự đọc phần còn lại theo quyền của bạn.
+- Trong ô soạn của luồng có nút micro để [nói thay vì gõ](/admin/app-chat#noi-voi-tro-ly). Ô trả lời khách thì không có.
 - Mở được nhiều luồng song song, tối đa 3 luồng cùng trả lời một lúc. Agent làm xong thì báo lại vào đúng luồng đó.
 - Agent không tự nhắn khách. Bấm **Đưa vào ô trả lời** dưới câu soạn sẵn, đọc lại rồi gửi, hoặc bảo Hỏi CQA gửi, ngay hoặc vào giờ bạn nêu, rồi bấm xác nhận trên thẻ. Agent được giao việc thì soạn tin và chờ bạn bấm **Duyệt và gửi** ngay trong luồng; một lần duyệt gửi được cho nhiều khách ở [nhiều kênh](/admin/agent-tasks#hoi-thoai-moi-kenh).
 - Luồng là cuộc chat riêng của bạn, cũng có trong lịch sử của Hỏi CQA. Đồng nghiệp chỉ thấy bạn đang có luồng ở đó, không đọc được nội dung.
