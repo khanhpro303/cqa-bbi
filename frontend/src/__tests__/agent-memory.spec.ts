@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
@@ -137,10 +138,11 @@ describe('AgentGuardDecisions', () => {
 })
 
 describe('agent memory strings', () => {
-  it('names every automatic message the AI checks', () => {
-    for (const kind of ['campaign_debt', 'campaign_offer', 'campaign_broadcast', 'order_follow_up', 'sales_opening', 'reconciliation', 'dropship_fee', 'order_debt']) {
-      expect(vi_).toHaveProperty(`amem_guard_kind_${kind}`)
-    }
+  // The warning on Zalo names an automatic message as the page does. After
+  // changing one: npx vitest run src/__tests__/agent-memory.spec.ts -u
+  it('names the automatic messages for the warning too', async () => {
+    const names = Object.fromEntries(Object.entries(vi_).filter(([key]) => key.startsWith('amem_guard_kind_')).sort(([a], [b]) => (a < b ? -1 : 1)))
+    await expect(`${JSON.stringify(names, null, 2)}\n`).toMatchFileSnapshot(resolve(__dirname, '../../../backend/engine/action_guard_words.json'))
   })
 
   it('has every key in both languages', () => {

@@ -205,8 +205,7 @@ watch(() => [props.tenantId, props.topic, props.customerCodes.join(',')], load, 
 
 function normalizeCodes(values: unknown): string[] {
   const list = Array.isArray(values) ? values : []
-  // As the server keeps them: "S084 - Chợ Bảo Hộ" is customer S084.
-  return [...new Set(list.map(v => String(v).split(' - ')[0]!.trim().toUpperCase()).filter(Boolean))]
+  return [...new Set(list.map(v => String(v).trim().toUpperCase()).filter(Boolean))]
 }
 
 async function openEditor(m?: AgentMemory) {

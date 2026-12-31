@@ -276,7 +276,7 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 	in.Scope, in.GuardsActions = cmp.Or(note.Scope, models.AgentMemoryPersonal), &note.GuardsActions
 	card := appChatCard{Subject: appChatShort(in.Content)}
 	card.add("memory", in.Content)
-	card.add("memory_scope", agentmemory.ScopeLabel(in.Scope))
+	card.code("memory_scope", "memory_"+in.Scope)
 	card.add("customer", strings.Join(codes, ", "))
 	card.add("topics", strings.Join(in.Topics, ", "))
 	card.add("source", in.SourceText)
@@ -286,7 +286,10 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 	in.Replaces = nil
 	for _, m := range replaced {
 		in.Replaces = append(in.Replaces, m.ID) // the one on the card
-		card.add("replaces", m.Content+" ("+agentmemory.ScopeLabel(m.Scope)+")")
+		card.add("replaces", m.Content)
+		if m.Scope != in.Scope {
+			card.code("replaces_scope", "memory_"+m.Scope)
+		}
 	}
 	if agentmemory.DropsCompanyRule(in.Scope, replaced) {
 		card.code("note", "company_rule_dropped")
@@ -297,7 +300,9 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 	}
 	if gap {
 		card.add("not_guarded", strings.Join(missed, ", "))
-		if viewer.Manager {
+		if len(missed) == 0 {
+			card.code("note", "guard_no_customers")
+		} else if viewer.Manager {
 			card.code("note", "guard_needs_company")
 		} else {
 			card.code("note", "guard_needs_staff")
@@ -328,7 +333,7 @@ func prepareAppChatForget(ctx context.Context, person workspacePerson, args map[
 	}
 	card := appChatCard{Subject: appChatShort(m.Content)}
 	card.add("memory", m.Content)
-	card.add("memory_scope", agentmemory.ScopeLabel(m.Scope))
+	card.code("memory_scope", "memory_"+m.Scope)
 	card.add("customer", strings.Join(m.CustomerCodes, ", "))
 	in.MemoryID = m.ID // the one on the card
 	stored, err := json.Marshal(in)

@@ -429,7 +429,7 @@ async function doSendNow(c: Campaign, onlyHeld = false) {
   busyId.value = c.id
   try {
     const personalized = !!c.offer || !!c.debt
-    const { sent, fail, held } = await (onlyHeld ? sendHeld : sendNow)(c.id, personalized)
+    const { sent, fail, held } = await (onlyHeld ? sendHeld : sendNow)(c.id)
     await load()
     emit('changed')
     if (held > 0) {

@@ -135,6 +135,15 @@ type CampaignSegment struct {
 	MentionUserIDs JSONStringSlice `gorm:"type:json" json:"mention_user_ids,omitempty"`
 }
 
+// Awaiting is how many customers of the segment wait for somebody to send to
+// them. A recurring segment asks about its own again by itself.
+func (s CampaignSegment) Awaiting() int {
+	if s.ScheduleKind != "once" {
+		return 0
+	}
+	return s.HeldCount
+}
+
 func (CampaignSegment) TableName() string {
 	return "campaign_segments"
 }

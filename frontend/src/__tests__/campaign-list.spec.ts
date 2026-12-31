@@ -425,7 +425,7 @@ describe('CampaignList table UI/UX', () => {
       campaignsApiMock.sendHeld.mockResolvedValueOnce({ sent: 3, fail: 0, held: 0 })
       await wrapper.get('[data-testid="held-send"]').trigger('click')
       await flushPromises()
-      expect(campaignsApiMock.sendHeld).toHaveBeenCalledWith('cmp-debt', true)
+      expect(campaignsApiMock.sendHeld).toHaveBeenCalledWith('cmp-debt')
       expect(campaignsApiMock.sendNow).not.toHaveBeenCalled()
       expect(wrapper.emitted('notify')).toEqual([['Đã gửi 3 tin', 'success']])
     } finally {

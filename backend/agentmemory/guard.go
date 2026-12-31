@@ -85,7 +85,9 @@ func CheckWith(ctx context.Context, a engine.ActionCheck, judge Judge) engine.Ac
 	memories, err := actionMemories(ctx, a)
 	if err != nil {
 		log.Printf("[agentmemory] guard tenant=%s kind=%s: load memories: %v", a.TenantID, a.Kind, err)
-		return engine.ActionDecision{Hold: true, Reason: "AI chưa kiểm tra được các ghi nhớ nên tạm dừng để nhân viên xem lại."}
+		decision := engine.ActionDecision{Hold: true, Reason: "AI chưa kiểm tra được các ghi nhớ nên tạm dừng để nhân viên xem lại."}
+		decision.DecisionID = recordDecision(ctx, a, decision, "")
+		return decision
 	}
 	if len(memories) == 0 {
 		return engine.ActionDecision{}
@@ -214,12 +216,8 @@ func responsibleStaff(ctx context.Context, tenantID, groupID string, codes []str
 func groupsWithCodes(ctx context.Context, tenantID string, codes []string) ([]string, error) {
 	var out []string
 	for _, code := range codes {
-		matches, args := db.CustomerCodeMatch("customer_code", code)
-		conn := db.DB.WithContext(ctx)
-		linked := conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").Where("tenant_id = ?", tenantID).Where(matches, args...)
 		var ids []string
-		if err := conn.Model(&models.CRMGroup{}).Where("tenant_id = ? AND archived_at IS NULL", tenantID).
-			Where(conn.Where(matches, args...).Or("id IN (?)", linked)).Pluck("id", &ids).Error; err != nil {
+		if err := db.GroupsWithCode(db.DB.WithContext(ctx), tenantID, code).Where("archived_at IS NULL").Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
 		out = append(out, ids...)

@@ -42,7 +42,7 @@ func notifyZaloSessionIssues(ctx context.Context, a SessionIssueAlert, selection
 	if selection != nil {
 		recipient, err = sendConfiguredZaloAlert(ctx, a.Channel, *selection, sourceGroupID, a.ZaloUserID, msg)
 	} else {
-		recipient, err = sendChannelHandoverAlert(ctx, a.Channel, sourceGroupID, "session-issues:"+a.SessionID, msg)
+		recipient, err = sendChannelHandoverAlert(ctx, a.Channel, []string{sourceGroupID}, "session-issues:"+a.SessionID, msg)
 	}
 	if err != nil {
 		log.Printf("[issue-alert] channel %s: session %s not alerted: %v", a.Channel.ID, a.SessionID, err)

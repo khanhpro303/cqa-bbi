@@ -124,3 +124,13 @@ func TestHeldWarningFitsOneMessage(t *testing.T) {
 		t.Errorf("thirty held: %d characters, %d told: %q", utf8.RuneCountInString(text), told, text[len(text)-200:])
 	}
 }
+
+// A one-time segment's held customers wait for somebody; a recurring one asks
+// about its own again.
+func TestSegmentAwaiting(t *testing.T) {
+	for kind, want := range map[string]int{"once": 2, "recurring": 0} {
+		if got := (models.CampaignSegment{ScheduleKind: kind, HeldCount: 2}).Awaiting(); got != want {
+			t.Errorf("%s: %d await, want %d", kind, got, want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -265,9 +266,9 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 		return CampaignDebtSent, nil
 	}
 	var alerts []string
-	sendActionGuardAlert = func(_ context.Context, ch models.Channel, sourceGroup, _, body string) (string, error) {
-		if ch.ID != channel.ID || sourceGroup != group.ZaloGroupID {
-			t.Errorf("alert via %s from %s", ch.ID, sourceGroup)
+	sendActionGuardAlert = func(_ context.Context, ch models.Channel, sourceGroups []string, _, body string) (string, error) {
+		if ch.ID != channel.ID || !slices.Equal(sourceGroups, []string{group.ZaloGroupID}) {
+			t.Errorf("alert via %s from %v", ch.ID, sourceGroups)
 		}
 		alerts = append(alerts, body)
 		return "staff-group", nil

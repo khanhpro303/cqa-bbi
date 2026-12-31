@@ -53,6 +53,14 @@ func CustomerCodeMatch(column, code string) (query string, args []any) {
 	return "(UPPER(TRIM(" + column + ")) = ? OR UPPER(TRIM(" + column + ")) LIKE ? ESCAPE '!')", []any{short, labelled}
 }
 
+// GroupsWithCode are the CRM groups of the tenant that serve code
+// (CustomerCodeMatch), by their primary code or one of the others.
+func GroupsWithCode(conn *gorm.DB, tenantID, code string) *gorm.DB {
+	matches, args := CustomerCodeMatch("customer_code", code)
+	linked := conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").Where("tenant_id = ?", tenantID).Where(matches, args...)
+	return conn.Model(&models.CRMGroup{}).Where("tenant_id = ?", tenantID).Where(conn.Where(matches, args...).Or("id IN (?)", linked))
+}
+
 // CustomerNames are the names the ERP customer cache has for the given codes
 // (offerdata.NormalizeCustomerCode), the latest first. Two customers of the ERP
 // can share a code, each with a name of its own behind it.

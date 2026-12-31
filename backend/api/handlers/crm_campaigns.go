@@ -933,12 +933,8 @@ func reloadCampaignScheduler() {
 func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMonth int, followUpState campaignFollowUpState) campaignDTO {
 	segs := make([]campaignSegmentDTO, 0, len(c.Segments))
 	for _, s := range c.Segments {
-		held := 0
-		if s.ScheduleKind == "once" {
-			held = s.HeldCount // a recurring one asks again by itself
-		}
 		segs = append(segs, campaignSegmentDTO{
-			HeldCount:      held,
+			HeldCount:      s.Awaiting(),
 			ID:             s.ID,
 			GroupID:        s.GroupID,
 			GroupName:      groupNames[s.GroupID],

@@ -72,13 +72,13 @@ func orderConfirmationDebtReply(parent context.Context, cfg *config.Config, noti
 	}
 	text = "Đơn " + notice.OrderCode + "\n" + text
 	check := engine.ActionCheck{
-		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: "Đơn " + notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
+		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
 		CRMGroupID: notice.GroupID, ZaloGroupID: notice.ZaloGroupID, CustomerCodes: []string{ma}, At: time.Now(), Text: text, Within: orderDebtGuardTimeout,
 	}
 	if decision := engine.CheckAction(parent, check); decision.Hold {
 		// What staff taught the AI speaks against it: staff hear about it
-		// instead of the customer.
-		engine.NotifyActionsHeld(parent, []engine.HeldAction{{Check: check, Decision: decision}})
+		// instead of the customer, whose turn does not wait for that.
+		go engine.NotifyActionsHeld(parent, []engine.HeldAction{{Check: check, Decision: decision}})
 		return "", nil
 	}
 	return text, nil

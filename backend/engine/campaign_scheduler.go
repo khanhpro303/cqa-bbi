@@ -166,7 +166,7 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 			db.DB.Model(&models.Campaign{}).Where("id = ? AND tenant_id = ? AND status = ?", campaign.ID, campaign.TenantID, "active").
 				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignSegment{}).Select("1").Where("campaign_id = ? AND next_run_at IS NOT NULL", campaign.ID)).
 				// Customers the AI held still wait for somebody (SendHeldCampaign).
-				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignSegment{}).Select("1").Where("campaign_id = ? AND held_count > 0", campaign.ID)).
+				Where("NOT EXISTS (?)", segmentsAwaiting(campaign.ID).Select("1")).
 				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignRun{}).Select("1").Where("tenant_id = ? AND campaign_id = ? AND status = ?", campaign.TenantID, campaign.ID, "running")).
 				Update("status", "done")
 		}

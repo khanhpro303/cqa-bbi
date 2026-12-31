@@ -55,7 +55,7 @@ Lý do: {ly_do}
 {neu_goi_y}Gợi ý: {goi_y}
 Thời điểm: {gio}`,
 		Placeholders: []TaskPlaceholder{
-			{Name: "tac_vu", Description: "Tác vụ bị dừng và tên chiến dịch, tác vụ hoặc mã vận đơn", Example: "Nhắc công nợ tự động (Nhắc nợ thứ 2)"},
+			{Name: "tac_vu", Description: "Tác vụ bị dừng và tên chiến dịch, tác vụ hoặc mã vận đơn", Example: "Nhắc công nợ (Nhắc nợ thứ 2)"},
 			{Name: "khach", Description: "Mã khách của tác vụ", Example: "S084"},
 			{Name: "ly_do", Description: "Lý do AI dừng", Example: "Chị Thuần không muốn bị nhắc nợ trước 09:00 sáng."},
 			{Name: "neu_ghi_nho", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi có ghi nhớ liên quan (mã này không in ra)", Line: true},

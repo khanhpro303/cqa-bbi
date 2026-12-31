@@ -3,9 +3,10 @@ package engine
 import (
 	"cmp"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,7 +39,9 @@ type ActionCheck struct {
 	// staff who look after it count too.
 	CRMGroupID string
 	// ZaloGroupID is the chat the action writes to; a warning never goes there.
+	// GroupName names it when the customer has no code.
 	ZaloGroupID   string
+	GroupName     string
 	CustomerCodes []string
 	// At is when the action happens (now for a run that fires).
 	At time.Time
@@ -67,27 +70,41 @@ const (
 )
 
 // actionKinds is what the app knows about each kind. A flow that starts to ask
-// the guard adds its kind here, and its name for the screen in the app's words
+// the guard adds its kind here, and its name for people to the app's words
 // (amem_guard_kind_*).
 var actionKinds = map[string]struct {
-	// staff is what the warning calls it, ai what the guard's AI reads.
-	staff, ai string
+	// ai is what the guard's AI reads.
+	ai string
 	// ofCampaign: RefID is a campaign, which can be deleted meanwhile.
 	ofCampaign bool
 }{
-	ActionCampaignDebt:      {"Nhắc công nợ tự động", "tự động gửi tin nhắc công nợ cho khách", true},
-	ActionCampaignOffer:     {"Chào hàng tự động", "tự động gửi tin chào hàng cho khách", true},
-	ActionCampaignBroadcast: {"Gửi tin chiến dịch", "tự động gửi tin chiến dịch vào nhóm Zalo của khách", true},
-	ActionFollowUp:          {"Gửi tin chăm sóc sau đơn", "tự động gửi tin chăm sóc khách sau đơn hàng", true},
-	ActionSalesOpening:      {"Nhắn chào hàng trước", "bot bán hàng tự nhắn chào hàng khách trước", false},
-	ActionReconciliation:    {"Gửi đối soát định kỳ", "tự động gửi file đối soát công nợ cho khách", false},
-	ActionDropshipFee:       {"Nhắc phí vận chuyển dropship", "tự động nhắc khách trả phí vận chuyển dropship kèm mã QR", false},
-	ActionOrderDebt:         {"Nhắc nợ sau khi khách xác nhận đơn", "tự động nhắc công nợ quá hạn ngay sau khi khách xác nhận đơn", false},
+	ActionCampaignDebt:      {"tự động gửi tin nhắc công nợ cho khách", true},
+	ActionCampaignOffer:     {"tự động gửi tin chào hàng cho khách", true},
+	ActionCampaignBroadcast: {"tự động gửi tin chiến dịch vào nhóm Zalo của khách", true},
+	ActionFollowUp:          {"tự động gửi tin chăm sóc khách sau đơn hàng", true},
+	ActionSalesOpening:      {"bot bán hàng tự nhắn chào hàng khách trước", false},
+	ActionReconciliation:    {"tự động gửi file đối soát công nợ cho khách", false},
+	ActionDropshipFee:       {"tự động nhắc khách trả phí vận chuyển dropship kèm mã QR", false},
+	ActionOrderDebt:         {"tự động nhắc công nợ quá hạn ngay sau khi khách xác nhận đơn", false},
 }
+
+// The app's names of the kinds, as the page has them in Vietnamese:
+// frontend/src/__tests__/agent-memory.spec.ts writes the file.
+//
+//go:embed action_guard_words.json
+var actionGuardWordsFile []byte
+
+var actionGuardWords = func() map[string]string {
+	words := map[string]string{}
+	if err := json.Unmarshal(actionGuardWordsFile, &words); err != nil {
+		panic(err)
+	}
+	return words
+}()
 
 // StaffLabel names the action in the staff warning.
 func (a ActionCheck) StaffLabel() string {
-	return a.named(actionKinds[a.Kind].staff, strings.TrimSpace(a.Label))
+	return a.named(actionGuardWords["amem_guard_kind_"+a.Kind], strings.TrimSpace(a.Label))
 }
 
 // AILabel names the action for the guard's AI.
@@ -189,12 +206,6 @@ const (
 	actionGuardAlertTimeout = 30 * time.Second
 )
 
-// handoverAlertGroups are the Zalo groups the channel's handover alerts can go
-// to (sendChannelHandoverAlert).
-func handoverAlertGroups(channel models.Channel) []string {
-	return []string{personalzaloalerts.HandoverGroup(channel.Metadata), ParseHandoverAlertGroupID(channel.Metadata)}
-}
-
 // NotifyActionsHeld warns staff on Zalo, through the handover alert destination
 // of the channel the actions go out on (as the AI failure alert does), that the
 // AI held actions. One message carries every action held in one run, as many as
@@ -212,20 +223,18 @@ func NotifyActionsHeld(ctx context.Context, held []HeldAction) bool {
 		log.Printf("[action-guard] channel %s: staff not warned: %v", first.ChannelID, err)
 		return false
 	}
-	sourceGroup := ""
+	// The warning names every customer: when one of the chats is where it would
+	// go, it goes nowhere.
+	sourceGroups := make([]string, 0, len(held))
 	for _, h := range held {
-		// The warning names every customer: when one of the chats is where it
-		// would go, it goes nowhere.
-		if group := h.Check.ZaloGroupID; sourceGroup == "" || (group != "" && slices.Contains(handoverAlertGroups(channel), group)) {
-			sourceGroup = group
-		}
+		sourceGroups = append(sourceGroups, h.Check.ZaloGroupID)
 	}
 	location, err := time.LoadLocation(tenantTimezone(channel.TenantID))
 	if err != nil {
 		location = time.Local
 	}
 	body := heldWarning(channel.TenantID, location, held)
-	recipient, sendErr := sendActionGuardAlert(ctx, channel, sourceGroup, "agent-guard:"+uuid.NewString(), body)
+	recipient, sendErr := sendActionGuardAlert(ctx, channel, sourceGroups, "agent-guard:"+uuid.NewString(), body)
 	if recipient == "" {
 		log.Printf("[action-guard] channel %s: no Zalo warning destination: %v", channel.ID, sendErr)
 		return false
@@ -264,7 +273,7 @@ func heldWarning(tenantID string, location *time.Location, held []HeldAction) st
 	for i, h := range held {
 		part := FillMessageTemplate(template, map[string]string{
 			"tac_vu":  h.Check.StaffLabel(),
-			"khach":   strings.Join(h.Check.CustomerCodes, ", "),
+			"khach":   cmp.Or(strings.Join(h.Check.CustomerCodes, ", "), h.Check.GroupName),
 			"ly_do":   strings.TrimSpace(h.Decision.Reason),
 			"ghi_nho": strings.Join(h.Decision.Memories, " | "),
 			"goi_y":   strings.TrimSpace(h.Decision.Advice),

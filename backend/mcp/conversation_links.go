@@ -216,14 +216,12 @@ func InternalConversations(ctx context.Context, tenantID string, ids []string) (
 // channel CRM links: the groups that serve the code, and the people who carry
 // it. A code is the ERP's own, with or without the name behind it.
 func conversationsOf(conn *gorm.DB, tenantID, code string) ([]string, error) {
-	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
-
 	var groups []models.CRMGroup
-	if err := conn.Select("id", "channel_id", "zalo_group_id", "zalo_global_id").Where("tenant_id = ? AND zalo_group_id <> ''", tenantID).
-		Where(conn.Where(matches, codeArgs...).Or("id IN (?)", conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
-			Where("tenant_id = ?", tenantID).Where(matches, codeArgs...))).Find(&groups).Error; err != nil {
+	if err := db.GroupsWithCode(conn, tenantID, code).Select("id", "channel_id", "zalo_group_id", "zalo_global_id").
+		Where("zalo_group_id <> ''").Find(&groups).Error; err != nil {
 		return nil, err
 	}
+	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
 	var customers []models.ZaloCustomer
 	if err := conn.Select("id", "zalo_user_id").Where("tenant_id = ? AND status = ?", tenantID, "approved").
 		Where(conn.Where(matches, codeArgs...).Or("id IN (?)", conn.Model(&models.ZaloCustomerCode{}).Select("zalo_customer_id").

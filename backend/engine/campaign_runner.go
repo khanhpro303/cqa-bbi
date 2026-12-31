@@ -81,7 +81,7 @@ var errSendHeld = errors.New("send_held")
 func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) error {
 	check := ActionCheck{
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
-		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
+		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, GroupName: group.Name, CustomerCodes: codes, At: time.Now(), Text: text,
 	}
 	var d ActionDecision
 	if b.resending {
@@ -488,17 +488,17 @@ func SendHeldCampaign(ctx context.Context, campaignID, tenantID string) (Campaig
 	return sendCampaignNow(ctx, campaignID, tenantID, true)
 }
 
-// awaitsSomeone reports whether the segment holds customers no run will ask
-// about again.
-func awaitsSomeone(seg models.CampaignSegment) bool {
-	return seg.ScheduleKind == "once" && seg.HeldCount > 0
+// segmentsAwaiting are the segments of the campaign whose held customers wait
+// for somebody (CampaignSegment.Awaiting).
+func segmentsAwaiting(campaignID string) *gorm.DB {
+	return db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND schedule_kind = ? AND held_count > 0", campaignID, "once")
 }
 
-// customersHeld reports whether one-time segments of the campaign hold
-// customers. When it cannot tell, the campaign stays open.
+// customersHeld reports whether the campaign has customers who wait for
+// somebody. When it cannot tell, the campaign stays open.
 func customersHeld(campaignID string) bool {
 	var n int64
-	err := db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND schedule_kind = ? AND held_count > 0", campaignID, "once").Count(&n).Error
+	err := segmentsAwaiting(campaignID).Count(&n).Error
 	return err != nil || n > 0
 }
 
@@ -517,7 +517,7 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 	var failedRuns []models.CampaignRun
 	for i := range b.campaign.Segments {
 		seg := b.campaign.Segments[i]
-		if onlyHeld && !awaitsSomeone(seg) {
+		if onlyHeld && seg.Awaiting() == 0 {
 			if seg.ScheduleKind == "once" {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
 			} else {
@@ -525,8 +525,12 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 			}
 			continue
 		}
-		if b.campaign.Personalized() && ctx.Err() != nil {
-			return result, ctx.Err()
+		if ctx.Err() != nil {
+			if b.campaign.Personalized() {
+				return result, ctx.Err()
+			}
+			hasFutureRun = true // the groups left still have their send to come
+			break
 		}
 		if campaignDeleted(campaignID) || channelDeleted(b.channel.ID) {
 			break // the remaining groups get nothing
@@ -543,6 +547,10 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 			incomplete := run.FailCount > 0 && !completedWithRejectedCodes
 			if b.campaign.Personalized() && (incomplete || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
+				continue
+			}
+			if incomplete && ctx.Err() != nil && !b.textSent {
+				hasFutureRun = true // whoever pressed send left before it went out
 				continue
 			}
 			if run.HeldCount > 0 && seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()) {
@@ -602,7 +610,7 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 
 	// One aggregated alert per "Gửi ngay" broadcast (no dedupe needed — this path
 	// already fires all segments in a single pass).
-	b.notifyFailures(ctx, failedRuns)
+	b.notifyFailures(context.WithoutCancel(ctx), failedRuns)
 	return result, nil
 }
 
