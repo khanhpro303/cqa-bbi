@@ -260,6 +260,31 @@ var announceNewInternalWork = func(ctx context.Context, work models.CustomerCase
 	}()
 }
 
+// announceInternalWorkNote is announceNewInternalWork for a message the model
+// put on an open work by itself: same setting, also after the turn goes on.
+var announceInternalWorkNote = func(ctx context.Context, turn InternalWorkTurn, result casework.Result) {
+	channel, settings, ok := internalWorkAlertsFor(ctx, turn.TenantID, turn.ChannelID, false)
+	if !ok || !internalWorkNoteNeedsAlert(ctx, turn) {
+		return
+	}
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), internalWorkAlertTimeout)
+		defer cancel()
+		NotifyInternalWorkFollowup(bg, channel, settings, result)
+	}()
+}
+
+// internalWorkNoteNeedsAlert keeps staff who talk among themselves from being
+// alerted about their own chat, unless the message tags someone.
+func internalWorkNoteNeedsAlert(ctx context.Context, turn InternalWorkTurn) bool {
+	if len(usableInternalWorkMentions(turn)) > 0 {
+		return true
+	}
+	sender := []casework.AssigneeCandidate{{ZaloID: turn.SenderID, Name: turn.ReporterName}}
+	staff, err := verifyInternalWorkStaff(ctx, turn.TenantID, turn.ChannelID, turn.Source, sender)
+	return err != nil || len(staff) == 0
+}
+
 // internalWorkAlertTarget is one person or group to tell.
 type internalWorkAlertTarget struct {
 	Kind                string // assignee | staff | group
@@ -313,7 +338,7 @@ func NotifyNewInternalWork(ctx context.Context, channel models.Channel, settings
 // InternalWorkNotice renders the receipt and text of one committed case event.
 func InternalWorkNotice(result casework.Result) string {
 	ref := result.Work.DisplayRef()
-	if result.Event.ID == "" || result.Event.CaseID != result.Work.ID || ref == "" {
+	if result.Quiet || result.Event.ID == "" || result.Event.CaseID != result.Work.ID || ref == "" {
 		return ""
 	}
 	// Only new work and new facts are announced; an automatic assignment from

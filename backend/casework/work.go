@@ -60,6 +60,8 @@ type Result struct {
 	Work     models.CustomerCase
 	Event    models.CustomerCaseEvent
 	Repeated bool
+	// Quiet marks a note whose alert, if any, is already taken care of.
+	Quiet bool
 }
 
 func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID string) ([]models.CustomerCase, error) {

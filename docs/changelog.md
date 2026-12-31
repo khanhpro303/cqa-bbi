@@ -4,6 +4,7 @@
 
 - Nhân viên hoặc khách trích dẫn một tin đã có thẻ việc rồi nói tiếp chuyện đó thì bot [ghi chú vào thẻ cũ](/admin/staff-alerts#tin-noi-tiep), không tạo thẻ mới chỉ vì AI chép lệch một chữ.
 - AI đọc được cả tin được trích dẫn và vài tin gần đó, trên nhóm Zalo OA, Zalo cá nhân và Internbot.
+- Không trích dẫn mà AI đọc hiểu và chắc là chuyện của một việc đang mở thì cũng ghi vào thẻ đó. Nhân viên trao đổi với nhau thì không phát sinh tin báo.
 - Không chắc là việc cũ thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, nên không sót việc.
 - Quyền, người nhận tin báo và cách chatbot trả lời không đổi.
 

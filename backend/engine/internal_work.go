@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,6 +54,7 @@ type InternalWorkTurn struct {
 	MessageIDs                                                               []string                              // Native IDs of the messages that contributed to the turn.
 	LinkEvidence                                                             caselink.Evidence                     // Original authenticated messages, before adding context.
 	verifiedWorkIndex                                                        int
+	mayContinue                                                              bool // Without a quote or code, the model may still put the turn on an open work.
 	Mentions                                                                 []InternalWorkMention
 	Attachments                                                              []models.WorkAttachmentSource
 	At                                                                       time.Time
@@ -83,7 +85,14 @@ const internalWorkInstructions = `Phân loại lượt chat hiện tại cho dan
 - Ảnh, video, tệp: phần trong ngoặc vuông cho biết nội dung đính kèm của lượt. Đính kèm không có chữ chỉ là bằng chứng của một việc khi nội dung của nó khớp đúng việc đó. Không gắn ảnh vào yêu cầu trước đó của người khác trong hội thoại chỉ vì đó là tin gần nhất. Nếu chưa rõ ảnh nói về việc gì, đặt title và detail theo nội dung ảnh (ví dụ "Kiểm tra ảnh 2 mũ E8 khách gửi").`
 
 const internalWorkDecisionFormat = `Chỉ số việc được hệ thống xác minh khác 0 nghĩa là lượt này nêu mã hoặc trích dẫn tin của đúng việc đó. Nội dung nối tiếp việc đó thì chọn update với đúng chỉ số này; không cần chép lại chữ của việc cũ. Nội dung nhờ một việc độc lập thì chọn create, dù có trích dẫn. Một lượt gom có vấn đề độc lập không được dùng để cập nhật việc cũ.
-Khi chỉ số đó là 0 thì không dùng update. Tin chỉ trả lời, giải thích hoặc báo tình hình, không còn việc gì cần ai làm thì chọn ignore. Lượt cần nhân viên xử lý, kể cả khi chưa rõ là việc mới hay việc cũ, thì chọn create và chỉ dùng dữ kiện của lượt mới; nếu có vẻ nối tiếp hoặc trùng một việc đang mở, đặt existing là số của việc đó để nhân viên đối chiếu. Cùng nhóm hay cùng người nhắn chưa phải là trùng: tin “gửi lại nón này” không liên quan việc “đổi áo Apollo Man XL”, để existing là 0.
+Khi chỉ số đó là 0, tự đọc hiểu tin được trả lời, hội thoại gần đây và các việc đang mở:
+- Biết chắc lượt này bổ sung, sửa hoặc trả lời cho chính phần việc của đúng một việc đang mở, và có dữ kiện mới: chọn update với existing là số của việc đó, không cần trích dẫn hay mã việc. Nếu dòng "được tự nối vào việc đang mở" ghi "không" thì không dùng update: còn việc cần nhân viên xử lý thì chọn create và đặt existing, chỉ trả lời hay báo tình hình thì chọn ignore.
+- Nhờ thêm một việc khác thì chọn create, dù cùng đơn, cùng món hay cùng khách. Lượt có cả phần nói tiếp việc cũ thì ghi luôn phần đó vào detail, kèm mã việc cũ.
+- Tag nhân viên khác người phụ trách của việc đó để nhờ làm: chọn create, đặt existing là số của việc đó.
+- Cần nhân viên xử lý nhưng chưa chắc là việc mới hay việc cũ, hoặc khớp nhiều việc: chọn create, chỉ dùng dữ kiện của lượt mới, đặt existing là số của việc giống nhất để nhân viên đối chiếu.
+- Cảm ơn, "dạ", "ok", hứa sẽ làm, hỏi tiến độ hoặc nhắc lại yêu cầu mà không có dữ kiện mới: chọn ignore, dù biết rõ của việc nào.
+- Chỉ trả lời, giải thích hoặc báo tình hình, không rõ của việc nào và không còn việc gì cần ai làm: chọn ignore.
+Cùng nhóm, cùng người nhắn hay việc vừa cập nhật chưa đủ để coi là cùng việc: tin “gửi lại nón này” không liên quan việc “đổi áo Apollo Man XL”, chọn create và để existing là 0.
 Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
 type internalWorkCopySummary struct {
@@ -138,6 +147,15 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			return casework.Result{}, nil
 		}
 		notifyInternalWorkOpened(ctx, turn, prior)
+		if prior.Event.Kind == "followup" && reply == nil && onlyCaseID == "" && len(internalWorkReferenceCodes(turn.LinkEvidence)) == 0 {
+			quoted, _, err := quotedInternalWork(ctx, turn)
+			if err != nil {
+				return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+			}
+			if quoted.ID == "" {
+				return quietInternalWorkNote(ctx, turn, prior), nil
+			}
+		}
 		return prior, nil
 	}
 	candidates, err := casework.FindOpen(ctx, turn.TenantID, turn.ChannelID, turn.ThreadType, turn.ThreadID)
@@ -172,6 +190,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	if !required && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 && len(refs) == 0 && replyTarget.ID == "" {
 		return casework.Result{}, nil
 	}
+	ambient := !required && !turn.SuppressAlert && reply == nil && onlyCaseID == "" && len(refs) == 0
+	// Internbot has a drafted reply by now, which an update would replace.
+	turn.mayContinue = ambient && turn.Source != "internbot"
 	// Only tagged people who are verified staff of this channel can be put in
 	// charge. The model may pick the main one; the first is the default.
 	staff, err := verifiedInternalWorkStaff(ctx, turn, mentions)
@@ -209,9 +230,7 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		// model took the turn for a continuation of another one.
 		related = target
 	}
-	ambient := !required && !turn.SuppressAlert && reply == nil && onlyCaseID == "" && len(refs) == 0
-	// Internbot has a drafted reply by now, which an update would replace.
-	if ambient && turn.Source != "internbot" && (err == nil && decision.Action != "ignore" || errors.Is(err, errUnverifiedInternalWorkUpdate)) {
+	if turn.mayContinue && (err == nil && decision.Action != "ignore" || errors.Is(err, errUnverifiedInternalWorkUpdate)) {
 		// Two messages sent seconds apart are read at the same time: the quoted
 		// one may have got its card while the model read this one.
 		late, lateReply, lateErr := quotedInternalWork(ctx, turn)
@@ -237,6 +256,17 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 				turn, target, reply, decision, err = linked, late, &lateReply, again, nil
 				related = relatedCandidate(decision, candidates)
 			}
+		}
+	}
+	inferred := false
+	if turn.mayContinue && err == nil && decision.Action == "update" && turn.verifiedWorkIndex == 0 {
+		// No quote or code, but the model read the chat and is sure which open
+		// work this continues. A quote of another card outweighs that, and so
+		// does a tag of someone the work would not reach.
+		if match := relatedCandidate(decision, candidates); match.ID != "" && match.ID == related.ID && internalWorkReachesTagged(match, staff) {
+			inferred = true
+			target, turn.verifiedWorkIndex = match, decision.Existing
+			log.Printf("[internal-work] turn %s continues #%s without a quote or code", turn.TurnID, match.DisplayRef())
 		}
 	}
 	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
@@ -338,7 +368,13 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			input.ExistingID = target.ID
 			// Keep the durable note grounded in the original messages.
 			input.FollowupText = RedactPersonalZaloSecrets(rawText)
+			if input.FollowupText == "" {
+				input.FollowupText = turn.Text // An attachment: what it shows.
+			}
 			saved, err = saveInternalWorkOutcome(ctx, turn, input)
+			if inferred && err == nil && saved.Event.Kind == "followup" {
+				saved = quietInternalWorkNote(ctx, turn, saved)
+			}
 		}
 		if !errors.Is(err, casework.ErrUpdateTargetUnavailable) {
 			return saved, err
@@ -370,6 +406,23 @@ func quotedInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Cust
 	}
 	work, err := casework.FindReplyTarget(ctx, input)
 	return work, input, err
+}
+
+// quietInternalWorkNote alerts staff about a note the model placed by itself
+// the way a new work does, and returns it marked so that the caller does not.
+func quietInternalWorkNote(ctx context.Context, turn InternalWorkTurn, saved casework.Result) casework.Result {
+	announceInternalWorkNote(ctx, turn, saved)
+	saved.Quiet = true
+	return saved
+}
+
+// internalWorkReachesTagged reports whether a note on work reaches the staff
+// tagged in the turn: one is in charge already, or the tag puts one in charge.
+func internalWorkReachesTagged(work models.CustomerCase, staff []InternalWorkMention) bool {
+	if len(staff) == 0 || work.AssigneeID == "" && work.AssigneeWhitelistID == "" && work.AssigneeZaloID == "" && work.AssigneeName == "" {
+		return true
+	}
+	return slices.ContainsFunc(staff, func(person InternalWorkMention) bool { return person.UserID == work.AssigneeZaloID })
 }
 
 func relatedCandidate(decision internalWorkDecision, candidates []models.CustomerCase) models.CustomerCase {
@@ -778,10 +831,15 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	for index, item := range candidates {
 		// The other card a detail names is not what this work is about.
 		_, detail := splitRelatedWork(item.Detail)
-		fmt.Fprintf(&input, "%d. #%s %s — %s\n", index+1, UntrustedText(item.DisplayRef()),
-			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(detail, 550)))
+		fmt.Fprintf(&input, "%d. #%s %s — %s%s\n", index+1, UntrustedText(item.DisplayRef()),
+			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(detail, 550)), internalWorkCandidateNote(item, turn.At))
 	}
 	fmt.Fprintf(&input, "Chỉ số việc được hệ thống xác minh và cho phép xem xét cập nhật (0 nếu không có): %d\n", turn.verifiedWorkIndex)
+	mayContinue := "không"
+	if turn.mayContinue {
+		mayContinue = "có"
+	}
+	fmt.Fprintf(&input, "Khi chỉ số đó là 0, được tự nối vào việc đang mở: %s\n", mayContinue)
 	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
 	if err != nil {
 		return internalWorkDecision{}, err
@@ -794,6 +852,35 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 		return internalWorkDecision{}, err
 	}
 	return parseInternalWorkDecision(response.Content, turn, candidates, mentions)
+}
+
+// internalWorkCandidateNote says who an open work involves and how recent it
+// is, which tells apart works about the same thing.
+func internalWorkCandidateNote(item models.CustomerCase, now time.Time) string {
+	var parts []string
+	if name := UntrustedText(item.ReporterName); name != "" {
+		parts = append(parts, "người nhắn: "+name)
+	}
+	if name := UntrustedText(item.AssigneeName); name != "" {
+		parts = append(parts, "phụ trách: "+name)
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if age := now.Sub(item.UpdatedAt); !item.UpdatedAt.IsZero() {
+		switch {
+		case age < time.Hour:
+			parts = append(parts, fmt.Sprintf("cập nhật %d phút trước", max(0, int(age.Minutes()))))
+		case age < 24*time.Hour:
+			parts = append(parts, fmt.Sprintf("cập nhật %d giờ trước", int(age.Hours())))
+		default:
+			parts = append(parts, fmt.Sprintf("cập nhật %d ngày trước", int(age.Hours()/24)))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) string {
