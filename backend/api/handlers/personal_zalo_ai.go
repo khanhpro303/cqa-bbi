@@ -220,6 +220,8 @@ type personalZaloAIResult struct {
 	caseTurnID    string
 	caseText      string
 	orderSummary  string
+	// aboutWorks: the agent was given the works that the turn replies to.
+	aboutWorks bool
 	// agent is who the turn went to, to name its model when it fails.
 	agent agents.Agent
 }
@@ -426,6 +428,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				grant.replyGuide = engine.AppendInternalWorkUnlinked(grant.replyGuide, req.TenantID)
 			}
 			grant.replyGuide = engine.AppendQuotedWorkGuide(grant.replyGuide, req.TenantID, req.quotedWorks)
+			result.aboutWorks = len(req.quotedWorks) > 0
 		} else if len(req.quotedWorks) > 0 {
 			// The rest of the turn went to an agent without those tools.
 			notePersonalZaloQuotedWorks(ctx, channel, req)

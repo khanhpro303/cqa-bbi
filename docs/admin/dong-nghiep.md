@@ -18,7 +18,7 @@
 - **Train second brain.** Nhân viên có quyền **Train second brain** nhắn riêng điều cần nhớ, ví dụ «ghi vào second brain: hàng khuyến mãi không đổi trả», hoặc gửi file rồi nhắn «nạp vào tri thức» (xem [Nạp từ file](./drive-knowledge.md#train-file)). Bot soạn ghi chú theo `AGENTS.md` của [kho Google Drive](./drive-knowledge.md#train-bang-chat), app gửi nguyên văn bản soạn kèm mã. Nhắn `LƯU 4821` (đúng mã ở cuối bản soạn, viết riêng một dòng) thì bot mới ghi lên Drive. Lần đầu dùng từ một Zalo, bot gửi liên kết để người nhắn xác nhận Zalo đó là của mình. Có sẵn với mọi agent Nhân viên, không cần chọn công cụ. Ghi chú dài, ghi chú cho khách hoặc đổi quyền đọc thì bot gửi [liên kết](./drive-knowledge.md#train-lien-ket) để xem và bấm lưu trên trình duyệt. Ghi chú cho riêng bộ phận hoặc chưa chốt quyền thì nhắn ở Hỏi CQA.
 - **Hạn và lịch nhắc.** AI tự đổi «15h», «3h chiều», «thứ 6 10h»… thành giờ cụ thể. Theo prompt mặc định, AI nhắc người chưa xong 30 phút trước hạn nếu bạn không nói khác; bạn có thể dặn giờ nhắc, nhắc lặp lại hoặc không cần nhắc. Sau khi đã giao, nhắn «nhắc lại Châu lúc 14h», «đổi kênh nhắc việc KM2702 sang OA BBI», «dừng nhắc việc KM2702» hay «nhắc ngay đi» thì AI gọi `internal_work_reminder`.
 - **Nhân viên báo tiến độ.** Nhân viên nhắn riêng Đồng nghiệp, ví dụ «em xong rồi ạ» hay «chưa xong, khoảng 14h50 xong». AI tra việc đang mở của người đó, hỏi lại nếu có nhiều việc, rồi gọi `internal_work_progress`. Trạng thái **Đã xong** dừng các lịch nhắc còn chờ của thẻ.
-- **Trả lời ngay tin giao việc, tin nhắc việc.** Nhân viên trích dẫn (Trả lời) tin bot đã nhắn riêng rồi nhắn «xong rồi»: hệ thống tự nối tin với đúng việc, nên không cần từ khóa mở phiên, không cần mã việc, kể cả khi có nhiều việc đang mở. Bot ghi xong thì nhắn lại trạng thái. Có trên Zalo cá nhân và OA, cho cả tin báo việc bot tự ghi. Tin gửi trước khi có tính năng này thì không nối được; tin nằm trong nhóm thì xem mục dưới. Cách AI xử lý sửa ở prompt **Đồng nghiệp: nhân viên trả lời tin về một việc**. Xem [điều kiện và trường hợp kênh không có Đồng nghiệp](./staff-alerts.md#tra-loi-tin-bao-viec).
+- **Trả lời ngay tin giao việc, tin nhắc việc.** Nhân viên trích dẫn (Trả lời) tin bot đã nhắn riêng rồi nhắn «xong rồi»: hệ thống tự nối tin với đúng việc, nên không cần từ khóa mở phiên, không cần mã việc, kể cả khi có nhiều việc đang mở. Bot ghi xong thì nhắn lại trạng thái. Lượt nào chưa đổi được trạng thái hay giờ hẹn thì hệ thống đọc lại thẻ và [ghi trạng thái thật dưới câu trả lời](#trang-thai-that). Có trên Zalo cá nhân và OA, cho cả tin báo việc bot tự ghi. Tin gửi trước khi có tính năng này thì không nối được; tin nằm trong nhóm thì xem mục dưới. Cách AI xử lý sửa ở prompt **Đồng nghiệp: nhân viên trả lời tin về một việc**. Xem [điều kiện và trường hợp kênh không có Đồng nghiệp](./staff-alerts.md#tra-loi-tin-bao-viec).
 - **Báo tiến độ trong nhóm nội bộ.** Nhóm nào đã bật [Báo tiến độ việc ngay trong nhóm](#trong-nhom) thì nhân viên trích dẫn tin việc của bot, hoặc gọi bot kèm mã việc, để báo tiến độ ngay tại đó.
 - **Việc bot tự ghi từ chat.** Việc bot ghi nhận khi đọc hội thoại với khách cũng nằm trong câu trả lời «tôi có việc gì», và người phụ trách báo tiến độ như trên. Loại việc này không có người giao nên chỉ có trạng thái và ghi chú: hẹn giờ xong thì bot ghi vào ghi chú, nhờ đặt lịch nhắc thì bot nói rõ là không có. Nói rõ là việc nào, vì khi chỉ nhắn «xong rồi» bot hiểu là việc có người giao. Quyền giống trên web: người phụ trách, chủ đơn vị và quản trị viên. Muốn xem riêng một loại thì hỏi «việc bot tự ghi» hoặc «việc được giao».
 - **Quản lý hỏi tiến độ.** Hỏi tự do trong chat: «KM2702 tới đâu rồi?», «Mia còn việc gì chưa xong?». AI dùng `internal_work_find` và trả lời từng người: trạng thái, giờ dự kiến, quá hạn, chưa nhận được tin.
@@ -36,6 +36,18 @@ Các công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo c�
 
 Nhân viên có trong whitelist nhưng chưa gắn tài khoản CQA thì bot vẫn nhận là nhân viên, nhưng lượt đó không có công cụ việc nội bộ. Bot nói rõ lý do và nhờ chủ đơn vị hoặc quản trị viên gắn ở **Người dùng → Whitelist nhân viên Zalo OA**, cột **Người dùng hệ thống**. Lời dặn này sửa ở prompt **Việc nội bộ: Zalo của nhân viên chưa gắn tài khoản CQA**.
 
+## Trạng thái thật dưới câu trả lời {#trang-thai-that}
+
+Thẻ chỉ đổi trạng thái khi AI gọi công cụ cập nhật thành công, không đổi theo lời AI. Khi nhân viên trả lời tin về một việc mà sau lượt đó thẻ vẫn như cũ, hệ thống nối thêm trạng thái đang có trên thẻ, ví dụ:
+
+> Trạng thái trên thẻ lúc này: việc #T085781031133 đang ở Cần làm.
+> Việc đã xong thì bạn trả lời (trích dẫn) lại tin báo việc, hoặc đổi trạng thái ở trang Việc nội bộ nhé.
+
+- Có ở chat riêng trên Zalo OA, Zalo cá nhân và trong [nhóm nội bộ đã bật](#trong-nhom). Hệ thống so thẻ trước và sau lượt, không đoán theo câu chữ, nên trong chat riêng, nhắn «ok» hay hỏi về việc cũng có dòng này. Trong nhóm, tin bot không trả lời thì không có.
+- Chỉ ghi chú thì trạng thái vẫn chưa đổi, nên dòng này vẫn hiện. Dòng thứ hai chỉ hiện khi thẻ còn mở và người nhắn được cập nhật việc đó.
+- Sửa câu này ở mẫu tin **Đồng nghiệp: trạng thái thật của thẻ dưới câu trả lời**, phải giữ `{cac_viec}`.
+- Chưa áp dụng khi nhân viên nhắn «xong rồi» mà không trích dẫn tin việc trong chat riêng, và ở Internbot.
+
 ## Nhắn riêng với Internbot {#internbot}
 
 Trên kênh Zalo cá nhân ở chế độ Internbot, nhân viên đã liên kết nhắn riêng thì bot trả lời thẳng cho họ. Nếu agent Đồng nghiệp phục vụ kênh đó, họ dùng được hai việc: **tra việc** và **báo tiến độ**. Tiến độ được ghi thật vào thẻ, theo đúng quyền như trên Đồng nghiệp.
@@ -52,7 +64,7 @@ Chủ đơn vị hoặc quản trị viên bật cho từng nhóm: **CRM → Nh�
 
 | Tình huống | Bot làm gì |
 |---|---|
-| Trích dẫn tin việc của bot, hoặc gọi bot kèm mã việc (T và 12 số) | Ghi đang làm, đã xong, giờ dự kiến hoặc ghi chú, rồi nhắn lại trạng thái vừa ghi |
+| Trích dẫn tin việc của bot, hoặc gọi bot kèm mã việc (T và 12 số) | Ghi đang làm, đã xong, giờ dự kiến hoặc ghi chú, rồi nhắn lại trạng thái vừa ghi. Thẻ chưa đổi thì kèm [trạng thái thật](#trang-thai-that) |
 | Người nhắn là người phụ trách, người giao, quản lý trực tiếp, chủ đơn vị hoặc quản trị viên | Được ghi. Với việc bot tự ghi từ chat: người phụ trách, chủ đơn vị, quản trị viên |
 | Người khác báo hộ | Không ghi, nói rõ ai phụ trách |
 | Hỏi về việc | Chỉ trả lời việc của nhóm đó: giao vào nhóm, bot ghi từ nhóm, hoặc đã báo trong nhóm |

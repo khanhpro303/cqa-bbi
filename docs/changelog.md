@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Bot báo đúng trạng thái thẻ khi nhân viên nói đã xong
+
+- Nhân viên trả lời tin việc bằng «Đã xong» thì bot phải cập nhật thẻ rồi mới được nói việc đã đóng. Trước đây bot có lúc nhầm lời nhắn «Đã xong» với trạng thái **Đã xong** nên bỏ qua bước cập nhật.
+- Lượt nào thẻ chưa đổi thì câu trả lời kèm [trạng thái thật của thẻ](/admin/dong-nghiep#trang-thai-that), áp dụng cho Zalo OA, Zalo cá nhân và nhóm nội bộ.
+- Đơn vị đã sửa prompt **Đồng nghiệp: nhân viên trả lời tin về một việc** hoặc **Đồng nghiệp: nhân viên báo tiến độ trong nhóm nội bộ** thì bản đang dùng giữ nguyên. Mở AI Engines để xem phần mặc định vừa đổi và chọn.
+
 ## 31/12/2026 · Bot và báo cáo không còn nhầm nhân viên với khách
 
 **Số liệu thay đổi:** Trang chủ, Báo cáo vận hành, tác vụ chấm hội thoại và danh sách chờ trả lời nay chỉ tính chat với khách. Số mới thường **thấp hơn** số trước ngày cập nhật, không phải do ít khách hơn. Báo cáo đã lưu không tự tính lại.

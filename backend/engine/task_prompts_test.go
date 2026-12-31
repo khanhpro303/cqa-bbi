@@ -3,6 +3,9 @@ package engine
 import (
 	"strings"
 	"testing"
+
+	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
@@ -80,6 +83,27 @@ func TestDealerOrderRulesSurviveTenantOrderInstructions(t *testing.T) {
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("customized order request prompt lost %q", want)
+		}
+	}
+}
+
+// A company that rewrote the guides still has the agent told the words of the
+// person from the status of the card.
+func TestQuotedWorkLineMeaningSurvivesTenantInstructions(t *testing.T) {
+	works := quotedWorkLines("", []QuotedWork{{Text: "Đã xong", Noted: true, Work: casework.ManagedWorkView{
+		CustomerCase: models.CustomerCase{WorkRef: "T085781031133", Title: "Kiểm tra khai nhập dây đeo LS2", Status: "open"}}}})
+	if works != `- ref: T085781031133 | việc: Kiểm tra khai nhập dây đeo LS2 | trạng thái: Cần làm (thẻ đang mở) | bot tự ghi từ chat | `+
+		`tin trả lời: "Đã xong" | đã ghi chú tin này vào việc` {
+		t.Fatalf("line = %s", works)
+	}
+	for _, key := range []string{PromptInternalWorkQuoted, PromptInternalWorkGroup} {
+		p, _ := LookupTaskPrompt(key)
+		prompt := ComposeTaskPrompt("Trả lời ngắn gọn.", p.Format, map[string]string{"works": works})
+		if !strings.Contains(prompt, works) || !strings.Contains(prompt, "là lời người nhắn, không phải trạng thái") {
+			t.Errorf("%s:\n%s", key, prompt)
+		}
+		if !strings.Contains(p.Instructions, `status=resolved, kể cả khi dòng có "đã ghi chú tin này vào việc"`) {
+			t.Errorf("%s: a noted message may still finish a work", key)
 		}
 	}
 }

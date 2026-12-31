@@ -261,7 +261,7 @@ func TestReplyToReminderUpdatesItsWorkMySQL(t *testing.T) {
 				t.Fatalf("first=%s second=%s", chat.status(t, first), chat.status(t, second))
 			}
 			if strings.Contains(chat.prompt, first.DisplayRef()) || !strings.Contains(chat.prompt, "việc: Kiểm kho nón LS2 | trạng thái: Cần làm") ||
-				!strings.Contains(chat.prompt, "tin trả lời: xong rồi") {
+				!strings.Contains(chat.prompt, `tin trả lời: "xong rồi"`) {
 				t.Fatalf("prompt:\n%s", chat.prompt)
 			}
 			if n := chat.count(t, &models.InternalWorkManagerReport{}, "batch_id = (SELECT batch_id FROM managed_internal_works WHERE case_id = ?) AND kind = 'progress' AND next_run_at IS NOT NULL", second.ID); n != 1 {
@@ -301,8 +301,9 @@ func TestReplyToRecordedWorkAlertIsNotedAndUpdatedMySQL(t *testing.T) {
 			chat.link(t, work, "811")
 			chat.report(t, "resolved")
 
-			for range 2 {
-				if reply := chat.say(t, "911", "811", "soạn xong rồi nha"); reply != "Đã cập nhật "+work.DisplayRef() {
+			// The second run of the message changes nothing: the card is closed already.
+			for _, under := range []string{"", "\n\nTrạng thái trên thẻ lúc này: việc #" + work.DisplayRef() + " đang ở Đã xong."} {
+				if reply := chat.say(t, "911", "811", "soạn xong rồi nha"); reply != "Đã cập nhật "+work.DisplayRef()+under {
 					t.Fatalf("reply=%q", reply)
 				}
 			}
@@ -315,6 +316,111 @@ func TestReplyToRecordedWorkAlertIsNotedAndUpdatedMySQL(t *testing.T) {
 				t.Fatalf("prompt:\n%s", chat.prompt)
 			}
 		})
+	}
+}
+
+// "Đã xong" under a work notice, and an agent that says the work is closed
+// without having called a tool (T085781031133, 31/12/2026): the person reads how
+// the card really stands, whoever gave the work.
+func TestReplyDoneThatTheAgentDidNotWriteMySQL(t *testing.T) {
+	for _, channelType := range []string{"zalo_oa", "personal_zalo_import"} {
+		t.Run(channelType, func(t *testing.T) {
+			chat := newQuotedWorkChat(t, channelType)
+			recorded := recordedWork(t, chat.tenant, chat.channel.ID, chat.mia, "Bbi Mia Mỹ Anh", "Kiểm tra khai nhập dây đeo LS2")
+			chat.link(t, recorded, "871")
+			assigned := chat.assign(t, "Kiểm kho nón LS2", "872")
+			claims := func(work models.CustomerCase) string {
+				return "Dạ, việc **" + work.DisplayRef() + "** đã đóng."
+			}
+
+			for quoted, work := range map[string]models.CustomerCase{"871": recorded, "872": assigned} {
+				chat.answer = func(func(string, map[string]any) (map[string]any, bool), string) string { return claims(work) }
+
+				reply := chat.say(t, "97"+quoted, quoted, "Đã xong")
+
+				want := claims(work) + "\n\n" + "Trạng thái trên thẻ lúc này: việc #" + work.DisplayRef() + " đang ở Cần làm.\n" +
+					"Việc đã xong thì bạn trả lời (trích dẫn) lại tin báo việc, hoặc đổi trạng thái ở trang Việc nội bộ nhé."
+				if reply != want || chat.status(t, work) != "open" {
+					t.Fatalf("status=%s reply=%q\nwant %q", chat.status(t, work), reply, want)
+				}
+				// What the agent reads tells what the person said from how the card stands.
+				if !strings.Contains(chat.prompt, "trạng thái: Cần làm (thẻ đang mở)") || !strings.Contains(chat.prompt, `tin trả lời: "Đã xong"`) {
+					t.Fatalf("prompt:\n%s", chat.prompt)
+				}
+			}
+			if events := caseEvents(t, recorded.ID); len(events) != 1 || events[0].Text != "Đã xong" {
+				t.Fatalf("events=%+v", events)
+			}
+
+			// A note is not a change of the card either.
+			chat.answer = func(call func(string, map[string]any) (map[string]any, bool), _ string) string {
+				call(agents.ToolInternalWorkProgress, map[string]any{"ref": assigned.DisplayRef(), "note": "Đã xong"})
+				return claims(assigned)
+			}
+			if reply := chat.say(t, "974", "872", "Đã xong"); !strings.Contains(reply, "việc #"+assigned.DisplayRef()+" đang ở Cần làm") {
+				t.Fatalf("reply=%q", reply)
+			}
+			// An expected time is.
+			chat.answer = func(call func(string, map[string]any) (map[string]any, bool), _ string) string {
+				if body, refused := call(agents.ToolInternalWorkProgress, map[string]any{"ref": assigned.DisplayRef(), "eta": time.Now().Add(48 * time.Hour).Format("2006-01-02 15:04")}); refused {
+					t.Fatalf("progress = %v", body)
+				}
+				return "Đã ghi giờ hẹn."
+			}
+			if reply := chat.say(t, "975", "872", "mốt em xong"); reply != "Đã ghi giờ hẹn." {
+				t.Fatalf("reply=%q", reply)
+			}
+			// However long the answer, the card's status is in the message.
+			chat.answer = func(func(string, map[string]any) (map[string]any, bool), string) string {
+				return strings.Repeat("Dạ việc đã đóng. ", 130)
+			}
+			if reply := chat.say(t, "978", "871", "Đã xong"); !strings.Contains(reply, "việc #"+recorded.DisplayRef()+" đang ở Cần làm") ||
+				channelType == "personal_zalo_import" && personalZaloUTF16Len(reply) > personalZaloTextLimit {
+				t.Fatalf("%d units, reply=%q", personalZaloUTF16Len(reply), reply)
+			}
+			// A work that was over before says so too, without asking for more.
+			chat.report(t, "resolved")
+			if reply := chat.say(t, "976", "872", "Đã xong"); reply != "Đã cập nhật "+assigned.DisplayRef() || chat.status(t, assigned) != "resolved" {
+				t.Fatalf("reply=%q status=%s", reply, chat.status(t, assigned))
+			}
+			chat.answer = func(func(string, map[string]any) (map[string]any, bool), string) string {
+				return "Việc này đã đóng từ trước ạ."
+			}
+			if reply := chat.say(t, "977", "872", "Đã xong"); reply != "Việc này đã đóng từ trước ạ.\n\nTrạng thái trên thẻ lúc này: việc #"+assigned.DisplayRef()+" đang ở Đã xong." ||
+				!strings.Contains(chat.prompt, "trạng thái: Đã xong (thẻ đã đóng)") {
+				t.Fatalf("reply=%q prompt:\n%s", reply, chat.prompt)
+			}
+		})
+	}
+}
+
+// The status is in the message whatever has to give way: on an OA nothing does.
+func TestWithQuotedWorkStatus(t *testing.T) {
+	status, long := "việc #T1 đang ở Cần làm.", strings.Repeat("Dạ việc đã đóng. ", 200)
+	for name, c := range map[string]struct {
+		reply                  string
+		oneMessage, draftBelow bool
+		want                   string
+	}{
+		"quiet":              {"", true, false, ""},
+		"an OA":              {long, false, false, strings.TrimSpace(long) + "\n\n" + status},
+		"personal":           {"Dạ.", true, false, "Dạ.\n\n" + status},
+		"personal and draft": {"Dạ.", true, true, status + "\n\nDạ."},
+	} {
+		if got := withQuotedWorkStatus(c.reply, status, c.oneMessage, c.draftBelow); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := withQuotedWorkStatus("Dạ.", "", true, false); got != "Dạ." {
+		t.Errorf("nothing to add: %q", got)
+	}
+	if got := withQuotedWorkStatus(long, status, true, false); !strings.HasSuffix(got, status) || personalZaloUTF16Len(got) > personalZaloTextLimit {
+		t.Errorf("a long answer: %d units, %q", personalZaloUTF16Len(got), got)
+	}
+	draft := strings.Repeat("Nội dung ghi chú. ", 95) + "LƯU 4821"
+	if got := agents.AddNoteDraft(withQuotedWorkStatus(long, status, true, true), draft); !strings.HasPrefix(got, status) || !strings.HasSuffix(got, draft) ||
+		personalZaloUTF16Len(got) > personalZaloTextLimit {
+		t.Errorf("over a draft: %d units, %q", personalZaloUTF16Len(got), got)
 	}
 }
 
@@ -460,7 +566,7 @@ func TestRepliesToSeveralRemindersInOneTurnMySQL(t *testing.T) {
 	if reply != "Đã cập nhật "+first.DisplayRef()+", "+second.DisplayRef() || chat.status(t, first) != "in_progress" || chat.status(t, second) != "in_progress" || chat.asked != 0 {
 		t.Fatalf("reply=%q first=%s second=%s models asked=%d", reply, chat.status(t, first), chat.status(t, second), chat.asked)
 	}
-	if !strings.Contains(chat.prompt, "tin trả lời: cái này đang làm") || !strings.Contains(chat.prompt, "tin trả lời: cái này cũng đang làm") {
+	if !strings.Contains(chat.prompt, `tin trả lời: "cái này đang làm"`) || !strings.Contains(chat.prompt, `tin trả lời: "cái này cũng đang làm"`) {
 		t.Fatalf("prompt:\n%s", chat.prompt)
 	}
 
@@ -473,7 +579,9 @@ func TestRepliesToSeveralRemindersInOneTurnMySQL(t *testing.T) {
 	}
 	// Another agent cannot write it, so the reply is noted.
 	chat.routed, chat.answer = "tra-cuu", nil
-	chat.sayAll(t, quotedWorkMessage("935", "", "tìm giúp em đại lý Minh Phát"), quotedWorkMessage("936", "832", "mai em xong"))
+	if reply := chat.sayAll(t, quotedWorkMessage("935", "", "tìm giúp em đại lý Minh Phát"), quotedWorkMessage("936", "832", "mai em xong")); reply != "Dạ em nghe ạ." {
+		t.Fatalf("the answer of an agent that knows nothing of the work speaks of it: %q", reply)
+	}
 	events := caseEvents(t, second.ID)
 	if last := chat.agents[len(chat.agents)-1]; last != "tra-cuu" || chat.status(t, second) != "in_progress" ||
 		!slices.ContainsFunc(events, func(e models.CustomerCaseEvent) bool { return e.Text == "mai em xong" }) {

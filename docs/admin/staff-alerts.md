@@ -76,7 +76,7 @@ Nhân viên **trích dẫn (Trả lời)** tin về việc trong chat riêng v�
 
 | Kênh | Bot làm gì |
 |---|---|
-| Có agent [Đồng nghiệp](./dong-nghiep.md) nhận tin của nhân viên đó | Đổi trạng thái, giờ dự kiến hoặc ghi chú đúng việc được trích dẫn, rồi nhắn lại trạng thái vừa ghi. Người xem được việc thì hỏi được về việc |
+| Có agent [Đồng nghiệp](./dong-nghiep.md) nhận tin của nhân viên đó | Đổi trạng thái, giờ dự kiến hoặc ghi chú đúng việc được trích dẫn, rồi nhắn lại trạng thái vừa ghi. Thẻ chưa đổi thì câu trả lời kèm [trạng thái thật của thẻ](./dong-nghiep.md#trang-thai-that). Người xem được việc thì hỏi được về việc |
 | Không có | Chỉ ghi nội dung vào lịch sử của việc. Việc vẫn mở cho tới khi có người đổi trạng thái ở trang **Việc nội bộ** |
 
 - Ảnh, tệp gửi kèm tin trả lời được lưu vào việc đang mở.
