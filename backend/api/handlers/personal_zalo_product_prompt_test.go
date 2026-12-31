@@ -332,7 +332,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		ai := newPersonalZaloAI(cfg)
 		options := personalZaloAIOptions{scope: "tai-dat-accessory", identity: identity, plan: agentstest.Plan(basePrompt), draft: true}
 		previous := []string{"13:30 Nhân viên: Mình đang hỏi mái che dòng LS2 MX436 phải không ạ?"}
-		options.conversation = internbotConversation(tenantID, previous)
+		options.conversation = internbotConversation(tenantID, engine.PromptPZInternbotRecent, previous)
 		result, err := ai.generate(t.Context(), t.Context(), channel, request, settings, options)
 		if err != nil || result.reply != taiDatClarify {
 			t.Fatalf("clarifying both questions: got %q, err=%v", result.reply, err)
@@ -348,7 +348,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		}
 
 		request.Text = taiDatPick
-		options.conversation = internbotConversation(tenantID, append(previous,
+		options.conversation = internbotConversation(tenantID, engine.PromptPZInternbotRecent, append(previous,
 			"13:32 Khách: "+strings.Join(strings.Fields(taiDatAsk), " "), "13:33 Nhân viên: "+result.reply))
 		result, err = ai.generate(t.Context(), t.Context(), channel, request, settings, options)
 		if err != nil || !strings.Contains(result.reply, taiDatPrice) || !strings.Contains(result.reply, taiDatPack) {

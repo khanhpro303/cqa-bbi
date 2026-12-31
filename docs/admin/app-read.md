@@ -16,7 +16,7 @@ Mỗi phần cần đúng quyền của trang tương ứng, kiểm tra lại �
 
 | Phần | Trả lời được | Cần quyền xem |
 | --- | --- | --- |
-| Trang chủ | Hội thoại trong kỳ theo loại kênh, kênh và tác vụ đang bật, số vi phạm QC | Hội thoại |
+| Trang chủ | Hội thoại với khách trong kỳ theo loại kênh (không tính chat nội bộ), kênh và tác vụ đang bật, số vi phạm QC | Hội thoại |
 | Chất lượng CSKH | Hội thoại tiềm năng cao, vừa, thấp, đã chuyển đổi, nhu cầu, sản phẩm được hỏi, phản hồi, tốc độ trả lời, đang chờ và quá hạn | Chất lượng CSKH |
 | Khiếu nại | Theo trạng thái, mức độ, loại, quá hạn, mở và xử lý trong kỳ | Khiếu nại |
 | Việc nội bộ | Việc người hỏi được xem: đang mở, quá hạn, theo người nhận | Mọi thành viên |

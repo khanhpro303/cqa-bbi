@@ -32,9 +32,19 @@ Lịch được lưu trong CQA và kiểm tra mỗi phút. Với việc giao qua
 
 Tin giao việc gửi trực tiếp PDF tối đa 5 MB và ảnh JPG/PNG tối đa 1 MB. Nếu giao chung một đợt trong nhóm, mỗi tệp đính kèm dùng chung được gửi một lần cho cả nhóm. Khi gửi vào nhóm nội bộ, bot dùng UID whitelist trên OA của nhóm để tag người phụ trách. Bản xem trước phải được xác nhận lại nếu liên kết UID đổi. Với tệp kênh từ chối hoặc không hỗ trợ, có thể mở liên kết trên tin để xem bản gốc sau khi đăng nhập CQA. Tin nhắc định kỳ kèm liên kết thẻ. Lịch sử hiển thị kết quả từng tệp. Bot thử tối đa ba lần đối với lỗi đọc tệp có thể phục hồi hoặc khi đã biết Zalo chưa nhận tệp. Tin giao việc hoặc tin nhắc bị Zalo từ chối (ví dụ nhân viên chưa quan tâm OA) cũng chỉ được thử ba lần, cách nhau 5 phút; sau đó lịch sử thẻ ghi lý do và câu trả lời tiến độ trong chat báo «chưa gửi được tin cho người nhận». Tệp có kết quả gửi chưa xác định được giữ lại trong lịch sử để đối soát.
 
-Các công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo cá nhân đã duyệt, hoặc OA có chữ ký webhook hợp lệ) của nhân viên đã liên kết. Riêng tra việc và cập nhật tiến độ còn chạy trong [nhóm nội bộ đã bật](#trong-nhom). Quyền giao việc, quyền xem và quyền cập nhật được kiểm tra lại trong từng công cụ, không dựa vào lời AI.
+Các công cụ chỉ chạy trong lượt chat riêng đã xác thực (Zalo cá nhân đã duyệt, hoặc OA có chữ ký webhook hợp lệ) của nhân viên đã liên kết. Riêng tra việc và cập nhật tiến độ còn chạy trong [nhóm nội bộ đã bật](#trong-nhom) và khi [nhắn riêng với Internbot](#internbot), nơi không cần duyệt cuộc chat. Quyền giao việc, quyền xem và quyền cập nhật được kiểm tra lại trong từng công cụ, không dựa vào lời AI.
 
 Nhân viên có trong whitelist nhưng chưa gắn tài khoản CQA thì bot vẫn nhận là nhân viên, nhưng lượt đó không có công cụ việc nội bộ. Bot nói rõ lý do và nhờ chủ đơn vị hoặc quản trị viên gắn ở **Người dùng → Whitelist nhân viên Zalo OA**, cột **Người dùng hệ thống**. Lời dặn này sửa ở prompt **Việc nội bộ: Zalo của nhân viên chưa gắn tài khoản CQA**.
+
+## Nhắn riêng với Internbot {#internbot}
+
+Trên kênh Zalo cá nhân ở chế độ Internbot, nhân viên đã liên kết nhắn riêng thì bot trả lời thẳng cho họ. Nếu agent Đồng nghiệp phục vụ kênh đó, họ dùng được hai việc: **tra việc** và **báo tiến độ**. Tiến độ được ghi thật vào thẻ, theo đúng quyền như trên Đồng nghiệp.
+
+- Internbot không tự nhắn trước cho ai, nên giao việc mới, đặt lịch nhắc và gửi tin vào nhóm làm ở Zalo OA, Zalo cá nhân chế độ Chatbot hoặc trang **Việc nội bộ**.
+- Trích dẫn tin giao hoặc nhắc việc cũ trên kênh này thì nội dung chỉ được ghi chú vào việc. Muốn đổi trạng thái thì nhắn không trích dẫn.
+- Đơn hàng và khiếu nại trên Internbot vẫn chỉ giả lập.
+- Hỏi về nhóm nội bộ, trí nhớ dài hạn và [đọc số liệu trong app](./app-read.md) chưa có trên Internbot.
+- Cách bot trả lời sửa ở các prompt **Internbot: trả lời riêng nhân viên** và **Việc nội bộ: tra và báo tiến độ qua Internbot**.
 
 ## Báo tiến độ trong nhóm nội bộ {#trong-nhom}
 

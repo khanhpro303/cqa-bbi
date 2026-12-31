@@ -22,6 +22,10 @@ type ZaloStaff struct {
 	// UserID is the CQA account their record is linked to: "" unless the
 	// channel links them to exactly one current member of the workspace.
 	UserID string
+	// Ours: they write from a staff member's own Zalo (models.StaffZaloKey) that
+	// belongs to nobody on the staff list now. They are not served, and are
+	// never taken for a customer.
+	Ours bool
 }
 
 // Known reports whether the sender is staff on the channel.
@@ -30,8 +34,8 @@ func (s ZaloStaff) Known() bool { return s.Record.ID != "" }
 // ResolveZaloStaff recognises the sender of a 1:1 chat from the staff records of
 // the channel they write to, on the OA and on personal Zalo alike; the group
 // policy (ZaloStaffID) reads the same ones. The channel's own records win: on an
-// OA over the older ones that name no channel, on personal Zalo over a link
-// (db.ZaloStaffPeers).
+// OA over the older ones that name no channel, on personal Zalo over a link and
+// over the owner of the Zalo that writes (db.ZaloStaffPeers).
 //
 // An error means that the records could not be read, never that the sender is a
 // customer: the caller tries the turn again.
@@ -48,11 +52,15 @@ func ResolveZaloStaff(ctx context.Context, ch models.Channel, senderID string) (
 		query = query.Where("zalo_user_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL)", senderID, ch.ID)
 	} else {
 		var ids []string
-		err := tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: ch.TenantID, ChannelID: ch.ID})).
+		err := tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: ch.TenantID, ChannelID: ch.ID, OwnZalo: true})).
 			Where("peer.peer_id = ? AND peer.link_account IN ?", senderID, []string{"", ch.ExternalID}).
 			Pluck("peer.whitelist_id", &ids).Error
-		if err != nil || len(ids) == 0 {
+		if err != nil {
 			return ZaloStaff{}, err
+		}
+		if len(ids) == 0 {
+			theirs, err := db.StaffZaloSenders(tx, ch, senderID)
+			return ZaloStaff{Ours: len(theirs) > 0}, err
 		}
 		query = query.Where("id IN ?", ids)
 	}

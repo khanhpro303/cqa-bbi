@@ -14,6 +14,9 @@ import (
 type ZaloStaffScope struct {
 	TenantID  string
 	ChannelID string // "" = every channel of the tenant
+	// OwnZalo adds staff members' own Zalos (models.StaffZaloKey): who writes to
+	// the channel. Whom to write to stays the Zalo that the company linked there.
+	OwnZalo bool
 	// Lock keeps the staff records and links stable until the transaction ends.
 	Lock bool
 }
@@ -26,13 +29,18 @@ type ZaloStaffScope struct {
 // Columns: whitelist_id, channel_id, peer_id (their Zalo ID on that channel),
 // user_id (their CQA user, "" without one), name, and link_account.
 //
-// Zalo IDs differ per account, so staff are recorded on a channel in one of
-// two ways, and a query on zalo_whitelist.channel_id alone misses the second:
+// Zalo IDs differ per account, so staff are recorded on a channel in more than
+// one way, and a query on zalo_whitelist.channel_id alone misses the others:
 //   - an active whitelist record of the channel itself (link_account = "");
 //   - on personal Zalo, a verified identity link to an active whitelist record
-//     of an OA or of the same channel; link_account is the account it is bound to.
+//     of an OA or of the same channel; link_account is the account it is bound to;
+//   - with OwnZalo, a staff member's own Zalo that the personal Zalo channel has
+//     seen (models.PersonalZaloSiblingIdentity) and whose owner is a current
+//     member with such a record; link_account as above. StaffZaloSenders also
+//     has the ones without.
 //
-// The channel's own record wins when both name the same peer.
+// They count in this order when several name the same peer, and a peer is one
+// row. With OwnZalo one person can have several peers.
 func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 	own, linked, lock := "", "", ""
 	args := []any{scope.TenantID}
@@ -40,14 +48,18 @@ func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 		own, linked = " AND w.channel_id = ?", " AND l.channel_id = ?"
 		args = append(args, scope.ChannelID)
 	}
-	args = append(args, args...)
+	args = slices.Repeat(args, 2)
 	if scope.Lock {
 		lock = " FOR SHARE"
 	}
-	return tx.Raw(`(SELECT w.id AS whitelist_id, w.channel_id, w.zalo_user_id AS peer_id,
+	// The channel's own record comes first, whoever else names the peer.
+	const noOwnRecord = `NOT EXISTS (SELECT 1 FROM zalo_whitelist own
+				WHERE own.tenant_id = l.tenant_id AND own.channel_id = l.channel_id
+					AND own.zalo_user_id = l.sender_id AND own.status = 'active')`
+	peers := `(SELECT w.id AS whitelist_id, w.channel_id, w.zalo_user_id AS peer_id,
 			TRIM(w.user_id) AS user_id, w.name, '' AS link_account
 		FROM zalo_whitelist w
-		WHERE w.tenant_id = ?`+own+` AND w.status = 'active' AND TRIM(w.zalo_user_id) <> ''`+lock+`)
+		WHERE w.tenant_id = ?` + own + ` AND w.status = 'active' AND TRIM(w.zalo_user_id) <> ''` + lock + `)
 		UNION ALL
 		(SELECT w.id, l.channel_id, l.sender_id, TRIM(w.user_id), w.name, l.account_external_id
 		FROM personal_zalo_identity_links l
@@ -57,10 +69,80 @@ func ZaloStaffPeers(tx *gorm.DB, scope ZaloStaffScope) *gorm.DB {
 			AND w.status = 'active' AND TRIM(w.zalo_user_id) <> ''
 		JOIN channels source ON source.id = w.channel_id AND source.tenant_id = w.tenant_id
 			AND (source.id = account.id OR source.channel_type = 'zalo_oa')
-		WHERE l.tenant_id = ?`+linked+` AND l.kind = 'staff' AND l.verified_at IS NOT NULL AND l.sender_id <> ''
-			AND NOT EXISTS (SELECT 1 FROM zalo_whitelist own
-				WHERE own.tenant_id = l.tenant_id AND own.channel_id = l.channel_id
-					AND own.zalo_user_id = l.sender_id AND own.status = 'active')`+lock+`)`, args...)
+		WHERE l.tenant_id = ?` + linked + ` AND l.kind = 'staff' AND l.verified_at IS NOT NULL AND l.sender_id <> ''
+			AND ` + noOwnRecord + lock + `)`
+	if scope.OwnZalo {
+		args = append(args, args[:len(args)/2]...)
+		peers += `
+		UNION ALL
+		(SELECT w.id, l.channel_id, l.sender_id, TRIM(w.user_id), w.name, l.account_external_id
+		FROM personal_zalo_identity_links l
+		JOIN channels account ON account.id = l.channel_id AND account.tenant_id = l.tenant_id
+			AND account.channel_type = 'personal_zalo_import' AND account.external_id = l.account_external_id
+		JOIN channels theirs ON ` + siblingStaffZalo("theirs", "l") + `
+		JOIN user_tenants member ON member.tenant_id = l.tenant_id AND JSON_CONTAINS(theirs.metadata,
+			JSON_OBJECT('account_external_id', theirs.external_id, 'user_id', member.user_id), '$.account_owners')
+		JOIN zalo_whitelist w ON w.id = (SELECT record.id FROM zalo_whitelist record
+			JOIN channels source ON source.id = record.channel_id AND source.tenant_id = record.tenant_id
+				AND (source.id = l.channel_id OR source.channel_type = 'zalo_oa')
+			WHERE record.tenant_id = l.tenant_id AND record.status = 'active' AND TRIM(record.zalo_user_id) <> ''
+				AND TRIM(record.user_id) = member.user_id
+			ORDER BY record.channel_id = l.channel_id DESC, record.id LIMIT 1)
+		WHERE l.tenant_id = ?` + linked + ` AND l.sender_id <> ''
+			AND ` + noOwnRecord + `
+			AND NOT EXISTS (SELECT 1 FROM personal_zalo_identity_links named
+				JOIN zalo_whitelist record ON record.id = named.target_id AND record.tenant_id = named.tenant_id
+					AND record.status = 'active' AND TRIM(record.zalo_user_id) <> ''
+				JOIN channels source ON source.id = record.channel_id AND source.tenant_id = record.tenant_id
+					AND (source.id = l.channel_id OR source.channel_type = 'zalo_oa')
+				WHERE named.tenant_id = l.tenant_id AND named.channel_id = l.channel_id AND named.account_external_id = l.account_external_id
+					AND named.sender_id = l.sender_id AND named.kind = 'staff' AND named.verified_at IS NOT NULL)` + lock + `)`
+	}
+	return tx.Raw(peers, args...)
+}
+
+// siblingStaffZalo is the SQL condition that the channel is a staff member's own
+// Zalo, seen by another account through the sibling link. The link has to be of
+// the Zalo that the channel has now.
+func siblingStaffZalo(channel, link string) string {
+	return strings.NewReplacer("{c}", channel, "{l}", link).Replace(`{c}.id = {l}.target_id AND {c}.tenant_id = {l}.tenant_id
+			AND {l}.kind = '` + models.PersonalZaloSiblingIdentity + `' AND {c}.channel_type = 'personal_zalo_import'
+			AND {c}.external_id = {l}.target_account_id AND {c}.external_id <> ''
+			AND JSON_EXTRACT({c}.metadata, '$.` + models.StaffZaloKey + `') = TRUE`)
+}
+
+// StaffZaloSenders maps the people who write to ch from a staff member's own
+// Zalo (models.StaffZaloKey), by their Zalo ID there, to that member's CQA user;
+// "" when the Zalo has no owner in the workspace now. With or without one, such
+// a sender is never a customer. senderIDs limits the answer to these people.
+func StaffZaloSenders(tx *gorm.DB, ch models.Channel, senderIDs ...string) (map[string]string, error) {
+	senders := map[string]string{}
+	if ch.ChannelType == "zalo_oa" || ch.ExternalID == "" {
+		return senders, nil // Only personal Zalo tells its accounts apart.
+	}
+	query := tx.Table("channels").Select("channels.id, channels.tenant_id, channels.external_id, channels.metadata, seen.sender_id").
+		Joins("JOIN personal_zalo_identity_links AS seen ON "+siblingStaffZalo("channels", "seen")).
+		Where("seen.tenant_id = ? AND seen.channel_id = ? AND seen.account_external_id = ? AND seen.sender_id <> ''",
+			ch.TenantID, ch.ID, ch.ExternalID)
+	if len(senderIDs) > 0 {
+		query = query.Where("seen.sender_id IN ?", senderIDs)
+	}
+	var seen []struct{ ID, TenantID, ExternalID, Metadata, SenderID string }
+	if err := query.Find(&seen).Error; err != nil || len(seen) == 0 {
+		return senders, err
+	}
+	zalos := make([]models.Channel, len(seen))
+	for i, row := range seen {
+		zalos[i] = models.Channel{ID: row.ID, TenantID: row.TenantID, ExternalID: row.ExternalID, Metadata: row.Metadata}
+	}
+	owners, err := StaffZaloOwners(tx, zalos...)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range seen {
+		senders[row.SenderID] = owners[row.ID]
+	}
+	return senders, nil
 }
 
 // StaffZaloOwners maps the channels whose account is a staff member's own Zalo

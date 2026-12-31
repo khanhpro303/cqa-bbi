@@ -12,7 +12,7 @@ import (
 func catalogImageMessages(req personalZaloChatbotRequest) []catalogimage.Message {
 	var messages []catalogimage.Message
 	sender := "khách"
-	if req.staffSender {
+	if req.fromStaff() {
 		sender = chatmemory.SenderLabel(true)
 	}
 	add := func(id, sender string, sentAt time.Time, photos []personalZaloPhoto, current bool) {

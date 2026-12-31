@@ -77,6 +77,10 @@ im lặng.
   chat thì vẫn dùng bot như nhân viên. Tin giao việc và nhắc việc vẫn gửi được vào nhóm
   có bot khác của công ty, miễn là bot đó đang kết nối.
 
+- **Zalo riêng của nhân viên cũng không phải là khách.** Nhân viên nhắn trong nhóm bằng
+  [Zalo của chính họ](/usage/personal-zalo#zalo-nay-cua-ai) đã nối vào CQA thì bot nhận ra
+  họ là ai và áp dụng quyền của nhân viên đó. Zalo chưa có chủ thì bot im lặng.
+
 Zalo cấp cho mỗi tài khoản một mã riêng cho cùng một nhóm và cùng một người. CQA nhận
 ra nhóm và bot nhờ mã chung mà Zalo gửi kèm. Mã chung được đọc dần theo từng đợt danh
 sách nhóm, nên sau khi cập nhật phiên bản, một nhóm có thể hiện hai lần cho đến khi

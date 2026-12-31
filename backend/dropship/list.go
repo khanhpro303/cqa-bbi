@@ -123,7 +123,9 @@ func (s *Service) View(ctx context.Context, tenant string, row models.DropshipSh
 }
 
 // staffNames maps the tenant's users among ids to their names (their email
-// when they have none). A user no longer in the tenant keeps no name.
+// when they have none), and the Zalo staff without an account (AgentStaff) to
+// the name on their whitelist record. A user no longer in the tenant keeps no
+// name.
 func (s *Service) staffNames(ctx context.Context, tenant string, ids []string) (map[string]string, error) {
 	names := map[string]string{}
 	if len(ids) == 0 {
@@ -133,8 +135,20 @@ func (s *Service) staffNames(ctx context.Context, tenant string, ids []string) (
 	err := s.DB.WithContext(ctx).Select("users.id", "users.name", "users.email").
 		Joins("JOIN user_tenants ON user_tenants.user_id = users.id AND user_tenants.tenant_id = ?", tenant).
 		Where("users.id IN ?", uniqueStrings(ids)).Find(&users).Error
+	if err != nil {
+		return names, err
+	}
 	for _, user := range users {
 		names[user.ID] = firstNonEmpty(strings.TrimSpace(user.Name), user.Email)
+	}
+	rest := slices.DeleteFunc(uniqueStrings(ids), func(id string) bool { return names[id] != "" || uuid.Validate(id) != nil })
+	if len(rest) == 0 {
+		return names, nil
+	}
+	var staff []models.ZaloWhitelist
+	err = s.DB.WithContext(ctx).Select("id", "name").Where("tenant_id = ? AND id IN ?", tenant, rest).Find(&staff).Error
+	for _, person := range staff {
+		names[person.ID] = strings.TrimSpace(person.Name)
 	}
 	return names, err
 }

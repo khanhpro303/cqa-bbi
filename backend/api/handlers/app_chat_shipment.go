@@ -80,7 +80,7 @@ func prepareAppChatShipment(ctx context.Context, person workspacePerson, scope *
 		return appChatDraft{}, nil, err
 	}
 	assignment.Preview = true
-	seen, err := dropship.New(db.DB, cfg.EncryptionKey).AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+	seen, err := dropship.New(db.DB, cfg.EncryptionKey).AssignForAgent(ctx, person.tenantID, dropship.AgentStaff{UserID: person.userID}, assignment)
 	if err != nil {
 		refusal, ok := appChatShipmentFault(err)
 		if !ok {
@@ -148,13 +148,13 @@ func runAppChatShipment(ctx context.Context, cfg *config.Config, person workspac
 	// The group and the customer a parcel gets are chosen from the CRM and the
 	// order, which can change while the card waits.
 	assignment.Preview = true
-	done, err := service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+	done, err := service.AssignForAgent(ctx, person.tenantID, dropship.AgentStaff{UserID: person.userID}, assignment)
 	if err == nil {
 		if appChatOwnerOf(done.View) != *in.Shown {
 			return appChatRefused("Vận đơn, khách hoặc nhóm trên thẻ đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại để xem nội dung mới.")
 		}
 		assignment.Preview = false
-		done, err = service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+		done, err = service.AssignForAgent(ctx, person.tenantID, dropship.AgentStaff{UserID: person.userID}, assignment)
 	}
 	status, count := http.StatusOK, 1
 	if err != nil {

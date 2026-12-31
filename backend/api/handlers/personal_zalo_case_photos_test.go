@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +39,58 @@ func eg04CaptionTurn(thread string, now time.Time) personalZaloChatbotRequest {
 	}
 }
 
+// withGroupStaff makes these members of any group staff.
+func withGroupStaff(t *testing.T, staff ...string) {
+	t.Helper()
+	saved := personalZaloGroupStaffAmong
+	t.Cleanup(func() { personalZaloGroupStaffAmong = saved })
+	personalZaloGroupStaffAmong = func(_ context.Context, _ personalZaloChatbotRequest, senderIDs []string) (map[string]bool, error) {
+		among := map[string]bool{}
+		for _, id := range senderIDs {
+			among[id] = slices.Contains(staff, id)
+		}
+		return among, nil
+	}
+}
+
+func TestComplaintLeavesOutWhatOtherStaffPosted(t *testing.T) {
+	testRedis(t)
+	now := time.Date(2026, 12, 14, 12, 17, 0, 0, time.UTC)
+	req := eg04CaptionTurn(fmt.Sprintf("8%d", time.Now().UnixNano()%1_000_000_000_000), now)
+	req.RecentMessages = append(req.RecentMessages,
+		personalZaloRecentMessage{MessageID: "8005", SenderID: "30003", SenderName: "Lan", Text: "[ảnh]", SentAt: now.Add(-20 * time.Second),
+			SourceAttachments: []models.WorkAttachmentSource{{MessageID: "8005", Type: "image", URL: "https://f21-zpc.zdn.vn/jpg/1/kho.jpg"}}})
+	ids := func(req personalZaloChatbotRequest) string {
+		var ids []string
+		for _, photo := range personalZaloCasePhotoCandidates(t.Context(), req) {
+			ids = append(ids, photo.MessageID)
+		}
+		return strings.Join(ids, ",")
+	}
+
+	withGroupStaff(t, "30003")
+	if got := ids(req); got != "8002" {
+		t.Fatalf("photos for the customer's complaint = %q, want the customer's only", got)
+	}
+	// Lan reports it for the customer: Lan's own photo counts.
+	reported := req
+	reported.SenderID, reported.SenderName = "30003", "Lan"
+	if got := ids(reported); got != "8002,8005" {
+		t.Fatalf("photos when staff report = %q, want the customer's and their own", got)
+	}
+
+	// Not knowing who posted them, nobody else's photos become evidence.
+	personalZaloGroupStaffAmong = func(context.Context, personalZaloChatbotRequest, []string) (map[string]bool, error) {
+		return nil, errors.New("database is down")
+	}
+	if got := ids(reported); got != "8005" {
+		t.Fatalf("photos while senders are unknown = %q, want the reporter's own", got)
+	}
+}
+
 func TestComplaintTakesAnotherMembersPhotosInGroup(t *testing.T) {
 	testRedis(t)
+	withGroupStaff(t)
 	now := time.Date(2026, 12, 14, 12, 17, 0, 0, time.UTC)
 	thread := fmt.Sprintf("8%d", time.Now().UnixNano()%1_000_000_000_000)
 	req := eg04CaptionTurn(thread, now)
@@ -159,6 +211,11 @@ func TestInternalWorkTurnReadsWhatThePhotoShows(t *testing.T) {
 	got := buildPersonalZaloWorkTurn(models.Channel{ID: "c"}, req, personalZaloWorkAttachments(req), "internbot", "ref", "", "", personalZaloInternalWorkOptions{})
 	if !strings.HasPrefix(got.Text, "[Ảnh đính kèm]\n") || !strings.Contains(got.Text, "đuôi gió bị bể") || len(got.Attachments) != 1 {
 		t.Fatalf("work turn text = %q, attachments %+v", got.Text, got.Attachments)
+	}
+	// Staff who post it for the group: the file is theirs.
+	req.groupAccess = &engine.ZaloGroupAccess{Allowed: true, Staff: true}
+	if got := buildPersonalZaloWorkTurn(models.Channel{ID: "c"}, req, personalZaloWorkAttachments(req), "internbot", "ref", "", "", personalZaloInternalWorkOptions{}); len(got.Attachments) != 1 || got.Attachments[0].Name != "Ảnh nhân viên gửi" {
+		t.Fatalf("staff attachments = %+v", got.Attachments)
 	}
 }
 

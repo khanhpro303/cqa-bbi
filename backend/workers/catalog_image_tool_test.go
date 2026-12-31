@@ -111,12 +111,22 @@ func TestRecentCatalogImageToolMessagesIncludesSignedStaffAndCustomerPhotos(t *t
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Conversation:
 			row.ID = "conversation"
-		case *[]models.Message:
-			*row = []models.Message{
+		case *[]struct {
+			models.Message
+			StaffAsker bool
+		}:
+			for _, message := range []models.Message{
 				{ExternalMessageID: "staff-photo", SenderType: "agent", SentAt: time.Now().Add(-40 * time.Minute),
 					Attachments: `[{"type":"image","url":"https://photo.zdn.vn/staff.jpg"}]`},
 				{ExternalMessageID: "customer-photo", SenderType: "customer", SentAt: time.Now().Add(-time.Hour),
 					Attachments: `[{"type":"image","payload":{"thumbnail":"https://photo.zdn.vn/customer.jpg"}}]`},
+				{ExternalMessageID: "asker-photo", SenderType: "agent", SentAt: time.Now().Add(-2 * time.Hour),
+					Attachments: `[{"type":"image","url":"https://photo.zdn.vn/asker.jpg"}]`},
+			} {
+				*row = append(*row, struct {
+					models.Message
+					StaffAsker bool
+				}{message, message.ExternalMessageID == "asker-photo"})
 			}
 		}
 	})
@@ -125,7 +135,7 @@ func TestRecentCatalogImageToolMessagesIncludesSignedStaffAndCustomerPhotos(t *t
 	}
 
 	messages := recentCatalogImageToolMessages(t.Context(), "tenant", "channel", "group", "customer-id", time.Now(), false)
-	if len(messages) != 2 || messages[0].ID != "staff-photo" || messages[0].Sender != "nhân viên" ||
+	if len(messages) != 3 || messages[2].Sender != "Người nhắn (nhân viên)" || messages[0].ID != "staff-photo" || messages[0].Sender != "nhân viên" ||
 		messages[1].ID != "customer-photo" || messages[1].Sender != "khách" || messages[1].URLs[0] != "https://photo.zdn.vn/customer.jpg" {
 		t.Fatalf("messages = %+v", messages)
 	}

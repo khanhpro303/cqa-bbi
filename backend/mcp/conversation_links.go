@@ -3,8 +3,6 @@ package mcp
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"log"
 	"slices"
 	"strings"
 
@@ -73,132 +71,55 @@ type conversationLink struct {
 	Codes []string
 }
 
-// groupPlace is a group as one personal Zalo account numbers it.
-type groupPlace struct{ ChannelID, Number string }
-
-// rosterGroups are the groups of the company's personal Zalo channels with the
-// ID all accounts share: every account numbers the same group differently.
-func rosterGroups(conn *gorm.DB, tenantID string) (map[groupPlace]string, error) {
-	var rosters []models.PersonalZaloInternbotRoster
-	if err := conn.Joins("JOIN channels ON channels.id = personal_zalo_internbot_rosters.channel_id AND channels.external_id = personal_zalo_internbot_rosters.account_external_id").
-		Where("channels.tenant_id = ?", tenantID).Find(&rosters).Error; err != nil {
-		return nil, err
-	}
-	shared := map[groupPlace]string{}
-	for _, roster := range rosters {
-		var groups []struct {
-			ID       string `json:"id"`
-			GlobalID string `json:"global_id"`
-		}
-		if err := json.Unmarshal([]byte(roster.Groups), &groups); err != nil {
-			// Its groups are then known by their number, as before a roster is read.
-			log.Printf("[mcp] group roster of channel %s: %v", roster.ChannelID, err)
-			continue
-		}
-		for _, group := range groups {
-			if group.GlobalID != "" {
-				shared[groupPlace{roster.ChannelID, group.ID}] = group.GlobalID
-			}
-		}
-	}
-	return shared, nil
-}
-
 // linksOf tells who each conversation is with. One that CRM does not know is
-// kindOther.
+// kindOther. The reports leave out the same internal ones (db.InternalChats).
 func linksOf(conn *gorm.DB, tenantID string, refs []conversationRef) (map[string]conversationLink, error) {
 	out := make(map[string]conversationLink, len(refs))
-	var groups, people []string
+	var people []string
+	onZalo := false
 	for _, ref := range refs {
 		out[ref.ID] = conversationLink{Kind: kindOther}
 		group, person := ref.zalo()
-		if group != "" {
-			groups = append(groups, group)
-		}
+		onZalo = onZalo || group != "" || person != ""
 		if person != "" {
 			people = append(people, person)
 		}
 	}
-	if len(groups) > 0 {
-		if err := groupLinks(conn, tenantID, refs, groups, out); err != nil {
-			return nil, err
-		}
+	if !onZalo {
+		return out, nil
 	}
+	chats, err := db.LoadInternalChats(conn, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	groupLinks(chats, refs, out)
 	if len(people) > 0 {
-		if err := personLinks(conn, tenantID, refs, people, out); err != nil {
+		if err := personLinks(conn, tenantID, chats, refs, people, out); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func groupLinks(conn *gorm.DB, tenantID string, refs []conversationRef, numbers []string, out map[string]conversationLink) error {
-	shared, err := rosterGroups(conn, tenantID)
-	if err != nil {
-		return err
-	}
-	globals := []string{""}
-	for _, ref := range refs {
-		group, _ := ref.zalo()
-		if global := shared[groupPlace{ref.ChannelID, group}]; global != "" {
-			globals = append(globals, global)
-		}
-	}
-	for place, global := range shared { // the same groups as other accounts number them
-		if slices.Contains(globals, global) {
-			numbers = append(numbers, place.Number)
-		}
-	}
-	var known []models.CRMGroup
-	if err := conn.Select("id", "channel_id", "zalo_group_id", "zalo_global_id", "customer_code", "bot_internal").
-		Where("tenant_id = ? AND zalo_group_id <> ''", tenantID).
-		Where("(TRIM(zalo_group_id) IN ? OR (zalo_global_id <> '' AND zalo_global_id IN ?))", numbers, globals).Find(&known).Error; err != nil {
-		return err
-	}
-	for i := range known {
-		known[i].ZaloGroupID = strings.TrimSpace(known[i].ZaloGroupID)
-		known[i].ZaloGlobalID = cmp.Or(known[i].ZaloGlobalID, shared[groupPlace{known[i].ChannelID, known[i].ZaloGroupID}])
-	}
-	ids := make([]string, len(known))
-	for i, group := range known {
-		ids[i] = group.ID
-	}
-	var rows []models.CRMGroupCustomerCode
-	if len(ids) > 0 {
-		if err := conn.Where("tenant_id = ? AND group_id IN ?", tenantID, ids).Order("customer_code").Find(&rows).Error; err != nil {
-			return err
-		}
-	}
-	codes := map[string][]string{}
-	for _, row := range rows {
-		codes[row.GroupID] = append(codes[row.GroupID], row.CustomerCode)
-	}
+func groupLinks(chats db.InternalChats, refs []conversationRef, out map[string]conversationLink) {
 	for _, ref := range refs {
 		number, _ := ref.zalo()
 		if number == "" {
 			continue
 		}
-		global := shared[groupPlace{ref.ChannelID, number}]
-		link, internal, outside := conversationLink{Kind: kindOther}, false, false
-		for _, group := range known {
-			sameNumber := group.ZaloGroupID == number &&
-				(group.ChannelID == ref.ChannelID || ref.ChannelType == "personal_zalo_import" && (global == "" || group.ZaloGlobalID == ""))
-			if !sameNumber && (global == "" || group.ZaloGlobalID != global) {
-				continue
-			}
-			internal, outside = internal || group.BotInternal, outside || !group.BotInternal
-			link.Codes = append(link.Codes, linkedCodes(codes[group.ID], group.CustomerCode)...)
+		link := conversationLink{Kind: kindOther}
+		for _, group := range chats.Groups.Of(db.ZaloPlace{ChannelID: ref.ChannelID, Number: number}, ref.ChannelType == "personal_zalo_import") {
+			link.Codes = append(link.Codes, group.Codes...)
 		}
 		link.Codes = distinctCodes(link.Codes)
 		switch {
 		case len(link.Codes) > 0:
 			link.Kind = kindCRM
-		case internal && !outside: // as in db.CheckInternalZaloGroup
+		case chats.Group(ref.ChannelID, number):
 			link.Kind = kindInternal
 		}
 		out[ref.ID] = link
 	}
-	return nil
 }
 
 // linkedCodes are the codes of the table of codes, or the one kept on the row
@@ -220,7 +141,7 @@ func distinctCodes(codes []string) []string {
 	return out
 }
 
-func personLinks(conn *gorm.DB, tenantID string, refs []conversationRef, people []string, out map[string]conversationLink) error {
+func personLinks(conn *gorm.DB, tenantID string, chats db.InternalChats, refs []conversationRef, people []string, out map[string]conversationLink) error {
 	// A personal Zalo account knows a person by a number of its own, so a chat
 	// with it is linked by the check the person passed in that very chat.
 	var checked []models.PersonalZaloIdentityLink
@@ -234,11 +155,6 @@ func personLinks(conn *gorm.DB, tenantID string, refs []conversationRef, people 
 	var customers []models.ZaloCustomer
 	if err := conn.Select("id", "zalo_user_id", "customer_code").Where("tenant_id = ? AND status = ?", tenantID, "approved").
 		Where("zalo_user_id IN ? OR id IN ?", people, append(targets, "")).Find(&customers).Error; err != nil {
-		return err
-	}
-	var staff []models.ZaloWhitelist
-	if err := conn.Select("id", "channel_id", "zalo_user_id").Where("tenant_id = ? AND status = ?", tenantID, "active").
-		Where("zalo_user_id IN ? OR id IN ?", people, append(targets, "")).Find(&staff).Error; err != nil {
 		return err
 	}
 	ids := []string{""}
@@ -259,22 +175,22 @@ func personLinks(conn *gorm.DB, tenantID string, refs []conversationRef, people 
 			continue
 		}
 		var link conversationLink
-		is := func(id, zaloUserID, channelID, kind string) bool {
+		is := func(customer models.ZaloCustomer) bool {
 			if ref.ChannelType == "zalo_oa" {
-				return zaloUserID == person && (channelID == "" || channelID == ref.ChannelID)
+				return customer.ZaloUserID == person
 			}
 			return slices.ContainsFunc(checked, func(l models.PersonalZaloIdentityLink) bool {
-				return l.TargetID == id && l.Kind == kind && l.ChannelID == ref.ChannelID && l.AccountExternalID == ref.Account && l.SenderID != nil && *l.SenderID == person
+				return l.TargetID == customer.ID && l.Kind == "customer" && l.ChannelID == ref.ChannelID && l.AccountExternalID == ref.Account && l.SenderID != nil && *l.SenderID == person
 			})
 		}
 		for _, customer := range customers {
-			if is(customer.ID, customer.ZaloUserID, "", "customer") {
+			if is(customer) {
 				link.Codes = append(link.Codes, linkedCodes(codes[customer.ID], customer.CustomerCode)...)
 			}
 		}
 		link.Codes = distinctCodes(link.Codes)
 		switch {
-		case slices.ContainsFunc(staff, func(s models.ZaloWhitelist) bool { return is(s.ID, s.ZaloUserID, s.ChannelID, "staff") }):
+		case chats.Zalos.Has(ref.ChannelID, person):
 			link = conversationLink{Kind: kindInternal}
 		case len(link.Codes) > 0:
 			link.Kind = kindCRM
@@ -320,7 +236,7 @@ func conversationsOf(conn *gorm.DB, tenantID, code string) ([]string, error) {
 	}
 
 	// Where each is found: the channel and the number there.
-	shared, err := rosterGroups(conn, tenantID)
+	shared, err := db.SharedZaloGroups(conn, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +245,7 @@ func conversationsOf(conn *gorm.DB, tenantID, code string) ([]string, error) {
 	for _, group := range groups {
 		number := strings.TrimSpace(group.ZaloGroupID)
 		places = append(places, []any{group.ChannelID, number}, []any{group.ChannelID, personalGroup + number})
-		globals[cmp.Or(group.ZaloGlobalID, shared[groupPlace{group.ChannelID, number}])] = true
+		globals[cmp.Or(group.ZaloGlobalID, shared[db.ZaloPlace{ChannelID: group.ChannelID, Number: number}])] = true
 	}
 	for place, global := range shared {
 		if globals[global] {

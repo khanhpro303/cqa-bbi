@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -356,10 +358,54 @@ func personalWaitsForImport(sess models.ChatSession, msgs []models.Message) bool
 	return true
 }
 
+// personalGroupStaff is the sender type that withPersonalGroupStaff gives what
+// staff wrote in a group, in memory only.
+const personalGroupStaff = "staff"
+
+// withPersonalGroupStaff returns msgs with what staff wrote in a personal Zalo
+// group told apart from the customers. The import stores everybody but the
+// account itself as customers, and stays that way: who is staff is asked now,
+// as the bot does for a live message (engine.IsCompanyZaloSender).
+func withPersonalGroupStaff(ctx context.Context, sess models.ChatSession, msgs []models.Message) ([]models.Message, error) {
+	if !IsPersonal(sess) || sess.SubjectType != "group" || len(msgs) == 0 {
+		return msgs, nil
+	}
+	var ch models.Channel
+	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", sess.ChannelID, sess.TenantID).Take(&ch).Error; err != nil {
+		return nil, fmt.Errorf("read the channel of a personal Zalo group session: %w", err)
+	}
+	staff := map[string]bool{}
+	out := slices.Clone(msgs)
+	for i, m := range msgs {
+		sender := db.MessageSender(m)
+		if m.SenderType != "customer" || sender == "" {
+			continue
+		}
+		ours, known := staff[sender]
+		if !known {
+			var err error
+			if ours, err = engine.IsCompanyZaloSender(ctx, ch, sender); err != nil {
+				return nil, fmt.Errorf("recognise who wrote in a personal Zalo group: %w", err)
+			}
+			staff[sender] = ours
+		}
+		if ours {
+			out[i].SenderType = personalGroupStaff
+		}
+	}
+	return out, nil
+}
+
 // personalSpeaker labels a personal Zalo message: the account's own messages
 // are staff on an Internbot channel (the bot only drafts there) and either
 // staff or the bot on a chatbot channel, which the import cannot tell apart.
 func personalSpeaker(sess models.ChatSession, m models.Message) string {
+	if m.SenderType == personalGroupStaff {
+		if name := strings.TrimSpace(m.SenderName); name != "" {
+			return "Nhân viên (" + name + ")"
+		}
+		return "Nhân viên"
+	}
 	if m.SenderType == "customer" {
 		label := "Khách"
 		if sess.SubjectType == "group" && strings.TrimSpace(m.SenderName) != "" {

@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestInternbotConversationShowsTheRealThread(t *testing.T) {
@@ -40,7 +41,7 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	prompt := internbotConversation(direct.TenantID, got)
+	prompt := internbotConversation(direct.TenantID, engine.PromptPZInternbotRecent, got)
 	if !strings.Contains(prompt, "<doan_chat_gan_day>\n"+strings.Join(want, "\n")+"\n</doan_chat_gan_day>") ||
 		!strings.Contains(prompt, "về đúng đối tượng và thời điểm trong tin đó") ||
 		!strings.Contains(prompt, "dùng công cụ được phép để kiểm tra yêu cầu mới") {
@@ -64,7 +65,7 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 	}
 	direct.RecentMessages[1].SenderName = "An & Bình"
 	direct.RecentMessages[1].Text = "Giá của mẫu <L>?"
-	prompt = internbotConversation(direct.TenantID, internbotConversationLines(context.Background(), models.Channel{}, direct))
+	prompt = internbotConversation(direct.TenantID, engine.PromptPZInternbotRecent, internbotConversationLines(context.Background(), models.Channel{}, direct))
 	if !strings.Contains(prompt, "Khách An &amp; Bình: Giá của mẫu &lt;L&gt;?") {
 		t.Fatalf("prompt must escape chat text and names:\n%s", prompt)
 	}
@@ -83,7 +84,7 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 
 	// No thread, no prompt.
 	direct.RecentMessages = nil
-	if internbotConversation(direct.TenantID, internbotConversationLines(context.Background(), models.Channel{}, direct)) != "" {
+	if internbotConversation(direct.TenantID, engine.PromptPZInternbotRecent, internbotConversationLines(context.Background(), models.Channel{}, direct)) != "" {
 		t.Fatal("prompt without a thread")
 	}
 }

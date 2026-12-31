@@ -22,7 +22,7 @@ func personalZaloChatFiles(ctx context.Context, cfg *config.Config, req personal
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return chatfiles.Context(ctx, chatfiles.Chat{Cfg: cfg, TenantID: req.TenantID, ChannelID: req.ChannelID},
+	return chatfiles.Context(ctx, chatfiles.Chat{Cfg: cfg, TenantID: req.TenantID, ChannelID: req.ChannelID, Staff: req.fromStaff()},
 		personalZaloSentFiles(ctx, req, now), now)
 }
 

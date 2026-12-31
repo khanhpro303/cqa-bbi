@@ -44,6 +44,12 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 			f.db.Where("tenant_id = ?", f.tenant).Delete(m)
 		}
 	})
+	// Nam also runs a shop: that customer record says nothing about a staff turn.
+	shop := models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: f.tenant, ZaloUserID: "10001", Name: "Shop riêng của Nam", CustomerCode: "S001", Status: "approved"}
+	if err := f.db.Create(&shop).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&shop) })
 	const key = "12345678901234567890123456789012"
 	oa := strconv.FormatInt(time.Now().UnixNano(), 10)
 	credentials, err := pkg.Encrypt([]byte(`{"app_id":"app","oa_id":"`+oa+`","access_token":"x"}`), key)
@@ -139,6 +145,13 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 			}
 			if strings.Contains(in.Input, "khách gửi") || strings.Contains(in.Input, "[Ảnh nhân viên gửi: ") != c.photo {
 				t.Errorf("input = %q", in.Input)
+			}
+			if in.CustomerCode != "" || strings.Contains(in.Input+in.SystemPrompt, shop.Name) || strings.Contains(in.Input+in.SystemPrompt, shop.CustomerCode) {
+				t.Errorf("the turn is their own shop's: code %q, input %q", in.CustomerCode, in.Input)
+			}
+			grant, err := engine.VerifyPermissionToken(in.PermissionToken, key)
+			if err != nil || grant.CustomerCode != "" || len(grant.CustomerCodes) != 0 || grant.VerifiedZaloCustomerID != "" {
+				t.Errorf("the token acts for their own shop: %+v, %v", grant, err)
 			}
 			if !strings.Contains(in.SystemPrompt, staffGuide) {
 				t.Error("the complaint guide takes staff for the customer")

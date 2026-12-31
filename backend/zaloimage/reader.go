@@ -115,7 +115,8 @@ func sniffImageType(data []byte) string {
 }
 
 // Describe uses the tenant's shared chatbot image-reading model and prompt.
-func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID string, img ai.ImageInput, caption string) (string, error) {
+// staff: a member of staff sent the picture, not a customer.
+func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID string, img ai.ImageInput, caption string, staff bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
 
@@ -127,10 +128,7 @@ func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID strin
 	if resolved.Client == nil || !ok {
 		return "", errors.New("tenant AI provider cannot read images")
 	}
-	text := "Lời khách: (khách không nhắn kèm)"
-	if c := strings.TrimSpace(caption); c != "" {
-		text = "Lời khách: " + c
-	}
+	text := wordsSentWithImage(caption, staff)
 	prompt := engine.BuildTaskPrompt(tenantID, engine.PromptImageReader, nil)
 	prepared, err := prepareVisionImage(ctx, img, prompt, text)
 	if err != nil {
@@ -142,4 +140,22 @@ func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID strin
 		return "", err
 	}
 	return strings.TrimSpace(resp.Content), nil
+}
+
+// staffSent tells the model, whose prompt speaks of customers, that this
+// picture or clip is not a customer's.
+const staffSent = "Người gửi là nhân viên của shop, không phải khách hàng.\nLời nhân viên: "
+
+// wordsSentWithImage is what the model reads of the words sent with a picture.
+func wordsSentWithImage(caption string, staff bool) string {
+	caption = strings.TrimSpace(caption)
+	switch {
+	case staff && caption == "":
+		return staffSent + "(không nhắn kèm)"
+	case staff:
+		return staffSent + caption
+	case caption == "":
+		return "Lời khách: (khách không nhắn kèm)"
+	}
+	return "Lời khách: " + caption
 }

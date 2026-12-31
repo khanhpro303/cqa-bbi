@@ -234,7 +234,7 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	downloadImage = func(_ context.Context, url string) (ai.ImageInput, error) {
 		return ai.ImageInput{MediaType: "image/jpeg", Data: []byte(url)}, nil
 	}
-	describeImage = func(context.Context, string, string, ai.ImageInput, string) (string, error) {
+	describeImage = func(context.Context, string, string, ai.ImageInput, string, bool) (string, error) {
 		return "nón bảo hiểm trẻ em màu xanh đỏ vàng", nil
 	}
 	t.Cleanup(func() { downloadImage, describeImage = previousDownload, previousDescribe })

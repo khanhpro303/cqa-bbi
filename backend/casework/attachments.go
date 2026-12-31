@@ -27,6 +27,25 @@ const maxWorkAttachmentsPerTurn = 12
 // ManagedMaxAttachments is how many files one assignment can carry.
 const ManagedMaxAttachments = maxWorkAttachmentsPerTurn
 
+// The name of a file that Zalo gave none.
+var (
+	customerFileNames = map[string]string{"image": "Ảnh khách gửi", "video": "Video khách gửi", "file": "Tệp khách gửi"}
+	staffFileNames    = map[string]string{"image": "Ảnh nhân viên gửi", "video": "Video nhân viên gửi", "file": "Tệp nhân viên gửi"}
+)
+
+// StaffAttachments is NormalizeAttachments for what staff sent: a file without a
+// name of its own is not called a customer's, also when it was normalized before
+// its sender was known.
+func StaffAttachments(sources []models.WorkAttachmentSource) []models.WorkAttachmentSource {
+	files := NormalizeAttachments(sources)
+	for i, file := range files {
+		if file.Name == customerFileNames[file.Type] {
+			files[i].Name = staffFileNames[file.Type]
+		}
+	}
+	return files
+}
+
 // NormalizeAttachments accepts only original Zalo photo, video and file references.
 func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAttachmentSource {
 	var valid []models.WorkAttachmentSource
@@ -50,12 +69,7 @@ func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAt
 			return ch
 		}, name)
 		if name == "" || name == "." || name == ".." || name == "/" {
-			name = "Tệp khách gửi"
-			if source.Type == "image" {
-				name = "Ảnh khách gửi"
-			} else if source.Type == "video" {
-				name = "Video khách gửi"
-			}
+			name = customerFileNames[source.Type]
 		}
 		source.Name = ""
 		if _, exists := seen[source]; exists {
@@ -84,7 +98,7 @@ func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models
 // with a message about it, and returns how many. It keeps none from a person
 // who may not update the work now, or in a group that no longer takes updates.
 func SaveReplyAttachments(ctx context.Context, scope ManagedWorkScope, caseID string, sources []models.WorkAttachmentSource, at time.Time) (int, error) {
-	files := NormalizeAttachments(sources)
+	files := StaffAttachments(sources)
 	if len(files) == 0 {
 		return 0, nil
 	}

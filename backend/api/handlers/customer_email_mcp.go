@@ -155,13 +155,19 @@ func customerEmailMCPCaller(ctx context.Context, tenantID, agentType string, p *
 	return customerEmailCaller{internalNoticeCaller: staff, agentKey: p.AgentKey, mayServe: writeScopeCustomers(p, scope)}, may, err
 }
 
+// internbotAnswersStaff reports whether channel is an Internbot at work: it
+// drafts for customers and answers linked staff 1:1 itself.
+func internbotAnswersStaff(channel models.Channel) bool {
+	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
+	return err == nil && channel.IsActive && channel.ChannelType == "personal_zalo_import" &&
+		mode.Mode == personalZaloInternbotMode && mode.Enabled && !channel.PersonalZaloAutoReplyEnabled
+}
+
 // internbotStaffCaller is the staff member an Internbot answers in their own
-// chat. Their turn is signed as StaffMessage.
+// chat. Their turn is signed as StaffMessage, also when the orders and
+// complaints of the same turn are only simulated.
 func internbotStaffCaller(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext, m engine.StaffMessage) (internalNoticeCaller, bool) {
-	channel, userID, ok := staffChatMCPScope(ctx, tenantID, agentType, p, func(channel models.Channel) bool {
-		mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
-		return err == nil && mode.Mode == personalZaloInternbotMode && mode.Enabled && !channel.PersonalZaloAutoReplyEnabled
-	})
+	channel, userID, ok := staffChatMCPScope(ctx, tenantID, agentType, p, internbotAnswersStaff)
 	if !ok || !p.PersonalZalo || userID != m.UserID || m.TurnID == "" || m.TurnAt <= 0 {
 		return internalNoticeCaller{}, false
 	}

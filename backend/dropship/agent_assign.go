@@ -34,6 +34,20 @@ type AgentAssignment struct {
 	ExpectVersion *uint64
 }
 
+// AgentStaff is the staff member who asks the assistant, as their chat names
+// them: UserID is their CQA account, WhitelistID their record on the Zalo
+// channel. A Zalo can be staff without an account.
+type AgentStaff struct{ UserID, WhitelistID string }
+
+func (a AgentStaff) id() string {
+	for _, id := range []string{a.UserID, a.WhitelistID} {
+		if uuid.Validate(id) == nil {
+			return id
+		}
+	}
+	return assignedByAI
+}
+
 // AgentAssigned is the outcome. Action: assigned | completed | replaced |
 // unchanged. Matches lists the parcels a code fits when it fits several.
 type AgentAssigned struct {
@@ -55,9 +69,10 @@ const (
 	agentMatchLimit = 5
 )
 
-// AssignForAgent assigns the parcel `in.Code` names. user is the staff
-// member's app account, or assignedByAI when the chat has none.
-func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in AgentAssignment) (AgentAssigned, error) {
+// AssignForAgent assigns the parcel `in.Code` names. The parcel keeps who asked:
+// the staff member's app account, else their whitelist record, which has their
+// name (staffNames); assignedByAI when the chat names neither.
+func (s *Service) AssignForAgent(ctx context.Context, tenant string, by AgentStaff, in AgentAssignment) (AgentAssigned, error) {
 	var out AgentAssigned
 	code := strings.TrimSpace(in.Code)
 	in.CustomerCode, in.Group, in.OrderCode = strings.TrimSpace(in.CustomerCode), strings.TrimSpace(in.Group), strings.TrimSpace(in.OrderCode)
@@ -65,9 +80,7 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 		in.CustomerCode == "" && in.OrderCode == "" && in.Group == "" {
 		return out, errInvalid
 	}
-	if uuid.Validate(user) != nil {
-		user = assignedByAI
-	}
+	user := by.id()
 	may := func(customer string) bool { return in.MayActFor == nil || in.MayActFor(customer) }
 	query := s.DB.WithContext(ctx).Where("tenant_id = ? AND origin = ? AND state = ?", tenant, carrierOrigin, "created").
 		Where("carrier_code = ? OR tracking_code = ? OR carrier_reference = ? OR order_code = ?", code, code, code, code)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
@@ -100,6 +101,10 @@ func cleanList(in []string) []string {
 // summaries do not cover. A failed digest leaves the chat's session data as
 // it is and returns a warning. It returns how many chats were summarized.
 func digestChats(ctx context.Context, database *gorm.DB, tenantID string, chats []ZaloChat, from, to time.Time, loc *time.Location, ask AskFunc) (int, []string) {
+	ours, err := db.LoadCompanyZalos(database.WithContext(ctx), tenantID)
+	if err != nil {
+		return 0, []string{fmt.Sprintf("Chưa tóm tắt được hội thoại Zalo vì không đọc được danh sách nhân viên: %v", err)}
+	}
 	system := engine.BuildTaskPrompt(tenantID, engine.PromptOpsReportDigest, nil)
 	var (
 		mu       sync.Mutex
@@ -125,7 +130,7 @@ func digestChats(ctx context.Context, database *gorm.DB, tenantID string, chats 
 		go func(c *ZaloChat) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			input, err := digestInput(ctx, database, tenantID, *c, from, to, loc)
+			input, err := digestInput(ctx, database, tenantID, ours, *c, from, to, loc)
 			if err == nil && input == "" {
 				return
 			}
@@ -177,9 +182,9 @@ func applyDigest(c *ZaloChat, r digestResult) {
 }
 
 // digestInput renders the chat's messages of the day, newest kept when long.
-func digestInput(ctx context.Context, database *gorm.DB, tenantID string, c ZaloChat, from, to time.Time, loc *time.Location) (string, error) {
+func digestInput(ctx context.Context, database *gorm.DB, tenantID string, ours db.CompanyZalos, c ZaloChat, from, to time.Time, loc *time.Location) (string, error) {
 	var msgs []models.Message
-	if err := database.WithContext(ctx).Select("sender_type, sender_name, content, content_type, sent_at, raw_data").
+	if err := database.WithContext(ctx).Select("sender_type, sender_external_id, sender_name, content, content_type, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at >= ? AND sent_at < ?", tenantID, c.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(2000).Find(&msgs).Error; err != nil {
 		return "", err
@@ -193,7 +198,7 @@ func digestInput(ctx context.Context, database *gorm.DB, tenantID string, c Zalo
 			}
 			text = "[" + m.ContentType + "]"
 		}
-		lines = append(lines, fmt.Sprintf("%s %s: %s", m.SentAt.In(loc).Format("15:04"), speaker(m), clip(text, 1000)))
+		lines = append(lines, fmt.Sprintf("%s %s: %s", m.SentAt.In(loc).Format("15:04"), speaker(m, ours.Wrote(c.ChannelID, m)), clip(text, 1000)))
 	}
 	if len(lines) == 0 {
 		return "", nil
@@ -220,11 +225,13 @@ func digestInput(ctx context.Context, database *gorm.DB, tenantID string, c Zalo
 	return head + "\n<tin_nhan>\n" + body + "\n</tin_nhan>", nil
 }
 
-func speaker(m models.Message) string {
-	if m.SenderType == "customer" {
+// speaker names who wrote a message; colleague says it is one of ours although
+// it is stored as the customer's.
+func speaker(m models.Message, colleague bool) string {
+	if m.SenderType == "customer" && !colleague {
 		return firstNonEmpty(m.SenderName, "Khách") + " (Khách)"
 	}
-	if chatmemory.IsBotMessage(m) {
+	if !colleague && chatmemory.IsBotMessage(m) {
 		return "Bot"
 	}
 	return firstNonEmpty(m.SenderName, "Nhân viên") + " (Nhân viên)"

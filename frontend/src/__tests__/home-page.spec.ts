@@ -73,6 +73,7 @@ describe('home page', () => {
     expect(wrapper.text().includes('Xóa dữ liệu demo')).toBe(shown.reset)
     // For everyone: the numbers, the activity, the cost summary and the services.
     expect(wrapper.findComponent(HomeFigures).exists()).toBe(true)
+    expect(wrapper.get('[data-testid="customers-only"]').text()).toBe('dashboard_customers_only')
     const status = wrapper.getComponent(ServiceStatusCard)
     expect(status.props('canViewAiEngines')).toBe(role === 'owner' || !!(permissions as Record<string, string>).ai_engines)
     for (const text of ['recent_activity', 'cost_today', 'cost_this_month', 'messages_by_day']) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -146,7 +147,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// Their own chat with the bot: the long-term memory is theirs.
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
-		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && plan.Allows(agents.ToolEmailCustomer) {
+		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && slices.ContainsFunc(internbotStaffTools, plan.Allows) {
 			permissions.StaffMessage = &engine.StaffMessage{UserID: identity.StaffUserID, TurnID: dongNghiepTurnID(req), TurnAt: personalZaloTurnStart(req)}
 		}
 		permissions.Assistants = personalZaloAssistants(ctx, req, identity)

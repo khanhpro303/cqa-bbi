@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -343,13 +345,61 @@ func loadPersonalZaloCRMMemberIdentities(database *gorm.DB, channel models.Chann
 		Scan(&siblings).Error; err != nil {
 		return nil, err
 	}
+	ownZalos, err := loadOwnZaloMembers(database, channel, ids)
+	if err != nil {
+		return nil, err
+	}
+	// As the bot takes them (db.ZaloStaffPeers): a staff link over the owner of
+	// the Zalo, and either over a customer.
 	identities := make(map[string]personalZaloCRMMember, len(siblings)+len(linked)+len(localStaff))
 	for _, row := range append(siblings, linked...) {
 		identities[row.ID] = row
+	}
+	for _, row := range ownZalos {
+		if identities[row.ID].Role != personalZaloStaffIdentity {
+			identities[row.ID] = row
+		}
 	}
 	for _, row := range localStaff {
 		row.Role = personalZaloStaffIdentity
 		identities[row.ID] = row
 	}
 	return identities, nil
+}
+
+// loadOwnZaloMembers are the staff among ids who are in the chat with a Zalo of
+// their own that is another channel of the workspace. Their staff record names
+// them; someone without one goes by the name of their CQA account.
+func loadOwnZaloMembers(database *gorm.DB, channel models.Channel, ids []string) ([]personalZaloCRMMember, error) {
+	owners, err := db.StaffZaloSenders(database, channel, ids...)
+	if err != nil || len(owners) == 0 {
+		return nil, err
+	}
+	var records, users []personalZaloCRMMember
+	if err := database.Table("(?) AS peer", db.ZaloStaffPeers(database, db.ZaloStaffScope{TenantID: channel.TenantID, ChannelID: channel.ID, OwnZalo: true})).
+		Select("peer.peer_id AS id, record.name, record.avatar").Joins("JOIN zalo_whitelist AS record ON record.id = peer.whitelist_id").
+		Where("peer.link_account = ? AND peer.peer_id IN ?", channel.ExternalID, slices.Collect(maps.Keys(owners))).
+		Scan(&records).Error; err != nil {
+		return nil, err
+	}
+	if err := database.Model(&models.User{}).Select("id, name").Where("id IN ?", slices.Collect(maps.Values(owners))).
+		Scan(&users).Error; err != nil {
+		return nil, err
+	}
+	var members []personalZaloCRMMember
+	for sender, owner := range owners {
+		if owner == "" {
+			continue
+		}
+		member := personalZaloCRMMember{}
+		if i := slices.IndexFunc(users, func(u personalZaloCRMMember) bool { return u.ID == owner }); i >= 0 {
+			member = users[i]
+		}
+		if i := slices.IndexFunc(records, func(r personalZaloCRMMember) bool { return r.ID == sender }); i >= 0 {
+			member = records[i]
+		}
+		member.ID, member.Role = sender, personalZaloStaffIdentity
+		members = append(members, member)
+	}
+	return members, nil
 }

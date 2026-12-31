@@ -103,15 +103,19 @@ func isDongNghiepMCPTool(name string) bool {
 // chat with the bot, and checks them again against the current channel and
 // whitelist. Discovery without a signed token and test-console turns have none.
 func staffInboxMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (models.Channel, string, bool) {
+	if permission == nil || permission.Simulate {
+		return models.Channel{}, "", false
+	}
 	return staffChatMCPScope(ctx, tenantID, agentType, permission, dongNghiepChannelEnabled)
 }
 
 // staffChatMCPScope is the channel and the staff member of a signed turn in
-// their own chat, on a channel that open accepts.
+// their own chat, on a channel that open accepts. Simulate is left to its
+// callers: it is about the orders and complaints of an Internbot draft.
 func staffChatMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext,
 	open func(models.Channel) bool) (models.Channel, string, bool) {
 	var channel models.Channel
-	if permission == nil || permission.DryRun || permission.Simulate ||
+	if permission == nil || permission.DryRun ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
 		permission.TenantID != tenantID || permission.GroupChat || permission.ZaloGroupID != "" ||
 		permission.PersonalZalo == permission.VerifiedZaloOAInbox ||
@@ -148,9 +152,10 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 
 // personalZaloInternalWorkServed reports whether a staff member's own chat has
 // the internal work tools with the agent of plan, by the checks that list them
-// (dongNghiepMCPScope), and whether their Zalo names a CQA account.
-func personalZaloInternalWorkServed(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, plan agents.Plan) (served, linked bool) {
-	if !dongNghiepChannelEnabled(channel) {
+// (dongNghiepMCPScope, or internbotWorkMCPScope for an Internbot), and whether
+// their Zalo names a CQA account.
+func personalZaloInternalWorkServed(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, plan agents.Plan, internbot bool) (served, linked bool) {
+	if !(dongNghiepScope{internbot: internbot}).serves(channel) {
 		return false, true
 	}
 	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, req.SenderID, false)
@@ -195,6 +200,9 @@ func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, 
 	if turn.permissions != nil && turn.permissions.GroupWorkID != "" {
 		return visibleGroupWorkMCPTools(ctx, tenantID, agentType, turn)
 	}
+	if turn.permissions != nil && turn.permissions.StaffMessage != nil {
+		return visibleInternbotWorkMCPTools(ctx, tenantID, agentType, turn)
+	}
 	if _, ok := dongNghiepMCPScope(ctx, tenantID, agentType, turn.permissions); !ok {
 		return nil
 	}
@@ -205,6 +213,9 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	permission *engine.GroupPermissionContext, name string, raw map[string]json.RawMessage) gin.H {
 	if permission != nil && permission.GroupWorkID != "" {
 		return handleGroupWorkMCPTool(ctx, tenantID, agentType, permission, name, raw)
+	}
+	if permission != nil && permission.StaffMessage != nil {
+		return handleInternbotWorkMCPTool(ctx, tenantID, agentType, permission, name, raw)
 	}
 	caller, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {

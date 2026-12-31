@@ -95,7 +95,7 @@ export default {
   guide_users_org_text: 'Chọn Cấp giao việc, rồi kéo một người thả lên quản lý của họ, xem lại rồi bấm Lưu.',
   guide_users_org_text_phone: 'Chọn Cấp giao việc, chạm vào một người, rồi bấm Cấu hình giao việc để đổi quản lý của họ.',
   guide_users_zalo_title: 'Gắn Zalo OA của nhân viên',
-  guide_users_zalo_text: 'Thêm nhân viên vào danh sách này và chọn tài khoản CQA của họ, để bot trên Zalo OA biết đó là ai trong công ty. Với Zalo cá nhân, mở kênh đó ở Kênh chat rồi gắn trong tab Nhân viên và khách.',
+  guide_users_zalo_text: 'Thêm nhân viên vào danh sách này và chọn tài khoản CQA của họ, để bot trên Zalo OA biết đó là ai trong công ty. Với Zalo cá nhân, mở kênh đó ở Kênh chat rồi gắn trong tab Nhân viên và khách; tab này liệt kê sẵn ai chưa liên kết.',
   guide_cases_title: 'Khiếu nại của khách',
   guide_cases_text: 'Khiếu nại bot ghi nhận nằm ở đây. Mở một thẻ để xem khách nói gì và đã xử lý tới đâu.',
   guide_work_assign_title: 'Giao việc cho nhân viên',

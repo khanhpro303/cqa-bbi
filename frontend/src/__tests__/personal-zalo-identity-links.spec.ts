@@ -86,6 +86,93 @@ describe('personal Zalo identity link management', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 
+  it('lists the staff the bot does not know yet, by CQA account, and opens the link form for one', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/options')) return { data: { pairing_enabled: true, staff: [
+        // Two records of one account are one person, linked through either.
+        { id: 'mia-a', name: 'Mia', user_id: 'mia' }, { id: 'mia-b', name: 'Mia Sale', user_id: 'mia' },
+        // The same name is not the same person.
+        { id: 'lan-1', name: 'Lan', user_id: 'lan-1' }, { id: 'lan-2', name: 'Lan', user_id: 'lan-2' },
+        { id: 'own', name: 'Vy', user_id: 'vy', known: true },
+        { id: 'code', name: 'Bình' }, { id: 'late', name: 'Tú' },
+      ] } }
+      if (path !== endpoint) return { data: [] }
+      return { data: [
+        { id: 'a', kind: 'staff', target_id: 'mia-b', expires_at: expiresAt, sender_id: '1', verified_at: '2026-10-01' },
+        { id: 'b', kind: 'staff', target_id: 'lan-1', expires_at: expiresAt, sender_id: '2', verified_at: '2026-10-01' },
+        { id: 'c', kind: 'staff', target_id: 'code', expires_at: expiresAt },
+        { id: 'd', kind: 'staff', target_id: 'late', expires_at: '2020-01-01T00:00:00Z' },
+        // A customer link with the same record ID says nothing about staff.
+        { id: 'e', kind: 'customer', target_id: 'lan-2', expires_at: expiresAt, sender_id: '3', verified_at: '2026-10-01' },
+      ] }
+    })
+    const wrapper = mountLinks()
+    await flushPromises()
+    const missing = wrapper.get('[data-testid="unlinked-staff"]')
+    expect(missing.get('h3').text()).toBe('Not linked on this bot yet (2)')
+    expect(missing.findAll('button').map((button) => button.attributes('aria-label'))).toEqual(['Link Lan', 'Link Tú'])
+    expect(missing.get('[data-testid="waiting-staff"]').text()).toContain('Bình')
+
+    await missing.get('button').trigger('click')
+    await flushPromises()
+    const staff = wrapper.get<HTMLSelectElement>(`select[aria-label="${en.personal_zalo_identity_staff}"]`)
+    expect(staff.element.value).toBe('lan-2')
+    expect(document.activeElement).toBe(wrapper.get('form').element)
+
+    // On a staff member's own Zalo no bot runs, so nobody is missing.
+    await wrapper.setProps({ staffZalo: true })
+    expect(wrapper.find('[data-testid="unlinked-staff"]').exists()).toBe(false)
+  })
+
+  it('does not call everyone unlinked when the links cannot be read', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/options')) return { data: { pairing_enabled: true, staff: [{ id: 'staff', name: 'An' }] } }
+      throw new Error('down')
+    })
+    const wrapper = mountLinks()
+    await flushPromises()
+    expect(wrapper.text()).toContain(en.personal_zalo_identity_load_error)
+    expect(wrapper.find('[data-testid="unlinked-staff"]').exists()).toBe(false)
+
+    // Opening the form clears the message, not what is unknown.
+    await wrapper.findAll('button').find((button) => button.text() === en.personal_zalo_identity_quick_link)!.trigger('click')
+    expect(wrapper.text()).not.toContain(en.personal_zalo_identity_load_error)
+    expect(wrapper.find('[data-testid="unlinked-staff"]').exists()).toBe(false)
+  })
+
+  it('forgets the chat picked for one person when another is picked from the list', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/options')) return { data: { pairing_enabled: false, staff: [{ id: 'an', name: 'An' }, { id: 'vy', name: 'Vy' }] } }
+      if (path.endsWith('/direct-conversations')) return { data: [{ id: 'chat-an', name: 'An', sender_id: '1024' }] }
+      return { data: [] }
+    })
+    const wrapper = mountLinks(true, false)
+    await flushPromises()
+    const chat = wrapper.get<HTMLSelectElement>(`select[aria-label="${en.personal_zalo_identity_direct_chat}"]`)
+    await vi.waitFor(() => expect(chat.text()).toContain('An · 1024'))
+    await chat.setValue('c:chat-an')
+    const pick = (name: string) => wrapper.get(`button[aria-label="Link ${name}"]`).trigger('click')
+    await pick('Vy')
+    await flushPromises()
+    expect(wrapper.get<HTMLSelectElement>(`select[aria-label="${en.personal_zalo_identity_staff}"]`).element.value).toBe('vy')
+    expect(chat.element.value).toBe('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.get('form').attributes('aria-label')).toBe(en.personal_zalo_identity_quick_link)
+  })
+
+  it('says that a code is awaited when everybody else is linked', async () => {
+    api.get.mockImplementation(async (path: string) => ({ data: path.endsWith('/options')
+      ? { pairing_enabled: true, staff: [{ id: 'code', name: 'Bình' }] }
+      : [{ id: 'c', kind: 'staff', target_id: 'code', expires_at: expiresAt }] }))
+    const wrapper = mountLinks()
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="unlinked-staff"]')
+    expect(panel.get('h3').text()).toBe('Waiting for staff to send their code')
+    expect(panel.text()).toContain('Bình')
+  })
+
   it('links an existing 1:1 chat to OA staff with pairing off and no verification command', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/options')) {
@@ -116,6 +203,7 @@ describe('personal Zalo identity link management', () => {
     expect(wrapper.text()).toContain('Lâm Khải is now linked to this channel.')
     expect(wrapper.text()).toContain(en.personal_zalo_identity_verified)
     expect(wrapper.text()).not.toContain(en.personal_zalo_identity_pending)
+    expect(wrapper.find('[data-testid="unlinked-staff"]').exists()).toBe(false)
     expect(wrapper.find(`input[aria-label="${en.personal_zalo_identity_command}"]`).exists()).toBe(false)
   })
 

@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/customercode"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
@@ -33,7 +34,7 @@ var appReadDays = []string{"period", "from", "to"}
 func appReadModules() []appReadModule {
 	with := func(params ...string) []string { return append(slices.Clone(appReadDays), params...) }
 	return []appReadModule{
-		{key: "overview", title: "Trang chủ", answers: "Hội thoại có tin trong kỳ theo loại kênh, kênh và tác vụ đang bật, số vi phạm QC",
+		{key: "overview", title: "Trang chủ", answers: "Hội thoại với khách có tin trong kỳ theo loại kênh (không tính chat nội bộ), kênh và tác vụ đang bật, số vi phạm QC",
 			needs: []string{"messages:r"}, params: appReadDays, run: readAppOverview},
 		{key: "service_quality", title: "Chất lượng CSKH", answers: "Fanpage: khách tiềm năng cao, vừa, thấp, đã chuyển đổi, nhu cầu, sản phẩm được hỏi, phản hồi, tốc độ trả lời, hội thoại đang chờ và quá hạn",
 			needs: []string{models.PermServiceQuality + ":r"}, params: with("channel"), background: true, run: readServiceQuality},
@@ -79,7 +80,11 @@ func readAppOverview(ctx context.Context, in appReadInput) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	byChannel, err := countAppRead(in.db(ctx).Table("conversations").Joins("JOIN channels ON channels.id = conversations.channel_id").
+	internal, err := db.InternalConversations(in.db(ctx), in.tenantID)
+	if err != nil {
+		return nil, err
+	}
+	byChannel, err := countAppRead(db.WithCustomers(in.db(ctx).Table("conversations"), "conversations.id", internal).Joins("JOIN channels ON channels.id = conversations.channel_id").
 		Where("conversations.tenant_id = ? AND conversations.last_message_at >= ? AND conversations.last_message_at < ?", in.tenantID, window.from, window.to),
 		"channels.channel_type", channelTypeNames)
 	if err != nil {
@@ -96,7 +101,7 @@ func readAppOverview(ctx context.Context, in appReadInput) (gin.H, error) {
 		return nil, err
 	}
 	return gin.H{"period": window.describe(in), "conversations": totalAppRead(byChannel), "conversations_by_channel_type": byChannel,
-		"conversations_note": "Hội thoại có tin nhắn mới nhất nằm trong kỳ.",
+		"conversations_note": "Hội thoại với khách có tin nhắn mới nhất nằm trong kỳ, không tính chat của nhân viên và nhóm nội bộ.",
 		"active_channels":    channels, "active_jobs": jobs, "quality_violations": violations}, nil
 }
 

@@ -57,7 +57,7 @@ func serve(t *testing.T, files map[string][]byte) *int {
 func looks(t *testing.T, answer func() (string, error)) {
 	t.Helper()
 	previous := look
-	look = func(context.Context, *config.Config, string, string, ai.ImageInput, string) (string, error) {
+	look = func(context.Context, *config.Config, string, string, ai.ImageInput, string, bool) (string, error) {
 		return answer()
 	}
 	t.Cleanup(func() { look = previous })

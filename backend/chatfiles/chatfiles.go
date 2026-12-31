@@ -70,6 +70,8 @@ type File struct {
 type Chat struct {
 	Cfg                 *config.Config
 	TenantID, ChannelID string
+	// Staff: the files' sender is staff, not a customer.
+	Staff bool
 }
 
 // reading is what was read of a file: its beginning, and what to know about it.
@@ -364,7 +366,7 @@ func (c Chat) see(ctx context.Context, name string, data []byte, looks *int) (re
 		}
 		*looks--
 		wg.Go(func() {
-			text, err := look(ctx, c.Cfg, c.TenantID, c.ChannelID, ai.ImageInput{MediaType: "image/jpeg", Data: p.JPEG}, "")
+			text, err := look(ctx, c.Cfg, c.TenantID, c.ChannelID, ai.ImageInput{MediaType: "image/jpeg", Data: p.JPEG}, "", c.Staff)
 			texts[i], errs[i] = clean(text), err
 		})
 	}

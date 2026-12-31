@@ -101,9 +101,11 @@ type GroupPermissionContext struct {
 	// about: the only ones it may update.
 	GroupWorkRefs []string `json:"group_work_refs,omitempty"`
 	// StaffMessage names the staff member and the message an Internbot answers
-	// them for in their own chat, for the tools that wait for a yes in a later
-	// message there (email_customer). It is signed only for an agent with such
-	// a tool; elsewhere the fields above and StaffUserID say the same.
+	// them for in their own chat, for the tools that act in their name there:
+	// email_customer, which waits for a yes in a later message, and
+	// internal_work_find and internal_work_progress. What these do is real even
+	// when Simulate marks the rest of the draft. It is signed only for an agent
+	// with such a tool; elsewhere the fields above and StaffUserID say the same.
 	StaffMessage *StaffMessage `json:"staff_message,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`

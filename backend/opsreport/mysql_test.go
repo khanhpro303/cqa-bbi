@@ -211,3 +211,83 @@ func TestBuildReportMySQL(t *testing.T) {
 		t.Fatalf("stored reports: %d", count)
 	}
 }
+
+// The day of the customers has no chat among colleagues in it, and a colleague
+// who writes in a customer's group is no customer. A complaint or an order that
+// staff recorded from their own chat is still the customer's.
+func TestReportLeavesColleaguesOutMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	now := time.Now()
+	tenantID, oaID, botID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	account := "acc-" + tenantID[:8]
+	mustCreate(t, &models.Tenant{ID: tenantID, Name: "t", Slug: "t-" + tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
+	mustCreate(t, &models.Channel{ID: oaID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("x"), Metadata: "{}", IsActive: true, CreatedAt: now, UpdatedAt: now})
+	mustCreate(t, &models.Channel{ID: botID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Zalo Bot", ExternalID: account, CredentialsEncrypted: []byte("x"), Metadata: `{"chatbot_mode":"chatbot"}`, IsActive: true, CreatedAt: now, UpdatedAt: now})
+	record := pkg.NewUUID()
+	mustCreate(t, &models.ZaloWhitelist{ID: record, TenantID: tenantID, ChannelID: oaID, ZaloUserID: "staff-oa", Name: "Hòa", Status: "active"})
+	onBot := "staff-bot"
+	mustCreate(t, &models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: botID, AccountExternalID: account, Kind: "staff", TargetID: record, SenderID: &onBot, VerifiedAt: &now, ExpiresAt: now, CreatedAt: now})
+	for _, group := range []models.CRMGroup{{Name: "Đại lý Một", ZaloGroupID: "shop", CustomerCode: "KH001"}, {Name: "Phòng kho", ZaloGroupID: "room", BotInternal: true}} {
+		group.ID, group.TenantID, group.ChannelID = pkg.NewUUID(), tenantID, botID
+		mustCreate(t, &group)
+	}
+
+	loc, _ := time.LoadLocation(engine.TenantTimezone(tenantID))
+	day := now.In(loc).AddDate(0, 0, -1)
+	at := func(minute int) time.Time {
+		return time.Date(day.Year(), day.Month(), day.Day(), 9, minute, 0, 0, loc)
+	}
+	chat := func(channelID, thread, name string, messages ...models.Message) {
+		id := pkg.NewUUID()
+		mustCreate(t, &models.Conversation{ID: id, TenantID: tenantID, ChannelID: channelID, ExternalConversationID: thread, CustomerName: name, Metadata: "{}", CreatedAt: now, UpdatedAt: now})
+		for i, m := range messages {
+			m.ID, m.TenantID, m.ConversationID, m.ExternalMessageID, m.SentAt, m.Attachments, m.CreatedAt = pkg.NewUUID(), tenantID, id, pkg.NewUUID(), at(i), "[]", now
+			mustCreate(t, &m)
+		}
+	}
+	says := func(sender, name, text string) models.Message {
+		return models.Message{SenderType: "customer", SenderName: name, Content: text, RawData: `{"sender_uid":"` + sender + `"}`}
+	}
+	chat(botID, "group:shop", "Đại lý Một", says("customer", "Chị Lan", "Mũ này còn không?"), says(onBot, "Hòa", "Dạ còn chị ạ"))
+	chat(botID, "group:room", "Phòng kho", says(onBot, "Hòa", "Chuyện nội bộ của kho"))
+	chat(botID, "user:"+onBot, "Hòa", says(onBot, "Hòa", "Chuyện nội bộ một"))
+	chat(oaID, "staff-oa", "Hòa", says("staff-oa", "Hòa", "Chuyện nội bộ hai"))
+	for channelID, subject := range map[string]string{botID: onBot, oaID: "staff-oa"} {
+		mustCreate(t, &models.ChatSession{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: subject, CustomerName: "Hòa", CustomerCodes: []string{}, AgentType: "private",
+			Status: "summarized", Summary: "Chuyện nội bộ", Outcome: "answered", Intents: `[]`, Products: `[]`, Issues: `[{"type":"price","severity":"low","detail":"Chuyện nội bộ"}]`, StartedAt: at(0), LastActivityAt: at(1), CreatedAt: now, UpdatedAt: now})
+	}
+	// The bot's session and a complaint name the group by its number alone.
+	mustCreate(t, &models.ChatSession{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: botID, SubjectType: "group", SubjectID: "shop", CustomerCodes: []string{}, AgentType: "public",
+		Status: "summarized", Summary: "Hỏi mũ", Outcome: "answered", Intents: `["hỏi hàng"]`, Products: `[]`, Issues: `[]`, StartedAt: at(0), LastActivityAt: at(1), CreatedAt: now, UpdatedAt: now})
+	mustCreate(t, &models.CustomerCase{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: botID, SubjectType: "group", SubjectID: "shop", CustomerCode: "KH001",
+		Type: "product_defect", Severity: "low", Title: "Mũ bị xước", Status: "resolved", Source: "bot", Images: "[]", CreatedAt: at(2), UpdatedAt: at(2)})
+	mustCreate(t, &models.CustomerCase{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: oaID, SubjectType: "user", SubjectID: "staff-oa", CustomerCode: "KH009", CustomerName: "Đại lý Chín",
+		Type: "product_defect", Severity: "high", Title: "Kính bị nứt", Status: "open", Source: "bot", Images: "[]", CreatedAt: at(2), UpdatedAt: at(2)})
+
+	f := &fakeAsk{}
+	r, err := Build(t.Context(), db.DB, f.ask, tenantID, nil, ParseOptions(""), now, day.Format("2006-01-02"))
+	if err != nil || len(r.Warnings) != 0 {
+		t.Fatal(err, r.Warnings)
+	}
+	chats := map[string]ZaloChat{}
+	for _, c := range r.Zalo.Chats {
+		chats[c.Name] = c
+	}
+	shop, reported := chats["Đại lý Một"], chats["Đại lý Chín"]
+	if !r.Zalo.CustomersOnly || len(r.Zalo.Chats) != 2 || shop.CustomerMessages != 1 || shop.StaffMessages != 1 || len(shop.Cases) != 1 || shop.Kind != "group" || shop.CustomerCode != "KH001" {
+		t.Errorf("chats: %+v", r.Zalo.Chats)
+	}
+	if len(reported.Cases) != 1 || reported.CustomerCode != "KH009" || reported.CustomerMessages != 0 || reported.Summary != "" || len(reported.OpenIssues) != 0 {
+		t.Errorf("the complaint staff recorded: %+v", reported)
+	}
+	if r.Zalo.Totals.CustomerMessages != 1 || r.Zalo.Totals.StaffMessages != 1 || r.Zalo.Totals.ComplaintsOpen != 1 {
+		t.Errorf("totals: %+v", r.Zalo.Totals)
+	}
+	digests := f.calls[engine.PromptOpsReportDigest]
+	if len(digests) != 1 || !strings.Contains(digests[0], "Chị Lan (Khách): Mũ này") || !strings.Contains(digests[0], "Hòa (Nhân viên): Dạ còn") {
+		t.Errorf("read by the AI: %q", digests)
+	}
+	if data, _ := json.Marshal(r); strings.Contains(string(data), "nội bộ") || strings.Contains(strings.Join(f.calls[engine.PromptOpsReportZaloOverview], ""), "nội bộ") {
+		t.Errorf("the report tells what colleagues wrote to each other: %s", data)
+	}
+}

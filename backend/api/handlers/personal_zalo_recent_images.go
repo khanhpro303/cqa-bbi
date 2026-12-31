@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -124,7 +125,7 @@ func readPersonalZaloRecentImages(ctx context.Context, cfg *config.Config, req p
 	defer cancel()
 	lookup := personalZaloQuoteArchive(readCtx, req)
 	var photos []zaloimage.PersonalPhoto
-	var owners []string
+	var owners, senders, others []string
 	for _, m := range messages {
 		if len(owners) == personalZaloRecentImageReads {
 			break
@@ -155,11 +156,26 @@ func readPersonalZaloRecentImages(ctx context.Context, cfg *config.Config, req p
 		if caption := strings.TrimSpace(m.Text); caption != personalZaloImageLabel {
 			photo.Caption = caption
 		}
+		sender := m.SenderID
+		if m.FromAccount {
+			sender = req.AccountExternalID
+		}
 		photos = append(photos, photo)
-		owners = append(owners, m.MessageID)
+		owners, senders = append(owners, m.MessageID), append(senders, sender)
+		if sender != req.AccountExternalID && sender != req.SenderID {
+			others = append(others, sender)
+		}
 	}
 	if len(photos) == 0 || readCtx.Err() != nil {
 		return reads
+	}
+	staff, err := personalZaloGroupStaffAmong(readCtx, req, others)
+	if err != nil {
+		// Only what the reader is told about the sender depends on it.
+		log.Printf("[image-reader] personal Zalo channel %s: %v", req.ChannelID, err)
+	}
+	for i, sender := range senders {
+		photos[i].Staff = staff[sender] || sender == req.AccountExternalID || (sender == req.SenderID && req.fromStaff())
 	}
 	fresh := map[string]string{}
 	for i, description := range describePersonalZaloPhotos(readCtx, cfg, req.TenantID, req.ChannelID, photos) {

@@ -430,8 +430,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		flowPrompt.Store(prompt)
 		if r.URL.Path == "/api/v1/run/internal-flow" {
 			// A linked staff member's 1:1 turn: the internal flow with the
-			// same Internbot draft rules, answered to the staff member.
-			if !staff || !strings.Contains(prompt+requestBody.Input, "Nếu xác định được đầu việc, thêm một dòng ngắn") ||
+			// Internbot rules for a colleague, not those of a customer's draft.
+			if !staff || !strings.Contains(prompt+requestBody.Input, "Ở lượt này người nhắn là nhân viên của BBI") ||
+				strings.Contains(prompt+requestBody.Input, "Nếu xác định được đầu việc, thêm một dòng ngắn") ||
 				strings.Contains(prompt+requestBody.Input, "123456") {
 				t.Error("staff 1:1 turn did not run the Internbot draft on the internal flow")
 			}

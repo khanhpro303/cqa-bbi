@@ -176,7 +176,7 @@ func TestDescribeZaloOAReplyMediaKeepsEvidenceInsideQuotedMessage(t *testing.T) 
 			Documents: []zaloquote.Document{{URL: "https://do55.dlfl.me/unknown.bin", Name: "ghi-chu.bin"}},
 		}},
 	}
-	describeZaloOAReplyMedia(t.Context(), "tenant", "channel", &payload)
+	describeZaloOAReplyMedia(t.Context(), "tenant", "channel", &payload, false)
 	if payload.ResolvedReplies[0].Text != "" {
 		t.Fatalf("direct reply was mutated: %+v", payload.ResolvedReplies)
 	}
@@ -370,7 +370,7 @@ func TestZaloOAQuotePrefersSyncedImageWhenZaloURLExpired(t *testing.T) {
 		}
 		return ai.ImageInput{MediaType: "image/jpeg", Data: []byte("archived")}, nil
 	}
-	describeImage = func(_ context.Context, _, _ string, photo ai.ImageInput, _ string) (string, error) {
+	describeImage = func(_ context.Context, _, _ string, photo ai.ImageInput, _ string, _ bool) (string, error) {
 		if string(photo.Data) != "archived" {
 			t.Errorf("did not send archive bytes to the reader")
 		}
@@ -384,7 +384,7 @@ func TestZaloOAQuotePrefersSyncedImageWhenZaloURLExpired(t *testing.T) {
 		ResolvedReplyChain: []engine.ZaloReply{{MessageID: "photo", ReplyMessageID: "current"}},
 		ResolvedReplyMedia: []zaloOAReplyMedia{media},
 	}
-	describeZaloOAReplyMedia(t.Context(), "tenant", "channel", &payload)
+	describeZaloOAReplyMedia(t.Context(), "tenant", "channel", &payload, false)
 	if got := zaloOAReplyContext(payload); !strings.Contains(got, `Tin gốc "photo" — [Ảnh trong tin được trích dẫn: Ảnh lưu từ trước]`) {
 		t.Fatalf("missing image text: %s", got)
 	}

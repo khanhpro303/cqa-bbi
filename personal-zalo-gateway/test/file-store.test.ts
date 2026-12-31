@@ -238,7 +238,7 @@ test('20 replayed synced conversations cannot hide the next unsynced conversatio
   assert.deepEqual(next?.conversations.map((conv) => conv.threadKey), ['user:21']);
 });
 
-test('a group message written from another account of the workspace names that account', async (t) => {
+test('a message written from another account of the workspace names that account', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-sibling-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const store = new GatewayStore(path.join(dir, 'state.json'));
@@ -266,17 +266,27 @@ test('a group message written from another account of the workspace names that a
     },
     onLiveMessage: async (message) => { heard.push(message); },
   });
-  const say = async (uidFrom: string) => {
+  const write = async (uidFrom: string, type: 0 | 1): Promise<Record<string, unknown>> => {
     const ts = String(Date.now());
     const data = { msgId: `9${heard.length}${uidFrom}`, uidFrom, msgType: 'webchat', ts, content: 'lấy 10 cái FF399 nhé' };
-    for (const handler of listener.listeners('message')) await handler({ type: 1, threadId: '50005', isSelf: uidFrom === '0', data });
+    for (const handler of listener.listeners('message')) {
+      await handler({ type, threadId: type === 1 ? '50005' : uidFrom, isSelf: uidFrom === '0', data });
+    }
     const message = heard.at(-1)!;
     assert.equal(message.senderUid, uidFrom);
     const request = buildChatbotRequest(a, message, { baseUrl: 'http://app:8080', secret: 'x'.repeat(32) });
     assert.ok(request);
-    return JSON.parse(request.body).sender_channel_id;
+    return JSON.parse(request.body);
   };
+  const say = async (uidFrom: string) => (await write(uidFrom, 1)).sender_channel_id;
   assert.equal(await say('77002'), 'channel-b');
+  // In a 1:1 chat too, and with the account: a channel can change its Zalo.
+  for (const type of [0, 1] as const) {
+    const sent = await write('77002', type);
+    assert.deepEqual([sent.sender_channel_id, sent.sender_account_id], ['channel-b', '20002']);
+    const customer = await write('77004', type);
+    assert.equal('sender_channel_id' in customer || 'sender_account_id' in customer, false);
+  }
   assert.equal(await say('77003'), undefined, 'an account of another workspace is a stranger');
   assert.equal(await say('77004'), undefined);
   assert.equal(await say('77005'), undefined, 'Zalo gave no global ID');
@@ -295,6 +305,12 @@ test('a group message written from another account of the workspace names that a
   await store.setAccountRuntime(b.id, { status: 'disconnected' });
   await store.setAccountRuntime(old.id, { status: 'connected' });
   assert.equal(await say('77002'), 'channel-0');
+  // B's channel signed in with another Zalo: the old record still knows whose the first one was.
+  const now = await account('tenant-1', 'channel-b', '20009');
+  await store.setAccountRuntime(old.id, { status: 'disconnected', syncBlockedReason: 'channel_inactive' });
+  assert.deepEqual(await write('77002', 0).then((sent) => [sent.sender_channel_id, sent.sender_account_id]), ['channel-b', '20002']);
+  await store.deleteAccount(now.id);
+  await store.setAccountRuntime(old.id, { status: 'connected', syncBlockedReason: undefined });
   await store.setAccountRuntime(b.id, { status: 'connected', syncBlockedReason: 'channel_inactive' });
   assert.equal(await say('77002'), 'channel-0', 'CQA no longer has the channel of the other record');
   await store.setAccountRuntime(old.id, { status: 'disconnected' });

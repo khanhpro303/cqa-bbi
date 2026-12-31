@@ -171,14 +171,14 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	}
 
 	matched, _, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", false, payload, nil, nil)
 	if err != nil || !matched || len(calls) != 2 {
 		t.Fatalf("matched=%t calls=%d err=%v", matched, len(calls), err)
 	}
 	missingQuote = "original-b"
 	before := len(calls)
 	matchedAgain, partial, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", false, payload, nil, nil)
 	if err != nil || matchedAgain || len(partial) != 0 || len(calls) != before {
 		t.Fatalf("mixed reply batch partially wrote: matched=%t outcomes=%+v calls=%d err=%v", matchedAgain, partial, len(calls), err)
 	}
@@ -199,9 +199,26 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	calls = nil
 	payload.CollectedMsgIDs = append(payload.CollectedMsgIDs, "unquoted-request")
 	matched, _, err = recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", false, payload, nil, nil)
 	if err != nil || matched || len(calls) != 0 {
 		t.Fatalf("legacy mixed batch was partially consumed: matched=%t calls=%d err=%v", matched, len(calls), err)
+	}
+
+	// Staff answering a work with a photo alone are not a customer sending one;
+	// a customer's turn keeps the wording the work adds itself.
+	photo := zaloTurnTestPayload("user_send_group_image", "staff", "reply-c", "", true)
+	photo.Message.QuoteMsgID = "original-c"
+	photo.ResolvedReplies = []engine.ZaloReply{{MessageID: "original-c", ReplyMessageID: "reply-c", Text: "Việc C"}}
+	files := []models.WorkAttachmentSource{{MessageID: "reply-c", Type: "image", URL: "https://f21-zpc.zdn.vn/jpg/c.jpg"}}
+	for _, tc := range []struct {
+		staff bool
+		want  string
+	}{{true, "Nhân viên gửi ảnh hoặc tệp đính kèm."}, {false, ""}} {
+		calls = nil
+		if _, _, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+			"group", "Lan", tc.staff, photo, nil, files); err != nil || len(calls) != 1 || calls[0].turn.Text != tc.want {
+			t.Fatalf("photo reply, staff=%t: %+v, %v", tc.staff, calls, err)
+		}
 	}
 }
 

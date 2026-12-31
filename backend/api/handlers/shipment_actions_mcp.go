@@ -199,7 +199,7 @@ func handleShipmentStaffTool(ctx context.Context, tenantID string, permissions *
 		if err != nil {
 			return result(gin.H{"error": "unavailable"}, true)
 		}
-		done, err := dropship.New(db.DB, cfg.EncryptionKey).AssignForAgent(ctx, tenantID, permissions.StaffUserID, dropship.AgentAssignment{
+		done, err := dropship.New(db.DB, cfg.EncryptionKey).AssignForAgent(ctx, tenantID, dropship.AgentStaff{UserID: permissions.StaffUserID, WhitelistID: permissions.StaffID}, dropship.AgentAssignment{
 			Code: args.Code, CustomerCode: leadingCustomerCode(args.CustomerCode), Group: args.Group, OrderCode: args.OrderCode,
 			MayActFor: mayActFor, IncludeSandbox: permissions.DryRun,
 		})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -259,7 +260,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 				return customercases.Report{}, refusal, err
 			}
 		default:
-			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID)
+			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID, p.AgentType == "private")
 			r.CustomerName = r.ReporterName
 		}
 	}
@@ -291,7 +292,7 @@ func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, acces
 		return "", err
 	}
 	if !access.Staff {
-		r.ReporterName = zaloPersonName(ch.TenantID, r.ZaloUserID)
+		r.ReporterName = zaloPersonName(ch.TenantID, r.ZaloUserID, false)
 		return "", nil
 	}
 	// Staff on any surface: the profile the shared policy matched.
@@ -339,14 +340,16 @@ func complaintToolPhotoCandidates(ctx context.Context, p *engine.GroupPermission
 
 // zaloPersonName is the CRM name of a Zalo user: an approved customer or a
 // whitelisted staff member.
-func zaloPersonName(tenantID, zaloUserID string) string {
-	var c models.ZaloCustomer
-	if err := db.DB.Select("name").Where("tenant_id = ? AND zalo_user_id = ?", tenantID, zaloUserID).First(&c).Error; err == nil && c.Name != "" {
-		return c.Name
+func zaloPersonName(tenantID, zaloUserID string, staff bool) string {
+	records := []any{&models.ZaloCustomer{}, &models.ZaloWhitelist{}}
+	if staff {
+		slices.Reverse(records)
 	}
-	var w models.ZaloWhitelist
-	if err := db.DB.Select("name").Where("tenant_id = ? AND zalo_user_id = ?", tenantID, zaloUserID).First(&w).Error; err == nil {
-		return w.Name
+	for _, record := range records {
+		var name []string
+		if err := db.DB.Model(record).Where("tenant_id = ? AND zalo_user_id = ?", tenantID, zaloUserID).Order("id").Limit(1).Pluck("name", &name).Error; err == nil && len(name) == 1 && name[0] != "" {
+			return name[0]
+		}
 	}
 	return ""
 }

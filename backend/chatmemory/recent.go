@@ -46,7 +46,7 @@ func SenderLabel(staff bool) string {
 
 // MediaLine is what a transcript shows for a photo or clip ("Ảnh", "Video")
 // that the person who writes to the bot sent: what was read from it, and
-// whether staff in their own chat or a customer sent it.
+// whether staff or a customer sent it.
 func MediaLine(kind string, staff bool, description string) string {
 	who := "khách"
 	if staff {
@@ -61,6 +61,8 @@ type recentRow struct {
 	SenderType        string
 	Content           string
 	Source            string
+	// StaffAsker: staff wrote this in a group, and the excerpt is for them.
+	StaffAsker bool
 }
 
 // RecentTurns returns the last messages of the session before the message
@@ -106,7 +108,8 @@ func classifierLimits(limit int) turnLimits {
 }
 
 // RecentTurnsForSender limits a shared group session to this sender's messages
-// and bot replies explicitly associated with them.
+// and bot replies explicitly associated with them. Staff who called the bot in
+// the group are labelled as the staff who are asking (SenderLabel).
 func RecentTurnsForSender(ctx context.Context, sessionID, currentMsgID, currentText, senderID string, limit int) []RecentTurn {
 	if senderID == "" {
 		return nil
@@ -139,8 +142,8 @@ func recentTurns(ctx context.Context, sessionID, currentMsgID, currentText, send
 			sess.TenantID, sess.ConversationID, sess.StartedAt.Add(-recentClockSlack)).
 		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_session_id')) = ?", sessionID)
 	if senderID != "" {
-		q = q.Where(`(sender_type = 'customer' AND sender_external_id = ?) OR
-			(sender_type = 'agent' AND JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_reply_to_user')) = ?)`, senderID, senderID)
+		q = q.Where("("+db.MessageWrittenBy+` OR
+			(sender_type = 'agent' AND JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_reply_to_user')) = ?))`, senderID, senderID)
 	}
 	var current models.Message
 	if currentMsgID != "" && db.DB.WithContext(ctx).Select("id, created_at").
@@ -153,8 +156,9 @@ func recentTurns(ctx context.Context, sessionID, currentMsgID, currentText, send
 		q = q.Where("created_at <= ?", time.Now())
 	}
 	var rows []recentRow
-	err := q.Select("external_message_id, sender_type, content, " +
-		"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_source')), '') AS source").
+	err := q.Select("external_message_id, sender_type, content, "+
+		"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_source')), '') AS source, "+
+		"(? <> '' AND sender_type = 'agent' AND "+db.MessageWrittenBy+") AS staff_asker", senderID, senderID).
 		Order("created_at DESC, sent_at DESC").Limit(lim.count + 1).Scan(&rows).Error
 	if err != nil {
 		log.Printf("[chat-memory] recent turns: session %s: %v", sessionID, err)
@@ -177,9 +181,9 @@ func turnsFrom(newestFirst []recentRow, currentMsgID, currentText, sender string
 		if currentMsgID != "" && r.ExternalMessageID == currentMsgID {
 			continue
 		}
-		// Without a Zalo id, drop the newest customer message with the same
+		// Without a Zalo id, drop the asker's newest message with the same
 		// text: that is the message RecordInbound just stored.
-		if currentMsgID == "" && !droppedCurrent && r.SenderType == "customer" &&
+		if currentMsgID == "" && !droppedCurrent && (r.SenderType == "customer" || r.StaffAsker) &&
 			strings.TrimSpace(r.Content) == strings.TrimSpace(currentText) {
 			droppedCurrent = true
 			continue
@@ -202,11 +206,14 @@ func turnsFrom(newestFirst []recentRow, currentMsgID, currentText, sender string
 		}
 		total += len(text)
 		speaker := sender
-		if r.SenderType != "customer" {
+		switch {
+		case r.SenderType == "customer":
+		case r.StaffAsker:
+			speaker = SenderLabel(true)
+		case r.Source == "chatbot":
+			speaker = "Bot"
+		default:
 			speaker = "Nhân viên"
-			if r.Source == "chatbot" {
-				speaker = "Bot"
-			}
 		}
 		turns = append(turns, RecentTurn{Speaker: speaker, Text: text})
 	}

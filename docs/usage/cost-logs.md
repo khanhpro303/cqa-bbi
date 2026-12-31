@@ -17,7 +17,7 @@ Có 6 cách chia, trang chỉ hiện cách nào còn tách được phần đang
 | --- | --- |
 | Nhóm việc | Bot trả lời, Xử lý tin nhắn, Trợ lý và agent, Phân tích, Khiếu nại, Việc nội bộ, Bán hàng, CRM, ERP, Đối soát, Kho tri thức, Báo cáo |
 | Tác vụ | Từng tác vụ AI, cùng tên với tab **Model tác vụ** |
-| Người dùng | Khách hoặc nhân viên nhắn cho bot, và nhân viên giao việc cho agent. Zalo đã gắn với tài khoản trong app tính chung một người. Việc không do ai yêu cầu nằm ở **Hệ thống tự chạy** |
+| Người dùng | Khách hoặc nhân viên nhắn cho bot, và nhân viên giao việc cho agent. Zalo đã gắn với tài khoản trong app tính chung một người, kể cả Zalo đã liên kết trên từng bot và Zalo riêng của nhân viên. Việc không do ai yêu cầu nằm ở **Hệ thống tự chạy** |
 | Agent | Agent đã xử lý. Trợ lý riêng chỉ ghi là của ai, không lộ tên chủ nhân đặt |
 | Kênh | Zalo OA, Fanpage và các kênh khác. Việc không qua kênh nằm ở **Hệ thống / Job** |
 | Model | Model đã dùng |

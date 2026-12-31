@@ -57,8 +57,9 @@ func TestReadInboundImagesKeepsUnreadImages(t *testing.T) {
 		return ai.ImageInput{MediaType: "image/jpeg", Data: []byte(u)}, nil
 	}
 	var captions []string
-	describeImage = func(_ context.Context, _, _ string, img ai.ImageInput, caption string) (string, error) {
-		captions = append(captions, caption)
+	var staffSent bool
+	describeImage = func(_ context.Context, _, _ string, img ai.ImageInput, caption string, staff bool) (string, error) {
+		captions, staffSent = append(captions, caption), staff
 		return "Màn hình báo: Đơn hàng số <> đã được xử lý bởi chứng từ bán hàng <>", nil
 	}
 	archive := func(_ context.Context, url string, image ai.ImageInput) (string, error) {
@@ -67,12 +68,12 @@ func TestReadInboundImagesKeepsUnreadImages(t *testing.T) {
 		}
 		return "saved-image", nil
 	}
-	got := readInboundImages(context.Background(), "t", "c", []string{"https://f1.zdn.vn/ok.jpg", "https://f1.zdn.vn/broken.jpg"}, "đang bị gì ạ", archive)
+	got := readInboundImages(context.Background(), "t", "c", []string{"https://f1.zdn.vn/ok.jpg", "https://f1.zdn.vn/broken.jpg"}, "đang bị gì ạ", true, archive)
 	if len(got) != 2 || got[0].Description == "" || got[1].Description != "" || got[1].URL != "https://f1.zdn.vn/broken.jpg" {
 		t.Fatalf("images = %+v", got)
 	}
-	if len(captions) != 1 || captions[0] != "đang bị gì ạ" {
-		t.Fatalf("caption passed = %v", captions)
+	if len(captions) != 1 || captions[0] != "đang bị gì ạ" || !staffSent {
+		t.Fatalf("caption passed = %v, staff %v", captions, staffSent)
 	}
 	if staff := imagesText(got, true); !strings.HasPrefix(staff, "[Ảnh nhân viên gửi: ") || strings.Contains(staff, "khách gửi") {
 		t.Fatalf("staff photo = %q", staff)
@@ -120,9 +121,9 @@ func TestVideoURLsUseOriginalClipAndRecognizeVideoFiles(t *testing.T) {
 func TestReadInboundVideosKeepsUnreadClips(t *testing.T) {
 	original := describeVideo
 	t.Cleanup(func() { describeVideo = original })
-	describeVideo = func(_ context.Context, _, _, sourceURL, caption string) (string, error) {
-		if caption != "hàng lỗi chỗ nào" {
-			t.Fatalf("caption = %q", caption)
+	describeVideo = func(_ context.Context, _, _, sourceURL, caption string, staff bool) (string, error) {
+		if caption != "hàng lỗi chỗ nào" || !staff {
+			t.Errorf("caption = %q, staff %v", caption, staff)
 		}
 		if strings.Contains(sourceURL, "broken") {
 			return "", errors.New("invalid video")
@@ -130,7 +131,7 @@ func TestReadInboundVideosKeepsUnreadClips(t *testing.T) {
 		return "Khách xoay sản phẩm và chỉ vào đường may bị bung", nil
 	}
 	videos := readInboundVideos(context.Background(), "tenant", "channel",
-		[]string{"https://f4-zvc.zdn.vn/ok", "https://f4-zvc.zdn.vn/broken"}, "hàng lỗi chỗ nào")
+		[]string{"https://f4-zvc.zdn.vn/ok", "https://f4-zvc.zdn.vn/broken"}, "hàng lỗi chỗ nào", true)
 	if len(videos) != 2 || videos[0].Description == "" || videos[1].Description != "" {
 		t.Fatalf("videos = %+v", videos)
 	}

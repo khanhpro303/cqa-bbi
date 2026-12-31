@@ -9,6 +9,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
@@ -69,6 +70,12 @@ func TestPersonalZaloImageContextKeepsTurnScope(t *testing.T) {
 		strings.Contains(got, "khách gửi") || !strings.Contains(got, "[Ảnh nhân viên gửi: ") {
 		t.Fatalf("customer photos %q, staff photos %q", req.ImageContext, got)
 	}
+	// So are the ones staff post in a customer group.
+	inGroup := req
+	inGroup.ThreadType, inGroup.groupAccess = personalZaloThreadGroup, &engine.ZaloGroupAccess{Allowed: true, Staff: true}
+	if got := personalZaloImageContext(t.Context(), &config.Config{}, &inGroup); strings.Contains(got, "khách gửi") || !strings.Contains(got, "[Ảnh nhân viên gửi: ") {
+		t.Fatalf("photos staff sent in a group %q", got)
+	}
 	if req.Text != "Kiểm tra giúp em" {
 		t.Fatalf("photo evidence replaced the actual message: %q", req.Text)
 	}
@@ -90,7 +97,7 @@ func TestPersonalZaloImageContextReadsOneVideoAlongsidePhotos(t *testing.T) {
 	previous := describePersonalZaloVideo
 	t.Cleanup(func() { describePersonalZaloVideo = previous })
 	var calls int
-	describePersonalZaloVideo = func(_ context.Context, _ *config.Config, _, _, sourceURL, caption string) (string, error) {
+	describePersonalZaloVideo = func(_ context.Context, _ *config.Config, _, _, sourceURL, caption string, _ bool) (string, error) {
 		calls++
 		if sourceURL != testPersonalVideoURL || caption != "Xem giúp em" {
 			t.Fatalf("unexpected video request: %q, %q", sourceURL, caption)
@@ -116,7 +123,7 @@ func TestPersonalZaloImageContextReadsOneVideoAlongsidePhotos(t *testing.T) {
 func TestPersonalZaloImageContextToleratesUnreadableVideo(t *testing.T) {
 	previous := describePersonalZaloVideo
 	t.Cleanup(func() { describePersonalZaloVideo = previous })
-	describePersonalZaloVideo = func(context.Context, *config.Config, string, string, string, string) (string, error) {
+	describePersonalZaloVideo = func(context.Context, *config.Config, string, string, string, string, bool) (string, error) {
 		return "", errors.New("unreadable")
 	}
 	req := personalZaloChatbotRequest{

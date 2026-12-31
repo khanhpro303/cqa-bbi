@@ -56,7 +56,7 @@ func TestZaloOAChatFilesMySQL(t *testing.T) {
 		if !groupUpdated.IsZero() {
 			updated = groupUpdated.UnixMilli()
 		}
-		got := zaloOAChatFiles(ctx, cfg, channel, groupID, updated, message("user_send_text", sender, "", 0))
+		got := zaloOAChatFiles(ctx, cfg, channel, groupID, updated, message("user_send_text", sender, "", 0), false)
 		if n := strings.Count(got, "- File \""); n != len(want) {
 			t.Errorf("%s: %d files, want %v\n%s", what, n, want, got)
 		}

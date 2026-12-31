@@ -182,8 +182,9 @@ func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID
 
 // recordZaloOADurableReplyWork uses the native quoted message ID to update the
 // durable work item that was opened by that exact message. It is independent
-// of the six-hour live handover cache.
-func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, groupID, reporterName string,
+// of the six-hour live handover cache. staff: the sender is staff, whose photos
+// without words are not a customer's.
+func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, groupID, reporterName string, staff bool,
 	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource) (bool, []casework.Result, error) {
 	if len(payload.ResolvedReplies) == 0 {
 		return false, nil, nil
@@ -265,7 +266,11 @@ func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, g
 		source.Message.MsgID, source.Message.Text, source.Timestamp = replyID, text, reference.ReplyTimestamp
 		turnID := complaintTurnID(channel.ID, source)
 		replyContext := engine.FormatZaloReplyContext(reply)
-		turn := newZaloOAInternalWorkTurn(channel, groupID, payload.Sender.ID, turnID, reporterName, "", text, "",
+		words := text
+		if words == "" && staff {
+			words = "Nhân viên gửi ảnh hoặc tệp đính kèm."
+		}
+		turn := newZaloOAInternalWorkTurn(channel, groupID, payload.Sender.ID, turnID, reporterName, "", words, "",
 			replyContext, "", mentions, sourceAttachments, []string{replyID}, webhookTime(reference.ReplyTimestamp))
 		original := payload
 		original.Message.MsgID, original.Message.AlternateID = originalID, ""

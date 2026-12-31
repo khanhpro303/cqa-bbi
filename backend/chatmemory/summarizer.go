@@ -273,6 +273,9 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		})
 		return nil
 	}
+	if msgs, err = withPersonalGroupStaff(ctx, sess, msgs); err != nil {
+		return fail(err)
+	}
 	turns := customerTurns(msgs)
 	if IsPersonal(sess) {
 		turns = personalCustomerTurns(msgs)
@@ -576,9 +579,14 @@ func groupNameOf(sess models.ChatSession) string {
 	return ""
 }
 
-// SessionMessages returns the transcript of a session, oldest first.
+// SessionMessages returns the transcript of a session, oldest first. Staff who
+// wrote in a group are not "customer" in it, on every channel.
 func SessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Message, error) {
-	return sessionMessages(ctx, sess)
+	msgs, err := sessionMessages(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	return withPersonalGroupStaff(ctx, sess, msgs)
 }
 
 func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Message, error) {
@@ -599,7 +607,7 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	}
 	var msgs []models.Message
 	err := db.DB.WithContext(ctx).
-		Select("id, tenant_id, conversation_id, external_message_id, sender_type, sender_name, content, content_type, attachments, sent_at, raw_data").
+		Select("id, tenant_id, conversation_id, external_message_id, sender_type, sender_external_id, sender_name, content, content_type, attachments, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at BETWEEN ? AND ?",
 			sess.TenantID, sess.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(maxTranscriptMsgs).Find(&msgs).Error
@@ -641,6 +649,7 @@ func enrichPersonalSummaryImages(ctx context.Context, cfg *config.Config, sess m
 					LocalPath:      localPath,
 					ConversationID: message.ConversationID,
 					Caption:        caption,
+					Staff:          message.SenderType != "customer",
 				},
 			})
 		}

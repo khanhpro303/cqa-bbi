@@ -72,7 +72,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			timestamps = append(timestamps, sentAt)
 			sourceIDs = append(sourceIDs, "")
 			messageIDs = append(messageIDs, messageID)
-			photos = append(photos, zaloimage.PersonalPhoto{URL: url, Caption: caption})
+			photos = append(photos, zaloimage.PersonalPhoto{URL: url, Caption: caption, Staff: req.fromStaff()})
 		}
 	}
 	caption := req.Text
@@ -121,6 +121,9 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			timestamps = append(timestamps, source.SentAt)
 			sourceIDs = append(sourceIDs, source.MessageID)
 			messageIDs = append(messageIDs, source.MessageID)
+			// Nobody in staff's own chat is a customer. In a group a quote does
+			// not say whose photo it is.
+			photo.Staff = req.staffSender
 			photos = append(photos, photo)
 		}
 		for _, document := range source.Documents {
@@ -173,7 +176,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			description = "chưa đọc được nội dung ảnh"
 		}
 		timestamp := timestamps[i].In(time.FixedZone("ICT", 7*60*60)).Format("15:04:05")
-		line := timestamp + " " + chatmemory.MediaLine("Ảnh", req.staffSender, description)
+		line := timestamp + " " + chatmemory.MediaLine("Ảnh", req.fromStaff(), description)
 		lines = append(lines, line)
 		if i < currentCount {
 			request.CurrentImageContext = strings.TrimSpace(request.CurrentImageContext + "\n" + line)
@@ -191,12 +194,12 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 		lines = append(lines, fmt.Sprintf("Tệp trong tin gốc %q — %s: %s", documentIDs[i], name, content))
 	}
 	for i, source := range videoSources {
-		description, err := describePersonalZaloVideo(ctx, cfg, req.TenantID, req.ChannelID, source.URL, req.Text)
+		description, err := describePersonalZaloVideo(ctx, cfg, req.TenantID, req.ChannelID, source.URL, req.Text, req.fromStaff())
 		if err != nil || strings.TrimSpace(description) == "" {
 			description = "chưa đọc được nội dung video"
 		}
 		description = clipPersonalZaloInternbotText(engine.UntrustedText(engine.RedactPersonalZaloSecrets(description)), 1000)
-		line := chatmemory.MediaLine("Video", req.staffSender, description)
+		line := chatmemory.MediaLine("Video", req.fromStaff(), description)
 		if i < currentVideoCount {
 			request.CurrentVideoContext = line
 		}

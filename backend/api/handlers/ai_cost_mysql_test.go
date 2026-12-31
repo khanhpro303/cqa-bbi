@@ -59,6 +59,55 @@ func (f aiCostFixture) same(what string, got, want any) {
 	}
 }
 
+// Staff write to a bot from the Zalo an admin linked and from their own one,
+// each under a number only that channel knows. The spend is that person's, and
+// the same number on another channel is somebody else.
+func TestAICostOfStaffOnTheirOwnZaloMySQL(t *testing.T) {
+	f := aiCostFixture{t, connectAgentsConsoleMySQL(t)}
+	now := time.Now()
+	save := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			if err := db.DB.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	user := models.User{ID: "cost-user-" + f.tenant[:8], Email: f.tenant[:8] + "@example.test", Name: "Lan", CreatedAt: now, UpdatedAt: now}
+	t.Cleanup(func() {
+		for _, model := range []any{&models.AIUsageLog{}, &models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}} {
+			db.DB.Where("tenant_id = ?", f.tenant).Delete(model)
+		}
+		db.DB.Where("id = ?", user.ID).Delete(&models.User{})
+	})
+	save(&user, &models.UserTenant{UserID: user.ID, TenantID: f.tenant, Role: "member"})
+	channel := func(name, metadata string) models.Channel {
+		ch := models.Channel{ID: pkg.NewUUID(), TenantID: f.tenant, Name: name, ChannelType: "personal_zalo_import", ExternalID: pkg.NewUUID(), CredentialsEncrypted: []byte("x"), Metadata: metadata, IsActive: true}
+		save(&ch)
+		return ch
+	}
+	bot, second, own := channel("Bot", `{"chatbot_mode":"chatbot"}`), channel("Bot 2", `{"chatbot_mode":"chatbot"}`), channel("Zalo Lan", `{}`)
+	if err := db.DB.Model(&own).Update("metadata", fmt.Sprintf(`{"staff_account":true,"account_owners":[{"account_external_id":%q,"user_id":%q}]}`, own.ExternalID, user.ID)).Error; err != nil {
+		t.Fatal(err)
+	}
+	record := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: bot.ID, UserID: user.ID, ZaloUserID: "zalo-lan", Name: "Lan kho", Status: "active"}
+	save(&record)
+	link := func(kind, sender, target, account string) {
+		save(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: bot.ID, AccountExternalID: bot.ExternalID, Kind: kind, TargetID: target, TargetAccountID: account, SenderID: &sender, VerifiedAt: &now, ExpiresAt: now, CreatedAt: now})
+	}
+	link("staff", "linked", record.ID, "")
+	link(models.PersonalZaloSiblingIdentity, "own", own.ID, own.ExternalID)
+	for _, call := range []struct {
+		channel, sender string
+		cost            float64
+	}{{bot.ID, "zalo-lan", 1}, {bot.ID, "linked", 2}, {bot.ID, "own", 4}, {second.ID, "own", 8}} {
+		f.log(now, models.AIUsageLog{Source: "chatbot", ChannelID: call.channel, SenderExternalID: call.sender, SenderName: "Zalo " + call.sender, AgentType: "private", Provider: "openai", Model: "gpt-a", CostUSD: call.cost})
+	}
+	f.same("people", aiCostByLabel(f.ask(url.Values{"group_by": {"employee"}, "limit": {"100"}})), map[string]float64{"Lan": 7, "Zalo own": 8})
+	f.same("opening Lan", aiCostOf(f.ask(url.Values{"employee": {user.ID}})["total"]), 7.0)
+	f.same("opening the other one", aiCostOf(f.ask(url.Values{"employee": {"own"}})["total"]), 8.0)
+}
+
 // The spend opens from kinds of work to tasks to who, where and which model.
 // Every split of a slice adds up to the slice, and the log lists its calls.
 func TestAICostDrillDownMySQL(t *testing.T) {

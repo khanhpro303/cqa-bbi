@@ -55,6 +55,7 @@ func TestConversationSenderAvatarsPerChannel(t *testing.T) {
 			message("fb-in", "fb-1", "customer", "", "{}"), message("fb-out", "fb-1", "agent", "500", "{}"),
 			message("oa-in", "oa-1", "customer", "", "{}"), message("oa-out", "oa-1", "agent", "600", "{}"),
 			message("oa-member", "oa-group", "customer", "703", "{}"), message("oa-unknown", "oa-group", "customer", "", "{}"),
+			message("oa-staff", "oa-group", "agent", "704", `{"cqa_source":"staff"}`), message("oa-bot", "oa-group", "agent", "600", "{}"),
 			message("staff", "group", "customer", "", `{"sender_uid":"111"}`), message("guest", "group", "customer", "", `{"sender_uid":"112"}`),
 			message("guest-again", "group", "customer", "", `{"sender_uid":"112"}`), message("faceless", "group", "customer", "", `{"sender_uid":"113"}`),
 			message("self", "group", "agent", "", `{"sender_uid":"900"}`), message("notice", "group", "system", "", `{"sender_uid":"112"}`),
@@ -141,7 +142,7 @@ func TestConversationSenderAvatarsPerChannel(t *testing.T) {
 	}{
 		{"fb-1", "fb-in,fb-out", map[string]string{"fb-in": "https://platform-lookaside.fbsbx.com/801.jpg"}},
 		{"oa-1", "oa-in,oa-out", map[string]string{"oa-in": "https://img.example/oa-701.jpg"}},
-		{"oa-group", "oa-member,oa-unknown", map[string]string{"oa-member": "https://img.example/oa-703.jpg"}},
+		{"oa-group", "oa-member,oa-unknown,oa-staff,oa-bot", map[string]string{"oa-member": "https://img.example/oa-703.jpg", "oa-staff": "https://img.example/oa-704.jpg"}},
 		{"group", "staff,guest,guest-again,faceless,self,notice,direct-in", map[string]string{
 			"staff": "https://img.example/staff.jpg", "guest": "https://img.example/guest.jpg", "guest-again": "https://img.example/guest.jpg", "self": "https://img.example/self.jpg"}},
 		{"direct", "direct-in", map[string]string{"direct-in": "https://img.example/direct.jpg"}},
@@ -164,7 +165,7 @@ func TestConversationSenderAvatarsPerChannel(t *testing.T) {
 		}
 	}
 	// The second round is answered from what is kept, also for one without a photo.
-	if profileReads.Load() != 2 || oaPeople.Load() != 2 || oaGroups.Load() != 0 {
+	if profileReads.Load() != 2 || oaPeople.Load() != 3 || oaGroups.Load() != 0 {
 		t.Errorf("reads: gateway=%d oa people=%d oa groups=%d", profileReads.Load(), oaPeople.Load(), oaGroups.Load())
 	}
 

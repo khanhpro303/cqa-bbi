@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -296,11 +297,18 @@ func ListPersonalZaloIdentityOptions(c *gin.Context) {
 		Avatar       string `json:"avatar,omitempty"`
 		ChannelName  string `json:"channel_name,omitempty"`
 		CustomerCode string `json:"customer_code,omitempty"`
+		// Staff only. The screen lists who the bot does not know yet by person,
+		// not by name: the records of one CQA account are one person.
+		UserID string `json:"user_id,omitempty"`
+		// Known: the bot takes them for staff here without a link, from the
+		// channel's own record or because they write from their own Zalo.
+		Known           bool   `json:"known,omitempty"`
+		RecordChannelID string `json:"-"`
 	}
 	database := db.DB.WithContext(c.Request.Context())
 	staff := make([]option, 0)
 	customers := make([]option, 0)
-	if err := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name, zalo_whitelist.avatar, source.name AS channel_name").
+	if err := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name, zalo_whitelist.avatar, TRIM(zalo_whitelist.user_id) AS user_id, zalo_whitelist.channel_id AS record_channel_id, source.name AS channel_name").
 		Order("zalo_whitelist.name, zalo_whitelist.id").Scan(&staff).Error; err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
 		return
@@ -309,8 +317,15 @@ func ListPersonalZaloIdentityOptions(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
 		return
 	}
+	ownZalo, err := db.StaffZaloSenders(database, channel)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
+		return
+	}
+	writers := slices.Collect(maps.Values(ownZalo))
 	for i := range staff {
 		staff[i].Avatar = personalZaloMemberAvatar(staff[i].Avatar)
+		staff[i].Known = staff[i].RecordChannelID == channel.ID || (staff[i].UserID != "" && slices.Contains(writers, staff[i].UserID))
 	}
 	for i := range customers {
 		customers[i].Avatar = personalZaloMemberAvatar(customers[i].Avatar)

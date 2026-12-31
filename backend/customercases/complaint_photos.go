@@ -399,8 +399,9 @@ func FinishComplaintPhotos(ctx context.Context, chat PhotoChat, turnID, source s
 
 // RecentChatPhotos lists a Zalo OA chat's photos from the message archive
 // (OA messages are stored as they arrive, with the sender and a verified
-// signature): the sender's own since ownSince, and in a group other
-// customers' photos since peerSince.
+// signature): the sender's own since ownSince, also when staff report for a
+// customer, and in a group the customers' photos since peerSince. A photo of
+// other staff is never a customer's evidence.
 func RecentChatPhotos(ctx context.Context, chat PhotoChat, senderID string, ownSince, peerSince time.Time) []ComplaintPhoto {
 	if db.DB == nil || chat.ThreadID == "" {
 		return nil
@@ -417,10 +418,12 @@ func RecentChatPhotos(ctx context.Context, chat PhotoChat, senderID string, ownS
 	}
 	q := db.DB.WithContext(ctx).Select("external_message_id, sender_external_id, sender_name, attachments, sent_at").
 		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.webhook.cqa_signature_verified')) = 'true'").
-		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'customer' AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
+		Where("tenant_id = ? AND conversation_id = ? AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
 			chat.TenantID, conv.ID, from, time.Now().Add(10*time.Minute))
-	if chat.ThreadType != "group" {
-		q = q.Where("sender_external_id = ?", senderID)
+	if chat.ThreadType == "group" {
+		q = q.Where("(sender_type = 'customer' OR "+db.MessageWrittenBy+")", senderID)
+	} else {
+		q = q.Where(db.MessageWrittenBy, senderID)
 	}
 	var msgs []models.Message
 	if err := q.Order("sent_at DESC, id DESC").Limit(4 * complaintPhotoLimit).Find(&msgs).Error; err != nil {

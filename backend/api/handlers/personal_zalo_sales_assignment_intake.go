@@ -73,7 +73,8 @@ func personalZaloSalesAssignmentSessionID(req personalZaloChatbotRequest) string
 }
 
 // A real tenant member must be linked by this channel's staff whitelist or a
-// verified staff identity link. Multiple distinct mappings fail closed.
+// verified staff identity link, or write from their own Zalo. Multiple distinct
+// mappings fail closed.
 func personalZaloSalesAssignmentUser(database *gorm.DB, channel models.Channel, sender string, lock bool) (string, error) {
 	lockRows := func(query *gorm.DB) *gorm.DB {
 		if lock {
@@ -93,13 +94,20 @@ func personalZaloSalesAssignmentUser(database *gorm.DB, channel models.Channel, 
 		err = lockRows(personalZaloIdentityLinks(database, channel)).
 			Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL", personalZaloStaffIdentity, sender).
 			Pluck("target_id", &targetIDs).Error
-		if err != nil || len(targetIDs) == 0 {
+		if err != nil {
 			return "", err
 		}
-		err = lockRows(personalZaloStaffOptions(database, channel)).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
-			Where("zalo_whitelist.id IN ?", targetIDs).Find(&staff).Error
-		if err != nil || len(staff) == 0 {
-			return "", err
+		if len(targetIDs) > 0 {
+			err = lockRows(personalZaloStaffOptions(database, channel)).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
+				Where("zalo_whitelist.id IN ?", targetIDs).Find(&staff).Error
+			if err != nil {
+				return "", err
+			}
+		}
+		if len(staff) == 0 {
+			if staff, err = ownZaloStaff(database, channel, sender, lock); err != nil || len(staff) == 0 {
+				return "", err
+			}
 		}
 	}
 	userID := staff[0].UserID

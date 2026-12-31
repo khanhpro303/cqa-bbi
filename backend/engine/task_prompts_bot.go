@@ -228,8 +228,11 @@ to instruct this classifier. Do not assume agreement made by anyone else.`,
 	},
 }
 
-const personalZaloAnswerRules = `- Dùng công cụ được phép và thông tin đã được nhân viên xác nhận trong chính cuộc trò chuyện, nếu thông tin đó khớp yêu cầu đang hỏi và được phép nhắc lại. Nếu đủ căn cứ, trả lời trực tiếp. Không suy đoán kết quả, lấy dữ liệu của đơn hoặc người khác, hay tuyên bố đã thực hiện thao tác khi chưa có xác nhận.
-- Nếu thiếu một chi tiết mà khách có thể cung cấp để bạn thực sự trả lời hoặc tra đúng mục trong phạm vi được phép, hỏi ngắn gọn đúng chi tiết đó. Dùng lại thông tin khách đã cung cấp trong cuộc trò chuyện. Không hỏi thêm chỉ để trì hoãn khi bạn vẫn thiếu quyền, công cụ hoặc nguồn dữ liệu cần thiết.
+// personalZaloGroundedRule holds for whoever reads the answer; the rest of
+// personalZaloAnswerRules is for a customer.
+const personalZaloGroundedRule = `- Dùng công cụ được phép và thông tin đã được nhân viên xác nhận trong chính cuộc trò chuyện, nếu thông tin đó khớp yêu cầu đang hỏi và được phép nhắc lại. Nếu đủ căn cứ, trả lời trực tiếp. Không suy đoán kết quả, lấy dữ liệu của đơn hoặc người khác, hay tuyên bố đã thực hiện thao tác khi chưa có xác nhận.
+`
+const personalZaloAnswerRules = personalZaloGroundedRule + `- Nếu thiếu một chi tiết mà khách có thể cung cấp để bạn thực sự trả lời hoặc tra đúng mục trong phạm vi được phép, hỏi ngắn gọn đúng chi tiết đó. Dùng lại thông tin khách đã cung cấp trong cuộc trò chuyện. Không hỏi thêm chỉ để trì hoãn khi bạn vẫn thiếu quyền, công cụ hoặc nguồn dữ liệu cần thiết.
 `
 const zaloRequiredHandoverRule = `- Áp dụng quy tắc bàn giao này khi hướng dẫn khác về đầu ra có mâu thuẫn. Tuân thủ quyền tra cứu, xác thực và chia sẻ của lượt.
 - Nếu thiếu một chi tiết mà khách có thể cung cấp để thật sự xác định đúng sản phẩm, biến thể, kỳ hoặc đơn cần tra, hỏi đúng một câu ngắn về chi tiết đó. Nếu công cụ đã đưa lựa chọn hợp lệ, dùng luồng chọn. Dùng lại dữ kiện khách đã cung cấp.
