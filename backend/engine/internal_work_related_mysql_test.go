@@ -67,7 +67,8 @@ func TestInternalWorkStaffAnswerStaysOnItsCardMySQL(t *testing.T) {
 		{name: "card saved while the model reads", late: true, answers: []string{create, update}, cards: 1, note: true},
 		{name: "card saved meanwhile, separate request", late: true, answers: []string{create, create}, cards: 2},
 		{name: "card saved meanwhile, model then fails", late: true, answers: []string{create, ""}, cards: 2, related: true},
-		{name: "looks like an open card, no proof", answers: []string{update}, cards: 2, related: true},
+		{name: "continues an open card without a quote of it", answers: []string{update}, cards: 1, note: true},
+		{name: "continues a card that is not listed", answers: []string{strings.Replace(update, `"existing":1`, `"existing":9`, 1)}, cards: 2},
 		{name: "new work that may repeat a card", answers: []string{strings.Replace(create, `"existing":0`, `"existing":1`, 1)}, cards: 2, related: true},
 		{name: "new work", answers: []string{create}, cards: 2},
 		{name: "answer to a closed card", linked: true, closed: true, answers: []string{create}, cards: 2, related: true},
@@ -175,5 +176,156 @@ func TestInternalWorkRefinementKeepsTheRelatedLine(t *testing.T) {
 	item.Detail = withRelatedWork("Kiểm tra lý do đơn chưa giao.", related)
 	if internalWorkNeedsRefinement(item) {
 		t.Fatal("the line alone made a clean detail look raw")
+	}
+}
+
+// Without a quote or a code the model may still continue a card it recognises.
+// Turns with a reply already drafted or a handover to deliver keep their own card.
+func TestInternalWorkContinuesARecognisedCardMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	conn, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := conn.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldClassify, oldName, oldCopy := db.DB, classifyInternalWork, nameInternalWorkTitle, summarizeInternalWorkCopy
+	oldVerify, oldAnnounce := verifyInternalWorkStaff, announceInternalWorkNote
+	db.DB = conn
+	announced := 0
+	announceInternalWorkNote = func(context.Context, InternalWorkTurn, casework.Result) { announced++ }
+	verifyInternalWorkStaff = func(_ context.Context, _, _, _ string, people []casework.AssigneeCandidate) ([]casework.AssigneeCandidate, error) {
+		return people, nil
+	}
+	nameInternalWorkTitle = func(context.Context, InternalWorkTurn) string { return "Kiểm tra đơn mới" }
+	summarizeInternalWorkCopy = func(context.Context, InternalWorkTurn, bool) internalWorkCopySummary {
+		return internalWorkCopySummary{Title: "Kiểm tra đơn mới", Detail: "Kiểm tra đơn vừa phát sinh."}
+	}
+	classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, staff []InternalWorkMention) (internalWorkDecision, error) {
+		if want := turn.Source != "internbot" && !turn.Handover && !turn.SuppressAlert && !strings.Contains(turn.Text, "#"); turn.mayContinue != want {
+			t.Errorf("the model was told mayContinue = %t", turn.mayContinue)
+		}
+		return parseInternalWorkDecision(`{"action":"update","existing":1,"detail":"Đơn vừa mới có"}`, turn, candidates, staff)
+	}
+	t.Cleanup(func() {
+		db.DB, classifyInternalWork, nameInternalWorkTitle, summarizeInternalWorkCopy = oldDB, oldClassify, oldName, oldCopy
+		verifyInternalWorkStaff, announceInternalWorkNote = oldVerify, oldAnnounce
+		_ = pool.Close()
+	})
+	if err := conn.AutoMigrate(&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}); err != nil {
+		t.Fatal(err)
+	}
+	const answer = "mới có đơn mới á chị"
+	tag := func(id, name string) func(*InternalWorkTurn) {
+		return func(turn *InternalWorkTurn) {
+			turn.Text = "@" + name + " " + answer
+			turn.LinkEvidence.Messages[0].Text = turn.Text
+			turn.Mentions = []InternalWorkMention{{UserID: id, DisplayName: name}}
+		}
+	}
+	const photo = "[Ảnh đính kèm]\nẢnh chụp phiếu đơn LS22"
+	for _, tc := range []struct {
+		name   string
+		change func(*InternalWorkTurn)
+		note   string // "" opens a new card
+	}{
+		{"words only", func(*InternalWorkTurn) {}, answer},
+		{"picture only", func(turn *InternalWorkTurn) {
+			turn.Text, turn.LinkEvidence = photo, caselink.Evidence{Messages: []caselink.Message{{ID: "answer"}}}
+		}, photo},
+		{"tags the person in charge", tag("mia", "Mia"), "@Mia " + answer},
+		{"tags someone else", tag("vi", "Vi"), ""},
+		{"code of no open card", func(turn *InternalWorkTurn) {
+			turn.Text = answer + " #ABCDEF123456"
+			turn.LinkEvidence.Messages[0].Text = turn.Text
+		}, ""},
+		{"internbot", func(turn *InternalWorkTurn) { turn.Source = "internbot" }, ""},
+		{"handover", func(turn *InternalWorkTurn) { turn.Handover = true }, ""},
+		{"alert sent by the caller", func(turn *InternalWorkTurn) { turn.SuppressAlert = true }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tenant := pkg.NewUUID()
+			t.Cleanup(func() {
+				for _, table := range []any{&models.InternalWorkMessageLink{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}} {
+					if err := conn.Where("tenant_id = ?", tenant).Delete(table).Error; err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			first, err := casework.Save(t.Context(), casework.Input{
+				TenantID: tenant, ChannelID: "pz", ThreadType: "group", ThreadID: "kho", SenderID: "trinh", TurnID: "question",
+				Source: "personal_zalo", Title: "Kiểm tra đơn LS22 chưa xử lý", Detail: "Đơn LS22 chưa xử lý.", At: time.Now().Add(-time.Minute),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Model(&first).Updates(map[string]any{"assignee_zalo_id": "mia", "assignee_name": "Mia"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			turn := InternalWorkTurn{
+				TenantID: tenant, ChannelID: "pz", ThreadType: "group", ThreadID: "kho", SenderID: "khai", TurnID: "answer",
+				Source: "personal_zalo", Text: answer, At: time.Now(), MessageIDs: []string{"answer"}, EvaluateNew: true,
+				LinkEvidence: caselink.Evidence{Messages: []caselink.Message{{ID: "answer", Text: answer}}},
+			}
+			tc.change(&turn)
+			announced = 0
+			got, err := TrackInternalWorkOutcome(t.Context(), turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.note == "" {
+				if got.Event.Kind != "opened" || got.Work.ID == first.ID || got.Quiet || announced != 0 {
+					t.Fatalf("event = %q on %s", got.Event.Kind, got.Work.Title)
+				}
+				return
+			}
+			if got.Event.Kind != "followup" || got.Work.ID != first.ID || got.Event.Text != tc.note ||
+				got.Work.Title != first.Title || got.Work.Detail != first.Detail || got.Work.Status != "open" {
+				t.Fatalf("event = %q %q, work = %+v", got.Event.Kind, got.Event.Text, got.Work)
+			}
+			// The caller stays silent, also when the same turn comes again.
+			again, err := TrackInternalWorkOutcome(t.Context(), turn)
+			if err != nil || again.Event.ID != got.Event.ID || !got.Quiet || !again.Quiet || InternalWorkNotice(again) != "" || announced != 2 {
+				t.Fatalf("again = %+v, announced = %d, err = %v", again, announced, err)
+			}
+		})
+	}
+}
+
+func TestInternalWorkCandidateNote(t *testing.T) {
+	now := time.Now()
+	item := models.CustomerCase{ReporterName: "Trinh", AssigneeName: "Khải", UpdatedAt: now.Add(-5 * time.Minute)}
+	if got := internalWorkCandidateNote(item, now); got != " (người nhắn: Trinh; phụ trách: Khải; cập nhật 5 phút trước)" {
+		t.Fatal(got)
+	}
+	if got := internalWorkCandidateNote(models.CustomerCase{}, now); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestInternalWorkNoteNeedsAlert(t *testing.T) {
+	old := verifyInternalWorkStaff
+	t.Cleanup(func() { verifyInternalWorkStaff = old })
+	verifyInternalWorkStaff = func(_ context.Context, _, _, _ string, people []casework.AssigneeCandidate) ([]casework.AssigneeCandidate, error) {
+		if people[0].ZaloID == "khai" {
+			return people, nil
+		}
+		return nil, nil
+	}
+	tagged := InternalWorkTurn{SenderID: "khai", Text: "@Mia xem giúp", Mentions: []InternalWorkMention{{UserID: "mia", DisplayName: "Mia"}}}
+	for want, turns := range map[bool][]InternalWorkTurn{
+		false: {{SenderID: "khai", Text: "mới có đơn"}},
+		true:  {{SenderID: "khach", Text: "lấy thêm 2 cái"}, tagged},
+	} {
+		for _, turn := range turns {
+			if got := internalWorkNoteNeedsAlert(t.Context(), turn); got != want {
+				t.Errorf("%s: alert = %t", turn.Text, got)
+			}
+		}
 	}
 }
