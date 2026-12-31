@@ -525,12 +525,8 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 			}
 			continue
 		}
-		if ctx.Err() != nil {
-			if b.campaign.Personalized() {
-				return result, ctx.Err()
-			}
-			hasFutureRun = true // the groups left still have their send to come
-			break
+		if b.campaign.Personalized() && ctx.Err() != nil {
+			return result, ctx.Err()
 		}
 		if campaignDeleted(campaignID) || channelDeleted(b.channel.ID) {
 			break // the remaining groups get nothing
@@ -547,10 +543,6 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 			incomplete := run.FailCount > 0 && !completedWithRejectedCodes
 			if b.campaign.Personalized() && (incomplete || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
-				continue
-			}
-			if incomplete && ctx.Err() != nil && !b.textSent {
-				hasFutureRun = true // whoever pressed send left before it went out
 				continue
 			}
 			if run.HeldCount > 0 && seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()) {
@@ -610,6 +602,7 @@ func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld 
 
 	// One aggregated alert per "Gửi ngay" broadcast (no dedupe needed — this path
 	// already fires all segments in a single pass).
+	// Also when whoever pressed send is gone: the groups left count as failed.
 	b.notifyFailures(context.WithoutCancel(ctx), failedRuns)
 	return result, nil
 }
