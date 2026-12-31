@@ -145,7 +145,8 @@ const rules: Rule[] = [
   [/^Chiến dịch '(.+)': trạng thái (\w*)→(\w+)$/s, ([, subject, from, to], teller) =>
     ({ subject, text: teller.t('al_changed', { from: named(teller, 'campaign_status_', from!), to: named(teller, 'campaign_status_', to!) }) })],
   [/^Chiến dịch '(.+)' tự chuyển sang tạm dừng: (.+)$/s, ([, subject, reason]) => ({ subject, text: `${sentence(reason!)}.` })],
-  [/^Gửi chiến dịch ngay: \d+ thành công, (\d+) lỗi$/, ([text, failed]) => ({ text, ...(failed !== '0' ? { tone: 'warning' as const } : {}) })],
+  [/^(?:Gửi chiến dịch ngay|Gửi lại cho khách AI đã giữ): \d+ thành công, (\d+) lỗi(?:, (\d+) AI giữ lại)?$/, ([text, failed, held]) =>
+    ({ text, ...(failed !== '0' || (held ?? '0') !== '0' ? { tone: 'warning' as const } : {}) })],
   [/^Đặt (\d+) chủ nhóm cho nhóm (.+)$/s, ([, n, subject], { t }) => ({ subject, text: t('al_group_owners', { n: Number(n!) }) })],
   [/^(?:Tạo nhóm GMF|Liên kết nhóm Zalo cá nhân|Lưu trữ nhóm|Khôi phục nhóm|Xoá vĩnh viễn nhóm|Cập nhật nhóm GMF) (?:'(.+)'|"(.+)") \(((?:zalo_group_id|nội bộ)=.*)\)(, đã giải tán nhóm Zalo)?$/s,
     ([, plain, quoted, facts, dissolved], teller) => ({

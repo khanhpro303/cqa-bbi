@@ -216,22 +216,16 @@ func InternalConversations(ctx context.Context, tenantID string, ids []string) (
 // channel CRM links: the groups that serve the code, and the people who carry
 // it. A code is the ERP's own, with or without the name behind it.
 func conversationsOf(conn *gorm.DB, tenantID, code string) ([]string, error) {
-	short, _, _ := strings.Cut(code, " - ")
-	short = strings.ToUpper(strings.TrimSpace(short))
-	// "S001" and "S001 - Đen Helmets" are one customer; "S0010" is another.
-	const matches = "(UPPER(TRIM(customer_code)) = ? OR UPPER(TRIM(customer_code)) LIKE ? ESCAPE '!')"
-	labelled := strings.TrimPrefix(containing(short+" - "), "%")
-
 	var groups []models.CRMGroup
-	if err := conn.Select("id", "channel_id", "zalo_group_id", "zalo_global_id").Where("tenant_id = ? AND zalo_group_id <> ''", tenantID).
-		Where(conn.Where(matches, short, labelled).Or("id IN (?)", conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
-			Where("tenant_id = ?", tenantID).Where(matches, short, labelled))).Find(&groups).Error; err != nil {
+	if err := db.GroupsWithCode(conn, tenantID, code).Select("id", "channel_id", "zalo_group_id", "zalo_global_id").
+		Where("zalo_group_id <> ''").Find(&groups).Error; err != nil {
 		return nil, err
 	}
+	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
 	var customers []models.ZaloCustomer
 	if err := conn.Select("id", "zalo_user_id").Where("tenant_id = ? AND status = ?", tenantID, "approved").
-		Where(conn.Where(matches, short, labelled).Or("id IN (?)", conn.Model(&models.ZaloCustomerCode{}).Select("zalo_customer_id").
-			Where("tenant_id = ?", tenantID).Where(matches, short, labelled))).Find(&customers).Error; err != nil {
+		Where(conn.Where(matches, codeArgs...).Or("id IN (?)", conn.Model(&models.ZaloCustomerCode{}).Select("zalo_customer_id").
+			Where("tenant_id = ?", tenantID).Where(matches, codeArgs...))).Find(&customers).Error; err != nil {
 		return nil, err
 	}
 

@@ -31,7 +31,9 @@ const (
 	// noticeMessageIDHeader carries the id of the Zalo message a notice became.
 	noticeMessageIDHeader = "X-Zalo-Message-Id"
 
-	maxGroupNoticeRunes = 4000
+	// MaxNoticeRunes is the longest text a personal Zalo account sends staff
+	// in one message.
+	MaxNoticeRunes      = 4000
 	maxAccountsResponse = 4 << 20
 )
 
@@ -91,7 +93,7 @@ func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel mo
 // group, instead of anyone linked as staff on the channel.
 func SendGroupNoticeToMembers(ctx context.Context, cfg *config.Config, channel models.Channel, groupID string, memberIDs []string, deliveryKey, text string) (string, error) {
 	text = strings.TrimSpace(text)
-	if len(memberIDs) == 0 || text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
+	if len(memberIDs) == 0 || text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > MaxNoticeRunes {
 		return "", errors.New("invalid personal Zalo notice")
 	}
 	return sendStaffPart(ctx, cfg, channel, groupID, true, deliveryKey, "notice", groupNotice{Text: text, StaffMemberIDs: memberIDs}, true)
@@ -99,7 +101,7 @@ func SendGroupNoticeToMembers(ctx context.Context, cfg *config.Config, channel m
 
 func sendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string, verifyRoster bool) (string, error) {
 	text = strings.TrimSpace(text)
-	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
+	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > MaxNoticeRunes {
 		return "", errors.New("invalid personal Zalo notice")
 	}
 	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "notice", groupNotice{Text: text}, verifyRoster)

@@ -34,6 +34,18 @@ export interface MemoryInput {
   guards_actions: boolean
 }
 
+export interface SavedMemory {
+  data: AgentMemory
+  existing?: boolean
+  ignored_topics?: string[] | null
+  /** Codes that are not customer codes, or past the limit. */
+  ignored_codes?: string[] | null
+  /** Automatic messages still go out in spite of it: you do not look after
+   * these customers (none listed: any customer) in the CRM. */
+  guard_gap?: boolean
+  guard_gap_codes?: string[] | null
+}
+
 export interface MemoryQuery {
   customerCodes?: string[]
   topic?: string
@@ -81,11 +93,11 @@ export async function listMemories(tenantId: string, q: MemoryQuery = {}) {
   return { items: data.data || [], total: data.total || 0, manager: !!data.manager }
 }
 
-export async function saveMemory(tenantId: string, input: MemoryInput, id?: string) {
+export async function saveMemory(tenantId: string, input: MemoryInput, id?: string): Promise<SavedMemory> {
   const { data } = id
-    ? await api.put<{ data: AgentMemory }>(`${base(tenantId)}/${encodeURIComponent(id)}`, input)
-    : await api.post<{ data: AgentMemory, existing?: boolean, ignored_topics?: string[] }>(base(tenantId), input)
-  return data as { data: AgentMemory, existing?: boolean, ignored_topics?: string[] }
+    ? await api.put<SavedMemory>(`${base(tenantId)}/${encodeURIComponent(id)}`, input)
+    : await api.post<SavedMemory>(base(tenantId), input)
+  return data
 }
 
 export async function archiveMemory(tenantId: string, id: string) {
@@ -107,6 +119,6 @@ export async function listGuardDecisions(tenantId: string, onlyHeld: boolean): P
 // memoryErrorKey maps an API error code to its i18n key.
 export function memoryErrorKey(err: unknown): string {
   const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || ''
-  const known = ['invalid_memory', 'company_scope_requires_admin', 'forbidden', 'memory_not_found', 'too_many_memories']
+  const known = ['invalid_memory', 'invalid_customer_codes', 'company_scope_requires_admin', 'forbidden', 'memory_not_found', 'too_many_memories']
   return known.includes(code) ? `amem_err_${code}` : 'amem_err_generic'
 }

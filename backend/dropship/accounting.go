@@ -103,7 +103,7 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 			return errState
 		}
 		switch row.DebtState {
-		case "qr_sent", "qr_queued", "qr_unconfirmed", "qr_recipient_review":
+		case "qr_sent", "qr_queued", "qr_unconfirmed", "qr_recipient_review", heldDebtState:
 		default:
 			return errState
 		}
@@ -140,7 +140,8 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 	})
 }
 
-// RefreshAccounting expedites the next ERP lookup after an inconclusive result.
+// RefreshAccounting expedites the next ERP lookup after an inconclusive result
+// and queues a debt notice that was held back, also by the AI (qr_held).
 func (s *Service) RefreshAccounting(ctx context.Context, tenant, id string) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row, err := lockedShipment(tx, tenant, id)
@@ -152,13 +153,15 @@ func (s *Service) RefreshAccounting(ctx context.Context, tenant, id string) erro
 		}
 		switch row.DebtState {
 		case "expense_check", "expense_review", "receipt_check", "receipt_review":
-		case "qr_debt_changed", "qr_recipient_review":
+		case "qr_debt_changed", "qr_recipient_review", heldDebtState:
 			if row.FeeReview || row.PaymentRef != nil {
 				return errState
 			}
 			result := tx.Model(&models.DropshipNotice{}).
 				Where("shipment_id = ? AND kind IN ? AND state = ?", id, []string{"debt_text", "debt_image"}, "skipped").
-				Updates(map[string]any{"state": "queued", "next_attempt": time.Now()})
+				Updates(map[string]any{"state": "queued", "next_attempt": time.Now(),
+					// A person sends what the AI held: it is not asked again.
+					"staff_approved": gorm.Expr("staff_approved OR ?", row.DebtState == heldDebtState)})
 			if result.Error != nil {
 				return result.Error
 			}

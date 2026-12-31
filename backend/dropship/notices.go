@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -146,7 +147,7 @@ func (s *Service) drainNotices(ctx context.Context) error {
 		return err
 	}
 	for _, job := range jobs {
-		jobCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		jobCtx, cancel := context.WithTimeout(ctx, noticeTimeout)
 		err := s.sendNotice(jobCtx, job)
 		cancel()
 		if err != nil {
@@ -266,6 +267,26 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	}
 	amountMemo := "SHIP" + strings.ToUpper(strings.ReplaceAll(row.ID, "-", "")[:20])
 	orderReference := shipmentOrderLabel(row)
+	debtText := fmt.Sprintf(
+		"%s vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
+		shop, row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo)
+	// The QR image follows the text it belongs to, so only the text asks.
+	if job.Kind == "debt_text" && !job.StaffApproved {
+		held, ok := askGuard(ctx, row, debtText)
+		// The check had time of its own, so storing its outcome and sending do
+		// not run out of theirs.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+		defer cancel()
+		database = s.DB.WithContext(ctx)
+		if !ok {
+			if err := s.holdDebtNotice(database, row, job, heldDebtState); err != nil {
+				return err
+			}
+			engine.NotifyActionsHeld(ctx, []engine.HeldAction{held})
+			return nil
+		}
+	}
 	var image bytes.Buffer
 	switch job.Kind {
 	case "debt_image":
@@ -333,9 +354,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 				shop, displayCode(row), shipmentCarrierName(row), orderReference, shop))
 		}
 	case "debt_text":
-		messageID, err = surface.SendText(ctx, target, fmt.Sprintf(
-			"%s vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
-			shop, row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo))
+		messageID, err = surface.SendText(ctx, target, debtText)
 	case "debt_image":
 		messageID, err = surface.SendImage(ctx, target, image.Bytes(), "vietqr-"+amountMemo+".png",
 			fmt.Sprintf("VietQR %d ₫, nội dung %s", row.DebtAmount, amountMemo))
@@ -346,6 +365,28 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return s.finishNotice(recordCtx, job, messageID, err == nil && messageID != "")
+}
+
+// heldDebtState: what staff taught the AI speaks against asking this dealer for
+// the fee now. An admin can still send it (RefreshAccounting) or record the
+// payment.
+const heldDebtState = "qr_held"
+
+const (
+	// noticeTimeout bounds one group notice, guardBudget the AI check in it.
+	noticeTimeout = 35 * time.Second
+	guardBudget   = 20 * time.Second
+)
+
+// askGuard asks the action guard (engine.CheckAction) before CQA asks a dealer
+// for a shipping fee. ok: the notice may go.
+func askGuard(ctx context.Context, row models.DropshipShipment, text string) (engine.HeldAction, bool) {
+	check := engine.ActionCheck{
+		TenantID: row.TenantID, Kind: engine.ActionDropshipFee, Label: displayCode(row), RefID: row.ID, ChannelID: row.ChannelID,
+		CRMGroupID: row.CRMGroupID, ZaloGroupID: row.ZaloGroupID, CustomerCodes: []string{row.CustomerCode}, At: time.Now(), Text: text, Within: guardBudget,
+	}
+	decision := engine.CheckAction(ctx, check)
+	return engine.HeldAction{Check: check, Decision: decision}, !decision.Hold
 }
 
 func (s *Service) holdDebtNotice(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice, state string) error {

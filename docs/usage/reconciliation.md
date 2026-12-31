@@ -59,6 +59,7 @@ Trang chi tiết tác vụ có các thao tác sau.
 | **Kiểm tra (không gửi)** | Không | Kiểm tra lại quyền, nơi nhận và file của từng khách. |
 | **Gửi ngay** | Có | Chạy một lượt ngoài lịch. Màn hình yêu cầu xác nhận trước khi gửi. |
 | **Gửi lại khách lỗi/bỏ qua** | Có | Chỉ chạy lại khách lỗi hoặc bị bỏ qua trong một lượt đã chọn. |
+| **AI đang giữ … khách · Gửi lại** | Có | Gửi cho khách bị giữ vì trái với [điều đã dạy AI](/admin/agent-memory-permissions#ai-da-chan). Đọc lý do ở từng dòng rồi xác nhận, AI không hỏi thêm. |
 | **Tạm dừng lịch** | Không | Ngăn lượt định kỳ mới. Lịch và cấu hình vẫn được giữ. |
 
 Mỗi khách chỉ nhận một lần trong một lượt. Trạng thái **Chưa xác nhận** nghĩa là Zalo hoặc máy chủ không trả lời rõ kết quả. CQA không tự gửi lại trạng thái này để tránh khách nhận hai lần. Hãy kiểm tra hội thoại rồi xử lý tay nếu cần.

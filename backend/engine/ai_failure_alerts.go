@@ -8,6 +8,7 @@ import (
 	"html"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -319,7 +320,7 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 		if configured {
 			recipient, err = sendConfiguredZaloAlert(ctx, channel, selection, f.SourceGroupID, "", body)
 		} else {
-			recipient, err = sendChannelHandoverAlert(ctx, channel, f.SourceGroupID, "ai-failure:"+uuid.NewString(), body)
+			recipient, err = sendChannelHandoverAlert(ctx, channel, []string{f.SourceGroupID}, "ai-failure:"+uuid.NewString(), body)
 		}
 		if recipient == "" {
 			log.Printf("[ai-failure] channel %s: no Zalo alert destination: %v", channel.ID, err)
@@ -345,10 +346,11 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 }
 
 // sendChannelHandoverAlert routes operational notices that share the
-// channel's handover destination.
-func sendChannelHandoverAlert(ctx context.Context, channel models.Channel, sourceGroupID, deliveryKey, body string) (string, error) {
+// channel's handover destination. sourceGroupIDs are the Zalo groups the notice
+// is about; it never goes to one of them.
+func sendChannelHandoverAlert(ctx context.Context, channel models.Channel, sourceGroupIDs []string, deliveryKey, body string) (string, error) {
 	if groupID := personalzaloalerts.HandoverGroup(channel.Metadata); channel.ChannelType == "personal_zalo_import" && groupID != "" {
-		if groupID == sourceGroupID {
+		if slices.Contains(sourceGroupIDs, groupID) {
 			return "", errors.New("handover alert group is the source chat")
 		}
 		if _, err := personalzaloalerts.ValidateGroup(ctx, channel, groupID, nil); err != nil {
@@ -364,7 +366,7 @@ func sendChannelHandoverAlert(ctx context.Context, channel models.Channel, sourc
 	if err != nil {
 		return "", err
 	}
-	if isGroup && recipient == sourceGroupID {
+	if isGroup && slices.Contains(sourceGroupIDs, recipient) {
 		return "", errors.New("handover alert group is the source chat")
 	}
 	return recipient, sendInternalWorkAlert(ctx, oa, recipient, isGroup, deliveryKey, body)

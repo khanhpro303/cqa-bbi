@@ -182,8 +182,10 @@ Khi kích hoạt, backend kiểm tra kênh đang hoạt động, lịch hợp l�
 `POST /:id/send-now` trả:
 
 ```json
-{ "sent": 10, "fail": 1 }
+{ "sent": 10, "fail": 1, "held": 2 }
 ```
+
+`held` là số tin [AI giữ lại theo Trí nhớ AI](/usage/campaigns#ai-dang-giu). `segments[].heldCount` của chiến dịch cho biết lịch một lần đang giữ bao nhiêu. `POST /:id/send-now?held=true` chỉ gửi cho các khách đó và không hỏi AI nữa.
 
 Follow-up trả `409 follow_up_send_now_disabled`. Gửi ngay vẫn ghi lịch sử chạy và có cơ chế chống gửi trùng của từng loại chiến dịch.
 

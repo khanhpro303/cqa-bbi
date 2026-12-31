@@ -181,6 +181,7 @@ var messageTemplates = []string{
 	engine.PromptCRMCampaignDebtDraft,
 	engine.PromptReconSendInternbotDraft,
 	engine.PromptAgentMemoryGuardAlert,
+	engine.PromptAgentMemoryGuardAlertMore,
 }
 
 var standalonePrompts = []string{

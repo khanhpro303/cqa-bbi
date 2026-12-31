@@ -31,7 +31,7 @@
               <tr v-for="item in stats.followUpDeliveries" :key="item.id">
                 <td class="font-weight-medium">{{ item.orderCode }}</td>
                 <td>{{ followUpDate.format(new Date(item.dueAt)) }}</td>
-                <td><span class="cqa-pill" :class="`is-${runTones[item.status] ?? 'quiet'}`">{{ $t('campaign_follow_up_run_' + item.status) }}</span></td>
+                <td><span class="cqa-pill" :class="`is-${item.held ? 'warning' : runTones[item.status] ?? 'quiet'}`">{{ $t('campaign_follow_up_run_' + (item.held ? 'held' : item.status)) }}</span></td>
                 <td v-if="!isInternalDelivery">{{ item.replyStatus ? $t('campaign_follow_up_reply_' + item.replyStatus) : '—' }}</td>
               </tr>
               <tr v-if="!stats.followUpDeliveries.length">

@@ -34,7 +34,7 @@ Muốn thử trước mà chưa đổi bot đang trả lời khách: tạo agent
 - Model của agent native không tự đổi sang nhà cung cấp dự phòng khi lỗi.
 
 ::: warning Mọi nhóm Zalo OA
-Trên Langflow, cả nhóm dùng chung một cuộc hội thoại. Trên native, bot chỉ nhớ tin của chính người đang hỏi và câu bot đã trả lời họ. Nhóm bật **Trợ lý nhóm** thì tin mới của người khác được đọc đúng một lần, ở lượt bot được gọi. Khách hỏi nối tiếp câu của người khác trong nhóm có thể phải nhắc lại. Nhóm trên Zalo cá nhân không bị khác biệt này.
+Trên Langflow, cả nhóm dùng chung một cuộc hội thoại. Trên native, bot chỉ nhớ tin của chính người đang hỏi và câu bot đã trả lời họ. Nhóm bật **Trợ lý nhóm** thì mỗi lượt bot được gọi đều đọc kèm khoảng 12 tin gần nhất của cả nhóm. Khách hỏi nối tiếp câu của người khác trong nhóm có thể phải nhắc lại. Nhóm trên Zalo cá nhân không bị khác biệt này.
 :::
 
 ## Quay lại Langflow

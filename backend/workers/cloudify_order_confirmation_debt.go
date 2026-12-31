@@ -17,8 +17,6 @@ import (
 // the worker that won its conditional update. A failed read or send leaves
 // the saved confirmation available to CRM and screenshot handling.
 func remindDebtAfterOrderConfirmation(ctx context.Context, cfg *config.Config, senderID string, channel models.Channel, group models.CRMGroup, notice models.CloudifyOrderConfirmation, adapter orderConfirmationAdapter) error {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
 	text, err := orderConfirmationDebtReply(ctx, cfg, notice, func(ma string) (bool, error) {
 		// The sender must still answer for the group's customer when the
 		// reminder is sent.
@@ -27,14 +25,27 @@ func remindDebtAfterOrderConfirmation(ctx context.Context, cfg *config.Config, s
 	if err != nil || text == "" {
 		return err
 	}
-	return adapter.SendGroupMessage(ctx, group.ZaloGroupID, text)
+	sendCtx, cancel := context.WithTimeout(ctx, orderDebtTimeout)
+	defer cancel()
+	return adapter.SendGroupMessage(sendCtx, group.ZaloGroupID, text)
 }
+
+const (
+	// orderDebtTimeout bounds looking the debt up, and sending the reminder;
+	// orderDebtGuardTimeout the AI check between them, which takes time only
+	// when staff taught something that may apply.
+	orderDebtTimeout      = 12 * time.Second
+	orderDebtGuardTimeout = 20 * time.Second
+)
 
 // orderConfirmationDebtReply is the group reply after a customer confirmed an
 // order while the customer has overdue debt, on any channel. In staff-only
-// mode it notifies staff and returns no reply. linked rechecks that the
+// mode, or when the action guard (engine.CheckAction) holds the text, it
+// notifies staff and returns no reply. linked rechecks that the
 // sender may still speak for the order's customer code.
-func orderConfirmationDebtReply(ctx context.Context, cfg *config.Config, notice models.CloudifyOrderConfirmation, linked func(ma string) (bool, error)) (string, error) {
+func orderConfirmationDebtReply(parent context.Context, cfg *config.Config, notice models.CloudifyOrderConfirmation, linked func(ma string) (bool, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, orderDebtTimeout)
+	defer cancel()
 	settings, err := customerdebt.LoadHoldSettings(ctx, db.DB, notice.TenantID)
 	if err != nil || (settings.Mode != customerdebt.HoldModeOn && settings.Mode != customerdebt.HoldModeStaffOnly) {
 		return "", err
@@ -59,5 +70,16 @@ func orderConfirmationDebtReply(ctx context.Context, cfg *config.Config, notice 
 	if text == "" {
 		return "", nil
 	}
-	return "Đơn " + notice.OrderCode + "\n" + text, nil
+	text = "Đơn " + notice.OrderCode + "\n" + text
+	check := engine.ActionCheck{
+		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
+		CRMGroupID: notice.GroupID, ZaloGroupID: notice.ZaloGroupID, CustomerCodes: []string{ma}, At: time.Now(), Text: text, Within: orderDebtGuardTimeout,
+	}
+	if decision := engine.CheckAction(parent, check); decision.Hold {
+		// What staff taught the AI speaks against it: staff hear about it
+		// instead of the customer, whose turn does not wait for that.
+		go engine.NotifyActionsHeld(parent, []engine.HeldAction{{Check: check, Decision: decision}})
+		return "", nil
+	}
+	return text, nil
 }

@@ -616,7 +616,9 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 	} else {
 		parts = append(parts, appChatOrdersNote(blocked))
 	}
-	return append(parts, agentmemory.PromptBlock(ctx, scope, agentmemory.TurnScope{GuidesOnDemand: true}))
+	// This chat has no playbook of its own: a memory about another agent's
+	// topic goes in the prompt.
+	return append(parts, agentmemory.PromptBlock(ctx, scope, agentmemory.TurnScope{GuidesOnDemand: true, GuideTopics: agents.BuiltinGuideTopics()}))
 }
 
 // events streams a running answer: its steps and cards as they come, then

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -265,9 +266,9 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 		return CampaignDebtSent, nil
 	}
 	var alerts []string
-	sendActionGuardAlert = func(_ context.Context, ch models.Channel, sourceGroup, _, body string) (string, error) {
-		if ch.ID != channel.ID || sourceGroup != group.ZaloGroupID {
-			t.Errorf("alert via %s from %s", ch.ID, sourceGroup)
+	sendActionGuardAlert = func(_ context.Context, ch models.Channel, sourceGroups []string, _, body string) (string, error) {
+		if ch.ID != channel.ID || !slices.Equal(sourceGroups, []string{group.ZaloGroupID}) {
+			t.Errorf("alert via %s from %v", ch.ID, sourceGroups)
 		}
 		alerts = append(alerts, body)
 		return "staff-group", nil
@@ -341,7 +342,7 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 		t.Fatalf("deleted campaign: %d checks, %d sends, %d alerts", checks, sends, len(alerts))
 	}
 	// Alerts that were on their way during the delete are not logged either.
-	recordActionGuardLog(ctx, tenant.ID, campaign.ID, "staff-group", "late", nil)
+	recordActionGuardLog(ctx, ActionCheck{TenantID: tenant.ID, Kind: ActionCampaignDebt, RefID: campaign.ID}, "staff-group", "late", nil)
 	recordCampaignAlertLog(tenant.ID, campaign.ID, "telegram", "staff", "late", "late", "sent", "")
 	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND body = ?", tenant.ID, "late").Count(&logged)
 	if logged != 0 {

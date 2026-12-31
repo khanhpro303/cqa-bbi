@@ -56,6 +56,8 @@ describe('what an entry says', () => {
     ['channel.toggle_auto_reply', "Channel 'BBI Shop': auto_reply true→false", { subject: 'BBI Shop', text: 'Đã tắt chatbot.', tone: 'warning' }],
     ['channel.purge_conversations', 'Purged all conversations: BBI (cũ) (12 conversations, 3400 messages)', { subject: 'BBI (cũ)', text: 'Đã xoá 12 hội thoại và 3.400 tin nhắn.' }],
     ['campaign.status_changed', "Chiến dịch 'Tết': trạng thái draft→active", { subject: 'Tết', text: 'Từ Nháp sang Đang chạy.' }],
+    ['campaign.send_now', 'Gửi chiến dịch ngay: 3 thành công, 0 lỗi', { text: 'Gửi chiến dịch ngay: 3 thành công, 0 lỗi' }],
+    ['campaign.send_now', 'Gửi chiến dịch ngay: 3 thành công, 0 lỗi, 2 AI giữ lại', { text: 'Gửi chiến dịch ngay: 3 thành công, 0 lỗi, 2 AI giữ lại', tone: 'warning' }],
     ['campaign.auto_paused', "Chiến dịch 'Tết' tự chuyển sang tạm dừng: kênh gửi đã bị xoá", { subject: 'Tết', text: 'Kênh gửi đã bị xoá.' }],
     ['mcp.revoked', 'Thu hồi kết nối MCP: Claude của Lan', { subject: 'Claude của Lan' }],
     ['crm_group.create', "Tạo nhóm GMF 'Đại lý Huế' (zalo_group_id=g1, nội bộ=false, khách=KH01)", { subject: 'Đại lý Huế', text: 'Khách KH01.' }],

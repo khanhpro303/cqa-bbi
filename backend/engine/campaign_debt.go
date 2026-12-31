@@ -352,6 +352,7 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 		}
 		if delivered {
 			run.SentCount++
+			b.delivered = append(b.delivered, code)
 		}
 		if err != nil {
 			if errors.Is(err, errOfferDestinationChanged) {

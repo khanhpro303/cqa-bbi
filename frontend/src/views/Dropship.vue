@@ -502,9 +502,9 @@
             variant="tonal"
             prepend-icon="mdi-book-refresh"
             :loading="busyAccountingId === selectedShipment.id"
-            @click="refreshAccounting(selectedShipment)"
+            @click="selectedShipment.debt_state === 'qr_held' ? (heldShipment = selectedShipment) : refreshAccounting(selectedShipment)"
           >
-            {{ t('dropship_accounting_refresh') }}
+            {{ t(selectedShipment.debt_state === 'qr_held' ? 'dropship_send_held_qr' : 'dropship_accounting_refresh') }}
           </v-btn>
           <v-btn
             v-if="accounting.enabled && isAdmin && canMarkPaid(selectedShipment)"
@@ -571,6 +571,13 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <HeldSendDialog
+      :model-value="!!heldShipment"
+      :what="t('dropship_held_what', { amount: money(heldShipment?.debt_amount), code: heldShipment?.customer_code })"
+      @update:model-value="open => { if (!open) heldShipment = null }"
+      @send="sendHeldQr"
+    />
 
     <v-dialog v-model="paymentDialog" max-width="480">
       <v-card>
@@ -642,6 +649,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
+import HeldSendDialog from '../components/agent-memory/HeldSendDialog.vue'
 import CarrierLogo from '../components/CarrierLogo.vue'
 import AccountingSettingsCard from '../components/dropship/AccountingSettingsCard.vue'
 import BookingSection from '../components/dropship/BookingSection.vue'
@@ -1245,7 +1253,7 @@ onUnmounted(() => freshTimers.forEach(timer => clearTimeout(timer)))
 
 // Escape closes the detail sheet, as it does a dialog.
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !shareOpen.value) detailOpen.value = false
+  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !heldShipment.value && !shareOpen.value) detailOpen.value = false
 }
 watch(detailOpen, open => {
   if (open) window.addEventListener('keydown', closeOnEscape)
@@ -1621,19 +1629,28 @@ async function runConnectionAction(provider: Provider, action: string, input: Re
 }
 
 const accountingReviewStates = new Set([
-  'expense_check', 'expense_review', 'receipt_check', 'receipt_review', 'qr_debt_changed', 'qr_recipient_review',
+  'expense_check', 'expense_review', 'receipt_check', 'receipt_review', 'qr_debt_changed', 'qr_recipient_review', 'qr_held',
 ])
 
 function canRefreshAccounting(shipment: Shipment) {
   return accounting.enabled && isAdmin.value && !shipment.sandbox && accountingReviewStates.has(shipment.debt_state)
 }
 
+/** Asked about: the AI held its VietQR (qr_held). */
+const heldShipment = ref<Shipment | null>(null)
+function sendHeldQr() {
+  const shipment = heldShipment.value
+  heldShipment.value = null
+  if (shipment) refreshAccounting(shipment)
+}
+
 async function refreshAccounting(shipment: Shipment) {
   busyAccountingId.value = shipment.id
+  const held = shipment.debt_state === 'qr_held'
   try {
     await api.post(`${baseURL.value}/shipments/${shipment.id}/accounting/refresh`)
     await loadShipments()
-    notify(t('dropship_accounting_refreshed'))
+    notify(t(held ? 'dropship_held_qr_queued' : 'dropship_accounting_refreshed'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
   } finally {
@@ -1685,7 +1702,7 @@ function vietnamToday() {
 }
 
 function canMarkPaid(shipment: Shipment) {
-  return ['qr_sent', 'qr_queued', 'qr_unconfirmed', 'qr_recipient_review'].includes(shipment.debt_state)
+  return ['qr_sent', 'qr_queued', 'qr_unconfirmed', 'qr_recipient_review', 'qr_held'].includes(shipment.debt_state)
 }
 
 function openPayment(shipment: Shipment) {

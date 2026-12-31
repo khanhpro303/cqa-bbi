@@ -134,9 +134,23 @@ export async function deleteCampaign(id: string): Promise<void> {
   await api.delete(`${base()}/${id}`)
 }
 
-export async function sendNow(id: string, personalized = false): Promise<{ sent: number; fail: number }> {
-  const { data } = await api.post<{ sent: number; fail: number }>(`${base()}/${id}/send-now`, undefined, personalized ? { timeout: 240_000 } : undefined)
-  return { sent: data.sent, fail: data.fail ?? 0 }
+// held: how many sends the AI held because of what staff taught it.
+export interface CampaignSendResult { sent: number; fail: number; held: number }
+
+// The AI checks each customer first, so a send to many takes a while.
+async function postSend(path: string): Promise<CampaignSendResult> {
+  const { data } = await api.post<{ sent: number; fail?: number; held?: number }>(path, undefined, { timeout: 240_000 })
+  return { sent: data.sent, fail: data.fail ?? 0, held: data.held ?? 0 }
+}
+
+export function sendNow(id: string): Promise<CampaignSendResult> {
+  return postSend(`${base()}/${id}/send-now`)
+}
+
+// sendHeld sends a one-time campaign to the customers the AI held, once a
+// person has decided it should go.
+export function sendHeld(id: string): Promise<CampaignSendResult> {
+  return postSend(`${base()}/${id}/send-now?held=true`)
 }
 
 export async function getStats(

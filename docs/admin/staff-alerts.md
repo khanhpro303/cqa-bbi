@@ -11,6 +11,7 @@ Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân
 | Vấn đề nghiêm trọng khi tóm tắt phiên chat | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định | Nhóm Zalo › Gửi cảnh báo vấn đề từ tóm tắt phiên | Bật |
 | Việc nội bộ mới | Người phụ trách, nhân viên của luồng, hoặc nhóm của luồng | Việc nội bộ › Báo việc nội bộ mới | Tắt |
 | Bản nháp Internbot | Nhóm giám thị | Chung › Internbot | Theo cài đặt Internbot |
+| [AI giữ lại tin tự động gửi khách](./agent-memory-permissions.md#ai-da-chan) | Nhóm bàn giao, không có nhóm thì nơi chuyển tiếp mặc định | Dùng chung cài đặt bàn giao, chưa đặt thì chỉ xem được ở tab AI đã chặn | Bật |
 | Chiến dịch gửi lỗi | Nhóm cảnh báo chiến dịch | Nhóm Zalo › Cảnh báo chiến dịch | Tắt |
 
 Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.

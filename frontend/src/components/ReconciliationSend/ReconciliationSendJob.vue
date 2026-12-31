@@ -112,6 +112,19 @@
             >
               Gửi lại {{ retryable }} khách lỗi/bỏ qua
             </v-btn>
+            <v-btn
+              v-if="canEdit && heldRows > 0"
+              color="warning"
+              variant="tonal"
+              size="small"
+              prepend-icon="mdi-hand-back-left-outline"
+              :loading="starting === 'held'"
+              :disabled="running"
+              data-testid="recsend-held"
+              @click="heldConfirm = true"
+            >
+              {{ $t('amem_held_waiting', { count: heldRows }) }}
+            </v-btn>
           </div>
           <SendRows :rows="rows" :loading="rowsLoading" />
           <p class="text-caption text-medium-emphasis mt-2 mb-0">
@@ -164,6 +177,8 @@
       </div>
     </v-card>
 
+    <HeldSendDialog v-model="heldConfirm" :what="$t('amem_held_customers', { count: heldRows })" @send="start('retry', selectedRound, true)" />
+
     <v-dialog v-model="confirmNow" max-width="520">
       <v-card>
         <v-card-title class="text-h6">Gửi đối soát ngay?</v-card-title>
@@ -186,6 +201,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import HeldSendDialog from '../agent-memory/HeldSendDialog.vue'
 import SendRows from './RecSendRows.vue'
 import {
   SEND_STATUS, describeRecSchedule, formatDay, formatPeriod, formatRunAt, messageModeLabel, monthsBackLabel,
@@ -197,7 +213,7 @@ const props = defineProps<{ job: any; tenantId: string }>()
 const emit = defineEmits<{ updated: [job: any] }>()
 const authStore = useAuthStore()
 
-interface Round { occurrence: string; check: boolean; period: string; counts: Record<string, number>; last_at: string }
+interface Round { occurrence: string; check: boolean; period: string; counts: Record<string, number>; held?: number; last_at: string }
 interface Overview {
   running: boolean; source_ready: boolean; timezone: string; config?: RecConfig; config_error?: string
   next_runs?: RunPlan[]; rounds: Round[]; latest_check: Round | null
@@ -247,10 +263,14 @@ const roundItems = computed(() => rounds.value.map(r => {
 }))
 
 const currentRound = computed(() => rounds.value.find(r => r.occurrence === selectedRound.value) || rounds.value[0] || null)
+// What the AI held (engine.HeldReasonCode) waits for a person, apart from the
+// customers a plain retry sends to again.
+const heldRows = computed(() => currentRound.value?.held || 0)
 const retryable = computed(() => {
   const c = currentRound.value?.counts || {}
-  return (c.failed || 0) + (c.skipped || 0)
+  return Math.max(0, (c.failed || 0) + (c.skipped || 0) - heldRows.value)
 })
+const heldConfirm = ref(false)
 
 const tiles = computed(() => {
   const c = rounds.value[0]?.counts || {}
@@ -259,7 +279,7 @@ const tiles = computed(() => {
     { key: 'sent', label: 'Đã gửi', value: c.sent || 0, hint, ...pick('sent') },
     { key: 'unconfirmed', label: 'Chưa xác nhận', value: c.unconfirmed || 0, hint: 'Cần xem trên Zalo', ...pick('unconfirmed') },
     { key: 'failed', label: 'Lỗi', value: c.failed || 0, hint: 'Gửi lại được', ...pick('failed') },
-    { key: 'skipped', label: 'Bỏ qua', value: c.skipped || 0, hint: 'Thiếu file hoặc chưa đủ điều kiện', ...pick('skipped') },
+    { key: 'skipped', label: 'Bỏ qua', value: c.skipped || 0, hint: c.skipped && rounds.value[0]?.held ? `AI giữ lại ${rounds.value[0].held} khách` : 'Thiếu file hoặc chưa đủ điều kiện', ...pick('skipped') },
   ]
 })
 function pick(status: string) {
@@ -330,11 +350,11 @@ async function loadCheckRows() {
 watch(selectedRound, loadRows)
 watch(tab, t => { if (t === 'check') loadCheckRows() })
 
-async function start(mode: 'now' | 'check' | 'retry', occurrence = '') {
-  starting.value = mode
+async function start(mode: 'now' | 'check' | 'retry', occurrence = '', held = false) {
+  starting.value = held ? 'held' : mode
   startMessage.value = ''
   try {
-    await api.post(`${base()}/reconciliation-send/run`, { mode, occurrence })
+    await api.post(`${base()}/reconciliation-send/run`, held ? { mode, occurrence, held } : { mode, occurrence })
     startMessageType.value = 'success'
     startMessage.value = mode === 'check'
       ? 'Đang kiểm tra từng khách (không gửi gì). Kết quả ở tab "Kiểm tra gần nhất".'

@@ -1,0 +1,10 @@
+{
+  "amem_guard_kind_campaign_broadcast": "Broadcast",
+  "amem_guard_kind_campaign_debt": "Nhắc công nợ",
+  "amem_guard_kind_campaign_offer": "Gửi ưu đãi",
+  "amem_guard_kind_dropship_fee": "Phí dropship",
+  "amem_guard_kind_order_debt": "Nhắc nợ khi xác nhận đơn",
+  "amem_guard_kind_order_follow_up": "Chăm sóc sau đơn",
+  "amem_guard_kind_reconciliation": "Gửi đối soát",
+  "amem_guard_kind_sales_opening": "Chào hàng trước"
+}

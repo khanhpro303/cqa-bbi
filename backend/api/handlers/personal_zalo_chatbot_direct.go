@@ -147,6 +147,10 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// Their own chat with the bot: the long-term memory is theirs.
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
+		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser {
+			// An Internbot answers them in their own chat: so is it there.
+			permissions.MemoryStaff = &engine.MemoryStaff{StaffID: identity.ID, UserID: identity.StaffUserID}
+		}
 		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && slices.ContainsFunc(internbotStaffTools, plan.Allows) {
 			permissions.StaffMessage = &engine.StaffMessage{UserID: identity.StaffUserID, TurnID: dongNghiepTurnID(req), TurnAt: personalZaloTurnStart(req)}
 		}
@@ -174,7 +178,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		if err != nil {
 			return grant, err
 		}
-		if permissions.HasStaffIdentity() {
+		if _, _, ok := permissions.MemoryOwner(); ok {
 			grant.staffMemory = agentmemory.PromptBlock(ctx, &permissions, agentmemory.TurnScope{
 				CustomerCodes:  permissions.CustomerCodes,
 				GuidesOnDemand: plan.GuidesOnDemand() && permissions.AgentGuideID != "",

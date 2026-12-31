@@ -66,6 +66,7 @@
               </v-col>
               <v-col cols="12" sm="6">
                 <UserSelect
+                  :key="`${item.id}:${keptLinks}`"
                   :model-value="item.user_id || null"
                   :items="userOptions"
                   :aria-label="$t('users_whitelist_col_system_user')"
@@ -162,6 +163,7 @@
         <v-btn variant="text" @click="emit('update:modelValue', false)">{{ $t('cm_close') }}</v-btn>
       </v-card-actions>
     </v-card>
+    <WhitelistHandoverDialog :handover="handover" @answer="answerHandover" />
     <v-snackbar v-model="saved" color="success" timeout="2500">{{ savedText || $t('cc_saved') }}</v-snackbar>
   </v-dialog>
 </template>
@@ -173,7 +175,9 @@ import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import UserSelect from '../users/UserSelect.vue'
+import WhitelistHandoverDialog from '../users/WhitelistHandoverDialog.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import { useWhitelistLink } from '../../composables/useWhitelistLink'
 import { buildSystemUserOptions, matchesFoldedSearch, type CaseChannel } from './labels'
 
 type Mapping = { zalo_user_id: string; user_id: string }
@@ -249,15 +253,23 @@ async function loadWhitelistAndUsers() {
   }
 }
 
+const { handover, answerHandover, linkWhitelist } = useWhitelistLink()
+/** Redraws the pickers when a link was taken back, so they show the user it still has. */
+const keptLinks = ref(0)
+
 async function mapWhitelistUser(item: WhitelistEntry, nextUserId: string | null) {
   const userId = (nextUserId || '').trim()
   if (userId === (item.user_id || '')) return
   savingWhitelist.value = { ...savingWhitelist.value, [item.id]: true }
   error.value = ''
   try {
-    const { data } = await api.put(`/tenants/${props.tenantId}/zalo-whitelist/${item.id}/user`, {
-      user_id: userId,
-    })
+    const user = users.value.find(u => u.user_id === userId)
+    const data = await linkWhitelist(`/tenants/${props.tenantId}/zalo-whitelist/${item.id}/user`, userId,
+      { zalo: item.name, user: user?.name || user?.email || '' })
+    if (!data) {
+      keptLinks.value++
+      return
+    }
     const idx = whitelist.value.findIndex(w => w.id === item.id)
     if (idx !== -1) {
       whitelist.value[idx] = { ...whitelist.value[idx], ...data, user_id: userId }

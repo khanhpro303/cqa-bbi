@@ -111,29 +111,20 @@ func campaignOfferAudience(ctx context.Context, cfg *config.Config, group models
 	if err != nil {
 		return product, nil, err
 	}
-	var accounts []models.CachedCustomer
-	if err := query.Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", group.TenantID, codes).
-		Order("updated_at DESC, id ASC").Find(&accounts).Error; err != nil {
+	names, err := db.CustomerNames(ctx, group.TenantID, codes)
+	if err != nil {
 		return product, nil, err
-	}
-	names := make(map[string]string, len(accounts))
-	for _, account := range accounts {
-		code := offerdata.NormalizeCustomerCode(account.MA)
-		if names[code] == "" {
-			names[code] = strings.Join(strings.Fields(account.HO_VA_TEN), " ")
-		}
 	}
 	for _, code := range codes {
 		insights, found := match.Customers[code]
 		if !found {
 			insights.Reason = "no_history_in_window"
 		}
-		name := names[code]
-		if name == "" {
-			name = code
-			if insights.Eligible && strings.Contains(offer.GreetingTemplate, "{{name}}") {
-				insights.Eligible, insights.Reason = false, "customer_name_unavailable"
-			}
+		name := code
+		if known := names[code]; len(known) > 0 {
+			name = known[0]
+		} else if insights.Eligible && strings.Contains(offer.GreetingTemplate, "{{name}}") {
+			insights.Eligible, insights.Reason = false, "customer_name_unavailable"
 		}
 		customers = append(customers, campaignOfferCustomer{Code: code, Name: name, Eligible: insights.Eligible, Reason: insights.Reason, match: insights})
 	}
@@ -206,9 +197,11 @@ func (w *campaignOfferWriter) profile(ctx context.Context, code string) (offerPr
 	if profileChannelID == "" {
 		profileChannelID = w.channelID
 	}
+	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
 	err := db.DB.WithContext(ctx).Select("profile").
-		Where("tenant_id = ? AND customer_code = ? AND (subject_type = ? OR (subject_type = ? AND subject_id = ? AND channel_id = ?))",
-			w.group.TenantID, code, "user", "group", w.group.ZaloGroupID, profileChannelID).
+		Where("tenant_id = ? AND (subject_type = ? OR (subject_type = ? AND subject_id = ? AND channel_id = ?))",
+			w.group.TenantID, "user", "group", w.group.ZaloGroupID, profileChannelID).
+		Where(matches, codeArgs...).
 		Order("last_session_at DESC, updated_at DESC").First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return profile, nil
@@ -420,6 +413,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 		}
 		if delivered {
 			run.SentCount++
+			b.delivered = append(b.delivered, customer.Code)
 			initialSent = initialSent || step == 0
 		}
 		if err != nil {

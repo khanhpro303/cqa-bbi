@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import HeldSendDialog from '../components/agent-memory/HeldSendDialog.vue'
 import Dropship from '../views/Dropship.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn(), role: 'member' }))
@@ -39,6 +40,7 @@ function mountDropship() {
       renderStubDefaultSlot: true,
       stubs: {
         ShipmentCard: false,
+        ShipmentDetail: false,
         ConnectionCard: false,
         BookingSummary: false,
         VAutocomplete: SelectStub,
@@ -223,6 +225,35 @@ it.each(['qr_sent', 'qr_recipient_review'])('requires exact payment details from
     expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-fixture/dropship/shipments/payment-fixture/paid', {
       payment_ref: 'TX-100', payment_account_suffix: 'AB98', amount: 25000, payment_date: '2020-01-04',
     })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('sends a VietQR the AI held only after a person confirms', async () => {
+  mocks.role = 'owner'
+  const shipment = { id: 'held-fixture', provider: 'ghn', state: 'created', debt_state: 'qr_held', debt_amount: 25000, customer_code: 'S084' }
+  mocks.get.mockImplementation(async (url: string) => ({
+    data: url.endsWith('/shipments')
+      ? { shipments: [shipment] }
+      : url.endsWith('/accounting') ? { enabled: true, branch_field: 'branch_id', branch_id: 12 } : {},
+  }))
+  mocks.post.mockResolvedValue({ data: {} })
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountDropship()
+
+  try {
+    await flushPromises()
+    await wrapper.get('.shipment-card').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'dropship_send_held_qr')!.trigger('click')
+    expect(mocks.post).not.toHaveBeenCalled()
+    const question = wrapper.getComponent(HeldSendDialog)
+    expect(question.props('modelValue')).toBe(true)
+    question.vm.$emit('send')
+    await flushPromises()
+    expect(question.props('modelValue')).toBe(false)
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-fixture/dropship/shipments/held-fixture/accounting/refresh')
   } finally {
     wrapper.unmount()
   }

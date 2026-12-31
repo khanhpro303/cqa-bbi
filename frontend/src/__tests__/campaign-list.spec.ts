@@ -20,6 +20,7 @@ const apiMock = vi.hoisted(() => ({
 const campaignsApiMock = vi.hoisted(() => ({
   listCampaigns: vi.fn(),
   sendNow: vi.fn(),
+  sendHeld: vi.fn(),
   setCampaignStatus: vi.fn(),
   deleteCampaign: vi.fn(),
 }))
@@ -406,6 +407,39 @@ describe('CampaignList table UI/UX', () => {
       await flushPromises()
       expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
       expect(wrapper.findAll('tr.campaign-row')).toHaveLength(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('sends to the customers the AI held only after a person confirms', async () => {
+    const once = { id: 'seg-once', groupId: 'grp-1', groupName: 'Shop Thuần', scheduleKind: 'once' as const }
+    const held: Campaign = { ...sampleCampaigns[1]!, segments: [{ ...once, heldCount: 2 }, { ...once, id: 'seg-2', heldCount: 1 }] }
+    const wrapper = await mountCampaignList([held, sampleCampaigns[2]!])
+    try {
+      expect(wrapper.find('[data-testid="campaign-held-cmp-offer"]').exists()).toBe(false)
+      const button = wrapper.get('[data-testid="campaign-held-cmp-debt"]')
+      expect(button.text()).toBe('AI đang giữ 3 khách · Gửi lại')
+      await button.trigger('click')
+      expect(campaignsApiMock.sendHeld).not.toHaveBeenCalled()
+      campaignsApiMock.sendHeld.mockResolvedValueOnce({ sent: 3, fail: 0, held: 0 })
+      await wrapper.get('[data-testid="held-send"]').trigger('click')
+      await flushPromises()
+      expect(campaignsApiMock.sendHeld).toHaveBeenCalledWith('cmp-debt')
+      expect(campaignsApiMock.sendNow).not.toHaveBeenCalled()
+      expect(wrapper.emitted('notify')).toEqual([['Đã gửi 3 tin', 'success']])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('tells how many messages the AI held back', async () => {
+    const wrapper = await mountCampaignList([{ ...sampleCampaigns[0]!, followUp: undefined }])
+    try {
+      campaignsApiMock.sendNow.mockResolvedValueOnce({ sent: 4, fail: 1, held: 2 })
+      await wrapper.get('button[data-icon="mdi-send"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.emitted('notify')).toEqual([['Đã gửi 4 tin, AI giữ lại 2 tin. 1 lượt gửi lỗi.', 'warning']])
     } finally {
       wrapper.unmount()
     }

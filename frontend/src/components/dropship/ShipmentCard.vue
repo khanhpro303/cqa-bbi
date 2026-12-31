@@ -171,7 +171,7 @@ function statusLabel(state: string) {
 
 function debtColor(state: string) {
   if (state === 'paid') return 'success'
-  if (state === 'qr_sent' || state === 'qr_unconfirmed' || state === 'qr_debt_changed') return 'warning'
+  if (state === 'qr_sent' || state === 'qr_unconfirmed' || state === 'qr_debt_changed' || state === 'qr_held') return 'warning'
   if (state.endsWith('_review')) return 'error'
   if (state.endsWith('_check') || state.endsWith('_queued')) return 'info'
   return 'grey'

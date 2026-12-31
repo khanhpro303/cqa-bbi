@@ -42,7 +42,7 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 		// they may read is checked against their pages at each call.
 		add([]string{ToolAppRead})
 	}
-	if p.HasStaffIdentity() {
+	if _, _, ok := p.MemoryOwner(); ok {
 		add(MemoryTools)
 	}
 	if p.InStaffInbox() {

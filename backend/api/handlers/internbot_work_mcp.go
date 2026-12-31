@@ -15,8 +15,9 @@ import (
 // Internbot, signed as StaffMessage like an email to a customer
 // (internbotStaffCaller): find and progress, really read and written, by the
 // rules of Đồng nghiệp. Assigning work and reminding of it need a bot that may
-// write to people first, which an Internbot does not. The app's data, internal
-// groups and long-term memory stay with Đồng nghiệp's own chat too.
+// write to people first, which an Internbot does not. The app's data and
+// internal groups stay with Đồng nghiệp's own chat too; the long-term memory
+// does not (engine.GroupPermissionContext.MemoryStaff).
 
 var internbotWorkTools = []string{agents.ToolInternalWorkFind, agents.ToolInternalWorkProgress}
 

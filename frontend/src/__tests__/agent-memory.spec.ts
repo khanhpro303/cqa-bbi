@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
@@ -90,6 +91,20 @@ describe('AgentMemoryList', () => {
     expect(mocks.get.mock.calls.filter(([url]) => url === '/tenants/t1/agent-memories')).toHaveLength(2)
   })
 
+  it('says at once when a saved memory will not hold automatic messages', async () => {
+    mocks.get.mockResolvedValue({ data: { data: [], total: 0, manager: false } })
+    mocks.post.mockResolvedValue({ data: { data: memory(), ignored_codes: ['chị Thuần'], guard_gap: true, guard_gap_codes: ['S085'] } })
+    const wrapper = shallowMount(AgentMemoryList, { props: { tenantId: 't1' }, global })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditor()
+    vm.editor.form.content = 'Không nhắc nợ trước 9h'
+    await vm.save()
+    expect(vm.snack).toMatchObject({ color: 'warning', show: true })
+    expect(vm.snack.text).toContain('amem_ignored_codes:{"codes":"chị Thuần"}')
+    expect(vm.snack.text).toContain('amem_guard_gap_codes:{"codes":"S085"}')
+  })
+
   it('shows why a save was refused', async () => {
     mocks.get.mockResolvedValue({ data: { data: [], total: 0, manager: false } })
     mocks.post.mockRejectedValue({ response: { data: { error: 'company_scope_requires_admin' } } })
@@ -123,6 +138,13 @@ describe('AgentGuardDecisions', () => {
 })
 
 describe('agent memory strings', () => {
+  // The warning on Zalo names an automatic message as the page does. After
+  // changing one: npx vitest run src/__tests__/agent-memory.spec.ts -u
+  it('names the automatic messages for the warning too', async () => {
+    const names = Object.fromEntries(Object.entries(vi_).filter(([key]) => key.startsWith('amem_guard_kind_')).sort(([a], [b]) => (a < b ? -1 : 1)))
+    await expect(`${JSON.stringify(names, null, 2)}\n`).toMatchFileSnapshot(resolve(__dirname, '../../../backend/engine/action_guard_words.json'))
+  })
+
   it('has every key in both languages', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(vi_).sort())
   })

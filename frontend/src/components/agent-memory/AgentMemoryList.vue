@@ -115,7 +115,7 @@
       </v-card>
     </v-dialog>
 
-    <v-snackbar v-model="snack.show" :color="snack.color" timeout="2500">{{ snack.text }}</v-snackbar>
+    <v-snackbar v-model="snack.show" :color="snack.color" :timeout="snack.color === 'warning' ? 9000 : 2500">{{ snack.text }}</v-snackbar>
   </div>
 </template>
 
@@ -230,9 +230,13 @@ async function save() {
   try {
     const res = await saveMemory(props.tenantId, { ...editor.form, content: editor.form.content.trim() }, editor.id || undefined)
     editor.open = false
-    const ignored = res.ignored_topics || []
-    notify(ignored.length ? t('amem_ignored_topics', { topics: ignored.join(', ') }) : res.existing ? t('amem_already_known') : t('amem_saved'),
-      ignored.length ? 'warning' : 'success')
+    const problems = [
+      res.ignored_topics?.length ? t('amem_ignored_topics', { topics: res.ignored_topics.join(', ') }) : '',
+      res.ignored_codes?.length ? t('amem_ignored_codes', { codes: res.ignored_codes.join(', ') }) : '',
+      res.guard_gap ? (res.guard_gap_codes?.length ? t('amem_guard_gap_codes', { codes: res.guard_gap_codes.join(', ') }) : t('amem_guard_gap')) : '',
+    ].filter(Boolean)
+    const saved = res.existing ? t('amem_already_known') : t('amem_saved')
+    notify([saved, ...problems].join(' '), problems.length ? 'warning' : 'success')
     await load()
   } catch (err) {
     editor.error = t(memoryErrorKey(err))

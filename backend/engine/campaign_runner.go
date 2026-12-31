@@ -8,7 +8,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 // Sentinel errors so HTTP callers can map to the same status codes/payloads the
@@ -52,23 +55,44 @@ type campaignBroadcast struct {
 	cfg               *config.Config
 	manual            bool
 	offerImagesLoaded bool
-	// held are the sends of the current segment the action guard held
-	// (CheckAction); staff are warned about them once the segment is done.
-	held []HeldAction
+	// held are the sends the action guard held (CheckAction) and staff were not
+	// warned about yet; segmentID is the segment being fired.
+	held      []HeldAction
+	segmentID string
+	// resending: a person chose to send what the guard held (SendHeldCampaign);
+	// heldCodes are the customers it held in the segment being fired, delivered
+	// those who got their message in it.
+	resending bool
+	heldCodes []string
+	delivered []string
+	// textSent: the group message of the segment being fired went out, with or
+	// without all of its images.
+	textSent bool
 }
 
 var errSendHeld = errors.New("send_held")
 
 // guard asks the action guard about one send of the campaign and returns nil
 // when it may go. errSendHeld: it is not sent and not counted as failed, stays
-// for the next run, and staff hear about it (fireSegment).
+// for the next run or, on a one-time segment, for somebody to send
+// (SendHeldCampaign), and staff hear about it (fireSegment).
 // errOfferDestinationChanged: the campaign or its channel was deleted, so
 // nothing more is sent.
 func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) error {
-	d := CheckAction(ctx, ActionCheck{
+	check := ActionCheck{
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
-		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
-	})
+		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, GroupName: group.Name, CustomerCodes: codes, At: time.Now(), Text: text,
+	}
+	var d ActionDecision
+	if b.resending {
+		// What was held goes: a person decided. The segment's other customers
+		// had their turn, or were never asked about.
+		if kind != ActionCampaignBroadcast && !slices.ContainsFunc(codes, func(c string) bool { return hasCustomerCode(b.heldCodes, c) }) {
+			return errSendHeld
+		}
+	} else {
+		d = CheckAction(ctx, check)
+	}
 	// The check can take long. A campaign deleted meanwhile keeps no record of it.
 	if campaignDeleted(b.campaign.ID) {
 		if d.DecisionID != "" {
@@ -85,13 +109,18 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 		return nil
 	}
 	log.Printf("[campaign] %s: AI held %s for %v: %s", b.campaign.ID, kind, codes, d.Reason)
-	b.held = append(b.held, HeldAction{Check: ActionCheck{
-		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
-	}, Decision: d})
+	b.held = append(b.held, HeldAction{Check: check, Decision: d, segmentID: b.segmentID})
 	return errSendHeld
 }
 
-// warnHeld tells staff about the sends the guard held in this segment.
+// hasCustomerCode compares codes as the CRM links them, with or without a name
+// ("S084 - Chợ Bảo Hộ").
+func hasCustomerCode(codes []string, code string) bool {
+	code = offerdata.NormalizeCustomerCode(code)
+	return slices.ContainsFunc(codes, func(c string) bool { return offerdata.NormalizeCustomerCode(c) == code })
+}
+
+// warnHeld tells staff about the sends the guard held, in one message.
 func (b *campaignBroadcast) warnHeld(ctx context.Context) {
 	if len(b.held) == 0 {
 		return
@@ -101,7 +130,47 @@ func (b *campaignBroadcast) warnHeld(ctx context.Context) {
 	if campaignDeleted(b.campaign.ID) {
 		return
 	}
-	NotifyActionsHeld(context.WithoutCancel(ctx), *b.channel, held)
+	NotifyActionsHeld(ctx, held)
+}
+
+// heldWarnings collects what the segments of one campaign hold: the scheduler
+// fires each as a job of its own, and staff get one warning for all of them.
+var heldWarnings = struct {
+	sync.Mutex
+	waiting map[string]*campaignBroadcast // by campaign
+}{waiting: map[string]*campaignBroadcast{}}
+
+// heldWarningWait is how long the first segment that holds something waits for
+// the others of the same tick (a variable for tests). A restart in that time
+// loses the warning, not the decisions: the "AI đã chặn" tab has them.
+var heldWarningWait = time.Minute
+
+// warnHeldTogether is warnHeld for one of several segments that fire at once.
+func (b *campaignBroadcast) warnHeldTogether() {
+	if len(b.held) == 0 {
+		return
+	}
+	id, held := b.campaign.ID, b.held
+	b.held = nil
+	heldWarnings.Lock()
+	defer heldWarnings.Unlock()
+	if w := heldWarnings.waiting[id]; w != nil {
+		w.held = append(w.held, held...)
+		return
+	}
+	heldWarnings.waiting[id] = &campaignBroadcast{campaign: b.campaign, held: held}
+	time.AfterFunc(heldWarningWait, func() { flushHeldWarning(id) })
+}
+
+func flushHeldWarning(campaignID string) {
+	heldWarnings.Lock()
+	w := heldWarnings.waiting[campaignID]
+	delete(heldWarnings.waiting, campaignID)
+	heldWarnings.Unlock()
+	if w == nil {
+		return
+	}
+	w.warnHeld(context.Background())
 }
 
 // prepareCampaignBroadcast loads the campaign + segments, runs the channel guard
@@ -199,8 +268,10 @@ func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, 
 // fireSegment sends the campaign content to one segment's GMF group and writes a
 // CampaignRun row. Mirrors the inner loop of the original SendNow handler. It
 // returns the run for failure alerts and whether it completed with only rejected debt codes.
+// What the guard held is left in b.held for the caller to warn about.
 func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (models.CampaignRun, bool) {
 	completedWithRejectedCodes := false
+	b.segmentID, b.heldCodes, b.delivered, b.textSent = seg.ID, seg.HeldCodes, nil, false
 	run := models.CampaignRun{
 		ID:         uuid.New().String(),
 		TenantID:   b.tenantID,
@@ -243,8 +314,8 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		// (main or reminder) — see applyMentions.
 		tags := b.buildMentionTags(ctx, group, seg)
 		// Last, so that nothing slow stands between it and the send.
-		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) != nil {
-			run.Status = "skipped"
+		if err := b.guard(ctx, ActionCampaignBroadcast, group, codes, content); err != nil {
+			skipBroadcast(&run, err)
 			break
 		}
 		content = applyMentions(content, tags, b.campaign.MentionPlacement, b.campaign.MentionGreeting)
@@ -254,7 +325,14 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 			run.Status, run.SentCount = "success", 1
 		}
 	}
-	b.warnHeld(ctx)
+	var heldCodes []string
+	for _, h := range b.held {
+		if h.segmentID == seg.ID {
+			run.HeldCount++
+			heldCodes = append(heldCodes, h.Check.CustomerCodes...)
+		}
+	}
+	b.recordHeld(seg, run, heldCodes, (run.Status == "error" && !completedWithRejectedCodes) || run.ErrorMessage == errOfferDestinationChanged.Error())
 	finished := time.Now()
 	run.FinishedAt = &finished
 	if claimed == nil {
@@ -268,6 +346,52 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		log.Printf("[campaign] finalize offer run %s: %v", run.ID, err)
 	}
 	return run, completedWithRejectedCodes
+}
+
+// skipBroadcast ends the run of a message the guard did not let go.
+func skipBroadcast(run *models.CampaignRun, err error) {
+	run.Status = "skipped"
+	if !errors.Is(err, errSendHeld) {
+		run.ErrorMessage = err.Error()
+	}
+}
+
+// recordHeld keeps on the segment which of its sends wait for somebody: those
+// this run held (codes) and, when it was cut short, those of an earlier run it
+// did not get to.
+func (b *campaignBroadcast) recordHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string, cutShort bool) {
+	count, codes := b.stillHeld(seg, run, codes, cutShort)
+	if count == seg.HeldCount && slices.Equal(codes, []string(seg.HeldCodes)) {
+		return
+	}
+	held := map[string]any{"held_count": count, "held_codes": models.JSONStringSlice(codes)}
+	result := db.DB.Model(&models.CampaignSegment{}).Where("id = ?", seg.ID).UpdateColumns(held)
+	if result.Error == nil && result.RowsAffected == 0 && seg.RunAt != nil {
+		// Edited during the send: the segment has a new id.
+		result = db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND group_id = ? AND run_at = ?", seg.CampaignID, seg.GroupID, *seg.RunAt).
+			UpdateColumns(held)
+	}
+	if result.Error != nil {
+		log.Printf("[campaign] %s: record held sends of segment %s: %v", b.campaign.ID, seg.ID, result.Error)
+	}
+}
+
+func (b *campaignBroadcast) stillHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string, cutShort bool) (int, []string) {
+	if !cutShort || seg.HeldCount == 0 {
+		return run.HeldCount, codes
+	}
+	if !b.campaign.Personalized() { // one message for the group
+		if run.HeldCount > 0 || b.textSent {
+			return run.HeldCount, codes
+		}
+		return seg.HeldCount, seg.HeldCodes
+	}
+	for _, c := range seg.HeldCodes {
+		if !hasCustomerCode(b.delivered, c) && !hasCustomerCode(codes, c) {
+			codes = append(codes, c)
+		}
+	}
+	return len(codes), codes
 }
 
 // createCampaignRow inserts a row that belongs to a campaign. It returns
@@ -304,6 +428,7 @@ func (b *campaignBroadcast) sendToGroup(ctx context.Context, zaloGroupID, conten
 		if err := b.adapter.SendGroupMessage(ctx, zaloGroupID, content); err != nil {
 			return err
 		}
+		b.textSent = true
 	}
 	var imgErrs []string
 	for i, attachmentID := range attachmentIDs {
@@ -343,26 +468,73 @@ func segmentHasSuccessfulRun(tenantID, segmentID string) bool {
 // SendCampaignNow fires every segment of a campaign immediately. Used by the
 // "Gửi ngay" HTTP handler. A sent campaign becomes active (unchanged behavior).
 func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fail int, err error) {
+	result, err := sendCampaignNow(ctx, campaignID, tenantID, false)
+	return result.Sent, result.Fail, err
+}
+
+// CampaignSendResult counts the sends of a manual broadcast. Held are those the
+// AI held because of what it was taught.
+type CampaignSendResult struct{ Sent, Fail, Held int }
+
+// SendCampaign is SendCampaignNow with what the AI held.
+func SendCampaign(ctx context.Context, campaignID, tenantID string) (CampaignSendResult, error) {
+	return sendCampaignNow(ctx, campaignID, tenantID, false)
+}
+
+// SendHeldCampaign sends the one-time segments' messages to the customers the
+// last run held back, and to no other. A person decided: the guard is not
+// asked again.
+func SendHeldCampaign(ctx context.Context, campaignID, tenantID string) (CampaignSendResult, error) {
+	return sendCampaignNow(ctx, campaignID, tenantID, true)
+}
+
+// segmentsAwaiting are the segments of the campaign whose held customers wait
+// for somebody (CampaignSegment.Awaiting).
+func segmentsAwaiting(campaignID string) *gorm.DB {
+	return db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND schedule_kind = ? AND held_count > 0", campaignID, "once")
+}
+
+// customersHeld reports whether the campaign has customers who wait for
+// somebody. When it cannot tell, the campaign stays open.
+func customersHeld(campaignID string) bool {
+	var n int64
+	err := segmentsAwaiting(campaignID).Count(&n).Error
+	return err != nil || n > 0
+}
+
+func sendCampaignNow(ctx context.Context, campaignID, tenantID string, onlyHeld bool) (result CampaignSendResult, err error) {
 	b, err := prepareCampaignBroadcast(ctx, campaignID, tenantID)
 	if err != nil {
-		return 0, 0, err
+		return result, err
 	}
-	b.manual = true
+	b.manual, b.resending = true, onlyHeld
+	// One warning for the whole broadcast, also when it is cut short.
+	defer func() { b.warnHeld(ctx) }()
 
 	consumedOnce := false
 	hasFutureRun := false
+	keptHour := false
 	var failedRuns []models.CampaignRun
 	for i := range b.campaign.Segments {
 		seg := b.campaign.Segments[i]
+		if onlyHeld && seg.Awaiting() == 0 {
+			if seg.ScheduleKind == "once" {
+				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
+			} else {
+				hasFutureRun = hasFutureRun || strings.TrimSpace(seg.Cron) != ""
+			}
+			continue
+		}
 		if b.campaign.Personalized() && ctx.Err() != nil {
-			return sent, fail, ctx.Err()
+			return result, ctx.Err()
 		}
 		if campaignDeleted(campaignID) || channelDeleted(b.channel.ID) {
 			break // the remaining groups get nothing
 		}
 		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
-		sent += run.SentCount
-		fail += run.FailCount
+		result.Sent += run.SentCount
+		result.Fail += run.FailCount
+		result.Held += run.HeldCount
 		if run.Status == "error" {
 			failedRuns = append(failedRuns, run)
 		}
@@ -371,6 +543,12 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 			incomplete := run.FailCount > 0 && !completedWithRejectedCodes
 			if b.campaign.Personalized() && (incomplete || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
+				continue
+			}
+			if run.HeldCount > 0 && seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()) {
+				// Its own hour asks again. After it, or without one, the
+				// customers wait for SendHeldCampaign.
+				hasFutureRun, keptHour = true, true
 				continue
 			}
 			// Sending manually completes the one-time job: mark it consumed so the
@@ -382,16 +560,19 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		}
 	}
 	if b.campaign.Personalized() && ctx.Err() != nil {
-		return sent, fail, ctx.Err()
+		return result, ctx.Err()
 	}
 
 	// A campaign whose only schedule was a one-time send is finished once that send
-	// is consumed; one that still has recurring segments keeps running.
+	// is consumed; one that still has recurring segments, or customers the AI
+	// held, keeps running.
 	status := "active"
-	if consumedOnce && !hasFutureRun {
-		status = "done"
-	}
 	previousStatus := b.campaign.Status
+	if consumedOnce && !hasFutureRun && !customersHeld(campaignID) {
+		status = "done"
+	} else if onlyHeld {
+		status = previousStatus // its other segments are as they were
+	}
 	// Not the segments read before the send: an edit may have replaced them.
 	statusUpdate := db.DB.Model(b.campaign).Omit(clause.Associations)
 	if b.campaign.Personalized() {
@@ -406,13 +587,14 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 	statusUpdate = statusUpdate.Where("status = ?", previousStatus).
 		Where("EXISTS (?)", db.DB.Model(&models.Channel{}).Select("1").Where("id = ? AND tenant_id = ?", b.channel.ID, tenantID))
 	statusChanged := false
-	if !b.campaign.Personalized() || previousStatus != status {
+	if (!b.campaign.Personalized() && !onlyHeld) || previousStatus != status {
 		updated := statusUpdate.Updates(map[string]interface{}{"status": status, "updated_at": time.Now()})
 		statusChanged = updated.RowsAffected > 0 && previousStatus != status
 	}
 
-	// Drop any pending OneTimeJob for the once-segments we just consumed.
-	if consumedOnce || (b.campaign.Personalized() && statusChanged) {
+	// Drop any pending OneTimeJob for the once-segments we just consumed, and
+	// register those that ask again at their hour if the campaign had none.
+	if consumedOnce || ((b.campaign.Personalized() || keptHour) && statusChanged) {
 		if sched := GetDefaultScheduler(); sched != nil {
 			sched.ReloadCampaignJobs()
 		}
@@ -420,8 +602,9 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 
 	// One aggregated alert per "Gửi ngay" broadcast (no dedupe needed — this path
 	// already fires all segments in a single pass).
-	b.notifyFailures(ctx, failedRuns)
-	return sent, fail, nil
+	// Also when whoever pressed send is gone: the groups left count as failed.
+	b.notifyFailures(context.WithoutCancel(ctx), failedRuns)
+	return result, nil
 }
 
 // buildBroadcastContent joins the campaign's message text and optional link.

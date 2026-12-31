@@ -133,13 +133,28 @@ type deliveredGuides struct {
 
 const guideDeliveryTTL = 30 * time.Minute
 
+func guideDeliveryKey(permissionToken, topic string) string {
+	sum := sha256.Sum256([]byte(permissionToken))
+	return hex.EncodeToString(sum[:]) + "\x00" + topic
+}
+
+// has reports whether the turn already has topic.
+func (d *deliveredGuides) has(permissionToken, topic string) bool {
+	if permissionToken == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at, ok := d.seen[guideDeliveryKey(permissionToken, topic)]
+	return ok && time.Since(at) < guideDeliveryTTL
+}
+
 // mark records topic for the turn and reports whether it is new.
 func (d *deliveredGuides) mark(permissionToken, topic string) bool {
 	if permissionToken == "" {
 		return true
 	}
-	sum := sha256.Sum256([]byte(permissionToken))
-	key := hex.EncodeToString(sum[:]) + "\x00" + topic
+	key := guideDeliveryKey(permissionToken, topic)
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()

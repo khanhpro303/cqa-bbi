@@ -287,7 +287,7 @@ type taughtERP struct{ native.ToolServer }
 
 func (e taughtERP) CallTool(ctx context.Context, tenantID string, auth native.Auth, name string, args json.RawMessage) (native.ToolResult, error) {
 	result, err := e.ToolServer.CallTool(ctx, tenantID, auth, name, args)
-	result.Text += agentmemory.ToolAddendum([]models.AgentMemory{{Content: "Huy hay trả chậm"}})
+	result.Text += agentmemory.ToolAddendum([]models.AgentMemory{{Content: "Huy hay trả chậm"}}, 0)
 	return result, err
 }
 

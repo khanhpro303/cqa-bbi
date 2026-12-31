@@ -429,3 +429,127 @@ func TestManagersArchiveButDoNotRewritePersonalMemories(t *testing.T) {
 		t.Fatalf("manager archive: %v", err)
 	}
 }
+
+// The CRM stores codes with the customer's name ("S084 - Chợ Bảo Hộ"): what was
+// taught about S084 still guards them, also outside the group.
+func TestGuardMatchesLabelledCodes(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	if err := db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("customer_code", "S084 - Chợ Bảo Hộ").Error; err != nil {
+		t.Fatal(err)
+	}
+	nam := f.viewer(t, f.memberStaff, f.memberUser)
+	if _, err := Remember(ctx, nam, Note{Content: "S084 không nhận nhắc nợ trước 9h", CustomerCodes: []string{"S084"}, GuardsActions: true}); err != nil {
+		t.Fatal(err)
+	}
+	hold := func(context.Context, string, string, string) (string, string, error) {
+		return `{"decision":"hold","reason":"x","memory_ids":[]}`, "test", nil
+	}
+	for name, a := range map[string]engine.ActionCheck{
+		"in the group":   {CRMGroupID: f.groupID, CustomerCodes: []string{"S084 - Chợ Bảo Hộ"}},
+		"in a 1:1 chat":  {CustomerCodes: []string{"S084"}},
+		"another record": {CustomerCodes: []string{"s084 - Thuần"}},
+	} {
+		a.TenantID, a.Kind, a.At = f.tenantID, engine.ActionReconciliation, time.Now()
+		if d := CheckWith(ctx, a, hold); !d.Hold {
+			t.Errorf("%s: not held", name)
+		}
+	}
+	if d := CheckWith(ctx, engine.ActionCheck{TenantID: f.tenantID, Kind: engine.ActionReconciliation, CustomerCodes: []string{"S0845"}, At: time.Now()}, hold); d.Hold {
+		t.Error("another customer was held")
+	}
+}
+
+// The person hears when their memory will not stop automatic messages.
+func TestGuardGap(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam, lan := f.viewer(t, f.memberStaff, f.memberUser), f.viewer(t, f.adminStaff, f.adminUser)
+	personal := func(codes ...string) models.AgentMemory {
+		return models.AgentMemory{Scope: models.AgentMemoryPersonal, GuardsActions: true, CustomerCodes: codes}
+	}
+	company := personal("S084")
+	company.Scope = models.AgentMemoryCompany
+	for name, c := range map[string]struct {
+		v     Viewer
+		m     models.AgentMemory
+		gap   bool
+		codes string
+	}{
+		"Nam looks after S084":            {nam, personal("S084"), false, ""},
+		"Nam does not look after S085":    {nam, personal("S084", "S085"), true, "S085"},
+		"Lan looks after nobody":          {lan, personal("S084"), true, "S084"},
+		"Lan, about customers in general": {lan, personal(), true, ""},
+		"Nam, about customers in general": {nam, personal(), false, ""},
+		"a company memory counts for all": {lan, company, false, ""},
+	} {
+		gap, codes, err := GuardGap(ctx, c.v, c.m)
+		if err != nil || gap != c.gap || strings.Join(codes, ",") != c.codes {
+			t.Errorf("%s: gap %v %v, %v", name, gap, codes, err)
+		}
+	}
+}
+
+// Rewording a company rule through chat keeps it the company's.
+func TestReplaceKeepsScopeAndTeachingAgainExtends(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	lan := f.viewer(t, f.adminStaff, f.adminUser)
+	old, err := Remember(ctx, lan, Note{Content: "Không nhắc nợ Chủ nhật", Scope: models.AgentMemoryCompany, GuardsActions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := Remember(ctx, lan, Note{Content: "Không nhắc nợ thứ Bảy và Chủ nhật", GuardsUnsaid: true, Replaces: []string{ShortID(old.Memory.ID)}})
+	if err != nil || newer.Memory.Scope != models.AgentMemoryCompany || !newer.Memory.GuardsActions {
+		t.Fatalf("replaced = %+v, %v", newer.Memory, err)
+	}
+	plain, err := Remember(ctx, lan, Note{Content: "Không nhắn khách sau 20h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Remember(ctx, lan, Note{Content: "Không nhắn khách sau 20h", GuardsActions: true})
+	if err != nil || !again.Existing || !again.Extended || again.Memory.ID != plain.Memory.ID || !again.Memory.GuardsActions {
+		t.Fatalf("taught again with the limit = %+v, %v", again, err)
+	}
+	var row models.AgentMemory
+	if db.DB.Where("id = ?", plain.Memory.ID).Take(&row); !row.GuardsActions {
+		t.Error("the limit was not saved")
+	}
+}
+
+// A Zalo record given to somebody else keeps the old owner's memories from
+// them; the same person with another account takes them along.
+func TestRelink(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		f := seedMemoryFixture(t)
+		ctx := context.Background()
+		nam := f.viewer(t, f.memberStaff, f.memberUser)
+		saved, err := Remember(ctx, nam, Note{Content: "Báo cáo cho tôi thật ngắn"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := TaughtBeforeLink(ctx, db.DB, f.tenantID, f.memberStaff, f.adminUser); err != nil || n != 1 {
+			t.Fatalf("taught before the link: %d, %v", n, err)
+		}
+		if err := db.DB.Model(&models.ZaloWhitelist{}).Where("id = ?", f.memberStaff).Update("user_id", f.adminUser).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := Relink(ctx, db.DB, f.tenantID, f.memberStaff, f.memberUser, f.adminUser, same); err != nil {
+			t.Fatal(err)
+		}
+		Changed(f.tenantID)
+		list, err := Visible(ctx, f.viewer(t, f.memberStaff, f.adminUser))
+		if err != nil || (len(list) == 1) != same {
+			t.Errorf("same person %v: the new account sees %d memories, %v", same, len(list), err)
+		}
+		if old, _ := ViewerForUser(ctx, f.tenantID, f.memberUser); !same {
+			if list, err := Visible(ctx, old); err != nil || len(list) != 1 || list[0].ID != saved.Memory.ID {
+				t.Errorf("who taught it sees %d memories, %v", len(list), err)
+			}
+		}
+		// Settled: linking the same account again asks nothing.
+		if n, err := TaughtBeforeLink(ctx, db.DB, f.tenantID, f.memberStaff, f.adminUser); err != nil || n != 0 {
+			t.Errorf("same person %v: %d memories to settle again, %v", same, n, err)
+		}
+	}
+}

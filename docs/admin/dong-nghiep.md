@@ -55,7 +55,8 @@ Trên kênh Zalo cá nhân ở chế độ Internbot, nhân viên đã liên k�
 - Internbot không tự nhắn trước cho ai, nên giao việc mới, đặt lịch nhắc và gửi tin vào nhóm làm ở Zalo OA, Zalo cá nhân chế độ Chatbot hoặc trang **Việc nội bộ**.
 - Trích dẫn tin giao hoặc nhắc việc cũ trên kênh này thì nội dung chỉ được ghi chú vào việc. Muốn đổi trạng thái thì nhắn không trích dẫn.
 - Đơn hàng và khiếu nại trên Internbot vẫn chỉ giả lập.
-- Hỏi về nhóm nội bộ, trí nhớ dài hạn và [đọc số liệu trong app](./app-read.md) chưa có trên Internbot.
+- Nhắn “nhớ giúp anh…”, hỏi lại hoặc bỏ điều đã dạy được như chat riêng trên Zalo OA, theo đúng [quyền Trí nhớ AI](./agent-memory-permissions.md#ai-duoc-xem-va-sua).
+- Hỏi về nhóm nội bộ và [đọc số liệu trong app](./app-read.md) chưa có trên Internbot.
 - Cách bot trả lời sửa ở các prompt **Internbot: trả lời riêng nhân viên** và **Việc nội bộ: tra và báo tiến độ qua Internbot**.
 
 ## Báo tiến độ trong nhóm nội bộ {#trong-nhom}

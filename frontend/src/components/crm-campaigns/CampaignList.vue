@@ -53,6 +53,19 @@
                       <ChannelLabel v-if="channel" :channel-id="c.channelId" :name="channel" size="16" />
                       <span>{{ kind.label }}</span>
                     </div>
+                    <v-btn
+                      v-if="heldBy(c)"
+                      size="small"
+                      variant="tonal"
+                      color="warning"
+                      prepend-icon="mdi-hand-back-left-outline"
+                      class="campaign-held text-none mt-2"
+                      :loading="busyId === c.id"
+                      :data-testid="`campaign-held-${c.id}`"
+                      @click.stop="heldConfirm = c"
+                    >
+                      {{ $t('amem_held_waiting', { count: heldBy(c) }) }}
+                    </v-btn>
                   </div>
                 </div>
               </td>
@@ -162,6 +175,9 @@
       </v-card>
     </v-dialog>
 
+    <!-- Customers the AI held: a person decides -->
+    <HeldSendDialog v-model="heldConfirmOpen" :what="$t('amem_held_customers', { count: heldConfirm ? heldBy(heldConfirm) : 0 })" @send="confirmSendHeld" />
+
     <!-- Send-before-scheduled-time warning (chỉ với lượt gửi 1 lần chưa tới hẹn) -->
     <v-dialog v-model="sendConfirmOpen" max-width="460">
       <v-card class="cqa-dialog">
@@ -207,12 +223,14 @@ import ChannelLabel from '../channels/ChannelLabel.vue'
 import { foldSearchText } from '../chat-memory/labels'
 import StatusTiles, { type StatusTile } from '../StatusTiles.vue'
 import { useChannelDirectory } from '../../composables/useChannelDirectory'
+import HeldSendDialog from '../agent-memory/HeldSendDialog.vue'
 import CampaignFormDialog from './CampaignFormDialog.vue'
 import CampaignStatusPill from './CampaignStatusPill.vue'
 import { campaignKind, campaignStatuses, formatRunTime } from './campaigns'
 import CampaignDashboardModal from './CampaignDashboardModal.vue'
 import {
   listCampaigns,
+  sendHeld,
   sendNow,
   setCampaignStatus,
   deleteCampaign,
@@ -391,14 +409,32 @@ async function confirmSendNow() {
   await doSendNow(c)
 }
 
-async function doSendNow(c: Campaign) {
+// Customers of one-time sends the AI held, who wait for a person.
+function heldBy(c: Campaign): number {
+  return c.segments.reduce((sum, s) => sum + (s.heldCount ?? 0), 0)
+}
+const heldConfirm = ref<Campaign | null>(null)
+const heldConfirmOpen = computed({
+  get: () => heldConfirm.value !== null,
+  set: (v) => { if (!v) heldConfirm.value = null },
+})
+async function confirmSendHeld() {
+  const c = heldConfirm.value
+  if (!c) return
+  heldConfirm.value = null
+  await doSendNow(c, true)
+}
+
+async function doSendNow(c: Campaign, onlyHeld = false) {
   busyId.value = c.id
   try {
     const personalized = !!c.offer || !!c.debt
-    const { sent, fail } = await sendNow(c.id, personalized)
+    const { sent, fail, held } = await (onlyHeld ? sendHeld : sendNow)(c.id)
     await load()
     emit('changed')
-    if (personalized && fail > 0) {
+    if (held > 0) {
+      emit('notify', t('campaign_send_held', { sent, held }) + (fail > 0 ? ` ${t('campaign_send_held_failed', { fail })}` : ''), 'warning')
+    } else if (personalized && fail > 0) {
       emit('notify', t('campaign_offer_send_partial', { sent, fail }), 'warning')
     } else if (c.debt && sent === 0) {
       emit('notify', t('campaign_debt_send_none'), 'warning')

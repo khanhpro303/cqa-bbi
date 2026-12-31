@@ -2,12 +2,14 @@ package db
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +42,42 @@ func normalizeCustomerCodes(codes []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// CustomerCodeMatch is the condition that column holds code, with or without
+// the name people save behind it: "S001" and "S001 - Đen Helmets" are one
+// customer, "S0010" is another.
+func CustomerCodeMatch(column, code string) (query string, args []any) {
+	short := offerdata.NormalizeCustomerCode(code)
+	labelled := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(short) + " - %"
+	return "(UPPER(TRIM(" + column + ")) = ? OR UPPER(TRIM(" + column + ")) LIKE ? ESCAPE '!')", []any{short, labelled}
+}
+
+// GroupsWithCode are the CRM groups of the tenant that serve code
+// (CustomerCodeMatch), by their primary code or one of the others.
+func GroupsWithCode(conn *gorm.DB, tenantID, code string) *gorm.DB {
+	matches, args := CustomerCodeMatch("customer_code", code)
+	linked := conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").Where("tenant_id = ?", tenantID).Where(matches, args...)
+	return conn.Model(&models.CRMGroup{}).Where("tenant_id = ?", tenantID).Where(conn.Where(matches, args...).Or("id IN (?)", linked))
+}
+
+// CustomerNames are the names the ERP customer cache has for the given codes
+// (offerdata.NormalizeCustomerCode), the latest first. Two customers of the ERP
+// can share a code, each with a name of its own behind it.
+func CustomerNames(ctx context.Context, tenantID string, codes []string) (map[string][]string, error) {
+	var rows []models.CachedCustomer
+	if err := DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", tenantID, codes).
+		Order("updated_at DESC, id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[string][]string, len(rows))
+	for _, r := range rows {
+		code, name := offerdata.NormalizeCustomerCode(r.MA), strings.Join(strings.Fields(r.HO_VA_TEN), " ")
+		if name != "" && !slices.Contains(names[code], name) {
+			names[code] = append(names[code], name)
+		}
+	}
+	return names, nil
 }
 
 // GetZaloCustomerCodes returns every Cloudify customer code linked to a Zalo
