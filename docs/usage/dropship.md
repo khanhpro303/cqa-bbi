@@ -82,6 +82,7 @@ Tắt kế toán không ngăn tạo và theo dõi vận đơn. Các vận đơn 
 - **Chờ gán**. Chọn đúng khách, nhóm và đơn Cloudify trước khi gửi thông báo.
 - **Cần kiểm tra phí hoặc chứng từ**. Không xác nhận tiền cho đến khi dữ liệu Cloudify và hãng khớp nhau.
 - **Công nợ đã thay đổi**. Tải lại vận đơn và đối chiếu lại số tiền.
+- **AI giữ lại VietQR, chờ bạn quyết**. Tin đòi phí trái với [điều đã dạy AI](/admin/agent-memory-permissions#ai-da-chan) về đại lý. Owner hoặc Admin mở vận đơn rồi bấm **Vẫn gửi VietQR**, hoặc **Xác nhận đã thu** nếu đại lý đã trả.
 - **Chưa có nhóm nhận tin**. Vận đơn vẫn theo dõi được. Tạo hoặc gắn nhóm rồi bổ sung định danh nếu muốn báo khách.
 
 Xem thêm [Cấu hình Goship](../admin/goship-shipping.md) và [Báo đơn hàng Cloudify](../admin/cloudify-order-notify.md).

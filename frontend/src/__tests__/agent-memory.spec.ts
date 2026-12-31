@@ -80,7 +80,7 @@ describe('AgentMemoryList', () => {
     const vm = wrapper.vm as any
     await vm.openEditor()
     expect(vm.editor.form).toMatchObject({ topics: ['cong-no'], scope: 'personal', customer_codes: [] })
-    expect(vm.normalizeCodes([' s084 ', 'S084', ''])).toEqual(['S084'])
+    expect(vm.normalizeCodes([' s084 ', 'S084', '', 'S084 - Chợ Bảo Hộ', 's062_1 - Tài Đạt'])).toEqual(['S084', 'S062_1'])
     vm.editor.form.content = '  Không nhắc nợ trước 10 giờ  '
     await vm.save()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/agent-memories', {
@@ -88,6 +88,20 @@ describe('AgentMemoryList', () => {
     })
     expect(vm.editor.open).toBe(false)
     expect(mocks.get.mock.calls.filter(([url]) => url === '/tenants/t1/agent-memories')).toHaveLength(2)
+  })
+
+  it('says at once when a saved memory will not hold automatic messages', async () => {
+    mocks.get.mockResolvedValue({ data: { data: [], total: 0, manager: false } })
+    mocks.post.mockResolvedValue({ data: { data: memory(), ignored_codes: ['chị Thuần'], guard_gap: true, guard_gap_codes: ['S085'] } })
+    const wrapper = shallowMount(AgentMemoryList, { props: { tenantId: 't1' }, global })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditor()
+    vm.editor.form.content = 'Không nhắc nợ trước 9h'
+    await vm.save()
+    expect(vm.snack).toMatchObject({ color: 'warning', show: true })
+    expect(vm.snack.text).toContain('amem_ignored_codes:{"codes":"chị Thuần"}')
+    expect(vm.snack.text).toContain('amem_guard_gap_codes:{"codes":"S085"}')
   })
 
   it('shows why a save was refused', async () => {
@@ -123,6 +137,12 @@ describe('AgentGuardDecisions', () => {
 })
 
 describe('agent memory strings', () => {
+  it('names every automatic message the AI checks', () => {
+    for (const kind of ['campaign_debt', 'campaign_offer', 'campaign_broadcast', 'order_follow_up', 'sales_opening', 'reconciliation', 'dropship_fee', 'order_debt']) {
+      expect(vi_).toHaveProperty(`amem_guard_kind_${kind}`)
+    }
+  })
+
   it('has every key in both languages', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(vi_).sort())
   })

@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -367,12 +368,18 @@ func validateWhitelistChannel(c *gin.Context, tenantID, channelID string) bool {
 	return true
 }
 
+var errMemoryOwnerUnconfirmed = errors.New("whose personal memories are on this staff record is not known")
+
 func UpdateZaloWhitelistUser(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	id := strings.TrimSpace(c.Param("id"))
 
 	var req struct {
 		UserID string `json:"user_id"`
+		// SamePerson: whoever taught the AI on this Zalo before is the person of
+		// user_id, so their personal memories come along. Asked for (409) only
+		// when there are such memories.
+		SamePerson *bool `json:"same_person"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -395,10 +402,25 @@ func UpdateZaloWhitelistUser(c *gin.Context) {
 	ctx := c.Request.Context()
 	actor := staffName(c)
 	var item models.ZaloWhitelist
+	var taught int64
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND tenant_id = ?", id, tenantID).First(&item).Error; err != nil {
 			return err
+		}
+		if userID != "" && userID != item.UserID && hasHandlerTable(tx, &models.AgentMemory{}) {
+			var err error
+			if taught, err = agentmemory.TaughtBeforeLink(ctx, tx, tenantID, item.ID, userID); err != nil {
+				return err
+			}
+			if taught > 0 {
+				if req.SamePerson == nil {
+					return errMemoryOwnerUnconfirmed
+				}
+				if err := agentmemory.Relink(ctx, tx, tenantID, item.ID, item.UserID, userID, *req.SamePerson); err != nil {
+					return err
+				}
+			}
 		}
 		now := time.Now()
 		status := item.Status
@@ -429,9 +451,16 @@ func UpdateZaloWhitelistUser(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "record_not_found"})
 		return
 	}
+	if errors.Is(err, errMemoryOwnerUnconfirmed) {
+		c.JSON(http.StatusConflict, gin.H{"error": "memory_owner_unconfirmed", "taught": taught})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_whitelist"})
 		return
+	}
+	if taught > 0 {
+		agentmemory.Changed(tenantID)
 	}
 
 	var channel models.Channel
@@ -445,6 +474,11 @@ func UpdateZaloWhitelistUser(c *gin.Context) {
 	if userID != "" {
 		user := usersByID[userID]
 		detail = fmt.Sprintf("Liên kết whitelist %s với người dùng %s (%s)", item.Name, user.Name, user.Email)
+		if taught > 0 && *req.SamePerson {
+			detail += fmt.Sprintf(", kèm %d ghi nhớ cá nhân (cùng một người)", taught)
+		} else if taught > 0 {
+			detail += fmt.Sprintf(", không kèm %d ghi nhớ cá nhân của người trước", taught)
+		}
 	}
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "zalo_whitelist.user_mapped", "zalo_whitelist", item.ID, detail, "", c.ClientIP())
 	realtime.Publish(ctx, tenantID, realtime.EventZaloWhitelistUpdated)

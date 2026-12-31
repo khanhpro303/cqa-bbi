@@ -259,7 +259,7 @@ export default {
   apc_f_memory_scope: 'Used for',
   apc_f_topics: 'Topics',
   apc_f_source: 'Source',
-  apc_f_guards: 'Bring up whenever relevant',
+  apc_f_guards: 'Limits automatic messages to customers',
   apc_f_replaces: 'Replaces',
   apc_f_mention: 'Mentions ({\'@\'})',
   apc_f_reminder_text: 'Groups that already had it get',

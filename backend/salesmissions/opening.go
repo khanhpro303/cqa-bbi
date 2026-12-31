@@ -70,6 +70,9 @@ var ErrNoContact = errors.New("no reachable chat for the customer")
 // ErrOpeningWaiting: the chat is busy; the opening waits.
 var ErrOpeningWaiting = errors.New("chat busy: opening waits")
 
+// errHeldByMemory: what staff taught the AI speaks against the opening.
+var errHeldByMemory = errors.New("opening held by the memory guard")
+
 // Contact is one chat where the bot could write to a customer first.
 type Contact struct {
 	// Key names the chat without its Zalo ids: kind:<our row id>.
@@ -543,6 +546,20 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 	}
 	if actor == ActorBot && leaksFloor(m, text) {
 		return fail(OpeningFailed, "", c.Label(), "lời chào AI viết có giá sàn nên không gửi", c.Key, errors.New("opening names the floor price"))
+	}
+	// What staff taught the AI can stop an opening it sends by itself; the
+	// person in charge is asked instead. A message a person chose to send goes.
+	if req.Auto {
+		held := engine.CheckAction(context.WithoutCancel(ctx), engine.ActionCheck{
+			TenantID: tenantID, Kind: engine.ActionSalesOpening, Label: m.Title, RefID: m.ID, ChannelID: c.ChannelID,
+			CRMGroupID: contactGroupID(c), CustomerCodes: []string{m.CustomerCode}, At: at, Text: text,
+		})
+		if held.Hold {
+			return fail(OpeningFailed, "", c.Label(), held.HeldText(), c.Key, errHeldByMemory)
+		}
+		if off := stopped(); off != nil {
+			return m, off
+		}
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

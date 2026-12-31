@@ -409,3 +409,72 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 		t.Fatalf("reassigned record is not active: %+v", got)
 	}
 }
+
+// Linking a staff member's Zalo to another account asks whether it is the same
+// person when they taught the AI on it: the memories follow the person.
+func TestWhitelistHandoverAsksAboutMemoriesMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.UserTenant{}, &models.ZaloWhitelist{}, &models.AgentMemory{}, &models.ManagedInternalWork{},
+		&models.PersonalZaloIdentityLink{}, &models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "wl-handover-tenant"
+	createFacebookOAuthTenant(t, database, tenant)
+	now := time.Now().UTC()
+	memory := func(id, staff string) *models.AgentMemory {
+		return &models.AgentMemory{ID: id, TenantID: tenant, Scope: models.AgentMemoryPersonal, OwnerUserID: "lan", OwnerStaffID: staff,
+			Content: "Báo cáo ngắn", CustomerCodes: []string{}, Topics: []string{}, Status: models.AgentMemoryActive, CreatedAt: now, UpdatedAt: now}
+	}
+	for _, row := range []any{
+		&models.User{ID: "lan", Email: "lan@example.test", Name: "Lan"}, &models.User{ID: "hoa", Email: "hoa@example.test", Name: "Hoa"},
+		&models.UserTenant{UserID: "lan", TenantID: tenant, Role: "member"}, &models.UserTenant{UserID: "hoa", TenantID: tenant, Role: "member"},
+		&models.ZaloWhitelist{ID: "wl-new-owner", TenantID: tenant, Name: "Máy công ty 1", ZaloUserID: "31", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		&models.ZaloWhitelist{ID: "wl-same", TenantID: tenant, Name: "Máy công ty 2", ZaloUserID: "32", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		&models.ZaloWhitelist{ID: "wl-nothing", TenantID: tenant, Name: "Máy công ty 3", ZaloUserID: "33", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		memory("mem-new-owner", "wl-new-owner"), memory("mem-same", "wl-same"),
+	} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatalf("create %T fixture: %v", row, err)
+		}
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("tenant_id", tenant)
+		c.Set("tenant_role", "admin")
+		c.Set("user_id", "admin-1")
+	})
+	router.PUT("/zalo-whitelist/:id/user", UpdateZaloWhitelistUser)
+	link := func(id, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/zalo-whitelist/"+id+"/user", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("link %s %s = %d, want %d: %s", id, body, res.Code, want, res.Body.String())
+		}
+		return res.Body.String()
+	}
+	owner := func(id string) string {
+		t.Helper()
+		var m models.AgentMemory
+		if err := database.Take(&m, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return m.OwnerUserID
+	}
+
+	link("wl-nothing", `{"user_id":"hoa"}`, http.StatusOK) // nothing taught on it: no question
+	if body := link("wl-new-owner", `{"user_id":"hoa"}`, http.StatusConflict); !strings.Contains(body, "memory_owner_unconfirmed") || !strings.Contains(body, `"taught":1`) {
+		t.Fatalf("question = %s", body)
+	}
+	var row models.ZaloWhitelist
+	if database.Take(&row, "id = ?", "wl-new-owner"); row.UserID != "lan" {
+		t.Fatalf("the link was saved before the answer: %q", row.UserID)
+	}
+	link("wl-new-owner", `{"user_id":"hoa","same_person":false}`, http.StatusOK)
+	link("wl-same", `{"user_id":"hoa","same_person":true}`, http.StatusOK)
+	if a, b := owner("mem-new-owner"), owner("mem-same"); a != "lan" || b != "hoa" {
+		t.Fatalf("owners: another person %q, the same person %q", a, b)
+	}
+}

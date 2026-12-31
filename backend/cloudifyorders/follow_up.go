@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -41,9 +42,13 @@ var ErrInternalDeliveryDestination = errors.New("internal delivery destination n
 type FollowUpRunner struct {
 	SendInternalDelivery func(context.Context, models.Channel, string, string, string) (string, error)
 	wake                 chan struct{}
-	db                   *gorm.DB
-	newFetcher           func(string) (*cloudifyFetcher, error)
-	personal             interface {
+	// held are the messages of one campaign the action guard held in this
+	// cycle, for one warning on heldChannel.
+	held        []engine.HeldAction
+	heldChannel models.Channel
+	db          *gorm.DB
+	newFetcher  func(string) (*cloudifyFetcher, error)
+	personal    interface {
 		InternbotDraftSender
 		PersonalNoticeSender
 	}
@@ -346,7 +351,37 @@ func (r *FollowUpRunner) processDue(ctx context.Context, campaign models.Campaig
 			failures = errors.Join(failures, err)
 		}
 	}
+	r.warnHeld(ctx)
 	return failures
+}
+
+// guard asks the action guard (engine.CheckAction) about a customer message,
+// so what staff taught the AI can stop it. A held message is not sent later:
+// staff hear about it (warnHeld) and decide.
+func (r *FollowUpRunner) guard(ctx context.Context, campaign models.Campaign, channel models.Channel, job models.CampaignFollowUpDelivery, body string) (held bool) {
+	check := engine.ActionCheck{
+		TenantID: job.TenantID, Kind: engine.ActionFollowUp, Label: campaign.Name, RefID: campaign.ID, ChannelID: job.ChannelID,
+		CRMGroupID: job.GroupID, ZaloGroupID: job.ZaloGroupID, CustomerCodes: []string{job.CustomerMA}, At: time.Now(), Text: body,
+	}
+	// The end of a cycle must not read as "could not check": that holds.
+	decision := engine.CheckAction(context.WithoutCancel(ctx), check)
+	if !decision.Hold {
+		return false
+	}
+	r.held, r.heldChannel = append(r.held, engine.HeldAction{Check: check, Decision: decision}), channel
+	return true
+}
+
+// warnHeld tells staff, in one message, what the guard held of a campaign.
+func (r *FollowUpRunner) warnHeld(ctx context.Context) {
+	if len(r.held) == 0 {
+		return
+	}
+	held, channel := r.held, r.heldChannel
+	r.held = nil
+	warnCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	engine.NotifyActionsHeld(warnCtx, channel, held)
 }
 
 func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, job models.CampaignFollowUpDelivery, now time.Time) error {
@@ -433,6 +468,9 @@ func (r *FollowUpRunner) dispatchDue(ctx context.Context, campaign models.Campai
 	}
 	if body == "" || utf8.RuneCountInString(body) > 1800 {
 		return r.finish(ctx, job, followUpSkipped, "invalid_rendered_message", "", now)
+	}
+	if job.Trigger != KindDeliveryListCreated && r.guard(ctx, campaign, channel, job, body) {
+		return r.finish(ctx, job, followUpSkipped, engine.HeldReasonCode, "", now)
 	}
 	active := r.db.Model(&models.Campaign{}).Select("1").
 		Where("id = ? AND tenant_id = ? AND status = ? AND updated_at = ?", job.CampaignID, job.TenantID, "active", campaign.UpdatedAt)

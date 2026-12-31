@@ -151,6 +151,10 @@ type GroupPermissionContext struct {
 	// that person's memories with them; no tool argument can set them.
 	StaffID     string `json:"staff_id,omitempty"`
 	StaffUserID string `json:"staff_user_id,omitempty"`
+	// MemoryStaff names them in a turn that an Internbot answers in their own
+	// chat, for the long-term memory alone: the fields above also open what
+	// that chat does not have (the app's data, the internal groups).
+	MemoryStaff *MemoryStaff `json:"memory_staff,omitempty"`
 	// Assistants is set when the sender may run their personal assistants
 	// from this chat (agents.OwnAssistants). Turns without it are unchanged.
 	Assistants *AssistantsGrant `json:"assistants,omitempty"`
@@ -172,6 +176,12 @@ type GroupPermissionContext struct {
 	// recorded goes to the supervisor group with the draft.
 	Simulate bool              `json:"simulate,omitempty"`
 	Groups   []GroupPermission `json:"groups"`
+}
+
+// MemoryStaff is a verified staff member, as StaffID and StaffUserID name one.
+type MemoryStaff struct {
+	StaffID string `json:"staff_id,omitempty"`
+	UserID  string `json:"user_id,omitempty"`
 }
 
 // StaffMessage is a verified staff member's message (see InternalWorkTurnID and
@@ -252,9 +262,21 @@ type SecondBrainGrant struct {
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's
-// private turn that may use their long-term memory.
+// private turn.
 func (p GroupPermissionContext) HasStaffIdentity() bool {
 	return p.AgentType == "private" && (p.StaffID != "" || p.StaffUserID != "")
+}
+
+// MemoryOwner is the verified staff member whose long-term memory the turn
+// reads and writes; ok is false in every other turn.
+func (p GroupPermissionContext) MemoryOwner() (staffID, userID string, ok bool) {
+	switch {
+	case p.HasStaffIdentity():
+		return p.StaffID, p.StaffUserID, true
+	case p.AgentType == "private" && p.MemoryStaff != nil && (p.MemoryStaff.StaffID != "" || p.MemoryStaff.UserID != ""):
+		return p.MemoryStaff.StaffID, p.MemoryStaff.UserID, true
+	}
+	return "", "", false
 }
 
 // InStaffInbox reports whether the turn is a staff member's own verified chat

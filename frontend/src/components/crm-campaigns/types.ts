@@ -57,6 +57,8 @@ export interface CampaignSegment {
   // nằm ở segment (mỗi segment = 1 nhóm).
   mentionMode?: MentionMode // mặc định 'none'
   mentionUserIds?: string[] // các zaloUserId khi mode = 'selected'
+  // Lượt gửi một lần: số khách AI giữ lại theo Trí nhớ AI, chờ người quyết.
+  heldCount?: number
 }
 
 export interface CampaignMessage {

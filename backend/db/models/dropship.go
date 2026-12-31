@@ -113,8 +113,11 @@ type DropshipNotice struct {
 	// UnreachableSince is when the group last stopped being reachable; a
 	// notice gives up after waiting a day from it.
 	UnreachableSince *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// StaffApproved: a person chose to send this notice after the AI held it
+	// (debt state qr_held), so it is not asked again.
+	StaffApproved bool `gorm:"not null;default:false"`
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // DropshipVoucherJob keeps the original amount and durable submission state for

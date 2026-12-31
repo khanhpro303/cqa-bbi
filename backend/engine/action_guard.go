@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,12 +13,15 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 // ActionCheck is an action the system is about to take on its own (a
-// campaign message, a debt reminder...). Every automated job that reaches a
-// customer asks CheckAction first, so what the AI was taught (package
+// campaign message, a debt reminder...). Every automated message a customer
+// did not ask for asks CheckAction first, so what the AI was taught (package
 // agentmemory) can stop it: "chị Thuần S084 không muốn bị nhắc nợ trước 9h".
+// Notices about the customer's own order (confirmation, delivery, tracking)
+// do not ask, nor does a message a person chose to send.
 type ActionCheck struct {
 	TenantID string
 	// Kind names the action for the guard and the logs (ActionCampaign...).
@@ -44,7 +48,21 @@ const (
 	ActionCampaignDebt      = "campaign_debt"
 	ActionCampaignOffer     = "campaign_offer"
 	ActionCampaignBroadcast = "campaign_broadcast"
+	// ActionFollowUp is a campaign message after an order or a delivery.
+	ActionFollowUp = "order_follow_up"
+	// ActionSalesOpening is the first message of a sales mission.
+	ActionSalesOpening = "sales_opening"
+	// ActionReconciliation is the monthly reconciliation file.
+	ActionReconciliation = "reconciliation"
+	// ActionDropshipFee asks for a shipping fee BBI paid for the customer.
+	ActionDropshipFee = "dropship_fee"
+	// ActionOrderDebt is the debt text after a customer confirmed an order.
+	ActionOrderDebt = "order_debt"
 )
+
+// HeldReasonCode marks what the guard held in the records of a flow that
+// keeps its own (a reconciliation row, a follow-up message).
+const HeldReasonCode = "held_by_memory"
 
 // ActionDecision is the guard's answer. The zero value lets the action go.
 type ActionDecision struct {
@@ -59,6 +77,20 @@ type ActionDecision struct {
 	Memories []string
 	// DecisionID is the logged decision (models.AgentGuardDecision).
 	DecisionID string
+}
+
+// HeldText says, for the screen of the flow that asked, that the AI held the
+// action and why.
+func (d ActionDecision) HeldText() string {
+	text := "AI giữ lại theo điều đã được dạy"
+	if reason := strings.TrimSpace(d.Reason); reason != "" {
+		text += ": " + strings.TrimRight(reason, ". ")
+	}
+	text += "."
+	if advice := strings.TrimSpace(d.Advice); advice != "" {
+		text += " Gợi ý: " + advice
+	}
+	return text
 }
 
 var actionGuard struct {
@@ -93,6 +125,8 @@ func CheckAction(ctx context.Context, a ActionCheck) ActionDecision {
 type HeldAction struct {
 	Check    ActionCheck
 	Decision ActionDecision
+	// segmentID is the campaign segment it is a send of.
+	segmentID string
 }
 
 // sendActionGuardAlert sends the warning where the channel's handover
@@ -102,7 +136,15 @@ var sendActionGuardAlert = sendChannelHandoverAlert
 const (
 	actionGuardSource  = "agent_memory_guard"
 	actionGuardSubject = "[CQA] AI đã dừng một tác vụ tự động"
+	// actionGuardAlertItems bounds the held actions one warning tells in full.
+	actionGuardAlertItems = 8
 )
+
+// handoverAlertGroups are the Zalo groups the channel's handover alerts can go
+// to (sendChannelHandoverAlert).
+func handoverAlertGroups(channel models.Channel) []string {
+	return []string{personalzaloalerts.HandoverGroup(channel.Metadata), ParseHandoverAlertGroupID(channel.Metadata)}
+}
 
 // NotifyActionsHeld warns staff on Zalo, through the channel's handover alert
 // destination (as the AI failure alert does), that the AI held actions.
@@ -120,8 +162,16 @@ func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldA
 	parts := make([]string, 0, len(held))
 	sourceGroup := ""
 	for _, h := range held {
-		if sourceGroup == "" {
-			sourceGroup = h.Check.ZaloGroupID
+		// The warning names every customer: when one of the chats is where it
+		// would go, it goes nowhere.
+		if group := h.Check.ZaloGroupID; sourceGroup == "" || (group != "" && slices.Contains(handoverAlertGroups(channel), group)) {
+			sourceGroup = group
+		}
+	}
+	for i, h := range held {
+		if i == actionGuardAlertItems {
+			parts = append(parts, fmt.Sprintf("Và %d tin khác cũng bị dừng. Xem đủ ở trang Trí nhớ AI, tab AI đã chặn.", len(held)-i))
+			break
 		}
 		parts = append(parts, FillMessageTemplate(template, map[string]string{
 			"tac_vu":  actionGuardLabel(h.Check),
@@ -164,6 +214,11 @@ func actionGuardLabel(a ActionCheck) string {
 		ActionCampaignDebt:      "Nhắc công nợ tự động",
 		ActionCampaignOffer:     "Chào hàng tự động",
 		ActionCampaignBroadcast: "Gửi tin chiến dịch",
+		ActionFollowUp:          "Gửi tin chăm sóc sau đơn",
+		ActionSalesOpening:      "Nhắn chào hàng trước",
+		ActionReconciliation:    "Gửi đối soát định kỳ",
+		ActionDropshipFee:       "Nhắc phí vận chuyển dropship",
+		ActionOrderDebt:         "Nhắc nợ sau khi khách xác nhận đơn",
 	}[a.Kind]
 	if kind == "" {
 		kind = a.Kind

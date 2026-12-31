@@ -423,6 +423,20 @@
       </v-card>
     </v-dialog>
 
+    <!-- Who uses the Zalo now, when somebody taught the AI on it before -->
+    <v-dialog :model-value="!!handover" max-width="480" @update:model-value="open => { if (!open) answerHandover(null) }">
+      <v-card class="cqa-dialog" data-testid="whitelist-handover">
+        <v-card-title>{{ $t('users_whitelist_handover_title', { name: handover?.zalo }) }}</v-card-title>
+        <v-card-text>{{ $t('users_whitelist_handover_text', { name: handover?.zalo, count: handover?.taught, user: handover?.user }) }}</v-card-text>
+        <v-card-actions class="flex-wrap ga-2">
+          <v-btn variant="text" @click="answerHandover(null)">{{ $t('cancel') }}</v-btn>
+          <v-spacer />
+          <v-btn variant="tonal" @click="answerHandover(false)">{{ $t('users_whitelist_handover_new') }}</v-btn>
+          <v-btn color="teal" variant="flat" @click="answerHandover(true)">{{ $t('users_whitelist_handover_same') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Remove confirm -->
     <v-dialog v-model="removeDialog" max-width="440">
       <v-card class="cqa-dialog">
@@ -775,15 +789,44 @@ function mayUnlink(items: { name: string }[]) {
   return false
 }
 
+/** Asked by the server: the Zalo has personal memories taught before this link. */
+const handover = ref<{ zalo: string; user: string; taught: number; answer: (same: boolean | null) => void } | null>(null)
+function answerHandover(same: boolean | null) {
+  const asked = handover.value
+  handover.value = null
+  asked?.answer(same)
+}
+
+/** Links a Zalo to a user; null when the person took it back at the question. */
+async function linkWhitelist(id: string, userId: string): Promise<any | null> {
+  const url = `/tenants/${tenantId.value}/zalo-whitelist/${id}/user`
+  try {
+    return (await api.put(url, { user_id: userId })).data
+  } catch (err: any) {
+    if (err.response?.data?.error !== 'memory_owner_unconfirmed') throw err
+    const user = userStore.users.find(u => u.user_id === userId)
+    const same = await new Promise<boolean | null>(answer => {
+      handover.value = {
+        zalo: whitelist.value.find(w => w.id === id)?.name || '', user: user?.name || user?.email || '',
+        taught: err.response.data.taught, answer,
+      }
+    })
+    if (same === null) {
+      keptLinks.value++
+      return null
+    }
+    return (await api.put(url, { user_id: userId, same_person: same })).data
+  }
+}
+
 async function mapWhitelistSystemUser(item: any, nextUserId: string | null) {
   const userId = (nextUserId || '').trim()
   if (userId === (item.user_id || '')) return
   if (!userId && !mayUnlink([item])) return
   savingWhitelistUser.value = { ...savingWhitelistUser.value, [item.id]: true }
   try {
-    const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${item.id}/user`, {
-      user_id: userId,
-    })
+    const data = await linkWhitelist(item.id, userId)
+    if (!data) return
     const idx = whitelist.value.findIndex(w => w.id === item.id)
     if (idx !== -1) {
       whitelist.value[idx] = { ...whitelist.value[idx], ...data }
@@ -807,7 +850,8 @@ async function updateUserWhitelistMappings(userId: string, nextIds: string[]) {
   savingUserWhitelist.value = { ...savingUserWhitelist.value, [userId]: true }
   try {
     for (const id of added) {
-      const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${id}/user`, { user_id: userId })
+      const data = await linkWhitelist(id, userId)
+      if (!data) return
       const idx = whitelist.value.findIndex(w => w.id === id)
       if (idx !== -1) whitelist.value[idx] = { ...whitelist.value[idx], ...data }
     }

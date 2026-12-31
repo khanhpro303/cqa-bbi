@@ -504,7 +504,7 @@
             :loading="busyAccountingId === selectedShipment.id"
             @click="refreshAccounting(selectedShipment)"
           >
-            {{ t('dropship_accounting_refresh') }}
+            {{ t(selectedShipment.debt_state === 'qr_held' ? 'dropship_send_held_qr' : 'dropship_accounting_refresh') }}
           </v-btn>
           <v-btn
             v-if="accounting.enabled && isAdmin && canMarkPaid(selectedShipment)"
@@ -1621,7 +1621,7 @@ async function runConnectionAction(provider: Provider, action: string, input: Re
 }
 
 const accountingReviewStates = new Set([
-  'expense_check', 'expense_review', 'receipt_check', 'receipt_review', 'qr_debt_changed', 'qr_recipient_review',
+  'expense_check', 'expense_review', 'receipt_check', 'receipt_review', 'qr_debt_changed', 'qr_recipient_review', 'qr_held',
 ])
 
 function canRefreshAccounting(shipment: Shipment) {
@@ -1630,10 +1630,11 @@ function canRefreshAccounting(shipment: Shipment) {
 
 async function refreshAccounting(shipment: Shipment) {
   busyAccountingId.value = shipment.id
+  const held = shipment.debt_state === 'qr_held'
   try {
     await api.post(`${baseURL.value}/shipments/${shipment.id}/accounting/refresh`)
     await loadShipments()
-    notify(t('dropship_accounting_refreshed'))
+    notify(t(held ? 'dropship_held_qr_queued' : 'dropship_accounting_refreshed'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
   } finally {
@@ -1685,7 +1686,7 @@ function vietnamToday() {
 }
 
 function canMarkPaid(shipment: Shipment) {
-  return ['qr_sent', 'qr_queued', 'qr_unconfirmed', 'qr_recipient_review'].includes(shipment.debt_state)
+  return ['qr_sent', 'qr_queued', 'qr_unconfirmed', 'qr_recipient_review', 'qr_held'].includes(shipment.debt_state)
 }
 
 function openPayment(shipment: Shipment) {

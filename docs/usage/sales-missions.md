@@ -41,7 +41,7 @@ Giá chào phải bằng hoặc cao hơn giá sàn. Không ghi giá sàn vào t�
 - Để trống giờ bắt đầu nếu muốn chạy ngay, hoặc chọn một giờ trong tương lai để lên lịch.
 - Hạn chót phải sau giờ bắt đầu. Qua hạn mà chưa chốt, nhiệm vụ chuyển sang **Hết hạn**.
 - Chọn **Mọi cuộc chat**, **Chỉ chat riêng** hoặc **Chỉ nhóm khách**. Nhiệm vụ không xuất hiện ngoài phạm vi này.
-- Bật **Bot nhắn chào hàng trước** nếu muốn bot chủ động mở lời. Chọn cuộc chat đích khi có nhiều nơi liên hệ. Nếu cuộc chat đang bận, hệ thống chờ và thử lại trong giới hạn của nhiệm vụ.
+- Bật **Bot nhắn chào hàng trước** nếu muốn bot chủ động mở lời. Chọn cuộc chat đích khi có nhiều nơi liên hệ. Nếu cuộc chat đang bận, hệ thống chờ và thử lại trong giới hạn của nhiệm vụ. Lời chào trái với [điều đã dạy AI](/admin/agent-memory-permissions#ai-da-chan) về khách thì bot không tự gửi mà hỏi người phụ trách.
 
 ### 4. Chọn cách chốt và người phụ trách
 

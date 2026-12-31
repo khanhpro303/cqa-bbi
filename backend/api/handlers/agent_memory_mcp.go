@@ -38,7 +38,7 @@ func agentMemoryMCPTools() []erpMCPTool {
 					"topics":         stringList("Mã chủ đề hướng dẫn nghiệp vụ ghi nhớ bổ sung, ví dụ [\"cong-no\"]."),
 					"scope":          gin.H{"type": "string", "enum": []string{models.AgentMemoryPersonal, models.AgentMemoryCompany}},
 					"guards_actions": gin.H{"type": "boolean", "description": "true khi ghi nhớ hạn chế việc hệ thống tự động gửi tin, nhắc nợ, chào hàng."},
-					"replaces":       stringList("Mã các ghi nhớ cũ (8 ký tự trong ngoặc vuông) mà ghi nhớ này thay thế."),
+					"replaces":       stringList("Mã các ghi nhớ cũ (8 ký tự trong ngoặc vuông) mà ghi nhớ này thay thế. Tham số nào không truyền thì ghi nhớ mới giữ như ghi nhớ cũ."),
 				},
 				"required": []string{"content"}, "additionalProperties": false,
 			},
@@ -81,7 +81,7 @@ func visibleAgentMemoryMCPTools(agentType string, preview bool, turn mcpTurn) []
 		}
 		return agentMemoryMCPTools()
 	}
-	if !p.HasStaffIdentity() || p.AgentTaskID != "" {
+	if _, _, ok := p.MemoryOwner(); !ok || p.AgentTaskID != "" {
 		return nil
 	}
 	return slices.DeleteFunc(agentMemoryMCPTools(), func(tool erpMCPTool) bool { return !p.ToolAllowed(tool.Name) })
@@ -114,7 +114,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			CustomerCodes []string `json:"customer_codes"`
 			Topics        []string `json:"topics"`
 			Scope         string   `json:"scope"`
-			GuardsActions bool     `json:"guards_actions"`
+			GuardsActions *bool    `json:"guards_actions"`
 			Replaces      []string `json:"replaces"`
 			CustomerHints []string `json:"customer_hints"`
 		}
@@ -123,14 +123,17 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		}
 		note := agentmemory.Note{
 			Content: in.Content, SourceText: in.SourceText, CustomerCodes: in.CustomerCodes, Topics: in.Topics,
-			Scope: in.Scope, GuardsActions: in.GuardsActions, Replaces: in.Replaces,
-			Origin: models.AgentMemoryOriginAI, Channel: memoryChannel(p),
+			Scope: in.Scope, GuardsActions: in.GuardsActions != nil && *in.GuardsActions, GuardsUnsaid: in.GuardsActions == nil,
+			Replaces: in.Replaces, Origin: models.AgentMemoryOriginAI, Channel: memoryChannel(p),
 		}
 		// Not sure of the customer: look up the names the AI heard, before
 		// it asks the person.
 		var candidates []memoryCustomer
 		lookup := len(agentmemory.NormalizeCodes(in.CustomerCodes)) == 0 && len(in.CustomerHints) > 0
 		if lookup {
+			// Saved without a customer until one is picked: neither what is no
+			// code nor the replaced memory's customer is the one now meant.
+			note.CustomerCodes = []string{}
 			var err error
 			if candidates, err = findMemoryCustomers(ctx, p, viewer, in.CustomerHints); err != nil {
 				log.Printf("[agent-memory] tenant %s: customer lookup: %v", tenantID, err)
@@ -138,6 +141,10 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		}
 		if p.DryRun || p.Simulate {
 			// A test turn shows what would be kept and keeps nothing.
+			note, _, err := agentmemory.WithReplaced(ctx, viewer, note)
+			if err != nil {
+				return result(memoryError(err), true)
+			}
 			scope := note.Scope
 			if scope == "" {
 				scope = models.AgentMemoryPersonal
@@ -154,7 +161,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		if err != nil {
 			return result(memoryError(err), true)
 		}
-		body := gin.H{"saved": !saved.Existing, "already_known": saved.Existing, "memory": memoryBrief(saved.Memory)}
+		body := gin.H{"saved": !saved.Existing || saved.Extended, "already_known": saved.Existing && !saved.Extended, "memory": memoryBrief(saved.Memory)}
 		if lookup {
 			body["customer_candidates"] = candidates
 			body["next"] = memoryCustomerNext(saved.Memory, candidates)
@@ -162,8 +169,18 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		if len(saved.Replaced) > 0 {
 			body["replaced"] = memoryLines(saved.Replaced)
 		}
+		if agentmemory.DropsCompanyRule(saved.Memory.Scope, saved.Replaced) {
+			body["company_note"] = companyRuleDropped
+		}
 		if len(saved.IgnoredTopics) > 0 {
 			body["ignored_topics"] = saved.IgnoredTopics
+		}
+		if len(saved.IgnoredCodes) > 0 {
+			body["ignored_customer_codes"] = saved.IgnoredCodes
+			body["ignored_note"] = "Ghi nhớ chưa gắn được các mã này. Nói rõ với người dùng, đừng báo là đã nhớ cho các khách đó."
+		}
+		if note := memoryGuardNote(ctx, viewer, saved.Memory); note != "" {
+			body["guard_note"] = note
 		}
 		if len(saved.Related) > 0 {
 			body["related"] = memoryLines(saved.Related)
@@ -237,6 +254,35 @@ func memoryCustomerNext(m models.AgentMemory, candidates []memoryCustomer) strin
 		"nêu 2-3 lựa chọn dạng mã · tên. Không gắn mã chỉ vì đoán."
 }
 
+// companyRuleDropped goes with a personal memory that replaces a company one.
+const companyRuleDropped = "Ghi nhớ bị thay là của toàn công ty: từ giờ không ai khác còn được áp dụng nó, bản mới chỉ dành cho người đang chat. " +
+	"Nói rõ điều này; nếu họ muốn cả công ty theo bản mới thì gọi lại remember với scope=company và replaces là ghi nhớ vừa lưu."
+
+// memoryGuardNote is what the AI tells the person when their personal memory
+// limits automatic actions that the action guard will still let go: it reads
+// personal memories only of the staff who look after the customer. "" when
+// there is nothing to tell.
+func memoryGuardNote(ctx context.Context, v agentmemory.Viewer, m models.AgentMemory) string {
+	gap, codes, err := agentmemory.GuardGap(ctx, v, m)
+	if err != nil {
+		log.Printf("[agent-memory] tenant %s: does the guard read memory %s: %v", v.TenantID, m.ID, err)
+		return ""
+	}
+	if !gap {
+		return ""
+	}
+	whom := "khách nào"
+	if len(codes) > 0 {
+		whom = strings.Join(codes, ", ")
+	}
+	note := "Đã nhớ, nhưng chưa chặn được tin hệ thống tự gửi: ghi nhớ cá nhân chỉ chặn tin gửi cho khách mà chính người dạy phụ trách trong CRM, " +
+		"và người dùng không phụ trách " + whom + ". Nói rõ điều này. "
+	if v.Manager {
+		return note + "Hỏi họ có áp dụng cho cả công ty không; họ đồng ý thì gọi lại remember với scope=company và replaces=[\"" + agentmemory.ShortID(m.ID) + "\"]."
+	}
+	return note + "Muốn chặn được thì nhờ người phụ trách khách dạy, hoặc nhờ người có quyền Cấu hình AI (ghi) lưu cho toàn công ty."
+}
+
 func memoryBrief(m models.AgentMemory) gin.H {
 	return gin.H{
 		"id": agentmemory.ShortID(m.ID), "scope": agentmemory.ScopeLabel(m.Scope), "content": m.Content,
@@ -259,6 +305,9 @@ func memoryError(err error) gin.H {
 			"message": "Chỉ chủ tài khoản hoặc người có quyền Cấu hình AI (ghi) mới dạy được ghi nhớ toàn công ty. Có thể lưu ở phạm vi cá nhân nếu người dùng đồng ý."}
 	case errors.Is(err, agentmemory.ErrInvalid):
 		return gin.H{"error": "invalid_memory", "message": "Nội dung ghi nhớ trống hoặc quá dài (tối đa 600 ký tự)."}
+	case errors.Is(err, agentmemory.ErrInvalidCodes):
+		return gin.H{"error": "invalid_customer_codes",
+			"message": "Chưa lưu: customer_codes không có mã khách hợp lệ. Truyền customer_hints (tên hoặc số điện thoại khách) để hệ thống tra mã, hoặc hỏi người dùng mã khách."}
 	case errors.Is(err, agentmemory.ErrNotFound):
 		return gin.H{"error": "memory_not_found", "message": "Không tìm thấy đúng một ghi nhớ với mã này."}
 	case errors.Is(err, agentmemory.ErrForbidden):
@@ -275,12 +324,6 @@ func memoryError(err error) gin.H {
 // customer reaches the AI in whatever work touches that customer.
 func withJITMemories(ctx context.Context, permissionToken string, p *engine.GroupPermissionContext, tool string,
 	args map[string]json.RawMessage, result gin.H) gin.H {
-	// app_read counts over every customer, a chart shows numbers already read
-	// and a note quotes any number: one in them is nobody's code.
-	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead || tool == agents.ToolDrawChart ||
-		(tool == agents.ToolSearchDrive && p.AgentTaskID == "") {
-		return result
-	}
 	content, _ := result["content"].([]gin.H)
 	var text strings.Builder
 	for _, part := range content {
@@ -289,13 +332,7 @@ func withJITMemories(ctx context.Context, permissionToken string, p *engine.Grou
 			text.WriteString("\n")
 		}
 	}
-	var fresh []models.AgentMemory
-	for _, m := range agentmemory.ForToolCall(ctx, p, args, text.String()) {
-		if guideDeliveries.mark(permissionToken, "memory:"+m.ID) {
-			fresh = append(fresh, m)
-		}
-	}
-	addendum := agentmemory.ToolAddendum(fresh)
+	addendum := jitMemories(ctx, permissionToken, p, tool, args, text.String())
 	if addendum == "" {
 		return result
 	}
@@ -305,6 +342,35 @@ func withJITMemories(ctx context.Context, permissionToken string, p *engine.Grou
 	}
 	out["content"] = append(slices.Clone(content), gin.H{"type": "text", "text": addendum})
 	return out
+}
+
+// jitMemories is the block of withJITMemories for a tool call and the text of
+// its result, "" when there is none. The in-app chat, which serves some tools
+// itself, adds it too.
+func jitMemories(ctx context.Context, permissionToken string, p *engine.GroupPermissionContext, tool string,
+	args map[string]json.RawMessage, text string) string {
+	if p == nil {
+		return ""
+	}
+	// app_read counts over every customer, a chart shows numbers already read,
+	// a note or a web page quotes any number: one in them is nobody's code.
+	if _, _, ok := p.MemoryOwner(); !ok || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead ||
+		tool == agents.ToolDrawChart || tool == agents.ToolSearchWeb || (tool == agents.ToolSearchDrive && p.AgentTaskID == "") {
+		return ""
+	}
+	var fresh []models.AgentMemory
+	more := 0
+	for _, m := range agentmemory.ForToolCall(ctx, p, args, text) {
+		key := "memory:" + m.ID
+		if len(fresh) == agentmemory.MaxAttached {
+			if !guideDeliveries.has(permissionToken, key) {
+				more++
+			}
+		} else if guideDeliveries.mark(permissionToken, key) {
+			fresh = append(fresh, m)
+		}
+	}
+	return agentmemory.ToolAddendum(fresh, more)
 }
 
 // withTopicMemories adds a guide's topic memories to its text.

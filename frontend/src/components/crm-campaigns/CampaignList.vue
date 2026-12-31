@@ -53,6 +53,19 @@
                       <ChannelLabel v-if="channel" :channel-id="c.channelId" :name="channel" size="16" />
                       <span>{{ kind.label }}</span>
                     </div>
+                    <v-btn
+                      v-if="heldBy(c)"
+                      size="small"
+                      variant="tonal"
+                      color="warning"
+                      prepend-icon="mdi-hand-back-left-outline"
+                      class="campaign-held text-none mt-2"
+                      :loading="busyId === c.id"
+                      :data-testid="`campaign-held-${c.id}`"
+                      @click.stop="heldConfirm = c"
+                    >
+                      {{ $t('campaign_held', { count: heldBy(c) }) }}
+                    </v-btn>
                   </div>
                 </div>
               </td>
@@ -162,6 +175,22 @@
       </v-card>
     </v-dialog>
 
+    <!-- Customers the AI held: a person decides -->
+    <v-dialog v-model="heldConfirmOpen" max-width="460">
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon color="warning" aria-hidden="true">mdi-hand-back-left-outline</v-icon>{{ $t('campaign_held_title') }}</v-card-title>
+        <v-card-text>
+          <div>{{ $t('campaign_held_text', { count: heldConfirm ? heldBy(heldConfirm) : 0 }) }}</div>
+          <div class="text-medium-emphasis mt-2">{{ $t('campaign_held_where') }}</div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="heldConfirm = null">{{ $t('cancel') }}</v-btn>
+          <v-btn color="warning" variant="flat" data-testid="campaign-held-send" @click="confirmSendHeld">{{ $t('campaign_held_send') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Send-before-scheduled-time warning (chỉ với lượt gửi 1 lần chưa tới hẹn) -->
     <v-dialog v-model="sendConfirmOpen" max-width="460">
       <v-card class="cqa-dialog">
@@ -213,6 +242,7 @@ import { campaignKind, campaignStatuses, formatRunTime } from './campaigns'
 import CampaignDashboardModal from './CampaignDashboardModal.vue'
 import {
   listCampaigns,
+  sendHeld,
   sendNow,
   setCampaignStatus,
   deleteCampaign,
@@ -391,14 +421,32 @@ async function confirmSendNow() {
   await doSendNow(c)
 }
 
-async function doSendNow(c: Campaign) {
+// Customers of one-time sends the AI held, who wait for a person.
+function heldBy(c: Campaign): number {
+  return c.segments.reduce((sum, s) => sum + (s.heldCount ?? 0), 0)
+}
+const heldConfirm = ref<Campaign | null>(null)
+const heldConfirmOpen = computed({
+  get: () => heldConfirm.value !== null,
+  set: (v) => { if (!v) heldConfirm.value = null },
+})
+async function confirmSendHeld() {
+  const c = heldConfirm.value
+  if (!c) return
+  heldConfirm.value = null
+  await doSendNow(c, true)
+}
+
+async function doSendNow(c: Campaign, onlyHeld = false) {
   busyId.value = c.id
   try {
     const personalized = !!c.offer || !!c.debt
-    const { sent, fail } = await sendNow(c.id, personalized)
+    const { sent, fail, held } = await (onlyHeld ? sendHeld : sendNow)(c.id, personalized)
     await load()
     emit('changed')
-    if (personalized && fail > 0) {
+    if (held > 0) {
+      emit('notify', t('campaign_send_held', { sent, held }) + (fail > 0 ? ` ${t('campaign_send_held_failed', { fail })}` : ''), 'warning')
+    } else if (personalized && fail > 0) {
       emit('notify', t('campaign_offer_send_partial', { sent, fail }), 'warning')
     } else if (c.debt && sent === 0) {
       emit('notify', t('campaign_debt_send_none'), 'warning')

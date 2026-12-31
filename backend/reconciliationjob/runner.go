@@ -67,6 +67,10 @@ type RunOptions struct {
 	Occurrence string
 	// Codes limits the run to these customers (empty: all).
 	Codes []string
+	// Held makes ModeRetry send only what the AI held back in that round
+	// (engine.HeldReasonCode), without asking it again: a person decided.
+	// Without it a retry leaves those customers alone.
+	Held bool
 	// Actor is who started a manual run, for the activity log.
 	Actor string
 }
@@ -92,6 +96,8 @@ type Runner struct {
 	emailFrom   func(context.Context, string, string) (string, error)
 	location    func(string) *time.Location
 	notify      func(context.Context, models.Job, string, string)
+	check       func(context.Context, engine.ActionCheck) engine.ActionDecision
+	warnHeld    func(context.Context, models.Channel, []engine.HeldAction) bool
 
 	locks sync.Map // job id -> chan struct{}
 }
@@ -157,6 +163,12 @@ func (rn *Runner) withDefaults() {
 	}
 	if rn.notify == nil {
 		rn.notify = notifyOutputs
+	}
+	if rn.check == nil {
+		rn.check = engine.CheckAction
+	}
+	if rn.warnHeld == nil {
+		rn.warnHeld = engine.NotifyActionsHeld
 	}
 }
 
@@ -257,6 +269,7 @@ func (rn *Runner) Run(ctx context.Context, stale models.Job, opts RunOptions) (*
 	r := &round{
 		rn: rn, ctx: ctx, job: job, cfg: cfg, mode: opts.Mode, run: &run,
 		occurrence: occurrence, sendDate: sendDate, year: year, month: month,
+		onlyHeld: opts.Mode == ModeRetry && opts.Held,
 	}
 	if err := r.prepareSender(); err != nil {
 		return rn.fail(job, &run, err)
@@ -294,6 +307,8 @@ type round struct {
 	sendDate   time.Time
 	year       int
 	month      int
+	// onlyHeld: RunOptions.Held.
+	onlyHeld bool
 
 	channel    models.Channel
 	senderMode string
@@ -303,6 +318,8 @@ type round struct {
 	problems    []string
 	warnings    []string
 	interrupted bool
+	// held are the sends the action guard held in this run.
+	held []engine.HeldAction
 }
 
 func (r *round) period() string { return fmt.Sprintf("%02d/%d", r.month, r.year) }
@@ -380,6 +397,19 @@ func (r *round) handle(rc Recipient) {
 func (r *round) claim(rc Recipient, keyHash string) (models.ReconciliationSend, bool) {
 	tx := r.rn.db().WithContext(r.ctx)
 	now := r.rn.Now()
+	if r.mode == ModeRetry {
+		var before models.ReconciliationSend
+		err := tx.Select("id", "reason_code").Where("job_id = ? AND occurrence = ? AND recipient_key = ?", r.job.ID, r.occurrence, keyHash).
+			Limit(1).Find(&before).Error
+		if err != nil {
+			r.count(StatusFailed)
+			r.problems = append(r.problems, rc.Code+": không đọc được trạng thái gửi")
+			return before, false
+		}
+		if (before.ReasonCode == engine.HeldReasonCode) != r.onlyHeld {
+			return before, false
+		}
+	}
 	status := StatusSending
 	if r.mode == ModeCheck {
 		status = StatusProblem
@@ -464,6 +494,27 @@ func (r *round) notReady(code, text string) outcome {
 	return outcome{status: StatusSkipped, code: code, reason: text}
 }
 
+// guard asks the action guard (engine.CheckAction) before the file goes to the
+// customer. What staff taught the AI can hold it: the customer is then
+// skipped, staff hear about it (finish) and can still send it (Held).
+func (r *round) guard(rc Recipient, groupID, zaloGroupID, text string) *outcome {
+	if r.onlyHeld {
+		return nil
+	}
+	check := engine.ActionCheck{
+		TenantID: r.job.TenantID, Kind: engine.ActionReconciliation, Label: r.job.Name, RefID: r.job.ID, ChannelID: r.channel.ID,
+		CRMGroupID: groupID, ZaloGroupID: zaloGroupID, CustomerCodes: []string{rc.Code}, At: r.rn.Now(), Text: text,
+	}
+	// The end of the run must not read as "could not check": that holds.
+	decision := r.rn.check(context.WithoutCancel(r.ctx), check)
+	if !decision.Hold {
+		return nil
+	}
+	r.held = append(r.held, engine.HeldAction{Check: check, Decision: decision})
+	out := r.notReady(engine.HeldReasonCode, decision.HeldText())
+	return &out
+}
+
 // lookupFile finds the file without exporting it.
 func (r *round) lookupFile(code string) (reconciliation.DocumentInfo, *outcome) {
 	info, err := r.rn.lookup(r.ctx, code, r.year, r.month)
@@ -545,6 +596,17 @@ func (r *round) viaZalo(rc Recipient, keyHash string) outcome {
 		out.message, out.source = msg.Text, msg.Source
 		return out
 	}
+	zaloGroupID := ""
+	switch {
+	case dest.SupervisorDraft && dest.CustomerIsGroup:
+		zaloGroupID = dest.CustomerThreadID
+	case !dest.SupervisorDraft && dest.IsGroup:
+		zaloGroupID = dest.ThreadID
+	}
+	if held := r.guard(rc, rc.GroupID, zaloGroupID, msg.Text); held != nil {
+		held.filename, held.message, held.source = doc.Filename, msg.Text, msg.Source
+		return *held
+	}
 	delivery := ZaloDelivery{
 		TenantID: r.job.TenantID, Destination: dest, DeliveryID: deliveryID(r.job.ID, r.occurrence, keyHash),
 		Filename: doc.Filename, PDF: doc.PDF, Message: msg.Text,
@@ -598,6 +660,10 @@ func (r *round) viaEmail(rc Recipient) outcome {
 		out := r.fileProblem(rc.Code, err)
 		out.destination = dest
 		return out
+	}
+	if held := r.guard(rc, "", "", msg.Subject+"\n"+msg.Text); held != nil {
+		held.destination, held.filename, held.message, held.source = dest, doc.Filename, msg.Subject+"\n\n"+msg.Text, msg.Source
+		return *held
 	}
 	err = r.rn.sendEmail(r.ctx, r.job.TenantID, r.cfg.Sender.RouteID, []string{rc.Email}, msg.Subject, emailHTML(msg.Text),
 		notifications.EmailAttachment{Filename: doc.Filename, ContentType: "application/pdf", Data: doc.PDF})
@@ -658,6 +724,9 @@ func (r *round) finish() (*models.JobRun, error) {
 		}
 		if n := c[StatusSkipped]; n > 0 {
 			msg += fmt.Sprintf(", %d bỏ qua", n)
+			if h := len(r.held); h > 0 {
+				msg += fmt.Sprintf(" (AI giữ lại %d)", h)
+			}
 		}
 		if n := c["already"]; n > 0 {
 			msg += fmt.Sprintf(" (%d khách đã gửi trước đó trong lượt này)", n)
@@ -693,6 +762,11 @@ func (r *round) finish() (*models.JobRun, error) {
 		total := c[StatusSent] + c[StatusUnconfirmed] + c[StatusFailed] + c[StatusSkipped]
 		if total > 0 {
 			rn.notify(context.WithoutCancel(r.ctx), job, run.ID, reportText(summary, JobLink(job)))
+		}
+		// The report above is optional. An email job has no channel to warn on:
+		// its report and the job page tell.
+		if len(r.held) > 0 && r.channel.ID != "" {
+			rn.warnHeld(context.WithoutCancel(r.ctx), r.channel, r.held)
 		}
 	}
 	db.LogActivity(job.TenantID, "", "system", "job.run.completed", "job", job.ID, fmt.Sprintf("Job '%s': %s", job.Name, msg), "", "")

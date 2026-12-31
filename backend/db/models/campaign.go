@@ -125,6 +125,12 @@ type CampaignSegment struct {
 	// Zalo user IDs are group-scoped, which is why the selection lives on the
 	// segment (one segment = one group), not on the campaign. See engine.buildMentionTags.
 	MentionMode string `gorm:"type:varchar(20);not null;default:none" json:"mention_mode"` // none | all | selected
+	// HeldCount is how many sends of the last run the AI held because of what it
+	// was taught (engine.CheckAction). A one-time segment has no later run to ask
+	// again: its customers wait until somebody sends to them (SendHeldCampaign).
+	HeldCount int `gorm:"not null;default:0" json:"held_count"`
+	// HeldCodes are the customers of those sends.
+	HeldCodes JSONStringSlice `gorm:"type:json" json:"held_codes,omitempty"`
 	// MentionUserIDs holds the chosen Zalo user IDs when MentionMode is "selected".
 	MentionUserIDs JSONStringSlice `gorm:"type:json" json:"mention_user_ids,omitempty"`
 }
@@ -146,6 +152,8 @@ type CampaignRun struct {
 	FailCount    int        `gorm:"not null;default:0" json:"fail_count"`
 	Status       string     `gorm:"type:varchar(20);not null;default:running" json:"status"` // running | success | error
 	ErrorMessage string     `gorm:"type:text" json:"error_message,omitempty"`
+	// HeldCount is how many sends of this run the AI held (CampaignSegment keeps it).
+	HeldCount int `gorm:"-" json:"-"`
 }
 
 func (CampaignRun) TableName() string {

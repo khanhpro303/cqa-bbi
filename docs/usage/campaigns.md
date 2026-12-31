@@ -56,6 +56,14 @@ Trong **Quản lý chiến dịch**, có thể lọc, tìm kiếm, mở dashboar
 
 Nếu gửi một chiến dịch một lần trước giờ hẹn, giao diện sẽ cảnh báo và yêu cầu xác nhận. Với ưu đãi và công nợ, hệ thống cũng hiện bước xác nhận vì nội dung được cá nhân hóa theo từng khách.
 
+### AI đang giữ khách {#ai-dang-giu}
+
+Trước khi gửi, AI đọc những điều nhân viên đã dạy về khách trong [Trí nhớ AI](/admin/agent-memory-permissions#ai-da-chan). Tin trái với điều đã dạy bị giữ lại và nhân viên nhận một cảnh báo trên Zalo. **Gửi ngay** cũng hỏi AI và báo số tin bị giữ.
+
+- **Lịch lặp**: lượt sau hỏi lại, bạn không cần làm gì.
+- **Lịch một lần**: chiến dịch chưa chuyển sang **Đã xong**. Dòng chiến dịch hiện **AI đang giữ … khách · Gửi lại**. Bấm vào và xác nhận thì chỉ các khách đó nhận tin, AI không hỏi thêm.
+- **Chăm sóc theo mốc**: tin bị giữ không tự gửi lại.
+
 ## Dashboard
 
 Màn hình tổng quan và chi tiết chiến dịch hiển thị số tin gửi, tỷ lệ thành công, lượt sắp chạy và lịch sử gần đây theo khoảng ngày. Chiến dịch chăm sóc còn hiển thị các lượt chờ, trạng thái gửi và phản hồi liên quan.
@@ -74,3 +82,4 @@ Kiểm tra theo thứ tự:
 4. Thời gian chạy nằm trong tương lai và đúng múi giờ công ty.
 5. Với chăm sóc Cloudify, công tắc theo dõi mốc tương ứng đã bật.
 6. Mở dashboard để xem lỗi gần nhất và số lượt gửi thành công/thất bại.
+7. Thiếu một vài khách: xem tab **AI đã chặn** ở Trí nhớ AI.

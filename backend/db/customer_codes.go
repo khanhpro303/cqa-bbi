@@ -42,6 +42,16 @@ func normalizeCustomerCodes(codes []string) []string {
 	return out
 }
 
+// CustomerCodeMatch is the condition that column holds code, with or without
+// the name people save behind it: "S001" and "S001 - Đen Helmets" are one
+// customer, "S0010" is another.
+func CustomerCodeMatch(column, code string) (query string, args []any) {
+	short, _, _ := strings.Cut(code, " - ")
+	short = strings.ToUpper(strings.TrimSpace(short))
+	labelled := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(short) + " - %"
+	return "(UPPER(TRIM(" + column + ")) = ? OR UPPER(TRIM(" + column + ")) LIKE ? ESCAPE '!')", []any{short, labelled}
+}
+
 // GetZaloCustomerCodes returns every Cloudify customer code linked to a Zalo
 // customer, primary first. Falls back to [fallback] when the join table has no
 // rows yet. Returns nil when neither source yields a code.

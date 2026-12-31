@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -122,8 +123,23 @@ func CreateAgentMemory(c *gin.Context) {
 		agentMemoryError(c, err)
 		return
 	}
-	views := agentMemoryViews(c, v, []models.AgentMemory{saved.Memory})
-	c.JSON(http.StatusOK, gin.H{"data": views[0], "existing": saved.Existing, "ignored_topics": saved.IgnoredTopics})
+	body := savedAgentMemory(c, v, saved.Memory)
+	body["existing"], body["ignored_topics"], body["ignored_codes"] = saved.Existing && !saved.Extended, saved.IgnoredTopics, saved.IgnoredCodes
+	c.JSON(http.StatusOK, body)
+}
+
+// savedAgentMemory is a memory as saved, with whether automatic actions still
+// go out in spite of it (agentmemory.GuardGap): guard_gap, and guard_gap_codes
+// when it is for some customers only.
+func savedAgentMemory(c *gin.Context, v agentmemory.Viewer, m models.AgentMemory) gin.H {
+	body := gin.H{"data": agentMemoryViews(c, v, []models.AgentMemory{m})[0]}
+	gap, codes, err := agentmemory.GuardGap(c.Request.Context(), v, m)
+	if err != nil {
+		log.Printf("[agent-memory] tenant %s: does the guard read memory %s: %v", v.TenantID, m.ID, err)
+	} else if gap {
+		body["guard_gap"], body["guard_gap_codes"] = true, codes
+	}
+	return body
 }
 
 // UpdateAgentMemory edits a memory; the edit is a person's (not highlighted
@@ -145,7 +161,7 @@ func UpdateAgentMemory(c *gin.Context) {
 		agentMemoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": agentMemoryViews(c, v, []models.AgentMemory{m})[0]})
+	c.JSON(http.StatusOK, savedAgentMemory(c, v, m))
 }
 
 // DeleteAgentMemory archives a memory.
@@ -185,17 +201,12 @@ func ListAgentGuardDecisions(c *gin.Context) {
 		agentError(c, "list guard decisions", err)
 		return
 	}
-	if code := strings.ToUpper(strings.TrimSpace(c.Query("customer_code"))); code != "" {
-		kept := rows[:0]
-		for _, r := range rows {
-			for _, x := range r.CustomerCodes {
-				if x == code {
-					kept = append(kept, r)
-					break
-				}
-			}
-		}
-		rows = kept
+	if code := strings.TrimSpace(c.Query("customer_code")); code != "" {
+		// The log keeps codes as the guard compares them, without the name.
+		wanted := agentmemory.NormalizeCodes([]string{code})
+		rows = slices.DeleteFunc(rows, func(r models.AgentGuardDecision) bool {
+			return !slices.ContainsFunc(r.CustomerCodes, func(x string) bool { return slices.Contains(wanted, x) })
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": rows})
 }
@@ -204,6 +215,8 @@ func agentMemoryError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, agentmemory.ErrInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_memory"})
+	case errors.Is(err, agentmemory.ErrInvalidCodes):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_customer_codes"})
 	case errors.Is(err, agentmemory.ErrCompanyScope):
 		c.JSON(http.StatusForbidden, gin.H{"error": "company_scope_requires_admin"})
 	case errors.Is(err, agentmemory.ErrForbidden):
@@ -249,7 +262,7 @@ func agentMemoryViews(c *gin.Context, v agentmemory.Viewer, list []models.AgentM
 		view := agentMemoryView{AgentMemory: m, ShortID: agentmemory.ShortID(m.ID), CanEdit: v.MayEdit(m), CanArchive: v.MayChange(m)}
 		if m.Scope == models.AgentMemoryPersonal {
 			view.OwnerName = strings.TrimSpace(firstNonEmpty(names[m.OwnerUserID], names[m.OwnerStaffID]))
-			view.Mine = (v.UserID != "" && m.OwnerUserID == v.UserID) || (m.OwnerStaffID != "" && containsString(v.StaffIDs, m.OwnerStaffID))
+			view.Mine = v.Owns(m)
 		}
 		out = append(out, view)
 	}

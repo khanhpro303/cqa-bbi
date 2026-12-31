@@ -97,6 +97,10 @@ func main() {
 	if err := handlers.AdoptBundledBanners(context.Background()); err != nil {
 		log.Printf("Failed to store the bundled banner photos: %v", err)
 	}
+	// Messages the system starts by itself to a customer ask the AI first: what
+	// staff taught it (long-term memory) can hold them back. Registered before
+	// anything that sends one starts.
+	engine.RegisterActionGuard(agentmemory.Guard(cfg))
 	imageRetentionCtx, stopImageRetention := context.WithCancel(context.Background())
 	defer stopImageRetention()
 	go customercases.RunImageRetention(imageRetentionCtx)
@@ -242,9 +246,6 @@ func main() {
 	// Guide topics and section rules are attached to their tools by the
 	// tenant's AI (AI Engine task agent_guide_tool_mapper).
 	agents.RegisterGuideMapper(func(tenantID string) agents.AskFunc { return agents.GuideMapperAsk(cfg, tenantID) })
-	// Every automated job that reaches a customer asks the AI first: what
-	// staff taught it (long-term memory) can hold the job back.
-	engine.RegisterActionGuard(agentmemory.Guard(cfg))
 	// Daily operations report job (Jobs page type ops_daily_report).
 	opsRunner := opsreport.NewRunner(cfg)
 	engine.RegisterJobRunner(opsreport.JobType, func(ctx context.Context, job models.Job) (*models.JobRun, error) {

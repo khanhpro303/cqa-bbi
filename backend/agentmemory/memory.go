@@ -33,6 +33,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 // Limits of one memory and of what is kept.
@@ -51,6 +52,7 @@ const (
 // Errors a caller turns into an answer.
 var (
 	ErrInvalid       = errors.New("agentmemory: invalid memory")
+	ErrInvalidCodes  = errors.New("agentmemory: none of the customer codes is a code")
 	ErrNotFound      = errors.New("agentmemory: memory not found")
 	ErrCompanyScope  = errors.New("agentmemory: company memories need the AI configuration grant")
 	ErrForbidden     = errors.New("agentmemory: not allowed")
@@ -123,12 +125,18 @@ func (v Viewer) Valid() bool {
 	return v.TenantID != "" && (v.UserID != "" || len(v.StaffIDs) > 0)
 }
 
-// owns reports whether m is v's personal memory.
-func (v Viewer) owns(m models.AgentMemory) bool {
+// Owns reports whether m is v's personal memory. The app user who taught it
+// owns it; the Zalo staff record it was taught on decides only when no user
+// is known on either side, because a record can be given to somebody else.
+// ownerSQL says the same.
+func (v Viewer) Owns(m models.AgentMemory) bool {
 	if m.Scope != models.AgentMemoryPersonal {
 		return false
 	}
-	return (v.UserID != "" && m.OwnerUserID == v.UserID) || (m.OwnerStaffID != "" && slices.Contains(v.StaffIDs, m.OwnerStaffID))
+	if m.OwnerUserID != "" && v.UserID != "" {
+		return m.OwnerUserID == v.UserID
+	}
+	return m.OwnerStaffID != "" && slices.Contains(v.StaffIDs, m.OwnerStaffID)
 }
 
 // sees reports whether v reads m with their work: their own memories, and
@@ -138,7 +146,7 @@ func (v Viewer) sees(m models.AgentMemory) bool {
 	if m.TenantID != v.TenantID {
 		return false
 	}
-	if v.owns(m) {
+	if v.Owns(m) {
 		return true
 	}
 	return m.Scope == models.AgentMemoryCompany && (len(m.CustomerCodes) == 0 || v.Manager || v.Customers.Allows(m.CustomerCodes))
@@ -148,7 +156,11 @@ func (v Viewer) sees(m models.AgentMemory) bool {
 // for a turn with no such staff member; err is a database error reading the
 // customers they look after, never a "no".
 func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewer, bool, error) {
-	if p == nil || !p.HasStaffIdentity() || p.TenantID == "" {
+	if p == nil || p.TenantID == "" {
+		return Viewer{}, false, nil
+	}
+	staffID, userID, ok := p.MemoryOwner()
+	if !ok {
 		return Viewer{}, false, nil
 	}
 	if p.AppChatTurnID != "" {
@@ -157,18 +169,22 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 		v, err := ViewerForUser(ctx, p.TenantID, p.StaffUserID)
 		return v, err == nil, err
 	}
-	v := Viewer{TenantID: p.TenantID, UserID: p.StaffUserID}
-	if p.StaffID != "" {
-		v.StaffIDs = []string{p.StaffID}
-	}
-	who, err := describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
+	who, err := describeStaff(ctx, p.TenantID, userID, staffID)
 	if err != nil {
 		return Viewer{}, false, err
 	}
-	if p.StaffID != "" && !who.activeStaff || who.userID != "" && !who.member {
+	if staffID != "" && !who.activeStaff || who.userID != "" && !who.member {
 		return Viewer{}, false, nil
 	}
-	v.UserID, v.Name, v.Manager = who.userID, who.name, who.teachesCompany
+	v := Viewer{TenantID: p.TenantID, UserID: who.userID, Name: who.name, Manager: who.teachesCompany}
+	if staffID != "" {
+		v.StaffIDs = []string{staffID}
+	}
+	// Every Zalo record of the person, as in the app (ViewerForUser): what
+	// they taught on one is theirs on the others.
+	if v.StaffIDs, err = staffIDsOf(ctx, p.TenantID, who.userID, v.StaffIDs); err != nil {
+		return Viewer{}, false, err
+	}
 	// A turn sees the customers its person sees in the app, or the turn's
 	// ERP customer scope when it is wider. The test console has no ERP
 	// grant (no groups): the app grant alone decides there.
@@ -178,11 +194,7 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 		v.Customers.All = allowed && scope == "all"
 	}
 	if !v.Customers.All {
-		staffIDs, err := staffIDsOf(ctx, p.TenantID, who.userID, v.StaffIDs)
-		if err != nil {
-			return Viewer{}, false, err
-		}
-		codes, err := lookedAfterCodes(ctx, p.TenantID, staffIDs)
+		codes, err := lookedAfterCodes(ctx, p.TenantID, v.StaffIDs)
 		if err != nil {
 			return Viewer{}, false, err
 		}
@@ -221,8 +233,9 @@ func ViewerForUser(ctx context.Context, tenantID, userID string) (Viewer, error)
 	return v, nil
 }
 
-// staffIDsOf adds the Zalo staff records linked to userID to ids. A database
-// error is returned as such: unread links are not "no other records".
+// staffIDsOf adds the Zalo staff records linked to userID to ids, which stay
+// first. A database error is returned as such: unread links are not "no other
+// records".
 func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) ([]string, error) {
 	out := slices.Clone(ids)
 	if userID == "" {
@@ -233,7 +246,7 @@ func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) ([]s
 	}
 	var linked []string
 	if err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ? AND user_id <> ''", tenantID, userID).
-		Pluck("id", &linked).Error; err != nil {
+		Order("id").Pluck("id", &linked).Error; err != nil {
 		return nil, fmt.Errorf("read the staff records linked to the user: %w", err)
 	}
 	for _, id := range linked {
@@ -248,6 +261,19 @@ func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) ([]s
 // look after. A database error is returned as such: an unread list is not
 // "looks after no one".
 func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) ([]string, error) {
+	groups, err := lookedAfterGroups(ctx, tenantID, staffIDs)
+	if err != nil || len(groups) == 0 {
+		return nil, err
+	}
+	codes, err := db.ReadGroupCustomerCodes(ctx, tenantID, groups)
+	if err != nil {
+		return nil, fmt.Errorf("read the looked-after groups' customer codes: %w", err)
+	}
+	return NormalizeCodes(codes), nil
+}
+
+// lookedAfterGroups are the CRM groups these staff records look after.
+func lookedAfterGroups(ctx context.Context, tenantID string, staffIDs []string) ([]string, error) {
 	if len(staffIDs) == 0 {
 		return nil, nil
 	}
@@ -262,14 +288,7 @@ func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) (
 		Distinct().Pluck("membership.group_id", &groups).Error; err != nil {
 		return nil, fmt.Errorf("read the CRM groups staff look after: %w", err)
 	}
-	if len(groups) == 0 {
-		return nil, nil
-	}
-	codes, err := db.ReadGroupCustomerCodes(ctx, tenantID, groups)
-	if err != nil {
-		return nil, fmt.Errorf("read the looked-after groups' customer codes: %w", err)
-	}
-	return NormalizeCodes(codes), nil
+	return groups, nil
 }
 
 // staffGrant is who a memory viewer is and what the workspace lets them do.
@@ -341,13 +360,19 @@ func firstNonBlank(values ...string) string {
 
 // Note is a memory to write.
 type Note struct {
-	Content       string
-	SourceText    string
+	Content    string
+	SourceText string
+	// CustomerCodes and Topics: nil when the person named none, which differs
+	// from an empty list only in a note that replaces others (inheritFrom).
 	CustomerCodes []string
 	Topics        []string
-	// Scope: personal (default) or company.
+	// Scope: personal or company; "" is what the replaced memories had, else
+	// personal.
 	Scope         string
 	GuardsActions bool
+	// GuardsUnsaid: nobody said whether this memory limits automatic actions,
+	// so one that replaces others keeps what they did.
+	GuardsUnsaid bool
 	// Replaces are memories (ids or their first 8 characters) this one
 	// supersedes: they are archived.
 	Replaces []string
@@ -358,28 +383,124 @@ type Note struct {
 // Saved is the outcome of Remember.
 type Saved struct {
 	Memory models.AgentMemory
-	// Existing: the same memory was already there; nothing was written.
+	// Existing: the same memory was already there; nothing was written, unless
+	// Extended.
 	Existing bool
+	// Extended: the memory that was already there now also limits automatic
+	// actions, or has more topics.
+	Extended bool
 	Replaced []models.AgentMemory
 	// IgnoredTopics are topics no guide of the tenant has.
 	IgnoredTopics []string
+	// IgnoredCodes are given customer codes the memory was not saved with:
+	// not codes, or too many of them.
+	IgnoredCodes []string
 	// Related are other memories of the viewer about the same customers or
 	// topics, so the AI can spot a contradiction.
 	Related []models.AgentMemory
 }
 
 // NormalizeCodes upper-cases, trims and dedupes customer codes, dropping
-// those that cannot be a code.
+// those that cannot be a code. ERP codes often carry the customer's name
+// ("S084 - Chợ Bảo Hộ"), and the CRM stores them so: a memory is about the code
+// before it, whichever way the memory, the CRM group or an action writes it.
 func NormalizeCodes(codes []string) []string {
-	var out []string
-	for _, c := range codes {
-		c = strings.ToUpper(strings.TrimSpace(c))
-		if c == "" || utf8.RuneCountInString(c) > maxCodeRunes || !customerCodeForm.MatchString(c) || slices.Contains(out, c) {
+	kept, _ := splitCodes(codes)
+	return kept
+}
+
+// splitCodes is NormalizeCodes with what it dropped, as given.
+func splitCodes(codes []string) (kept, ignored []string) {
+	for _, given := range codes {
+		if given = strings.TrimSpace(given); given == "" {
 			continue
 		}
-		out = append(out, c)
+		c := offerdata.NormalizeCustomerCode(given)
+		if utf8.RuneCountInString(c) > maxCodeRunes || !customerCodeForm.MatchString(c) {
+			ignored = append(ignored, clipRunes(given, maxCodeRunes))
+		} else if !slices.Contains(kept, c) {
+			kept = append(kept, c)
+		}
 	}
-	return out
+	return kept, ignored
+}
+
+// noteCodes are the customers of a note to save. A note about customers none
+// of whose codes is a code is refused: saved without them it would be a
+// general memory, in every chat.
+func noteCodes(codes []string) (kept, ignored []string, err error) {
+	kept, ignored = splitCodes(codes)
+	if len(kept) == 0 && len(ignored) > 0 {
+		return nil, ignored, ErrInvalidCodes
+	}
+	if len(kept) > MaxCustomerCodes {
+		ignored = append(ignored, kept[MaxCustomerCodes:]...)
+		kept = kept[:MaxCustomerCodes]
+	}
+	return kept, ignored, nil
+}
+
+// inheritFrom fills what the person left out of a note that replaces others:
+// "sửa quy định X thành Y" changes the words, not who it applies to, which
+// customers and guides it is about, or that it limits automatic actions.
+func (n Note) inheritFrom(replaced []models.AgentMemory) Note {
+	ownCodes, ownTopics := n.CustomerCodes != nil, n.Topics != nil
+	for _, m := range replaced {
+		if n.Scope == "" && m.Scope == models.AgentMemoryCompany {
+			n.Scope = m.Scope
+		}
+		if !ownCodes {
+			n.CustomerCodes = append(slices.Clip(n.CustomerCodes), m.CustomerCodes...)
+		}
+		if !ownTopics {
+			n.Topics = append(slices.Clip(n.Topics), m.Topics...)
+		}
+		n.GuardsActions = n.GuardsActions || (n.GuardsUnsaid && m.GuardsActions)
+	}
+	n.GuardsUnsaid = false
+	return n
+}
+
+// WithReplaced finds the memories n replaces, which must be v's to change,
+// and returns n with what it takes over from them. Remember does this itself;
+// a caller that shows the note before it is saved asks for it here.
+func WithReplaced(ctx context.Context, v Viewer, n Note) (Note, []models.AgentMemory, error) {
+	if len(n.Replaces) == 0 {
+		return n, nil, nil
+	}
+	visible, err := Visible(ctx, v)
+	if err != nil {
+		return n, nil, err
+	}
+	replaced, err := v.replacedBy(visible, n)
+	if err != nil {
+		return n, nil, err
+	}
+	return n.inheritFrom(replaced), replaced, nil
+}
+
+func (v Viewer) replacedBy(visible []models.AgentMemory, n Note) ([]models.AgentMemory, error) {
+	var replaced []models.AgentMemory
+	for _, ref := range n.Replaces {
+		m, ok := find(visible, ref)
+		if !ok {
+			return nil, ErrNotFound
+		}
+		if !v.mayChange(m) {
+			return nil, ErrForbidden
+		}
+		if !slices.ContainsFunc(replaced, func(r models.AgentMemory) bool { return r.ID == m.ID }) {
+			replaced = append(replaced, m)
+		}
+	}
+	return replaced, nil
+}
+
+// DropsCompanyRule reports whether a memory of scope takes a company memory
+// among replaced out of use for everybody else.
+func DropsCompanyRule(scope string, replaced []models.AgentMemory) bool {
+	return scope != models.AgentMemoryCompany &&
+		slices.ContainsFunc(replaced, func(m models.AgentMemory) bool { return m.Scope == models.AgentMemoryCompany })
 }
 
 // normalizeTopics keeps the topics the tenant's guides have.
@@ -432,19 +553,30 @@ func Remember(ctx context.Context, v Viewer, n Note) (Saved, error) {
 	if content == "" || utf8.RuneCountInString(content) > MaxContentRunes {
 		return Saved{}, ErrInvalid
 	}
-	scope := strings.TrimSpace(n.Scope)
+	n.Scope = strings.TrimSpace(n.Scope)
+	if n.Scope != "" && n.Scope != models.AgentMemoryPersonal && n.Scope != models.AgentMemoryCompany {
+		return Saved{}, ErrInvalid
+	}
+	if n.Scope == models.AgentMemoryCompany && !v.Manager {
+		return Saved{}, ErrCompanyScope
+	}
+	visible, err := Visible(ctx, v)
+	if err != nil {
+		return Saved{}, err
+	}
+	// The replaced memories must be the viewer's to change.
+	replaced, err := v.replacedBy(visible, n)
+	if err != nil {
+		return Saved{}, err
+	}
+	n = n.inheritFrom(replaced)
+	scope := n.Scope
 	if scope == "" {
 		scope = models.AgentMemoryPersonal
 	}
-	if scope != models.AgentMemoryPersonal && scope != models.AgentMemoryCompany {
-		return Saved{}, ErrInvalid
-	}
-	if scope == models.AgentMemoryCompany && !v.Manager {
-		return Saved{}, ErrCompanyScope
-	}
-	codes := NormalizeCodes(n.CustomerCodes)
-	if len(codes) > MaxCustomerCodes {
-		codes = codes[:MaxCustomerCodes]
+	codes, ignoredCodes, err := noteCodes(n.CustomerCodes)
+	if err != nil {
+		return Saved{}, err
 	}
 	topics, ignored := normalizeTopics(ctx, v.TenantID, n.Topics)
 	if len(topics) > MaxTopics {
@@ -454,27 +586,14 @@ func Remember(ctx context.Context, v Viewer, n Note) (Saved, error) {
 	if origin != models.AgentMemoryOriginManual {
 		origin = models.AgentMemoryOriginAI
 	}
-	visible, err := Visible(ctx, v)
-	if err != nil {
-		return Saved{}, err
-	}
-	out := Saved{IgnoredTopics: ignored}
-	// The replaced memories must be the viewer's to change.
-	var replaced []models.AgentMemory
-	for _, ref := range n.Replaces {
-		m, ok := find(visible, ref)
-		if !ok {
-			return Saved{}, ErrNotFound
-		}
-		if !v.mayChange(m) {
-			return Saved{}, ErrForbidden
-		}
-		replaced = append(replaced, m)
-	}
+	out := Saved{IgnoredTopics: ignored, IgnoredCodes: ignoredCodes}
 	for _, m := range visible {
-		if m.Scope == scope && (scope == models.AgentMemoryCompany || v.owns(m)) && sameContent(m.Content, content) &&
+		if m.Scope == scope && (scope == models.AgentMemoryCompany || v.Owns(m)) && sameContent(m.Content, content) &&
 			slices.Equal(m.CustomerCodes, codes) && len(replaced) == 0 {
-			out.Memory, out.Existing = m, true
+			if out.Memory, out.Extended, err = extend(ctx, m, topics, n.GuardsActions); err != nil {
+				return Saved{}, err
+			}
+			out.Existing = true
 			out.Related = related(visible, m)
 			return out, nil
 		}
@@ -528,6 +647,27 @@ func Remember(ctx context.Context, v Viewer, n Note) (Saved, error) {
 	return out, nil
 }
 
+// extend adds to m what it was taught again with: that it limits automatic
+// actions, and more topics. It takes nothing away.
+func extend(ctx context.Context, m models.AgentMemory, topics []string, guards bool) (models.AgentMemory, bool, error) {
+	all := slices.Clone(m.Topics)
+	for _, t := range topics {
+		if !slices.Contains(all, t) && len(all) < MaxTopics {
+			all = append(all, t)
+		}
+	}
+	guards = guards || m.GuardsActions
+	if len(all) == len(m.Topics) && guards == m.GuardsActions {
+		return m, false, nil
+	}
+	m.Topics, m.GuardsActions, m.UpdatedAt = emptyIfNil(all), guards, time.Now()
+	if err := db.DB.WithContext(ctx).Model(&m).Select("topics", "guards_actions", "updated_at").Updates(&m).Error; err != nil {
+		return m, false, err
+	}
+	invalidate(m.TenantID)
+	return m, true, nil
+}
+
 // Update changes a memory from the app. The viewer must be allowed to change
 // it; moving a memory to company scope needs a manager. The edit makes it a
 // person's memory (Origin manual), so the app stops marking it as AI-written.
@@ -558,9 +698,9 @@ func Update(ctx context.Context, v Viewer, id string, n Note) (models.AgentMemor
 		return m, ErrCompanyScope
 	}
 	topics, _ := normalizeTopics(ctx, v.TenantID, n.Topics)
-	codes := NormalizeCodes(n.CustomerCodes)
-	if len(codes) > MaxCustomerCodes {
-		codes = codes[:MaxCustomerCodes]
+	codes, _, err := noteCodes(n.CustomerCodes)
+	if err != nil {
+		return m, err
 	}
 	if len(topics) > MaxTopics {
 		topics = topics[:MaxTopics]
@@ -625,7 +765,7 @@ func (v Viewer) mayChange(m models.AgentMemory) bool {
 	if m.TenantID != v.TenantID {
 		return false
 	}
-	return v.owns(m) || v.Manager
+	return v.Owns(m) || v.Manager
 }
 
 // mayEdit: a person rewrites their own memories; a manager rewrites company
@@ -635,7 +775,7 @@ func (v Viewer) mayEdit(m models.AgentMemory) bool {
 	if m.TenantID != v.TenantID {
 		return false
 	}
-	return v.owns(m) || (v.Manager && m.Scope == models.AgentMemoryCompany)
+	return v.Owns(m) || (v.Manager && m.Scope == models.AgentMemoryCompany)
 }
 
 // MayChange is mayChange for the app.
@@ -702,11 +842,11 @@ func emptyIfNil(s []string) []string {
 	return s
 }
 
-// ownerSQL is the condition "v owns the row" and its arguments.
+// ownerSQL is the condition "v owns the row" (Owns) and its arguments.
 func ownerSQL(v Viewer) (string, []any) {
 	switch {
 	case v.UserID != "" && len(v.StaffIDs) > 0:
-		return "(owner_user_id = ? OR owner_staff_id IN ?)", []any{v.UserID, v.StaffIDs}
+		return "(owner_user_id = ? OR (owner_user_id = '' AND owner_staff_id IN ?))", []any{v.UserID, v.StaffIDs}
 	case v.UserID != "":
 		return "owner_user_id = ?", []any{v.UserID}
 	default:

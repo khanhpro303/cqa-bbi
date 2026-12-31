@@ -216,6 +216,31 @@ describe('Users view Zalo whitelist mapping', () => {
     expect(vm.whitelist[0].user_id).toBe('')
   })
 
+  it('asks whose memories are on a Zalo before it goes to another account', async () => {
+    mocks.put.mockRejectedValueOnce({ response: { status: 409, data: { error: 'memory_owner_unconfirmed', taught: 3 } } })
+      .mockResolvedValueOnce({ data: { id: 'wl-2', user_id: 'u-chau', user_name: 'Nguyễn Châu', user_email: 'chau@bbi.vn' } })
+    const wrapper = shallowMount(Users, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const linking = vm.mapWhitelistSystemUser(vm.whitelist[1], 'u-chau')
+    await flushPromises()
+    expect(vm.handover).toMatchObject({ zalo: 'Bbi - Minh', user: 'Nguyễn Châu', taught: 3 })
+    vm.answerHandover(false)
+    await linking
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/zalo-whitelist/wl-2/user', { user_id: 'u-chau', same_person: false })
+    expect(vm.whitelist[1].user_id).toBe('u-chau')
+
+    // Closing the question links nothing.
+    mocks.put.mockRejectedValueOnce({ response: { status: 409, data: { error: 'memory_owner_unconfirmed', taught: 3 } } })
+    const calls = mocks.put.mock.calls.length
+    const taken = vm.mapWhitelistSystemUser(vm.whitelist[1], 'u-minh')
+    await flushPromises()
+    vm.answerHandover(null)
+    await taken
+    expect(mocks.put).toHaveBeenCalledTimes(calls + 1)
+    expect(vm.whitelist[1].user_id).toBe('u-chau')
+  })
+
   it('maps whitelist staff from the system users tab and disables entries mapped to another user', async () => {
     mocks.put.mockResolvedValue({
       data: { id: 'wl-1', user_id: 'u-chau', user_name: 'Nguyễn Châu', user_email: 'chau@bbi.vn' },

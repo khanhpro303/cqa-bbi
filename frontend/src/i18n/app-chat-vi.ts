@@ -259,7 +259,7 @@ export default {
   apc_f_memory_scope: 'Dùng cho',
   apc_f_topics: 'Chủ đề',
   apc_f_source: 'Nguồn',
-  apc_f_guards: 'Nhắc mỗi khi liên quan',
+  apc_f_guards: 'Hạn chế tin tự động gửi khách',
   apc_f_replaces: 'Thay cho',
   apc_f_mention: 'Nhắc tên ({\'@\'})',
   apc_f_reminder_text: 'Nhóm đã nhận tin này rồi thì gửi',

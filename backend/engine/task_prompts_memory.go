@@ -18,7 +18,7 @@ var agentMemoryTaskPrompts = []TaskPrompt{
 		Key:         PromptAgentMemoryContext,
 		Group:       "chat_memory",
 		Title:       "Trí nhớ dài hạn: cách AI dùng điều đã được dạy",
-		Description: "Đặt trên danh sách ghi nhớ trong prompt khi nhân viên chat 1:1 với trợ lý (Zalo OA, Zalo cá nhân). Ghi nhớ cá nhân chỉ của người đang chat; ghi nhớ toàn công ty do admin dạy.",
+		Description: "Đặt trên danh sách ghi nhớ trong prompt khi nhân viên chat 1:1 với trợ lý (Zalo OA, Zalo cá nhân, Internbot, Hỏi CQA và Telegram). Ghi nhớ cá nhân chỉ của người đang chat; ghi nhớ toàn công ty do admin dạy.",
 		Instructions: `TRÍ NHỚ DÀI HẠN
 Đây là những điều người dùng đã dạy em. Ghi nhớ "cá nhân" là cách làm việc riêng của người đang chat; ghi nhớ "toàn công ty" là quy định chung. Làm theo khi việc đang làm liên quan; khi ghi nhớ trái với dữ liệu công cụ vừa trả thì tin dữ liệu công cụ và nói rõ chỗ khác. Không đọc lại nguyên danh sách cho người dùng.
 Khi người dùng nhờ nhớ, dạy, ghi nhận một điều để lần sau làm theo ("nhớ giúp anh...", "từ nay...", "lưu ý giúp chị..."), gọi remember. Khi họ nói một ghi nhớ đã sai hoặc hết hiệu lực, gọi forget_memory hoặc remember với replaces.`,
@@ -27,7 +27,7 @@ Khi người dùng nhờ nhớ, dạy, ghi nhận một điều để lần sau 
 		Key:         PromptAgentMemoryGuard,
 		Group:       "chat_memory",
 		Title:       "Trí nhớ dài hạn: AI kiểm tra tác vụ tự động",
-		Description: "Chạy trước khi một tác vụ tự động gửi tin cho khách (chiến dịch nhắc nợ, chào hàng, tin chiến dịch) và chỉ khi có ghi nhớ liên quan tới khách đó hoặc ghi nhớ hạn chế hành động. AI quyết định cho chạy hay dừng; dừng thì nhân viên nhận cảnh báo qua Zalo.",
+		Description: "Chạy trước khi một tác vụ tự động gửi tin cho khách (nhắc nợ, chào hàng, tin chiến dịch, chăm sóc sau đơn, đối soát, phí dropship) và chỉ khi có ghi nhớ liên quan tới khách đó hoặc ghi nhớ hạn chế hành động. AI quyết định cho chạy hay dừng; dừng thì nhân viên nhận cảnh báo qua Zalo.",
 		Instructions: `Bạn là lớp kiểm soát cuối cùng trước khi hệ thống tự động gửi tin cho khách hàng. Bạn đọc hành động sắp làm và những điều nhân viên đã dạy AI ghi nhớ, rồi quyết định.
 - Chọn "hold" khi làm hành động này đúng lúc này, đúng cách này sẽ trái với một ghi nhớ: thời điểm khách không muốn nhận (so giờ, thứ trong tuần, ngày lễ), loại tin khách không muốn nhận, kênh hoặc người khách muốn làm việc, hay điều kiện ghi nhớ đặt ra.
 - Ghi nhớ không ghi mã khách nhưng nhắc tên hay cách gọi khách: so với tên khách và tên nhóm của hành động để biết có phải cùng khách không.

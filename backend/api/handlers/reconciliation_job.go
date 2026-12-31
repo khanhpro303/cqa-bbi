@@ -644,6 +644,8 @@ func RunReconciliationSend(c *gin.Context) {
 		Mode       string   `json:"mode" binding:"required,oneof=now check retry"`
 		Occurrence string   `json:"occurrence"`
 		Codes      []string `json:"codes"`
+		// Held, with mode retry: send what the AI held back in that round.
+		Held bool `json:"held"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -671,7 +673,7 @@ func RunReconciliationSend(c *gin.Context) {
 		jobCancelFuncs.Store(job.ID, cancel)
 		defer jobCancelFuncs.Delete(job.ID)
 		ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{Source: "job"})
-		if _, err := rn.Run(ctx, job, reconciliationjob.RunOptions{Mode: req.Mode, Occurrence: req.Occurrence, Codes: req.Codes, Actor: actor}); err != nil {
+		if _, err := rn.Run(ctx, job, reconciliationjob.RunOptions{Mode: req.Mode, Occurrence: req.Occurrence, Codes: req.Codes, Held: req.Held, Actor: actor}); err != nil {
 			log.Printf("[reconciliation-send] run %s of job %s: %v", req.Mode, job.ID, err)
 		}
 	}()

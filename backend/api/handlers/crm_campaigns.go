@@ -53,6 +53,9 @@ type campaignSegmentDTO struct {
 	NextRunAt      string   `json:"nextRunAt,omitempty"`
 	MentionMode    string   `json:"mentionMode,omitempty"`    // none | all | selected
 	MentionUserIds []string `json:"mentionUserIds,omitempty"` // Zalo user IDs when selected
+	// HeldCount is how many customers of a one-time send the AI held, who
+	// wait for somebody (SendNow with held=true).
+	HeldCount int `json:"heldCount,omitempty"`
 }
 
 type campaignDTO struct {
@@ -474,7 +477,8 @@ func SetCampaignStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID], followUpStateByCampaign(tenantID)[campaign.ID]))
 }
 
-// SendNow broadcasts the campaign message to each segment's GMF group immediately.
+// SendNow broadcasts the campaign message to each segment's GMF group immediately;
+// with ?held=true, only again to the customers of one-time sends the AI held.
 // It refuses to send if the campaign's Zalo OA channel is inactive.
 func SendNow(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
@@ -490,7 +494,11 @@ func SendNow(c *gin.Context) {
 		return
 	}
 
-	sent, fail, err := engine.SendCampaignNow(c.Request.Context(), id, tenantID)
+	send, what := engine.SendCampaign, "Gửi chiến dịch ngay"
+	if c.Query("held") == "true" {
+		send, what = engine.SendHeldCampaign, "Gửi lại cho khách AI đã giữ"
+	}
+	result, err := send(c.Request.Context(), id, tenantID)
 	if err != nil {
 		switch {
 		case errors.Is(err, engine.ErrCampaignNotFound):
@@ -506,9 +514,9 @@ func SendNow(c *gin.Context) {
 	}
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.send_now", "campaign", id,
-		fmt.Sprintf("Gửi chiến dịch ngay: %d thành công, %d lỗi", sent, fail), "", c.ClientIP())
+		fmt.Sprintf("%s: %d thành công, %d lỗi, %d AI giữ lại", what, result.Sent, result.Fail, result.Held), "", c.ClientIP())
 
-	c.JSON(http.StatusOK, gin.H{"sent": sent, "fail": fail})
+	c.JSON(http.StatusOK, gin.H{"sent": result.Sent, "fail": result.Fail, "held": result.Held})
 }
 
 // UploadCampaignImages accepts up to maxCampaignImages image files (multipart
@@ -923,7 +931,12 @@ func reloadCampaignScheduler() {
 func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMonth int, followUpState campaignFollowUpState) campaignDTO {
 	segs := make([]campaignSegmentDTO, 0, len(c.Segments))
 	for _, s := range c.Segments {
+		held := 0
+		if s.ScheduleKind == "once" {
+			held = s.HeldCount // a recurring one asks again by itself
+		}
 		segs = append(segs, campaignSegmentDTO{
+			HeldCount:      held,
 			ID:             s.ID,
 			GroupID:        s.GroupID,
 			GroupName:      groupNames[s.GroupID],

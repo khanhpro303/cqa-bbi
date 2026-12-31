@@ -32,7 +32,8 @@ func remindDebtAfterOrderConfirmation(ctx context.Context, cfg *config.Config, s
 
 // orderConfirmationDebtReply is the group reply after a customer confirmed an
 // order while the customer has overdue debt, on any channel. In staff-only
-// mode it notifies staff and returns no reply. linked rechecks that the
+// mode, or when what staff taught the AI speaks against the text, it notifies
+// staff and returns no reply. linked rechecks that the
 // sender may still speak for the order's customer code.
 func orderConfirmationDebtReply(ctx context.Context, cfg *config.Config, notice models.CloudifyOrderConfirmation, linked func(ma string) (bool, error)) (string, error) {
 	settings, err := customerdebt.LoadHoldSettings(ctx, db.DB, notice.TenantID)
@@ -59,5 +60,28 @@ func orderConfirmationDebtReply(ctx context.Context, cfg *config.Config, notice 
 	if text == "" {
 		return "", nil
 	}
-	return "Đơn " + notice.OrderCode + "\n" + text, nil
+	text = "Đơn " + notice.OrderCode + "\n" + text
+	if orderDebtHeld(ctx, notice, ma, text) {
+		// What staff taught the AI speaks against it: staff hear about the
+		// debt instead of the customer, as in staff-only mode.
+		notice.CustomerMA = ma
+		return "", orderactions.NotifyStaffDebtAfterOrderConfirmation(ctx, notice, hold)
+	}
+	return text, nil
+}
+
+// orderDebtHeld asks the action guard (engine.CheckAction) about the debt text.
+// The check ends in time for the reply, or the staff notice, to still go out.
+func orderDebtHeld(ctx context.Context, notice models.CloudifyOrderConfirmation, ma, text string) bool {
+	const forSending, atLeast = 3 * time.Second, time.Second
+	budget := 10 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = max(time.Until(deadline)-forSending, atLeast)
+	}
+	guardCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	return engine.CheckAction(guardCtx, engine.ActionCheck{
+		TenantID: notice.TenantID, Kind: engine.ActionOrderDebt, Label: "Đơn " + notice.OrderCode, RefID: notice.ID, ChannelID: notice.ChannelID,
+		CRMGroupID: notice.GroupID, ZaloGroupID: notice.ZaloGroupID, CustomerCodes: []string{ma}, At: time.Now(), Text: text,
+	}).Hold
 }

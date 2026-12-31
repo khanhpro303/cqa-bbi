@@ -307,6 +307,14 @@ func TestERPMCPMemoryToolsNeedStaffIdentity(t *testing.T) {
 		t.Errorf("staff turn does not list the memory tools: %s", body)
 	}
 
+	// An Internbot answering staff in their own chat keeps its permission mode
+	// (no staff identity for the ERP), but remembers what they teach.
+	internbot := engine.GroupPermissionContext{AgentType: "private", Simulate: true, MemoryStaff: &engine.MemoryStaff{StaffID: "staff-1"}}
+	agents.Selection{Agent: agents.Agent{Key: "noi-bo", Tools: []string{"inventory_by_sku"}, Options: agents.Options{InlineGuides: true}}}.ApplyTo(&internbot)
+	if body := request(sign(internbot), list); !strings.Contains(body, `"remember"`) || !strings.Contains(body, `"forget_memory"`) {
+		t.Errorf("staff turn on an Internbot does not list the memory tools: %s", body)
+	}
+
 	// The same tools signed without a staff member: not listed, not served.
 	anonymous := staff
 	anonymous.StaffID = ""
@@ -318,7 +326,7 @@ func TestERPMCPMemoryToolsNeedStaffIdentity(t *testing.T) {
 	}
 
 	// A customer turn never gets them from ApplyTo.
-	customer := engine.GroupPermissionContext{AgentType: "public", StaffID: "staff-1"}
+	customer := engine.GroupPermissionContext{AgentType: "public", StaffID: "staff-1", MemoryStaff: &engine.MemoryStaff{StaffID: "staff-1"}}
 	agents.Selection{Agent: agents.Agent{Key: "khach", Tools: []string{"inventory_by_sku"}}}.ApplyTo(&customer)
 	if slices.ContainsFunc(customer.AgentTools, agents.IsMemoryTool) {
 		t.Errorf("customer grant has memory tools: %v", customer.AgentTools)

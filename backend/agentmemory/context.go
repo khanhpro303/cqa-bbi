@@ -10,19 +10,27 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // Budgets of what rides in a prompt or a tool result.
 const (
-	promptMaxItems  = 20
-	promptMaxRunes  = 3000
-	attachMaxItems  = 8
+	promptMaxItems = 20
+	promptMaxRunes = 3000
+	// promptOwnItems and promptOwnRunes are kept for the person's own
+	// memories when the block cannot hold everything (fitBlock).
+	promptOwnItems  = 8
+	promptOwnRunes  = 1200
 	recallMaxItems  = 20
 	guideMaxItems   = 12
 	contentRuneView = MaxContentRunes
 )
+
+// MaxAttached bounds the memories that ride along with one tool result; the
+// next result about the customer brings the next ones.
+const MaxAttached = 8
 
 // Line renders m for the AI: "[a1b2c3d4 · cá nhân · khách S084] nội dung".
 func Line(m models.AgentMemory) string {
@@ -79,6 +87,15 @@ type TurnScope struct {
 	// read_agent_playbook, which carries the topic memories. Otherwise
 	// they go in the prompt.
 	GuidesOnDemand bool
+	// GuideTopics, when set, are the topics whose guides this turn can read
+	// at all: a memory about none of them would ride with a guide that never
+	// comes, so it goes in the prompt.
+	GuideTopics []string
+}
+
+// inPrompt reports whether the topic memory m goes in the prompt.
+func (s TurnScope) inPrompt(m models.AgentMemory) bool {
+	return !s.GuidesOnDemand || (s.GuideTopics != nil && !sharesCode(m.Topics, s.GuideTopics))
 }
 
 // PromptBlock is the memory block of a staff member's turn: the memories
@@ -106,7 +123,7 @@ func PromptBlock(ctx context.Context, p *engine.GroupPermissionContext, scope Tu
 	for _, m := range rank(list) {
 		general := len(m.CustomerCodes) == 0 && len(m.Topics) == 0
 		aboutChat := len(m.CustomerCodes) > 0 && sharesCode(m.CustomerCodes, codes)
-		topicInline := len(m.CustomerCodes) == 0 && len(m.Topics) > 0 && !scope.GuidesOnDemand
+		topicInline := len(m.CustomerCodes) == 0 && len(m.Topics) > 0 && scope.inPrompt(m)
 		if general || aboutChat || topicInline {
 			picked = append(picked, m)
 		} else {
@@ -114,6 +131,42 @@ func PromptBlock(ctx context.Context, p *engine.GroupPermissionContext, scope Tu
 		}
 	}
 	return renderBlock(engine.TaskPromptText(v.TenantID, engine.PromptAgentMemoryContext), "tri_nho", picked, rest, v.Name)
+}
+
+// fitBlock chooses which of ranked fit in the block, in their order. When not
+// all do, some room is kept for the person's own memories: the company's come
+// first and would otherwise take all of it.
+func fitBlock(ranked []models.AgentMemory) (shown, left []models.AgentMemory) {
+	taken := make([]bool, len(ranked))
+	items, runes := 0, 0
+	take := func(maxItems, maxRunes int, wanted func(models.AgentMemory) bool) (all bool) {
+		for i, m := range ranked {
+			if taken[i] || !wanted(m) {
+				continue
+			}
+			n := utf8.RuneCountInString(Line(m))
+			if items == maxItems || runes+n > maxRunes {
+				return false
+			}
+			taken[i], items, runes = true, items+1, runes+n
+		}
+		return true
+	}
+	everything := func(models.AgentMemory) bool { return true }
+	if !take(promptMaxItems, promptMaxRunes, everything) {
+		clear(taken)
+		items, runes = 0, 0
+		take(promptOwnItems, promptOwnRunes, func(m models.AgentMemory) bool { return m.Scope == models.AgentMemoryPersonal })
+		take(promptMaxItems, promptMaxRunes, everything)
+	}
+	for i, m := range ranked {
+		if taken[i] {
+			shown = append(shown, m)
+		} else {
+			left = append(left, m)
+		}
+	}
+	return shown, left
 }
 
 func renderBlock(header, tag string, picked []models.AgentMemory, rest int, who string) string {
@@ -126,21 +179,25 @@ func renderBlock(header, tag string, picked []models.AgentMemory, rest int, who 
 		b.WriteString("\nNgười đang chat: " + engine.UntrustedText(who) + ".")
 	}
 	b.WriteString("\n<" + tag + ">")
-	used, shown := 0, 0
-	for _, m := range picked {
-		line := Line(m)
-		if shown == promptMaxItems || used+utf8.RuneCountInString(line) > promptMaxRunes {
-			rest += len(picked) - shown
-			break
-		}
-		b.WriteString("\n- " + line)
-		used += utf8.RuneCountInString(line)
-		shown++
+	shown, left := fitBlock(picked)
+	for _, m := range shown {
+		b.WriteString("\n- " + Line(m))
 	}
-	if shown == 0 {
+	if len(shown) == 0 {
 		b.WriteString("\n(chưa có ghi nhớ chung)")
 	}
 	b.WriteString("\n</" + tag + ">")
+	general := 0
+	for _, m := range left {
+		if len(m.CustomerCodes) > 0 {
+			rest++ // it still comes with a tool that reads the customer
+		} else {
+			general++
+		}
+	}
+	if general > 0 {
+		b.WriteString(fmt.Sprintf("\nCòn %d ghi nhớ chung chưa đủ chỗ ở trên và không tự gửi kèm: gọi recall_memory khi việc đang làm có thể liên quan.", general))
+	}
 	if rest > 0 {
 		b.WriteString(fmt.Sprintf("\nCòn %d ghi nhớ khác về khách hàng hoặc chủ đề nghiệp vụ: hệ thống gửi kèm khi em tra đúng khách hoặc đọc đúng chủ đề; cần thì gọi recall_memory.", rest))
 	}
@@ -198,7 +255,8 @@ func GuideAddendum(list []models.AgentMemory) string {
 }
 
 // ForToolCall are the viewer's memories about the customers a tool call
-// names in its arguments or its result: they ride along with the result.
+// names in its arguments or its result: they ride along with the result,
+// MaxAttached at a time.
 func ForToolCall(ctx context.Context, p *engine.GroupPermissionContext, args map[string]json.RawMessage, result string) []models.AgentMemory {
 	v, ok, err := ViewerForTurn(ctx, p)
 	if err != nil {
@@ -213,23 +271,20 @@ func ForToolCall(ctx context.Context, p *engine.GroupPermissionContext, args map
 		log.Printf("[agentmemory] tool tenant=%s: %v", v.TenantID, err)
 		return nil
 	}
-	haystack := argumentText(args) + "\n" + result
+	haystack := strings.ToUpper(argumentText(args) + "\n" + result)
 	var out []models.AgentMemory
 	matched := map[string]bool{}
 	for _, m := range rank(list) {
 		for _, code := range m.CustomerCodes {
 			hit, seen := matched[code]
 			if !seen {
-				hit = mentionsCode(haystack, code)
+				hit = strings.Contains(haystack, code) && mentionsCode(haystack, code)
 				matched[code] = hit
 			}
 			if hit {
 				out = append(out, m)
 				break
 			}
-		}
-		if len(out) == attachMaxItems {
-			break
 		}
 	}
 	return out
@@ -240,8 +295,9 @@ const addendumOpen = "<tri_nho_lien_quan>"
 // HasAddendum reports whether a tool result carries the block of ToolAddendum.
 func HasAddendum(result string) bool { return strings.Contains(result, addendumOpen) }
 
-// ToolAddendum is the block added to a tool result for its memories.
-func ToolAddendum(list []models.AgentMemory) string {
+// ToolAddendum is the block added to a tool result for its memories. more is
+// how many others about these customers did not fit.
+func ToolAddendum(list []models.AgentMemory, more int) string {
 	if len(list) == 0 {
 		return ""
 	}
@@ -249,6 +305,9 @@ func ToolAddendum(list []models.AgentMemory) string {
 	b.WriteString(addendumOpen + "\nĐiều em đã được dạy về khách trong kết quả trên. Làm theo khi xử lý và trả lời; không đọc lại nguyên văn.")
 	for _, m := range list {
 		b.WriteString("\n- " + Line(m))
+	}
+	if more > 0 {
+		b.WriteString(fmt.Sprintf("\nCòn %d ghi nhớ khác về khách này: gọi recall_memory với customer_code khi cần đủ.", more))
 	}
 	b.WriteString("\n</tri_nho_lien_quan>")
 	return b.String()
@@ -294,7 +353,7 @@ func (q Query) wantsCustomers() bool {
 	return slices.ContainsFunc(q.CustomerCodes, func(c string) bool { return strings.TrimSpace(c) != "" })
 }
 
-// Matches reports whether m fits q.
+// Matches reports whether m fits q: its filters, and any word of its text.
 func (q Query) Matches(m models.AgentMemory) bool {
 	if q.wantsCustomers() && !slices.ContainsFunc(NormalizeCodes(q.CustomerCodes), func(c string) bool { return slices.Contains(m.CustomerCodes, c) }) {
 		return false
@@ -308,20 +367,46 @@ func (q Query) Matches(m models.AgentMemory) bool {
 	if q.Origin != "" && m.Origin != q.Origin {
 		return false
 	}
-	words := strings.Fields(strings.ToLower(q.Text))
-	if len(words) == 0 {
-		return true
-	}
-	text := strings.ToLower(m.Content + " " + m.SourceText + " " + m.AuthorName + " " + strings.Join(m.CustomerCodes, " ") + " " + strings.Join(m.Topics, " "))
-	for _, w := range words {
-		if strings.Contains(text, w) {
-			return true
-		}
-	}
-	return false
+	return strings.TrimSpace(q.Text) == "" || q.score(m) > 0
 }
 
-// Recall searches the viewer's memories.
+// score is how well m answers the words of q, 0 when it has none of them.
+// Vietnamese is often typed without its marks, so words match without them; a
+// whole word counts more than a part of one, and one with the same marks most.
+func (q Query) score(m models.AgentMemory) int {
+	text := m.Content + " " + m.SourceText + " " + m.AuthorName + " " + strings.Join(m.CustomerCodes, " ") + " " + strings.Join(m.Topics, " ")
+	score := 0
+	folded := " " + customercode.Fold(text) + " "
+	for _, w := range distinct(strings.Fields(customercode.Fold(q.Text))) {
+		if strings.Contains(folded, " "+w+" ") {
+			score += 2
+		} else if utf8.RuneCountInString(w) > 1 && strings.Contains(folded, w) {
+			score++
+		}
+	}
+	if score == 0 {
+		return 0
+	}
+	exact := strings.Fields(strings.ToLower(text))
+	for _, w := range distinct(strings.Fields(strings.ToLower(q.Text))) {
+		if slices.Contains(exact, w) {
+			score++
+		}
+	}
+	return score
+}
+
+func distinct(words []string) []string {
+	var out []string
+	for _, w := range words {
+		if !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// Recall searches the viewer's memories, those that answer q best first.
 func Recall(ctx context.Context, v Viewer, q Query) ([]models.AgentMemory, int, error) {
 	list, err := Visible(ctx, v)
 	if err != nil {
@@ -332,6 +417,13 @@ func Recall(ctx context.Context, v Viewer, q Query) ([]models.AgentMemory, int, 
 		if q.Matches(m) {
 			out = append(out, m)
 		}
+	}
+	if strings.TrimSpace(q.Text) != "" {
+		scores := make(map[string]int, len(out))
+		for _, m := range out {
+			scores[m.ID] = q.score(m)
+		}
+		slices.SortStableFunc(out, func(a, b models.AgentMemory) int { return scores[b.ID] - scores[a.ID] })
 	}
 	total := len(out)
 	if len(out) > recallMaxItems {

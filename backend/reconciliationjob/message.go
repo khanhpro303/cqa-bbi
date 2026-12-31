@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/plainerr"
@@ -263,8 +264,9 @@ func loadInsight(ctx context.Context, database *gorm.DB, tenantID, code string) 
 		return out, nil
 	}
 	tx := database.WithContext(ctx)
+	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
 	var profile models.ChatCustomerProfile
-	err := tx.Select("card", "profile").Where("tenant_id = ? AND customer_code = ?", tenantID, code).
+	err := tx.Select("card", "profile").Where("tenant_id = ?", tenantID).Where(matches, codeArgs...).
 		Order("last_session_at DESC, updated_at DESC").Take(&profile).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return out, err
@@ -288,8 +290,9 @@ func loadInsight(ctx context.Context, database *gorm.DB, tenantID, code string) 
 	}
 	var sessions []models.ChatSession
 	if err := tx.Select("summary", "outcome", "last_activity_at").
-		Where("tenant_id = ? AND customer_code = ? AND status = ? AND summary <> '' AND last_activity_at >= ?",
-			tenantID, code, "summarized", time.Now().AddDate(0, 0, -90)).
+		Where("tenant_id = ? AND status = ? AND summary <> '' AND last_activity_at >= ?",
+			tenantID, "summarized", time.Now().AddDate(0, 0, -90)).
+		Where(matches, codeArgs...).
 		Order("last_activity_at DESC").Limit(3).Find(&sessions).Error; err != nil {
 		return out, err
 	}
@@ -300,8 +303,9 @@ func loadInsight(ctx context.Context, database *gorm.DB, tenantID, code string) 
 	}
 	var cases []models.CustomerCase
 	if err := tx.Select("title", "status", "severity", "created_at").
-		Where("tenant_id = ? AND customer_code = ? AND case_kind = ? AND private = ? AND status IN ?",
-			tenantID, code, "complaint", false, []string{"open", "in_progress"}).
+		Where("tenant_id = ? AND case_kind = ? AND private = ? AND status IN ?",
+			tenantID, "complaint", false, []string{"open", "in_progress"}).
+		Where(matches, codeArgs...).
 		Order("created_at DESC").Limit(5).Find(&cases).Error; err != nil {
 		return out, err
 	}

@@ -1,5 +1,17 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Trí nhớ AI giữ đúng lời dặn ở mọi kênh
+
+- **Lời dặn chặn được nhiều loại tin tự động hơn**: ngoài chiến dịch, [lời chào hàng trước, đối soát định kỳ, chăm sóc sau đơn, phí dropship và nhắc nợ khi khách xác nhận đơn](/admin/agent-memory-permissions#ai-da-chan) cũng hỏi AI trước khi gửi. Báo đơn, giao hàng, vận đơn vẫn gửi như cũ.
+- **Nhận đúng khách khi mã có kèm tên**: “S084 - Chợ Bảo Hộ” được hiểu là khách S084. Trước đây lời dặn cho khách này bị bỏ qua.
+- **Khách bị giữ không mất lượt**: chiến dịch lịch một lần và lượt đối soát hiện [AI đang giữ … khách · Gửi lại](/usage/campaigns#ai-dang-giu) để bạn quyết. Vận đơn dropship có nút **Vẫn gửi VietQR**.
+- **Báo ngay khi lời dặn chưa có tác dụng**: sai mã khách, hoặc bạn không phụ trách khách đó trên CRM.
+- **Hỏi CQA nhớ như trên Zalo**: đọc hội thoại, khiếu nại, việc của khách nào thì được nhắc điều đã dạy về khách đó. Tìm ghi nhớ không cần gõ dấu.
+- **[Internbot](/admin/dong-nghiep#internbot)**: nhân viên đã liên kết nhắn riêng dạy, hỏi lại và bỏ ghi nhớ được.
+- **Sửa ghi nhớ qua chat giữ nguyên phạm vi cũ**. Quy định công ty không còn vô tình thành ghi nhớ cá nhân.
+- **Đổi người dùng một Zalo** thì người mới không thấy ghi nhớ của người cũ. App [hỏi lại khi chưa rõ](/admin/users#lien-ket-zalo-da-day-bot).
+- Bot trả lời khách không đổi. Không có quyền mới.
+
 ## 31/12/2026 · Bot báo đúng trạng thái thẻ khi nhân viên nói đã xong
 
 - Nhân viên trả lời tin việc bằng «Đã xong» thì bot phải cập nhật thẻ rồi mới được nói việc đã đóng. Trước đây bot có lúc nhầm lời nhắn «Đã xong» với trạng thái **Đã xong** nên bỏ qua bước cập nhật.

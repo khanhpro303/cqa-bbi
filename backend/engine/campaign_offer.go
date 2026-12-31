@@ -206,9 +206,11 @@ func (w *campaignOfferWriter) profile(ctx context.Context, code string) (offerPr
 	if profileChannelID == "" {
 		profileChannelID = w.channelID
 	}
+	matches, codeArgs := db.CustomerCodeMatch("customer_code", code)
 	err := db.DB.WithContext(ctx).Select("profile").
-		Where("tenant_id = ? AND customer_code = ? AND (subject_type = ? OR (subject_type = ? AND subject_id = ? AND channel_id = ?))",
-			w.group.TenantID, code, "user", "group", w.group.ZaloGroupID, profileChannelID).
+		Where("tenant_id = ? AND (subject_type = ? OR (subject_type = ? AND subject_id = ? AND channel_id = ?))",
+			w.group.TenantID, "user", "group", w.group.ZaloGroupID, profileChannelID).
+		Where(matches, codeArgs...).
 		Order("last_session_at DESC, updated_at DESC").First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return profile, nil

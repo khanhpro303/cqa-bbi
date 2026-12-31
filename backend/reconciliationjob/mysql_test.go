@@ -370,3 +370,56 @@ func TestRunnerEmailMySQL(t *testing.T) {
 		t.Fatalf("template not filled: %q", rows["KH01"].Message)
 	}
 }
+
+// What staff taught the AI holds a customer's file: staff are told, a plain
+// retry leaves the customer alone, and a person can still send it.
+func TestRunnerHeldByMemoryMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	job := seedJob(t, Config{
+		Recipients: []Recipient{
+			{Code: "KH01", Name: "Anh Hùng", Via: "direct", CustomerID: "aaaaaaaa-0000-0000-0000-000000000001"},
+			{Code: "KH02", Via: "group", GroupID: "aaaaaaaa-0000-0000-0000-000000000002"},
+		},
+		Schedule: Schedule{Repeat: "monthly", MonthDay: 1, Time: "09:00"}, Period: Period{MonthsBack: 1}, Message: Message{Mode: MessageTemplate},
+	})
+	w := &fakeWorld{files: map[string]bool{"KH01": true, "KH02": true}}
+	loc, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
+	due := time.Date(2026, 12, 1, 9, 0, 0, 0, loc)
+	var asked []engine.ActionCheck
+	var warned []engine.HeldAction
+	runner := func(at time.Time) *Runner {
+		rn := w.runner(at)
+		rn.check = func(_ context.Context, a engine.ActionCheck) engine.ActionDecision {
+			asked = append(asked, a)
+			return engine.ActionDecision{Hold: a.CustomerCodes[0] == "KH02", Reason: "KH02 chỉ nhận đối soát sau ngày 5"}
+		}
+		rn.warnHeld = func(_ context.Context, _ models.Channel, held []engine.HeldAction) bool {
+			warned = append(warned, held...)
+			return true
+		}
+		return rn
+	}
+	if _, err := runner(due).Run(ctx, job, RunOptions{Mode: ModeScheduled}); err != nil {
+		t.Fatal(err)
+	}
+	row := rowsByCode(t, job.ID, "2026-12-01")["KH02"]
+	if row.Status != StatusSkipped || row.ReasonCode != engine.HeldReasonCode || !strings.Contains(row.Reason, "sau ngày 5") || len(w.sent) != 1 || len(warned) != 1 {
+		t.Fatalf("held row = %+v, %d sends, %d warnings", row, len(w.sent), len(warned))
+	}
+	if len(asked) != 2 || asked[1].Kind != engine.ActionReconciliation || asked[1].CRMGroupID == "" || asked[1].ZaloGroupID == "" || asked[0].ZaloGroupID != "" {
+		t.Fatalf("asked %+v", asked)
+	}
+	if _, err := runner(due.AddDate(0, 0, 1)).Run(ctx, job, RunOptions{Mode: ModeRetry, Occurrence: "2026-12-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if row = rowsByCode(t, job.ID, "2026-12-01")["KH02"]; row.ReasonCode != engine.HeldReasonCode || len(w.sent) != 1 || len(asked) != 2 {
+		t.Fatalf("a plain retry touched the held customer: %+v, %d sends", row, len(w.sent))
+	}
+	if _, err := runner(due.AddDate(0, 0, 2)).Run(ctx, job, RunOptions{Mode: ModeRetry, Occurrence: "2026-12-01", Held: true}); err != nil {
+		t.Fatal(err)
+	}
+	if row = rowsByCode(t, job.ID, "2026-12-01")["KH02"]; row.Status != StatusSent || row.ReasonCode != "" || len(w.sent) != 2 || len(asked) != 2 {
+		t.Fatalf("a person's send = %+v, %d sends, asked %d", row, len(w.sent), len(asked))
+	}
+}

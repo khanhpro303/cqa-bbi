@@ -75,6 +75,13 @@ Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Astra DB, Clou
 
 Admin và Member hiện hữu cần được Owner cấp quyền trước khi vào các khu vực trên. Cấu hình đã lưu và các bot đang chạy tiếp tục được sử dụng. Quyền **Gợi ý sản phẩm** phục vụ riêng cho cấu hình và vận hành gợi ý.
 
+## Liên kết Zalo đã từng dạy bot {#lien-ket-zalo-da-day-bot}
+
+Khi bạn gắn một Zalo của nhân viên vào tài khoản khác mà Zalo đó từng dùng để dạy bot ghi nhớ cá nhân, app hỏi ai đang dùng Zalo này.
+
+- **Vẫn là một người**: ghi nhớ đi theo tài khoản mới.
+- **Đã đổi người dùng**: người mới bắt đầu với trí nhớ trống. Ghi nhớ cũ ở lại với người đã dạy và không hiện cho người mới, người có quyền **Cấu hình AI (ghi)** vẫn gỡ được ở [Trí nhớ AI](./agent-memory-permissions.md).
+
 ## Mật khẩu và nhật ký
 
 Owner có thể đặt lại mật khẩu cho tài khoản thuộc một workspace. Admin có thể đặt lại mật khẩu cho Member cùng workspace chưa được cấp quyền AI. Người dùng tham gia nhiều workspace đổi mật khẩu từ hồ sơ của chính mình. Đổi hoặc đặt lại mật khẩu cũng ngắt các [kết nối AI bên ngoài](./mcp.md) của người đó.

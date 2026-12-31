@@ -23,6 +23,8 @@ Trong cùng một nhóm chat có thể có nhiều yêu cầu khác nhau. Đối
 
 Chat riêng của nhân viên với bot, trên OA cũng như Zalo cá nhân, nằm ở **Bỏ qua** và không tạo hồ sơ khách.
 
+Bot trả lời khách chỉ dùng hồ sơ khi kênh bật **Bot dùng hồ sơ khách khi trả lời**. Kênh Internbot tự dùng khi soạn nháp cho nhân viên.
+
 **Đang mở / chờ tóm tắt**, **Bỏ qua** và **Lỗi tóm tắt** là trạng thái xử lý phiên. Chúng không cho biết khiếu nại đã giải quyết hay chưa. Nếu chỉ thấy một vài tab, kiểm tra [quyền tại công ty](/admin/users).
 
 ::: warning Phạm vi xóa

@@ -29,8 +29,8 @@ import (
 // are written for a colleague who reads the answer, not for a customer
 // (PromptPZInternbotStaffDraft, PromptPZInternbotStaffRecent,
 // PromptPZInternbotStaffHandover). What they have their personal assistants do
-// is real, and so is what the tools of internbotStaffTools do in their name.
-// Staff in group chats stay silent.
+// is real, and so is what the tools of internbotStaffTools do in their name and
+// what they teach the AI (agentmemory). Staff in group chats stay silent.
 
 // internbotStaffTools act for real in the name of the staff member an Internbot
 // answers. Their turn is signed with who they are (engine.StaffMessage).

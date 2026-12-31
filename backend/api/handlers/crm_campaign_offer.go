@@ -122,6 +122,7 @@ func preserveConsumedOfferSchedules(next []models.CampaignSegment, form []campai
 		previous, ok := consumed[form[i].ID]
 		if ok && segment.GroupID == previous.GroupID && segment.RunAt != nil && segment.RunAt.Equal(*previous.RunAt) {
 			next[i].NextRunAt = nil
+			next[i].HeldCount, next[i].HeldCodes = previous.HeldCount, previous.HeldCodes
 		}
 	}
 }

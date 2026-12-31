@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 const (
@@ -25,6 +26,8 @@ const (
 	guardTextRunes   = 800
 	// guardAlertMemories bounds the memories quoted in a staff warning.
 	guardAlertMemories = 3
+	// guardNames bounds the names the AI reads for one customer code.
+	guardNames = 3
 )
 
 // Judge asks a model to decide about an action: it returns the model's raw
@@ -120,58 +123,103 @@ func guardFormat() string {
 
 // actionMemories are the memories that can apply to a.
 func actionMemories(ctx context.Context, a engine.ActionCheck) ([]models.AgentMemory, error) {
-	users, staff, err := responsibleStaff(ctx, a.TenantID, a.CRMGroupID)
+	responsible, err := responsibleStaff(ctx, a.TenantID, a.CRMGroupID, a.CustomerCodes)
 	if err != nil {
 		return nil, err
 	}
-	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND status = ?", a.TenantID, models.AgentMemoryActive)
-	switch {
-	case len(users) > 0 && len(staff) > 0:
-		q = q.Where("(scope = ? OR (scope = ? AND (owner_user_id IN ? OR owner_staff_id IN ?)))",
-			models.AgentMemoryCompany, models.AgentMemoryPersonal, users, staff)
-	case len(staff) > 0:
-		q = q.Where("(scope = ? OR (scope = ? AND owner_staff_id IN ?))", models.AgentMemoryCompany, models.AgentMemoryPersonal, staff)
-	default:
-		q = q.Where("scope = ?", models.AgentMemoryCompany)
+	owned, args := "scope = ?", []any{models.AgentMemoryCompany}
+	for _, v := range responsible {
+		cond, own := ownerSQL(v)
+		owned += " OR (scope = ? AND " + cond + ")"
+		args = append(append(args, models.AgentMemoryPersonal), own...)
 	}
 	var list []models.AgentMemory
-	if err := q.Order("updated_at DESC").Limit(maxLoaded).Find(&list).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND status = ?", a.TenantID, models.AgentMemoryActive).
+		Where("("+owned+")", args...).Order("updated_at DESC").Limit(maxLoaded).Find(&list).Error; err != nil {
 		return nil, err
 	}
-	var out []models.AgentMemory
+	// What was taught about these very customers comes first: general rules
+	// must not push it out.
+	var about, general []models.AgentMemory
 	for _, m := range rank(list) {
-		about := len(m.CustomerCodes) > 0 && sharesCode(m.CustomerCodes, a.CustomerCodes)
-		general := len(m.CustomerCodes) == 0 && m.GuardsActions
-		if about || general {
-			out = append(out, m)
-		}
-		if len(out) == guardMaxMemories {
-			break
+		if len(m.CustomerCodes) == 0 && m.GuardsActions {
+			general = append(general, m)
+		} else if sharesCode(m.CustomerCodes, a.CustomerCodes) {
+			about = append(about, m)
 		}
 	}
-	return out, nil
+	out := append(about, general...)
+	return out[:min(len(out), guardMaxMemories)], nil
 }
 
-// responsibleStaff are the staff of a CRM group: their app users and their
-// Zalo staff records.
-func responsibleStaff(ctx context.Context, tenantID, groupID string) (users, staff []string, err error) {
+// GuardGap reports whether the guard would let automatic actions go although
+// m, a memory of v, was taught to limit them: it reads personal memories only
+// of the staff who look after the customer in the CRM (actionMemories). codes
+// are the customers of m that v does not look after; none when m names no
+// customer and v looks after nobody.
+func GuardGap(ctx context.Context, v Viewer, m models.AgentMemory) (gap bool, codes []string, err error) {
+	if !m.GuardsActions || m.Scope != models.AgentMemoryPersonal {
+		return false, nil, nil
+	}
+	staffIDs, err := staffIDsOf(ctx, v.TenantID, v.UserID, v.StaffIDs)
+	if err != nil {
+		return false, nil, err
+	}
+	if len(m.CustomerCodes) == 0 {
+		groups, err := lookedAfterGroups(ctx, v.TenantID, staffIDs)
+		return err == nil && len(groups) == 0, nil, err
+	}
+	theirs, err := lookedAfterCodes(ctx, v.TenantID, staffIDs)
+	if err != nil {
+		return false, nil, err
+	}
+	for _, code := range m.CustomerCodes {
+		if !slices.Contains(theirs, code) {
+			codes = append(codes, code)
+		}
+	}
+	return len(codes) > 0, codes, nil
+}
+
+// responsibleStaff are the staff of a CRM group, as the owners of what they
+// taught: one viewer per Zalo staff record. An action outside a group (a 1:1
+// chat, an email) counts the staff of every CRM group with one of its codes.
+func responsibleStaff(ctx context.Context, tenantID, groupID string, codes []string) (staff []Viewer, err error) {
+	groups := []string{groupID}
 	if groupID == "" {
-		return nil, nil, nil
+		if groups, err = groupsWithCodes(ctx, tenantID, codes); err != nil || len(groups) == 0 {
+			return nil, err
+		}
 	}
 	var rows []models.ZaloWhitelist
 	err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
 		Joins("JOIN crm_group_employees AS e ON e.zalo_whitelist_id = zalo_whitelist.id").
-		Where("e.group_id = ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ?", groupID, tenantID, "active").Find(&rows).Error
+		Where("e.group_id IN ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ?", groups, tenantID, "active").
+		Distinct().Find(&rows).Error
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, r := range rows {
-		staff = append(staff, r.ID)
-		if u := strings.TrimSpace(r.UserID); u != "" && !slices.Contains(users, u) {
-			users = append(users, u)
-		}
+		staff = append(staff, Viewer{TenantID: tenantID, UserID: strings.TrimSpace(r.UserID), StaffIDs: []string{r.ID}})
 	}
-	return users, staff, nil
+	return staff, nil
+}
+
+// groupsWithCodes are the CRM groups that serve one of the codes.
+func groupsWithCodes(ctx context.Context, tenantID string, codes []string) ([]string, error) {
+	var out []string
+	for _, code := range codes {
+		matches, args := db.CustomerCodeMatch("customer_code", code)
+		conn := db.DB.WithContext(ctx)
+		linked := conn.Model(&models.CRMGroupCustomerCode{}).Select("group_id").Where("tenant_id = ?", tenantID).Where(matches, args...)
+		var ids []string
+		if err := conn.Model(&models.CRMGroup{}).Where("tenant_id = ? AND archived_at IS NULL", tenantID).
+			Where(conn.Where(matches, args...).Or("id IN (?)", linked)).Pluck("id", &ids).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, ids...)
+	}
+	return out, nil
 }
 
 var vietnameseWeekdays = [...]string{"Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"}
@@ -179,7 +227,7 @@ var vietnameseWeekdays = [...]string{"Chủ nhật", "Thứ Hai", "Thứ Ba", "T
 // actionWho names the action's customers and CRM group, so the AI can match
 // a memory that names a customer without a code.
 type actionWho struct {
-	Names map[string]string // customer code -> name
+	Names map[string]string // customer code -> name, or names (guardNames)
 	Group string
 }
 
@@ -192,11 +240,19 @@ func actionCustomers(ctx context.Context, a engine.ActionCheck) actionWho {
 	}
 	if len(a.CustomerCodes) > 0 {
 		var rows []models.CachedCustomer
-		db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND ma IN ?", a.TenantID, a.CustomerCodes).Find(&rows)
+		db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", a.TenantID, a.CustomerCodes).
+			Order("ma").Find(&rows)
+		// "S084" and "S084 - Chợ Bảo Hộ" can be two customers of the ERP: the
+		// AI reads both names.
+		names := map[string][]string{}
 		for _, r := range rows {
-			if name := strings.TrimSpace(r.HO_VA_TEN); name != "" {
-				who.Names[strings.ToUpper(strings.TrimSpace(r.MA))] = name
+			code, name := offerdata.NormalizeCustomerCode(r.MA), strings.TrimSpace(r.HO_VA_TEN)
+			if name != "" && !slices.Contains(names[code], name) && len(names[code]) < guardNames {
+				names[code] = append(names[code], name)
 			}
+		}
+		for code, list := range names {
+			who.Names[code] = strings.Join(list, " / ")
 		}
 	}
 	if a.CRMGroupID != "" {
@@ -248,6 +304,11 @@ func actionLabel(a engine.ActionCheck) string {
 		engine.ActionCampaignDebt:      "tự động gửi tin nhắc công nợ cho khách",
 		engine.ActionCampaignOffer:     "tự động gửi tin chào hàng cho khách",
 		engine.ActionCampaignBroadcast: "tự động gửi tin chiến dịch vào nhóm Zalo của khách",
+		engine.ActionFollowUp:          "tự động gửi tin chăm sóc khách sau đơn hàng",
+		engine.ActionSalesOpening:      "bot bán hàng tự nhắn chào hàng khách trước",
+		engine.ActionReconciliation:    "tự động gửi file đối soát công nợ cho khách",
+		engine.ActionDropshipFee:       "tự động nhắc khách trả phí vận chuyển dropship kèm mã QR",
+		engine.ActionOrderDebt:         "tự động nhắc công nợ quá hạn ngay sau khi khách xác nhận đơn",
 	}[a.Kind]
 	if kind == "" {
 		kind = a.Kind

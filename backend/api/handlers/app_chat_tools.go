@@ -263,7 +263,13 @@ func appChatErrorCodeOf(text string) string {
 func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Auth, name string, raw json.RawMessage) (result native.ToolResult, waiting bool, err error) {
 	if mcp.IsAppTool(name) {
 		text, failed := mcp.CallAppTool(ctx, tenantID, s.person.userID, name, raw)
-		return native.ToolResult{Text: text, IsError: failed}, false, nil
+		result = native.ToolResult{Text: text, IsError: failed}
+		if !failed {
+			args := map[string]json.RawMessage{}
+			_ = json.Unmarshal(raw, &args) // the tool read them
+			err = s.addMemories(ctx, s.person, auth, name, args, &result)
+		}
+		return result, false, err
 	}
 	person, allowed, err := s.live(ctx, name)
 	if err != nil {
@@ -276,41 +282,11 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
 		return appChatResult(gin.H{"error": "invalid_arguments"}, true), false, nil
 	}
-	if agents.AppChatRuleFor(name).Mode == agents.AppChatConfirm {
-		return s.prepare(ctx, person, name, args)
-	}
-	switch {
-	case name == agents.ToolMyAssistants:
-		body, err := s.assistants(ctx, person, args)
-		if err != nil {
-			return appChatResult(assistantToolError(tenantID, err), true), false, nil
+	if result, waiting, here, err := s.serve(ctx, tenantID, auth, person, name, args, raw); here {
+		if err == nil && !result.IsError {
+			err = s.addMemories(ctx, person, auth, name, args, &result)
 		}
-		return appChatResult(body, false), false, nil
-	case isDongNghiepMCPTool(name):
-		body, err := runDongNghiepMCPTool(ctx, appChatStaff(person), name, args)
-		if err != nil {
-			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, nil
-		}
-		return appChatResult(body, false), false, nil
-	case name == agents.ToolAppFind:
-		body, err := s.pages.find(ctx, person, args)
-		if err != nil {
-			return appChatResult(appChatRefusalBody(name, appPageRefusal(err)), true), false, nil
-		}
-		return appChatResult(body, false), false, nil
-	case name == agents.ToolDrawChart:
-		result, err = s.draw(ctx, tenantID, auth, raw)
-		return result, false, err
-	case name == agents.ToolReadFile:
-		result, err = s.readFile(ctx, person, args)
-		return result, false, err
-	case name == agents.ToolSearchDrive:
-		return s.searchDrive(ctx, person, args), false, nil
-	case name == agents.ToolSecondBrainRead:
-		return readAppChatSecondBrain(ctx, person, args), false, nil
-	case name == agents.ToolSearchWeb:
-		result, err = s.searchWeb(ctx, person, args)
-		return result, false, err
+		return result, waiting, err
 	}
 	result, err = s.erp.CallTool(ctx, tenantID, auth, name, raw)
 	// What the company taught about a customer may come along with any result.
@@ -321,6 +297,62 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		result.Text += "\n\n" + searchDriveToo(engine.LoadToolTexts(ctx, tenantID))
 	}
 	return result, false, err
+}
+
+// addMemories adds to the result of a tool served here what the AI was taught
+// about its customers, as the ERP MCP server does for its own (jitMemories).
+func (s *appChatTools) addMemories(ctx context.Context, person workspacePerson, auth native.Auth, name string,
+	args map[string]json.RawMessage, result *native.ToolResult) error {
+	taught := jitMemories(ctx, auth.PermissionToken, &s.scope, name, args, result.Text)
+	if taught == "" {
+		return nil
+	}
+	result.Text += "\n\n" + taught
+	return s.markPrivate(ctx, person)
+}
+
+// serve runs a tool that this chat serves itself; here is false for one of the
+// ERP MCP server.
+func (s *appChatTools) serve(ctx context.Context, tenantID string, auth native.Auth, person workspacePerson, name string,
+	args map[string]json.RawMessage, raw json.RawMessage) (result native.ToolResult, waiting, here bool, err error) {
+	if agents.AppChatRuleFor(name).Mode == agents.AppChatConfirm {
+		result, waiting, err = s.prepare(ctx, person, name, args)
+		return result, waiting, true, err
+	}
+	switch {
+	case name == agents.ToolMyAssistants:
+		body, err := s.assistants(ctx, person, args)
+		if err != nil {
+			return appChatResult(assistantToolError(tenantID, err), true), false, true, nil
+		}
+		return appChatResult(body, false), false, true, nil
+	case isDongNghiepMCPTool(name):
+		body, err := runDongNghiepMCPTool(ctx, appChatStaff(person), name, args)
+		if err != nil {
+			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, true, nil
+		}
+		return appChatResult(body, false), false, true, nil
+	case name == agents.ToolAppFind:
+		body, err := s.pages.find(ctx, person, args)
+		if err != nil {
+			return appChatResult(appChatRefusalBody(name, appPageRefusal(err)), true), false, true, nil
+		}
+		return appChatResult(body, false), false, true, nil
+	case name == agents.ToolDrawChart:
+		result, err = s.draw(ctx, tenantID, auth, raw)
+		return result, false, true, err
+	case name == agents.ToolReadFile:
+		result, err = s.readFile(ctx, person, args)
+		return result, false, true, err
+	case name == agents.ToolSearchDrive:
+		return s.searchDrive(ctx, person, args), false, true, nil
+	case name == agents.ToolSecondBrainRead:
+		return readAppChatSecondBrain(ctx, person, args), false, true, nil
+	case name == agents.ToolSearchWeb:
+		result, err = s.searchWeb(ctx, person, args)
+		return result, false, true, err
+	}
+	return native.ToolResult{}, false, false, nil
 }
 
 // live is the member as they are now; false when they may not use the tool

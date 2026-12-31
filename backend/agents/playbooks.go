@@ -132,6 +132,16 @@ func BuiltinGuides() []BuiltinGuide {
 	return out
 }
 
+// BuiltinGuideTopics are the topics every agent that reads on demand can have,
+// whichever playbooks it has of its own.
+func BuiltinGuideTopics() []string {
+	out := make([]string, 0, len(builtinGuides))
+	for _, b := range builtinGuides {
+		out = append(out, b.key)
+	}
+	return out
+}
+
 // inlineOnlyRules are the tool rules ReplyGuideParts adds that an agent
 // reading on demand gets from its guides instead.
 var inlineOnlyRules = []string{engine.PromptZaloStockFollowUp, engine.PromptOrderRequest}
