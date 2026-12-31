@@ -1,16 +1,5 @@
 <template>
-  <!-- The user's request: a prompt bubble, like a terminal agent's input line -->
-  <div v-if="event.kind === 'request'" class="ev ev-request" data-testid="ev-request">
-    <span class="ev-prompt">›</span>
-    <div class="ev-request-body">
-      <div class="ev-text">{{ event.text }}</div>
-      <a v-if="entryURL" :href="entryURL" target="_blank" rel="noopener noreferrer" class="ev-link text-caption">
-        <v-icon size="12">mdi-web</v-icon> {{ entryURL }}
-      </a>
-    </div>
-  </div>
-
-  <div v-else class="ev" :class="[`ev-${event.kind}`, { 'ev-nested': nested }]" :data-testid="`ev-${event.kind}`">
+  <div class="ev" :class="[`ev-${event.kind}`, { 'ev-nested': nested }]" :data-testid="`ev-${event.kind}`">
     <span class="ev-dot" :class="dotClass">{{ event.kind === 'thinking' ? '✻' : '⏺' }}</span>
     <div class="ev-body">
       <!-- Tool call: label, call signature, duration; result folded under ⎿ -->
@@ -20,7 +9,7 @@
           <code class="ev-call">{{ event.tool }}<template v-if="args">({{ args }})</template></code>
           <span v-if="event.status && event.status !== 'ok'" class="ev-state" :class="`text-${color}`">{{ toolStatus }}</span>
           <span class="ev-meta">{{ formatDuration(event.duration_ms) }}</span>
-          <v-icon v-if="expandable" size="14" class="ev-chevron">{{ open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          <v-icon v-if="expandable" size="14" class="ev-chevron" :class="{ 'is-open': open }">mdi-chevron-down</v-icon>
         </button>
         <div v-if="resultPreview && !open" class="ev-result"><span class="ev-elbow">⎿</span><span class="ev-preview">{{ resultPreview }}</span></div>
       </template>
@@ -31,7 +20,7 @@
           <span class="ev-title">{{ eventTitle(event, tr) }}</span>
           <span v-if="event.tool" class="ev-subtitle">{{ toolLabel(event.tool, tr) }}</span>
           <code v-if="event.tool" class="ev-call">{{ event.tool }}</code>
-          <v-icon v-if="expandable" size="14" class="ev-chevron">{{ open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          <v-icon v-if="expandable" size="14" class="ev-chevron" :class="{ 'is-open': open }">mdi-chevron-down</v-icon>
         </button>
         <div v-if="event.output" class="ev-result"><span class="ev-elbow">⎿</span><span>{{ $t(event.tool === 'browser_navigate' ? 'as_approval_website' : 'as_approval_target') }}: <strong>{{ event.output }}</strong></span></div>
       </template>
@@ -73,31 +62,33 @@
         <button type="button" class="ev-head" :class="{ 'ev-static': !expandable }" :aria-expanded="open" @click="toggle">
           <span class="ev-title">{{ eventTitle(event, tr) }}</span>
           <span v-if="checkSource" class="ev-subtitle">{{ checkSource }}</span>
-          <v-icon v-if="expandable" size="14" class="ev-chevron">{{ open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          <v-icon v-if="expandable" size="14" class="ev-chevron" :class="{ 'is-open': open }">mdi-chevron-down</v-icon>
         </button>
         <div v-if="lineText" class="ev-result"><span class="ev-elbow">⎿</span><span class="ev-preview">{{ lineText }}</span></div>
       </template>
 
-      <div v-if="open && expandable" class="ev-detail">
-        <template v-if="event.kind === 'plan' && planGoals.length">
-          <ol class="ev-plan-list">
-            <li v-for="(goal, i) in planGoals" :key="i">{{ goal }}</li>
-          </ol>
-        </template>
-        <template v-else>
-          <div v-if="event.kind === 'approval' && event.text" class="ev-detail-label">{{ $t('as_approval_at') }}
-            <a :href="event.text" target="_blank" rel="noopener noreferrer" class="ev-link">{{ event.text }}</a>
-          </div>
-          <template v-if="inputText">
-            <div class="ev-detail-label">{{ $t('as_input') }}</div>
-            <pre class="ev-pre">{{ inputText }}</pre>
+      <SmoothFold :open="open && expandable">
+        <div class="ev-detail">
+          <template v-if="event.kind === 'plan' && planGoals.length">
+            <ol class="ev-plan-list">
+              <li v-for="(goal, i) in planGoals" :key="i">{{ goal }}</li>
+            </ol>
           </template>
-          <template v-if="outputText">
-            <div class="ev-detail-label">{{ $t('as_output') }}</div>
-            <pre class="ev-pre">{{ outputText }}</pre>
+          <template v-else>
+            <div v-if="event.kind === 'approval' && event.text" class="ev-detail-label">{{ $t('as_approval_at') }}
+              <a :href="event.text" target="_blank" rel="noopener noreferrer" class="ev-link">{{ event.text }}</a>
+            </div>
+            <template v-if="inputText">
+              <div class="ev-detail-label">{{ $t('as_input') }}</div>
+              <pre class="ev-pre">{{ inputText }}</pre>
+            </template>
+            <template v-if="outputText">
+              <div class="ev-detail-label">{{ $t('as_output') }}</div>
+              <pre class="ev-pre">{{ outputText }}</pre>
+            </template>
           </template>
-        </template>
-      </div>
+        </div>
+      </SmoothFold>
     </div>
     <span class="ev-time">{{ clockTime(event.at, locale) }}</span>
   </div>
@@ -105,6 +96,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import SmoothFold from './SmoothFold.vue'
 import type { SessionEvent } from './types'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { artifactIcon, artifactOfEvent, formatSize, kindKey } from '../artifacts/artifactKinds'
@@ -138,10 +130,6 @@ const planGoals = computed(() => Array.isArray(props.event.input)
 const toolStatus = computed(() => {
   const key = `as_ev_tool_status_${props.event.status}`
   return props.tr.te(key) ? props.tr.t(key) : props.event.status || ''
-})
-const entryURL = computed(() => {
-  const input = props.event.input as { entry_url?: string } | undefined
-  return typeof input?.entry_url === 'string' ? input.entry_url : ''
 })
 const checkSource = computed(() => {
   if (props.event.kind !== 'check' || !props.event.name?.startsWith('verified_')) return ''
@@ -229,7 +217,14 @@ function toggle() {
 }
 .ev-meta { margin-left: auto; }
 .ev-time { line-height: 21px; }
-.ev-chevron { align-self: center; opacity: .6; }
+/* The clock of each call shows where the pointer or the focus is; the request and the answer keep theirs. */
+@media (hover: hover) {
+  .ev-tool > .ev-time, .ev-thinking > .ev-time { opacity: 0; transition: opacity .15s ease; }
+  .ev:hover > .ev-time, .ev:focus-within > .ev-time { opacity: 1; }
+}
+.ev-chevron { align-self: center; opacity: .6; transition: rotate .2s ease; }
+.ev-chevron.is-open { rotate: 180deg; }
+.ev-head:focus-visible, .ev-more:focus-visible, .ev-art:focus-visible { border-radius: 6px; outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 .ev-result {
   display: flex;
   gap: 6px;
@@ -294,22 +289,6 @@ function toggle() {
   color: rgb(var(--v-theme-primary));
   white-space: nowrap;
 }
-.ev-request {
-  display: flex;
-  gap: 8px;
-  margin: 2px 0 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  font-size: 14px;
-}
-.ev-request-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.ev-prompt {
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-  font-weight: 700;
-  color: rgb(var(--v-theme-primary));
-}
 .ev-link { color: rgb(var(--v-theme-primary)); text-decoration: none; overflow-wrap: anywhere; }
 .ev-link:hover { text-decoration: underline; }
 .ev-answer { margin-top: 6px; }
@@ -323,10 +302,8 @@ function toggle() {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.07);
 }
 .ev-detail-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: .02em;
-  text-transform: uppercase;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   margin: 4px 0 2px;
 }
@@ -341,4 +318,6 @@ function toggle() {
   overflow-wrap: anywhere;
 }
 .ev-plan-list { margin: 0; padding-left: 20px; }
+@media (pointer: coarse) { .ev-head { min-block-size: 32px; } }
+@media (prefers-reduced-motion: reduce) { .ev-chevron { transition: none; } }
 </style>

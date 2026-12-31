@@ -37,7 +37,9 @@ vi.mock('vue-router', () => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: () => false }) }))
 
 const tr: Translator = { t: key => key, te: () => false }
-const global = { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true }
+// The parts of the panel and of an open run are drawn; what they are made of is not.
+const parts = { SessionListHead: false, SessionList: false, SessionRow: false, SessionFacts: false, SessionDock: false, SmoothFold: false }
+const global = { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true, stubs: parts }
 
 const agent = {
   id: 'agent-1', key: 'support', name: 'CSKH', description: '', audience: 'all', runtime: 'native',
@@ -213,7 +215,7 @@ describe('Agent sessions panel', () => {
   })
 
   it('polls only while a session moves and stops after unmount', async () => {
-    mocks.get.mockResolvedValue(page([session({ status: 'running' })]))
+    mocks.get.mockResolvedValue(page([session({ status: 'running', group: undefined })]))
     const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
     await flushPromises()
     expect(mocks.live).toHaveBeenCalledWith(expect.any(Function), 'agent_sessions_updated', expect.any(Function))
@@ -221,13 +223,13 @@ describe('Agent sessions panel', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(mocks.get).toHaveBeenCalledTimes(2)
 
-    mocks.get.mockResolvedValue(page([session()]))
+    mocks.get.mockResolvedValue(page([session({ group: undefined })]))
     await vi.advanceTimersByTimeAsync(5000)
     const settled = mocks.get.mock.calls.length
     await vi.advanceTimersByTimeAsync(15000)
     expect(mocks.get).toHaveBeenCalledTimes(settled)
 
-    mocks.get.mockResolvedValue(page([session({ status: 'running' })]))
+    mocks.get.mockResolvedValue(page([session({ status: 'running', group: undefined })]))
     await (wrapper.vm as any).loadList(true)
     const before = mocks.get.mock.calls.length
     wrapper.unmount()
@@ -239,7 +241,7 @@ describe('Agent sessions panel', () => {
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/agent-sessions')) return page([])
       if (url.endsWith('/browser-tasks')) return { data: { tasks: [], agents: [{ agent_id: 'agent-1', entries: ['https://portal.example.com/report'] }] } }
-      return { data: { session: browserSession, events: [] } }
+      return { data: { session: { ...browserSession, group: undefined }, events: [] } }
     })
     const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
     await flushPromises()
@@ -537,7 +539,7 @@ describe('the photo of who asked', () => {
   })
 
   it('is not asked for when the run already has it, or no channel can give one', async () => {
-    for (const run of [session(), session({ requester: { id: 'u1', name: 'Lan', kind: 'user', avatar: 'photo:1' }, channel: { id: 'c1' } })]) {
+    for (const run of [session({ group: undefined }), session({ requester: { id: 'u1', name: 'Lan', kind: 'user', avatar: 'photo:1' }, group: undefined, channel: { id: 'c1' } })]) {
       const wrapper = await open(run, () => Promise.resolve({ data: { avatar: 'https://img.example/x.jpg' } }))
       expect(asked()).toEqual([])
       wrapper.unmount()

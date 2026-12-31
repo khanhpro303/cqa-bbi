@@ -14,17 +14,20 @@ import (
 // Session is an agent run as the page shows it, whichever provider holds it.
 type Session struct {
 	// ID is "<provider>:<id>".
-	ID           string     `json:"id"`
-	Source       string     `json:"source"`
-	Runtime      string     `json:"runtime,omitempty"`
-	Status       string     `json:"status"`
-	Title        string     `json:"title"`
-	Brief        string     `json:"brief,omitempty"`
-	Answer       string     `json:"answer,omitempty"`
-	Error        string     `json:"error,omitempty"`
-	Agent        AgentRef   `json:"agent"`
-	Requester    *Person    `json:"requester,omitempty"`
-	Group        *Ref       `json:"group,omitempty"`
+	ID        string   `json:"id"`
+	Source    string   `json:"source"`
+	Runtime   string   `json:"runtime,omitempty"`
+	Status    string   `json:"status"`
+	Title     string   `json:"title"`
+	Brief     string   `json:"brief,omitempty"`
+	Answer    string   `json:"answer,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	Agent     AgentRef `json:"agent"`
+	Requester *Person  `json:"requester,omitempty"`
+	Group     *Ref     `json:"group,omitempty"`
+	// InGroup: it was asked in a group chat. A person who writes alone may still
+	// have a Group, the one they buy for.
+	InGroup      bool       `json:"in_group,omitempty"`
 	Channel      *Ref       `json:"channel,omitempty"`
 	CustomerCode string     `json:"customer_code,omitempty"`
 	Works        []Work     `json:"works"`

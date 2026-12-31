@@ -1,9 +1,10 @@
 <template>
-  <div>
+  <!-- Phiên agent fills the window and scrolls in its own panes (DefaultLayout); the other tabs scroll as a page. -->
+  <div class="agents-page" :class="{ 'is-fill': tab === 'sessions', 'is-screen': readingSession }">
     <!-- The agent on/off switch sits under the title; its notices wrap
          below it only when they have something to say. -->
-    <ModuleHero :scene="salesPage ? 'sales-missions' : 'ai-agents'" :title="$t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents')"
-      :description="!salesPage && tab !== 'tasks' ? $t('ag_page_desc') : undefined">
+    <ModuleHero :compact="tab === 'sessions'" :scene="salesPage ? 'sales-missions' : 'ai-agents'" :title="$t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents')"
+      :description="!salesPage && tab !== 'tasks' && tab !== 'sessions' ? $t('ag_page_desc') : undefined">
       <template v-if="loaded && canViewAgentsCore" #actions>
         <AgentSwitchCard
           v-model:settings="settings"
@@ -96,6 +97,7 @@
       :can-edit-rules="authStore.canEdit('ai_engines')"
       @open-agent="openAgent"
       @notify="showSnack"
+      @reading="reading = $event"
     />
 
     <!-- Agents -->
@@ -286,6 +288,9 @@ function testTeam(team: Team) {
 
 type Tab = 'agents' | 'teams' | 'channels' | 'tasks' | 'sessions' | 'models' | 'missions'
 const tab = ref<Tab>('agents')
+// On a phone an open run is a screen of its own (DefaultLayout looks for `is-screen`).
+const reading = ref(false)
+const readingSession = computed(() => reading.value && tab.value === 'sessions')
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
@@ -566,3 +571,12 @@ watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll,
 
 defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, openAgent, openTeam, reloadData, agentChanged, browserGrantSaved, browserTasksVersion, tab })
 </script>
+
+<style scoped>
+.agents-page.is-fill { display: flex; flex: 1 1 0; flex-direction: column; min-block-size: 0; }
+.agents-page.is-fill > * { flex-shrink: 0; }
+@media (max-width: 839.98px) { .agents-page.is-fill:not(.is-screen) { display: block; } }
+/* Over the padding of the page, from the top bar to the bottom one. */
+.agents-page.is-screen { margin: -16px; }
+.agents-page.is-screen > :not([data-testid='agent-sessions-panel']) { display: none; }
+</style>

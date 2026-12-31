@@ -241,6 +241,7 @@ func recordedSession(row models.AgentSession) Session {
 		Agent:        AgentRef{ID: row.AgentID, Key: row.AgentKey, Model: row.Model, Tier: row.Tier, Setup: row.SetupID},
 		CustomerCode: row.CustomerCode, Works: []Work{}, ToolCalls: row.ToolCalls, ToolErrors: row.ToolErrors,
 		StartedAt: row.StartedAt, UpdatedAt: row.UpdatedAt, EndedAt: row.EndedAt, ZaloGroupID: row.ZaloGroupID,
+		InGroup:     row.ZaloGroupID != "",
 		StepsPruned: row.StepsPrunedAt != nil,
 	}
 	if s.Title == "" {

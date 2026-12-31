@@ -900,15 +900,18 @@ async function deleteGlobalCustomer(customerId: string) {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
-/* The page gets exactly the room the notices above it leave, so it never needs a scroll of its own. */
-.page-fill {
+/* The page gets exactly the room the notices above it leave, so it never needs a scroll of its own.
+   A page of tabs asks for it with `is-fill` while the one that needs it is open (Phiên agent);
+   on a phone only for the screen of an open run, as its tabs and title scroll away with the list. */
+.page-fill, .v-container:has(> .is-fill) {
   display: flex;
   flex-direction: column;
   block-size: calc(100dvh - var(--v-layout-top, 0px) - var(--v-layout-bottom, 0px));
 }
-.page-fill > :deep(*) { flex-shrink: 0; }
-/* On a phone an open conversation is a screen of its own: what waits elsewhere comes back with the list. */
-.page-fill:has(> .is-screen) > :deep(:not(.is-screen)) { display: none !important; }
+.page-fill > :deep(*), .v-container:has(> .is-fill) > :deep(*) { flex-shrink: 0; }
+@media (max-width: 839.98px) { .v-container:has(> .is-fill:not(.is-screen)) { display: block; block-size: auto; } }
+/* On a phone an open conversation or run is a screen of its own: what waits elsewhere comes back with the list. */
+.v-container:has(> .is-screen) > :deep(:not(.is-screen)) { display: none !important; }
 
 .bell-ring-animation {
   animation: bell-ring 1.5s 3;

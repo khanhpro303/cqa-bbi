@@ -296,16 +296,20 @@ func conversationPeers(ctx context.Context, channel models.Channel, conversation
 		default:
 			continue
 		}
-		// An OA's group IDs are not always digits.
-		valid := personalZaloUIDPattern.MatchString(peer.id)
-		if channel.ChannelType == "zalo_oa" && peer.threadType == personalZaloThreadGroup {
-			valid = engine.ValidInternalWorkZaloID(peer.id)
-		}
-		if valid {
+		if peer.askable(channel) {
 			peers = append(peers, peer)
 		}
 	}
 	return peers
+}
+
+// askable tells whether the ID is one its provider can be asked about. An OA's
+// group IDs are not always digits.
+func (peer conversationPeer) askable(channel models.Channel) bool {
+	if channel.ChannelType == "zalo_oa" && peer.threadType == personalZaloThreadGroup {
+		return engine.ValidInternalWorkZaloID(peer.id)
+	}
+	return personalZaloUIDPattern.MatchString(peer.id)
 }
 
 // channelPeerPhotos finds the photos for the conversations of one channel.

@@ -66,6 +66,13 @@ export function sourceMeta(source: string, tr: Translator): Meta {
   return { label: label(tr, `as_source_${source}`, humanize(source)), color: 'secondary', icon: SOURCE_ICON[source] || 'mdi-robot-outline' }
 }
 
+// What its agent tile shows: a light while it works, a ring while it waits for
+// a person (the statuses of components/agent-tasks).
+export function tileStatus(status: string): string {
+  if (status === 'running') return 'running'
+  return status === 'waiting' || status === 'needs_review' ? 'waiting_human' : ''
+}
+
 export function runtimeLabel(runtime?: string): string {
   if (!runtime) return ''
   return runtime === 'native' ? 'Native' : runtime === 'langflow' ? 'Langflow' : humanize(runtime)
@@ -92,6 +99,10 @@ export function personKind(person: SessionPerson | undefined, tr: Translator): s
 
 export function personName(person: SessionPerson | undefined): string {
   return person?.name || person?.id || ''
+}
+
+export function agentName({ agent }: AgentSession): string {
+  return agent.name || agent.key || agent.id || '—'
 }
 
 export function workMeta(work: SessionWork, tr: Translator): Meta {
@@ -157,11 +168,14 @@ export function clip(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text || ''
 }
 
-// The first lines of a result, for the folded "⎿" line under a call.
+// The start of a result, for the folded "⎿" line under a call: the fields of
+// an object as the arguments of the call are written, the first lines of a text.
 export function previewText(value: unknown, lines = 2, max = 220): string {
+  const parsed = parseMaybeJSON(value)
+  if (parsed !== null && typeof parsed === 'object') return argsPreview(parsed, max)
   const text = typeof value === 'string' ? value : pretty(value)
   const rows = text.split('\n').map(row => row.trim()).filter(Boolean)
-  const head = rows.slice(0, lines).join(' · ')
+  const head = rows.slice(0, lines).join(' ')
   return clip(head, max)
 }
 
@@ -201,6 +215,19 @@ export function relativeTime(iso: string | undefined, locale: string, now = Date
   if (abs < 86400) return format.format(Math.round(seconds / 3600), 'hour')
   if (abs < 86400 * 7) return format.format(Math.round(seconds / 86400), 'day')
   return formatTime(iso, locale)
+}
+
+export type SessionDay = 'today' | 'yesterday' | 'week' | 'older'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// The heading a run stands under on the list, by the reader's own calendar.
+export function dayOfSession(iso: string, now = Date.now()): SessionDay {
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return 'older'
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY_MS)
+  if (days <= 0) return 'today'
+  return days === 1 ? 'yesterday' : days < 7 ? 'week' : 'older'
 }
 
 export function formatTime(iso: string | undefined, locale: string): string {
@@ -278,6 +305,79 @@ export function groupTimeline(events: SessionEvent[], plan: SessionPlanItem[] | 
     }
   }
   return blocks
+}
+
+// Many tool calls in a row, with the thinking between them: one line to open.
+export interface WorkBlock {
+  type: 'work'
+  key: string
+  events: SessionEvent[]
+}
+
+export type RowBlock = EventBlock | WorkBlock
+export type ViewBlock = RowBlock | (StepBlock & { blocks: RowBlock[] })
+
+// Fewer calls than this read faster than a line that hides them.
+const FOLD_FROM = 3
+
+function foldWork(events: SessionEvent[]): RowBlock[] {
+  const rows: RowBlock[] = []
+  let work: SessionEvent[] = []
+  const row = (event: SessionEvent): EventBlock => ({ type: 'event', key: `e${event.id}`, event })
+  const close = () => {
+    const folds = work.filter(event => event.kind === 'tool').length >= FOLD_FROM
+    rows.push(...(folds ? [{ type: 'work' as const, key: `w${work[0].id}`, events: work }] : work.map(row)))
+    work = []
+  }
+  for (const event of events) {
+    if (event.kind === 'tool' || event.kind === 'thinking') {
+      work = [...work, event]
+    } else {
+      close()
+      rows.push(row(event))
+    }
+  }
+  close()
+  return rows
+}
+
+// groupTimeline as the page draws it: the calls between two things a person
+// must see (a request, an approval, an answer) fold into one line.
+export function sessionView(events: SessionEvent[], plan: SessionPlanItem[] | undefined): ViewBlock[] {
+  const view: ViewBlock[] = []
+  let loose: SessionEvent[] = []
+  for (const block of groupTimeline(events, plan)) {
+    if (block.type === 'event') {
+      loose = [...loose, block.event]
+      continue
+    }
+    view.push(...foldWork(loose), { ...block, blocks: foldWork(block.events) })
+    loose = []
+  }
+  return [...view, ...foldWork(loose)]
+}
+
+export interface WorkSummary {
+  tools: number
+  errors: number
+  duration: string
+  names: string
+}
+
+// The line that stands for a WorkBlock: "Lookup order, Lookup stock ×2".
+export function workSummary(events: SessionEvent[], tr: Translator): WorkSummary {
+  const tools = events.filter(event => event.kind === 'tool')
+  const counts = new Map<string, number>()
+  for (const event of tools) {
+    const name = toolLabel(event.tool, tr)
+    counts.set(name, (counts.get(name) || 0) + 1)
+  }
+  return {
+    tools: tools.length,
+    errors: tools.filter(event => event.status === 'error').length,
+    duration: formatDuration(tools.reduce((sum, event) => sum + (event.duration_ms || 0), 0)),
+    names: [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', '),
+  }
 }
 
 // The transcript to draw: the stored events, plus the run's request and
