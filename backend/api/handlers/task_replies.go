@@ -281,6 +281,9 @@ func replyAgain(ctx context.Context, t models.AgentTask, conversationID, text st
 		if err != nil {
 			return err
 		}
+		if at := slices.IndexFunc(unsent, func(row models.InboxOutgoing) bool { return row.Status == inbox.Scheduled && row.Text == text }); at >= 0 {
+			return notDone("đúng tin này đã được hẹn gửi lúc %s, đến giờ hệ thống tự gửi.", unsent[at].SendAt.In(tenantLocation(t.TenantID)).Format(inboxWhen))
+		}
 		if slices.ContainsFunc(unsent, func(row models.InboxOutgoing) bool { return row.Status != inbox.Failed && row.Text == text }) {
 			return notDone("đúng tin này đang chờ gửi, hoặc chưa rõ đã tới khách hay chưa.")
 		}

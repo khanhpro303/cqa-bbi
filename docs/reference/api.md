@@ -99,9 +99,10 @@ Các lỗi quyền thường gặp:
 | `GET` | `/tenants/:tenantId/conversations` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/sender-avatars` | `messages:r` |
-| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được |
+| `POST` | `/tenants/:tenantId/conversations/:conversationId/messages` | `messages:w`, thêm `company_zalo:w` với Zalo công ty; Zalo riêng của nhân viên chỉ chủ gửi được. `send_at` (RFC 3339, trong 30 ngày tới, chỉ tin chữ) để hẹn giờ, `replaces` là `id` tin hẹn được thay |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/accounts` | `messages:r` |
-| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w` |
+| `DELETE` | `/tenants/:tenantId/conversations/:conversationId/outgoing/:outgoingId` | `messages:w`, chỉ tin của chính mình. Tin hẹn đang gửi hoặc đã gửi: `409 too_late` |
+| `GET` | `/tenants/:tenantId/scheduled-messages` | `messages:r`, chỉ tin mình đã hẹn và chưa gửi |
 | `POST` | `/tenants/:tenantId/conversations/:conversationId/read` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/threads` | `messages:r` |
 | `GET` | `/tenants/:tenantId/conversations/:conversationId/evaluations` | `messages:r` |

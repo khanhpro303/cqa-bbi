@@ -76,7 +76,7 @@ func (s Store) Beside(ctx context.Context, tenantID, userID string, conversation
 		case message.Role == RoleReport:
 			thread.addAgent(report.Agent)
 			thread.State = ThreadDone
-			if report.Kind == ReportFailed {
+			if slices.Contains([]string{ReportFailed, ReportUnsent, ReportUnsure}, report.Kind) {
 				thread.State = ThreadFailed
 			}
 		case message.Role != RoleAssistant:

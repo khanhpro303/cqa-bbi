@@ -56,7 +56,12 @@ type appPageAction struct {
 	Show func(ctx context.Context, call appPageCall, card *appChatCard)
 	// Slow: the route may take minutes (it sends messages one by one).
 	Slow bool
-	Done func(answer appPageRow) string
+	// Until is when the card stops being true by itself, zero for never.
+	Until func(call appPageCall) time.Time
+	Done  func(answer appPageRow) string
+	// Gone says what became of what it is about, once that is not there any
+	// more; "" or nil: appPageChanged.
+	Gone func(call appPageCall) string
 }
 
 // appPageField is a field of the form.
@@ -77,6 +82,7 @@ type appPageField struct {
 // appPageCall is an action with what it is done to and with.
 type appPageCall struct {
 	Person workspacePerson
+	ChatID string // where the card is
 	ID     string
 	Row    appPageRow // for a new thing, only what Load adds
 	// Names: the member may see who a customer code is.
@@ -722,14 +728,40 @@ var appPageActions = []appPageAction{
 	{
 		Name: "message_send", Module: "conversations", Method: http.MethodPost, Path: "/conversations/:conversationId/messages",
 		Does: "Gửi tin nhắn cho khách vào hội thoại, ghi tên người đang chat. Khách thấy tin từ tài khoản của chính hội thoại đó: Zalo riêng của người đang chat, " +
-			"Zalo công ty (bot Zalo và Zalo OA, cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. Khách đọc được ngay và không thu hồi được.",
-		Fields: []appPageField{{Name: "text", Kind: "long", Need: true, Help: "đúng nguyên văn khách sẽ đọc"}},
-		Load:   loadAppPageAccount, Watch: []string{"customer_name", "account"},
-		Fits: func(call appPageCall) string { return inboxAccountRefusals[call.Row.text("cannot_send")] },
-		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
-			card.add("channel", call.Row.text("channel_name"))
-			card.code("account", call.Row.text("account"))
+			"Zalo công ty (bot Zalo và Zalo OA, cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. " +
+			"Gửi ngay khi người dùng xác nhận, hoặc đúng giờ họ hẹn: họ nêu giờ gửi thì bắt buộc truyền send_at, không được bỏ qua; giờ chưa rõ (\"lát nữa\", \"chiều mai\") thì hỏi lại trước khi soạn. " +
+			"Đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai duyệt nữa, kể cả khi khách đã nhắn thêm. Nhắc đồng nghiệp làm việc thì không phải thao tác này mà là việc nội bộ. " +
+			"Không lặp lại được: việc tự làm mỗi ngày, mỗi tuần thì người dùng đặt lịch ở trang Trợ lý của tôi, gửi khách định kỳ thì là chiến dịch. " +
+			"Đổi giờ hoặc nội dung tin đã hẹn: tìm nó ở module=scheduled_messages rồi truyền replaces cùng đúng phần cần đổi, phần không truyền giữ nguyên như tin cũ. Tin đã gửi không thu hồi được.",
+		Fields: []appPageField{
+			{Name: "send_at", Kind: "time", Help: "giờ gửi theo giờ công ty, trong 30 ngày tới; bỏ trống là gửi ngay khi xác nhận, có replaces thì là giữ giờ cũ"},
+			{Name: "text", Kind: "long", Help: "đúng nguyên văn khách sẽ đọc; bắt buộc, trừ khi có replaces mà nội dung không đổi thì bỏ trống, không chép lại"},
+			{Name: "replaces", Kind: "text", Ref: "scheduled_messages", Help: "tin đã hẹn mà tin này thay cho, cùng hội thoại; tin cũ được hủy khi xác nhận"},
+			{Name: "send_now", Kind: "bool", Help: "true khi người dùng muốn tin đã hẹn (replaces) đi ngay thay vì chờ giờ"},
 		},
+		Load: loadAppPageMessage, Watch: []string{"customer_name", "account"},
+		Fits: fitsAppPageMessage, Until: appPageCall.sendAt, Show: showAppPageMessage, Body: appPageMessageBody, Done: appPageMessageDone,
+		Gone: func(call appPageCall) string {
+			if call.has("replaces") {
+				return appPageMessageGone
+			}
+			return ""
+		},
+	},
+	{
+		Name: "message_cancel", Module: "scheduled_messages", Method: http.MethodDelete, Path: "/conversations/:conversationId/outgoing/:outgoingId",
+		Does: "Hủy một tin đã hẹn giờ gửi cho khách, trước giờ gửi. Chỉ hủy được tin do chính người đang chat hẹn. Chỉ đổi giờ hay nội dung thì không hủy mà dùng message_send với replaces.",
+		Route: func(call appPageCall) map[string]string {
+			return map[string]string{"conversationId": call.Row.text("conversation_id"), "outgoingId": call.ID}
+		},
+		Watch: []string{"send_at", "text"},
+		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
+			card.add("send_at", call.Row.text("when"))
+			card.add("text", call.Row.text("text"))
+			card.add("channel", call.Row.text("channel_name"))
+		},
+		Done: func(appPageRow) string { return "Đã hủy tin hẹn, khách sẽ không nhận tin này." },
+		Gone: func(appPageCall) string { return appPageMessageGone },
 	},
 	{
 		Name: "conversation_resolve", Module: "service_quality", Method: http.MethodPost, Path: "/service-quality/:conversationId/resolve", Does: "Đánh dấu hội thoại đang chờ là đã xử lý.",

@@ -31,6 +31,8 @@ const (
 	// reached is left alone until the next poll.
 	giveUp  = 3
 	keepFor = 30 * 24 * time.Hour
+	// tellTimeout bounds telling of one message; it is told at the next poll.
+	tellTimeout = 5 * time.Second
 )
 
 // Kick makes Run look at the queue now.
@@ -43,7 +45,7 @@ func (s *Service) Kick() {
 
 // Run sends what is queued until ctx ends: one message at a time on a channel,
 // a conversation's in the order they were written, and channels beside each
-// other.
+// other. A scheduled message is queued when its time comes.
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -51,9 +53,10 @@ func (s *Service) Run(ctx context.Context) {
 	busy := map[string]bool{}
 	var pruned time.Time
 	for {
-		if err := s.settle(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+		if err := errors.Join(s.release(ctx, time.Now().UTC()), s.settle(ctx, time.Now().UTC())); err != nil && ctx.Err() == nil {
 			log.Printf("[inbox] settle the queue: %v", err)
 		}
+		s.tell(ctx)
 		if time.Since(pruned) > time.Hour {
 			pruned = time.Now()
 			s.prune(ctx, pruned)
@@ -227,6 +230,60 @@ func notSent(row models.InboxOutgoing) string {
 func (s *Service) end(ctx context.Context, row models.InboxOutgoing, status, code string) error {
 	return s.DB.WithContext(ctx).Model(&models.InboxOutgoing{}).Where("id = ? AND status = ?", row.ID, Sending).
 		Updates(map[string]any{"status": status, "error": code, "updated_at": time.Now().UTC()}).Error
+}
+
+// release queues the scheduled messages whose time has come, once whoever else
+// looks. One that no server came to for waitFor is not sent any more.
+func (s *Service) release(ctx context.Context, now time.Time) error {
+	conn := s.DB.WithContext(ctx)
+	var due []models.InboxOutgoing
+	if err := conn.Where("status = ? AND send_at <= ?", Scheduled, now).Order("send_at, created_at, id").Limit(200).Find(&due).Error; err != nil {
+		return err
+	}
+	for _, row := range due {
+		to := map[string]any{"status": Queued, "updated_at": now}
+		if row.SendAt.Before(now.Add(-waitFor)) {
+			to = map[string]any{"status": Failed, "error": CodeExpired, "updated_at": now}
+		}
+		if err := conn.Model(&models.InboxOutgoing{}).Where("id = ? AND status = ? AND attempt = ?", row.ID, Scheduled, row.Attempt).Updates(to).Error; err != nil {
+			return err
+		}
+		changed(row.TenantID)
+	}
+	return nil
+}
+
+// tell has the members know of the scheduled messages that did not go out, or
+// may not have: nobody watches those.
+func (s *Service) tell(ctx context.Context) {
+	if s.Tell == nil {
+		return
+	}
+	conn := s.DB.WithContext(ctx)
+	var missed []models.InboxOutgoing
+	err := conn.Where("status IN ? AND send_at IS NOT NULL AND told = ?", []string{Failed, Unknown}, false).Order("updated_at, id").Limit(50).Find(&missed).Error
+	for _, row := range missed {
+		// One that waits for somebody's lock does not hold up what is to be sent.
+		soon, cancel := context.WithTimeout(ctx, tellTimeout)
+		var now models.InboxOutgoing // the one told before may have moved it to another chat
+		if conn.Select("thread_id").Where("id = ?", row.ID).Limit(1).Find(&now).RowsAffected == 1 {
+			row.ThreadID = now.ThreadID
+		}
+		err = errors.Join(err, s.Tell(soon, row, func(tx *gorm.DB) (bool, error) {
+			// Not one that its member sends again in this moment.
+			same := tx.Where("id = ? AND status = ? AND attempt = ? AND told = ?", row.ID, row.Status, row.Attempt, false)
+			if row.Error == CodeConversationGone {
+				same = same.Delete(&models.InboxOutgoing{})
+			} else {
+				same = same.Model(&models.InboxOutgoing{}).UpdateColumn("told", true)
+			}
+			return same.RowsAffected == 1, same.Error
+		}))
+		cancel()
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("[inbox] tell of scheduled messages: %v", err)
+	}
 }
 
 // settle ends what waited too long, and takes up what a stopped server left.

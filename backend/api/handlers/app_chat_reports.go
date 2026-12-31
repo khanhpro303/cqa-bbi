@@ -192,7 +192,13 @@ func appChatStillAsked(ctx context.Context, messages []models.AppChatMessage) (m
 // news tells the page, wherever the member is in the app, which chats have a
 // report they have not seen, and whether more may come.
 func (a *AppChatAPI) news(c *gin.Context) {
-	unseen, waiting, err := a.store().Unseen(c.Request.Context(), appChatOwner(requestPerson(c)))
+	person := requestPerson(c)
+	unseen, waiting, err := a.store().Unseen(c.Request.Context(), appChatOwner(person))
+	if err == nil && inboxSender != nil { // a scheduled message has news when it does not go out
+		var scheduled int64
+		scheduled, err = inboxSender.Expected(c.Request.Context(), person.tenantID, person.userID)
+		waiting += scheduled
+	}
 	if err != nil {
 		appChatFail(c, err)
 		return

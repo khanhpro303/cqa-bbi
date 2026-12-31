@@ -62,7 +62,7 @@ function under<T>(list: T[], heading: (item: T) => string, name: (item: T) => st
   for (const item of list) found.set(heading(item), [...(found.get(heading(item)) ?? []), name(item)])
   return [...found]
 }
-const pages = computed(() => under(chat.abilities?.actions ?? [], a => a.module, a => t(`apc_a_${a.name}`)).map(([module, names]) => ({ module, names })))
+const pages = computed(() => under(chat.abilities?.actions ?? [], a => a.module, a => t(te(`apc_can_a_${a.name}`) ? `apc_can_a_${a.name}` : `apc_a_${a.name}`)).map(([module, names]) => ({ module, names })))
 const blocked = computed(() => under(chat.abilities?.orders_blocked ?? [], b => b.why, b => chatToolLabel(b.tool, { t, te })).map(([why, names]) => ({ why, names })))
 </script>
 

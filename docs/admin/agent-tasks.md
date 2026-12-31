@@ -127,7 +127,7 @@ Messenger, Instagram và Shopee:
 | Công cụ | Người giao cần quyền | Làm gì |
 | --- | --- | --- |
 | **Đọc hội thoại mọi kênh** (`read_conversations`) | Hội thoại: xem | Xem các hội thoại (cả bộ lọc khách đang chờ trả lời), đọc tin, tìm chữ, mở file và ảnh khách gửi |
-| **Soạn tin trả lời mọi kênh** (`propose_reply`) | Hội thoại: sửa. Zalo OA và Zalo cá nhân của công ty: thêm Nhắn bằng Zalo công ty. Zalo riêng: chỉ chủ của nó | Soạn tối đa 10 tin một lần, mỗi hội thoại một tin, kèm được file. Tin chỉ đi khi người giao bấm **Duyệt và gửi** |
+| **Soạn tin trả lời mọi kênh** (`propose_reply`) | Hội thoại: sửa. Zalo OA và Zalo cá nhân của công ty: thêm Nhắn bằng Zalo công ty. Zalo riêng: chỉ chủ của nó | Soạn tối đa 10 tin một lần, mỗi hội thoại một tin, kèm được file. Tin chỉ đi khi người giao bấm **Duyệt và gửi**, và đi ngay lúc đó: muốn hẹn giờ thì nhắn [Hỏi CQA](/admin/app-chat#hen-gio-gui-khach) |
 
 **Agent được đọc tới đâu**
 

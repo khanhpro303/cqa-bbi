@@ -161,7 +161,7 @@ Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đ�
 
 ## Việc làm thay đổi dữ liệu
 
-Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
+Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút; thẻ hẹn giờ gửi tin: không muộn hơn giờ gửi) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
 
 **Lập đơn**: nói mã khách, mẫu, màu, size và số lượng, ví dụ “tạo đơn cho khách MKT001, FF818 đen bóng size XL, 1 cái”. Có sẵn mã SKU thì đưa luôn mã đó. Mã khách và mã SKU được đối chiếu với danh sách khách hàng và sản phẩm trong ứng dụng, đồng bộ từ Cloudify; khách vừa tạo trên Cloudify thì chờ lần đồng bộ kế tiếp. Vừa được mở quyền thì nhắn “làm lại” ngay trong cuộc chat đó. Khi bạn bấm xác nhận trên thẻ, hệ thống kiểm tra lại rồi ghi đơn vào Cloudify.
 
@@ -178,14 +178,26 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Khách hàng | Thêm khách Zalo, duyệt và gắn mã, gán số điện thoại cho mã khách, xóa |
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
-| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach) (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
+| Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach), gửi ngay hoặc [hẹn giờ](#hen-gio-gui-khach), đổi giờ và hủy tin đã hẹn (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |
 | Khác | Trạng thái nhiệm vụ bán hàng, cập nhật vận đơn, đội agent mặc định, duyệt chat Zalo cá nhân, bật tắt nơi nhận thông báo, trợ lý riêng và lịch của trợ lý, tính lại gợi ý, kiểm tra đơn Cloudify, đồng bộ khuyến mãi |
 
-- Dữ liệu đổi sau khi thẻ được soạn thì thẻ không chạy, để không ghi đè thay đổi của người khác. Nhờ trợ lý soạn lại. Soạn thẻ mới cho cùng một việc thì thẻ cũ tự bỏ.
+- Dữ liệu đổi sau khi thẻ được soạn thì thẻ không chạy, để không ghi đè thay đổi của người khác. Nhờ trợ lý soạn lại. Soạn thẻ mới cho cùng một việc thì thẻ cũ tự bỏ. Riêng nhiều tin cho cùng một khách trong một câu, như “9h gửi A, 15h gửi B”, thì mỗi tin một thẻ.
 - **Vẫn phải làm trên trang**: khóa API, mật khẩu, kết nối kênh; mời người dùng và phân quyền; xóa hàng loạt; tải file lên kho; cài đặt chung của công ty; tạo agent, tác vụ AI, nhiệm vụ bán hàng và nhóm mới; đặt vận đơn trực tiếp với hãng.
+
+### Hẹn giờ gửi tin cho khách {#hen-gio-gui-khach}
+
+Nhắn, ví dụ, “9h sáng mai gửi tin chào anh Huy”. Thẻ ghi đúng nội dung khách sẽ đọc và dòng **Gửi lúc 09:00 dd/mm/yyyy**, theo giờ của công ty. Bấm xác nhận **một lần**; đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai mở máy. Không nêu giờ thì thẻ ghi **Ngay khi bạn xác nhận**.
+
+- Hẹn được trong 30 ngày tới, chỉ tin chữ. Giờ chưa rõ (“lát nữa”, “chiều mai”) thì trợ lý hỏi lại. Thẻ để quá giờ hẹn thì hết hạn, không gửi bù.
+- **Đổi hoặc hủy trước giờ gửi**: nhắn “đổi tin gửi anh Huy sang 10h”, “gửi luôn tin hẹn cho anh Huy”, “hủy tin hẹn gửi anh Huy”; phần bạn không nhắc tới giữ nguyên từng chữ. Hủy còn làm được ở trang Tin nhắn: bấm **Hủy** ở dải tin hẹn phía trên ô trả lời của hội thoại. Chỉ người hẹn đổi và hủy được. Tin đang gửi hoặc đã gửi thì ứng dụng báo không hủy được.
+- **Khách nhắn thêm hay đồng nghiệp đã trả lời thì tin hẹn vẫn đi.** Mọi người mở hội thoại đều thấy tin đang hẹn và người hẹn, để kịp nhắc nhau hủy.
+- Đến giờ ứng dụng kiểm tra lại quyền, kênh và tài khoản Zalo. Không gửi được thì tin báo lỗi trong hội thoại, và ứng dụng báo lại trong đúng cuộc chat đã hẹn, có chấm đỏ như báo cáo của agent; cuộc chat đang dùng trên Telegram thì báo cả ở đó.
+- Máy chủ khởi động lại đúng giờ hẹn thì tin đi ngay khi chạy lại. Trễ quá 10 phút thì không gửi nữa và báo cho người hẹn.
+- Zalo OA, Messenger, Instagram và Shopee giới hạn thời gian nhắn cho khách đã im lặng lâu. Hẹn quá xa thì đến giờ kênh có thể từ chối.
+- Chưa hẹn được qua bot Zalo của nhân viên, và tin do agent soạn trong việc được giao vẫn đi ngay khi bạn duyệt. Nhắc đồng nghiệp thì dùng việc nội bộ; việc lặp lại thì dùng [lịch của trợ lý riêng](/admin/my-assistants), gửi khách định kỳ thì dùng **Chiến dịch**.
 
 ## Riêng tư, chi phí và giới hạn
 

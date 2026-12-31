@@ -6,6 +6,14 @@
 - Lượt nào thẻ chưa đổi thì câu trả lời kèm [trạng thái thật của thẻ](/admin/dong-nghiep#trang-thai-that), áp dụng cho Zalo OA, Zalo cá nhân và nhóm nội bộ.
 - Đơn vị đã sửa prompt **Đồng nghiệp: nhân viên trả lời tin về một việc** hoặc **Đồng nghiệp: nhân viên báo tiến độ trong nhóm nội bộ** thì bản đang dùng giữ nguyên. Mở AI Engines để xem phần mặc định vừa đổi và chọn.
 
+## 31/12/2026 · Hẹn giờ gửi tin cho khách từ Hỏi CQA
+
+- Nhắn [Hỏi CQA](/admin/app-chat#hen-gio-gui-khach) “9h sáng mai gửi tin chào anh Huy”, bấm xác nhận một lần, đến giờ ứng dụng tự gửi đúng nguyên văn. Dùng được cả ở Hỏi CQA trên Telegram.
+- **Thẻ gửi tin luôn ghi rõ giờ đi**: **Gửi lúc 09:00 dd/mm/yyyy** hoặc **Ngay khi bạn xác nhận**. Trước đây nêu giờ thì trợ lý bỏ qua và tin đi ngay.
+- Tin đang hẹn hiện trong hội thoại ở trang [Tin nhắn](/usage/messages#tra-loi-khach), kèm nút **Hủy** cho người hẹn. Đổi giờ, đổi nội dung hay hủy cũng nhắn được cho Hỏi CQA.
+- Tin hẹn không gửi được thì báo lý do trong hội thoại và trong cuộc chat đã hẹn. Trễ quá 10 phút thì không gửi nữa.
+- Quyền gửi tin không đổi. Tin gửi ngay và tin agent soạn chờ duyệt vẫn chạy như trước.
+
 ## 31/12/2026 · Bot và báo cáo không còn nhầm nhân viên với khách
 
 **Số liệu thay đổi:** Trang chủ, Báo cáo vận hành, tác vụ chấm hội thoại và danh sách chờ trả lời nay chỉ tính chat với khách. Số mới thường **thấp hơn** số trước ngày cập nhật, không phải do ít khách hơn. Báo cáo đã lưu không tự tính lại.

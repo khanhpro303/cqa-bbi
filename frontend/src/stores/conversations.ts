@@ -63,7 +63,8 @@ export interface Message {
   status?: SendStatus
 }
 
-export type SendStatus = 'queued' | 'sending' | 'failed' | 'unknown'
+/** 'scheduled': it goes out by itself at `send_at`. */
+export type SendStatus = 'queued' | 'sending' | 'failed' | 'unknown' | 'scheduled'
 /** Written here and not yet a message of the conversation. */
 export interface OutgoingMessage {
   id: string
@@ -76,6 +77,8 @@ export interface OutgoingMessage {
   error?: string
   created_at: string
   sent_by?: { id: string; name: string } | null
+  /** The time someone chose for it, on the company's clock. */
+  send_at?: string
   /** Only here so far: the server has not said that it has it. */
   local?: boolean
 }
@@ -244,7 +247,10 @@ export const useConversationStore = defineStore('conversations', () => {
   const messages = computed(() => open.value?.messages ?? [])
   /** What was written here and is no message yet, by conversation: it stays until it arrived, or the person drops it. */
   const unsent = ref<Record<string, OutgoingMessage[]>>({})
-  const outgoing = computed(() => unsent.value[open.value?.id ?? ''] ?? [])
+  const written = computed(() => unsent.value[open.value?.id ?? ''] ?? [])
+  const outgoing = computed(() => written.value.filter(o => o.status !== 'scheduled'))
+  /** What waits for its time, the next one first. */
+  const scheduled = computed(() => written.value.filter(o => o.status === 'scheduled').sort((a, b) => Date.parse(a.send_at ?? '') - Date.parse(b.send_at ?? '')))
   const send = computed(() => open.value?.send ?? null)
   const hasBefore = computed(() => open.value?.hasBefore ?? false)
   const hasAfter = computed(() => open.value?.hasAfter ?? false)
@@ -501,6 +507,21 @@ export const useConversationStore = defineStore('conversations', () => {
     try { await api.delete(`${path(tenantId, id)}/outgoing/${item.id}`) } catch { /* It is there again with the next reading. */ }
   }
 
+  /** Cancels a scheduled message. It stays until the server says that it will not go out. Returns why it could not, or ''. */
+  async function unschedule(tenantId: string, id: string, item: OutgoingMessage): Promise<string> {
+    try {
+      await api.delete(`${path(tenantId, id)}/outgoing/${item.id}`)
+      readAt.set(id, ++tick) // a reading that began before still has it
+      changeUnsent(id, item.client_id, mine => mine.filter(o => o.id !== item.id))
+      return ''
+    } catch (error) {
+      const code = inboxErrorCode(error)
+      const read = await refreshMessages(tenantId, id).then(() => true, () => false)
+      // Canceled elsewhere already, if it is gone.
+      return code === 'not_found' && read && !unsent.value[id]?.some(o => o.id === item.id) ? '' : code
+    }
+  }
+
   // ---------- Threads with agents ----------
   const threads = ref<WorkThread[]>([])
   const threadsLoaded = ref(false)
@@ -544,9 +565,9 @@ export const useConversationStore = defineStore('conversations', () => {
 
   return {
     conversations, total, counts, ownZalo, groupUnread, cursor, fetchConversations, fetchMoreConversations, refreshConversations, changeRow, linked, fetchLinked,
-    messages, outgoing, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
+    messages, outgoing, scheduled, send, hasBefore, hasAfter, currentConversation, openConversation, refreshMessages, fetchBefore, fetchAfter, closeConversation, markRead,
     otherAccounts, fetchOtherAccounts, moveDraft,
-    drafts, writeDraft, takeWords, reply, sendAgain, discard,
+    drafts, writeDraft, takeWords, reply, sendAgain, discard, unschedule,
     threads, threadsLoaded, fetchThreads, reset,
   }
 })

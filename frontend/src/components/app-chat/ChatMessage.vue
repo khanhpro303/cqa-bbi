@@ -1,6 +1,6 @@
 <template>
   <article class="chat-message" :class="`is-${message.role}`" data-testid="chat-message">
-    <h3 class="chat-hidden">{{ message.report ? t('apc_report_from', { agent: message.report.agent || t('apc_f_agent') }) : t(message.role === 'user' ? 'apc_you' : 'apc_name') }}</h3>
+    <h3 class="chat-hidden">{{ ofScheduled(message.report?.kind) ? t('apc_report_scheduled') : message.report ? t('apc_report_from', { agent: message.report.agent || t('apc_f_agent') }) : t(message.role === 'user' ? 'apc_you' : 'apc_name') }}</h3>
     <template v-if="message.role === 'user'">
       <p v-if="message.text" class="chat-message__bubble"><template v-for="(piece, i) in tagPieces(message.text, message.mentions)" :key="i"><strong v-if="piece.tag" class="chat-message__tag">{{ piece.text }}</strong><template v-else>{{ piece.text }}</template></template></p>
       <ChatFiles class="chat-message__files" :files="message.files ?? []" @open="openFile" />
@@ -53,7 +53,7 @@ import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import { useChatHere } from '../../stores/appChat'
 import { renderAnswer, tableText } from './answer'
 import { tagPieces } from './tagging'
-import type { ChatAction as Action, ChatFile, ChatMessage } from './types'
+import { ofScheduled, type ChatAction as Action, type ChatFile, type ChatMessage } from './types'
 import { chatError, dayAndTime } from './words'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
