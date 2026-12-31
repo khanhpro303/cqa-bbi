@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -72,8 +73,13 @@ func personalZaloAIFailureHandover(metadata string) bool {
 }
 
 // reportPersonalZaloAIFailure reports a failed customer turn of a personal
-// Zalo channel (bot or Internbot draft) to staff.
-func reportPersonalZaloAIFailure(ctx context.Context, req personalZaloChatbotRequest, err error) {
+// Zalo channel (bot or Internbot draft) to staff, with the model of the agent
+// that failed.
+func reportPersonalZaloAIFailure(ctx context.Context, req personalZaloChatbotRequest, agent agents.Agent, err error) {
+	provider, model := agent.Provider, agent.Model
+	if agent.Runtime == agents.RuntimeLangflow {
+		provider, model = agents.RuntimeLangflow, ""
+	}
 	customer := strings.TrimSpace(req.SenderName)
 	if customer == "" {
 		customer = req.SenderID
@@ -83,7 +89,7 @@ func reportPersonalZaloAIFailure(ctx context.Context, req personalZaloChatbotReq
 		sourceGroupID = req.ThreadID
 	}
 	engine.ReportAIFailure(ctx, engine.AIFailure{
-		TenantID: req.TenantID, ChannelID: req.ChannelID, Task: engine.AIFailureBotTask, Provider: "langflow",
+		TenantID: req.TenantID, ChannelID: req.ChannelID, Task: engine.AIFailureBotTask, Provider: provider, Model: model,
 		Err: err, Urgent: true, Customer: customer,
 		SourceGroupID: sourceGroupID,
 	})

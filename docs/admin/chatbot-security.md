@@ -24,7 +24,7 @@ khách không điều khiển được bot vượt quyền.
    được một tài khoản Zalo, đổi ngay sau khi dùng; sai 5 lần thì khoá 1 giờ.
    Khách đổi tài khoản Zalo: xoá rồi tạo lại khách để có mã mới.
 4. Worker ký token phân quyền (JWT 5 phút) gồm tenant, Zalo ID, mã KH, nhóm,
-   loại bot. Token đi qua header Langflow, không nằm trong prompt hay tham số
+   loại bot. Token đi kèm lượt gọi MCP, không nằm trong prompt hay tham số
    công cụ.
 
 ## Nhóm Zalo nhiều người
@@ -62,7 +62,7 @@ quyền gửi từng phản hồi nhóm, kể cả khi khôi phục sau khởi �
 cũ chưa có chữ ký sẽ bị bỏ qua.
 
 - Bật `CHATBOT_GROUP_PER_SENDER_SESSIONS=true`: khoá đồng thời, menu số, câu
-  hỏi tiếp theo, giỏ hàng và lịch sử Langflow tách theo từng người gửi. Một
+  hỏi tiếp theo, giỏ hàng và lịch sử hội thoại tách theo từng người gửi. Một
   từ khoá kích hoạt mở phiên cho cả nhóm.
 - Đơn nháp chỉ người tạo được xác nhận bằng "1"; người khác gõ "1" không chốt
   đơn của họ.
@@ -70,7 +70,7 @@ cũ chưa có chữ ký sẽ bị bỏ qua.
   không đóng phiên. Phiên nhóm chỉ đóng khi hết thời gian chờ, có từ khoá kết
   thúc, hoặc có người xin gặp nhân viên. Chat 1:1 giữ cách cũ: nhắc một lần,
   câu xã giao thứ hai liên tiếp thì đóng phiên.
-- Mặc định mỗi người có lịch sử Langflow riêng, nên bot không thấy câu của người
+- Mặc định mỗi người có lịch sử hội thoại riêng, nên bot không thấy câu của người
   khác trong nhóm. Bật "Trợ lý trong nhóm khách" trên kênh để bot đọc cả nhóm và
   dùng một cuộc hội thoại chung (xem `group-assistant.md`). Tin của người trong
   nhóm vào ngữ cảnh dưới dạng một dòng có thẻ `<tin_nhom>`, đã bỏ xuống dòng và
@@ -101,8 +101,10 @@ cũ chưa có chữ ký sẽ bị bỏ qua.
   mệnh lệnh".
 - Khối bảo mật gợi ý cho System Prompt: xem [system-prompt.md](./system-prompt.md).
 
-## Langflow
+## Langflow (cho tới khi gỡ)
 
-Agent token và API key nằm trong Langflow. Ai vào được Langflow là đọc được
-chúng, nên giữ Langflow chỉ cho người cần, xoá user lạ, đổi `LANGFLOW_API_KEY`
-và agent token nếu nghi lộ.
+Agent chạy native không dùng Langflow: khoá nhà cung cấp AI và token nằm trong CQA.
+Khi Langflow còn chạy trên máy chủ, agent token và API key vẫn nằm trong đó. Ai vào
+được Langflow là đọc được chúng, nên giữ Langflow chỉ cho người cần, xoá user lạ,
+đổi `LANGFLOW_API_KEY` và agent token nếu nghi lộ. Khi gỡ, đổi luôn các khoá đó: xem
+[Gỡ Langflow](./langflow-to-native.md).

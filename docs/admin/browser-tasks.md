@@ -76,7 +76,7 @@ CQA dùng đăng nhập có website trùng với trang bắt đầu của tác v
 Phần dưới dùng tên cấu hình và trạng thái tiếng Anh như trong dịch vụ trình duyệt.
 
 Browser Tasks lets a CQA agent operate Chromium through Playwright MCP. Choose
-a tenant's Native or Langflow agent when creating the task. CQA runs Planner,
+a tenant's native agent when creating the task. CQA runs Planner,
 Executor and Verifier, stores step checkpoints in MySQL and schedules work
 through a dedicated Redis/Asynq queue.
 
@@ -187,9 +187,9 @@ runner, to `api.cloudflare.com`.
    its grants. A stale version returns HTTP 409. Reload before editing again.
 2. Save the agent and runtime first. Open **Agents AI → Sửa → Trình duyệt MCP**,
    enable access and select entries. The agent's **Lưu** button saves them with
-   the agent. Changing the runtime turns access off until it is given again. Native
-   uses the agent's model and provider. Langflow requires its own decision flow
-   as described below. An empty tool selection permits only entry navigation and
+   the agent. Native uses the agent's model and provider. An agent still on
+   Langflow cannot be given access here: [move it to native](./agents.md#chuyen-agent-khoi-langflow)
+   first. Access it already has moves along with it. An empty tool selection permits only entry navigation and
    reading. An interaction must be permitted by both the agent and the page.
 3. Use **Kiểm tra kết nối** on a saved entry. This opens the page in an isolated
    browser and calls the model once to request a snapshot. Provider charges
@@ -288,14 +288,17 @@ minutes. Failed child cleanup quarantines the affected profile until restart.
 The retention sweep skips active, parked and quarantined profiles. The runner
 retention setting does not purge MySQL history.
 
-## Langflow flow contract
+## Langflow flow contract (legacy)
 
-Add a dedicated text-input decision flow with one model request, no connected
-browser or ERP tools, no chat history components and a chat output. Set the
-Browser Decision Flow ID in the agent's browser settings. It must differ from
-the workspace's private, public and agent chat flows. Explicitly save the
-tenant's Langflow URL and API key in AI Engines. Shared environment credentials
-are insufficient. Browser requests reject redirects.
+This applies only to agents that still run on Langflow. The app no longer has
+a field for the decision flow. Existing settings keep working until the agent
+moves to native.
+
+The flow is a dedicated text-input decision flow with one model request, no connected
+browser or ERP tools, no chat history components and a chat output. It
+differs from the workspace's private, public and agent chat flows. It runs only
+with the Langflow URL and API key saved for the tenant. Shared environment
+credentials are insufficient. Browser requests reject redirects.
 
 The input is a JSON string. The flow should use `system` as its system prompt,
 pass `input` and the allowed `tools` as data, and set the model's output cap

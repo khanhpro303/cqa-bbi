@@ -59,6 +59,9 @@ export interface AgentSession {
   // setup: id of what the agent was given for this run (same id, same setup).
   agent: { id?: string, key?: string, name?: string, model?: string, tier?: string, setup?: string }
   requester?: SessionPerson
+  // Asked in a group chat. Without it `group` is the CRM group a customer who
+  // wrote alone buys for.
+  in_group?: boolean
   group?: SessionRef
   channel?: SessionRef
   customer_code?: string
@@ -76,6 +79,12 @@ export interface AgentSession {
   deletable?: boolean
   // Retention dropped the run's steps; its request and outcome remain.
   steps_pruned?: boolean
+}
+
+// Photos of a run (GET /agent-sessions/photos, by run id): who asked, and the group.
+export interface SessionFaces {
+  requester?: string
+  group?: string
 }
 
 export interface SessionEvent {

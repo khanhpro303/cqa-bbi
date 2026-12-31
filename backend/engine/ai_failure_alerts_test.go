@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
@@ -76,17 +77,70 @@ func TestParseAlertOutputsDropsIncomplete(t *testing.T) {
 
 func TestAIFailureAlertTemplateShowsCustomerLineOnlyWithCustomer(t *testing.T) {
 	template := TaskPromptText("", PromptAIFailureAlert)
-	vars := map[string]string{"kenh": "OA", "tac_vu": "Bot trả lời khách", "model": "m", "loi": "e", "khach": "", "so_lan": "1", "gio": "09:00"}
-	without := FillMessageTemplate(template, vars, map[string]bool{"neu_khach": false})
-	if strings.Contains(without, "Khách đang chờ") {
+	vars := map[string]string{"kenh": "OA", "tac_vu": "Bot trả lời khách", "khach": "", "so_lan": "1", "gio": "09:00"}
+	without := FillMessageTemplate(template, vars, map[string]bool{"neu_khach": false, "neu_nhieu_lan": false})
+	if strings.Contains(without, "Người đang chờ") || strings.Contains(without, "Số lần lỗi") {
 		t.Fatalf("customer line shown without a customer:\n%s", without)
 	}
 	vars["khach"] = "Lan"
-	with := FillMessageTemplate(template, vars, map[string]bool{"neu_khach": true})
-	if !strings.Contains(with, "Khách đang chờ: Lan") || !strings.Contains(with, "AI đang lỗi · OA") {
+	with := FillMessageTemplate(template, vars, map[string]bool{"neu_khach": true, "neu_nhieu_lan": true})
+	if !strings.Contains(with, "Người đang chờ: Lan") || !strings.Contains(with, "Số lần lỗi gần đây: 1") || !strings.Contains(with, "AI đang gặp trục trặc · OA") {
 		t.Fatalf("alert:\n%s", with)
 	}
 }
+
+// failingAI answers every call with err.
+type failingAI struct{ err error }
+
+func (f failingAI) AnalyzeChat(context.Context, string, string) (ai.AIResponse, error) {
+	return ai.AIResponse{}, f.err
+}
+
+func (f failingAI) AnalyzeChatBatch(context.Context, string, []ai.BatchItem) (ai.AIResponse, error) {
+	return ai.AIResponse{}, f.err
+}
+
+func TestAIFailureWords(t *testing.T) {
+	refused := httpFailure{403, `openai api error 403: {"error":"client_not_allowed"}`}
+	quota := httpFailure{429, "gemini api error: Error 429, Message: You exceeded your current quota, please check your plan and billing details."}
+	_, both := ai.NewFallbackProvider([]ai.ProviderCandidate{
+		{Client: failingAI{refused}, Provider: "9router", Model: "cx/gpt-6-luna"},
+		{Client: failingAI{quota}, Provider: "gemini", Model: "gemini-3.8-flash"},
+	}).AnalyzeChat(context.Background(), "", "")
+	cause, action, code := aiFailureWords(AIFailure{Provider: "9router", Model: "cx/gpt-6-luna", Err: both})
+	if want := "9Router từ chối kết nối, có thể do khóa API hoặc quyền truy cập; Gemini (dự phòng) đã hết hạn mức sử dụng"; cause != want {
+		t.Errorf("cause = %q, want %q", cause, want)
+	}
+	if want := "Nhờ quản trị viên kiểm tra khóa API và quyền truy cập của 9Router, kiểm tra gói cước và hạn mức của Gemini."; action != want {
+		t.Errorf("action = %q, want %q", action, want)
+	}
+	if want := "9router / cx/gpt-6-luna: HTTP 403 client_not_allowed; gemini / gemini-3.8-flash: HTTP 429"; code != want {
+		t.Errorf("code = %q, want %q", code, want)
+	}
+
+	cause, action, code = aiFailureWords(AIFailure{Provider: "gemini", Model: "m", Err: context.DeadlineExceeded, Customer: "Lan"})
+	if cause != "Gemini phản hồi quá chậm" || code != "gemini / m: quá thời gian chờ" ||
+		!strings.HasPrefix(action, "Anh/chị xem và trả lời giúp người đang chờ. Lỗi này thường tự hết") {
+		t.Errorf("timeout: %q, %q, %q", cause, action, code)
+	}
+	cause, _, code = aiFailureWords(AIFailure{Empty: true})
+	if cause != "Dịch vụ AI không đưa ra câu trả lời" || code != "trả lời rỗng" {
+		t.Errorf("empty: %q, %q", cause, code)
+	}
+	_, action, code = aiFailureWords(AIFailure{Err: errors.New("boom")})
+	if code != "boom" || !strings.Contains(action, "mã lỗi bên dưới") {
+		t.Errorf("unknown: %q, %q", action, code)
+	}
+}
+
+// httpFailure is a provider's refusal with its HTTP status.
+type httpFailure struct {
+	status int
+	text   string
+}
+
+func (e httpFailure) Error() string   { return e.text }
+func (e httpFailure) HTTPStatus() int { return e.status }
 
 func resetAIFailureLocal() {
 	aiFailureLocal.Lock()
@@ -232,7 +286,7 @@ func TestMySQLAIFailureAlertReachesChannelAlertGroup(t *testing.T) {
 		t.Fatal("first bot failure not delivered")
 	}
 	body := sender.groups["zg-managers"]
-	for _, want := range []string{"AI đang lỗi · OA chính", "Bot trả lời khách", "langflow / flow-1", "langflow returned 500", "Khách đang chờ: Khách Lan"} {
+	for _, want := range []string{"AI đang gặp trục trặc · OA chính", "Bot trả lời khách", "Nguyên nhân: Langflow đang gặp sự cố.", "Mã cho kỹ thuật: langflow / flow-1: HTTP 500", "Người đang chờ: Khách Lan"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("alert lacks %q:\n%s", want, body)
 		}
@@ -252,7 +306,7 @@ func TestMySQLAIFailureAlertReachesChannelAlertGroup(t *testing.T) {
 			t.Fatalf("side failure %d alerted", i+1)
 		}
 	}
-	if !deliverAIFailureAlert(ctx, side) || strings.Contains(sender.groups["zg-managers"], "Khách đang chờ") {
+	if !deliverAIFailureAlert(ctx, side) || strings.Contains(sender.groups["zg-managers"], "Người đang chờ") {
 		t.Fatalf("side task alert:\n%s", sender.groups["zg-managers"])
 	}
 

@@ -608,6 +608,10 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.POST("/ai-agents/prompt-preview", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), middleware.RequirePermission(models.PermAIEngines, "r"), middleware.RateLimit(30), handlers.AIAgentPromptPreview)
 			tenant.POST("/ai-agents/test", middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RateLimit(12), handlers.NewAIAgentTestConsole(cfg))
 			tenant.GET("/ai-agents/test-contexts", middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RateLimit(90), handlers.ListAIAgentTestContexts)
+			// Agents that still run on a Langflow flow, and their move to native.
+			nativeMove := handlers.NewNativeMove(cfg)
+			tenant.GET("/ai-agents/native-move", middleware.RequireAnyPermission(models.PermAIAgentManagement+":w", models.PermSalesAgentManagement+":w"), middleware.RateLimit(30), nativeMove.Preview)
+			tenant.POST("/ai-agents/native-move", middleware.RequireAnyPermission(models.PermAIAgentManagement+":w", models.PermSalesAgentManagement+":w"), middleware.RateLimit(12), nativeMove.Apply)
 			tenant.GET("/ai-agents/:agentId/revisions", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListAIAgentRevisions)
 			handlers.RegisterSePayMCPAdminRoutes(tenant, cfg)
 			tenant.GET("/sales-missions", middleware.RequirePermission("sales_missions", "r"), handlers.ListSalesMissions)

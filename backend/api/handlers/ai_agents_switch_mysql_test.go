@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,16 @@ func TestAIAgentsSwitchStopsEveryChannelMySQL(t *testing.T) {
 	}
 	if code, _ := turnOn(off, gin.H{"auto_reply_enabled": false, "name": "B OA đổi tên"}); code != http.StatusOK {
 		t.Fatalf("other changes are allowed while off, got %d", code)
+	}
+
+	// The first agents need a model that can answer.
+	t.Setenv("JWT_SECRET", strings.Repeat("j", 32))
+	t.Setenv("ENCRYPTION_KEY", strings.Repeat("k", 32))
+	t.Setenv("DB_PASSWORD", "test-only")
+	for key, value := range map[string]string{"ai_provider": "openai", "ai_api_key_openai": "test-only-key"} {
+		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: key, ValuePlain: value}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// The general settings page and the Agents page flip the same switch.

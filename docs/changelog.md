@@ -16,6 +16,40 @@
 - **[Internbot](/admin/dong-nghiep#internbot)**: nhân viên nhắn riêng tra được việc và báo tiến độ, **ghi thật** vào Việc nội bộ. Lời dặn cho bot viết riêng cho đồng nghiệp, không còn như soạn cho khách. Giao việc mới, đơn hàng và khiếu nại không đổi.
 - **[Gửi mail cho khách](/admin/customer-email) qua Internbot** chạy lại trên kênh đang bật ghi khiếu nại. Trước đây bị từ chối nhầm.
 
+## 31/12/2026 · Gỡ Langflow khỏi giao diện, chuyển agent bằng một nút
+
+- [Agents AI](/admin/agents#chuyen-agent-khoi-langflow) có thẻ liệt kê agent còn chạy Langflow, gợi ý model cho từng agent và chuyển từng agent hoặc tất cả. App gọi thử model trước; model không trả lời thì agent giữ nguyên.
+- **Không agent nào tự chuyển khi cập nhật.** Agent còn chạy Langflow vẫn trả lời như cũ cho tới khi quản trị viên bấm chuyển.
+- Prompt, công cụ, kênh, Bộ điều phối và quyền trình duyệt giữ nguyên khi chuyển. Agent phục vụ nhân viên chuyển xong thì nhận được việc ở tab [Giao việc](/admin/agent-tasks).
+- Cửa sổ sửa agent còn một mục **[Model AI](/admin/agents#cua-so-cau-hinh-agent)** để chọn nhà cung cấp và model, không còn lựa chọn Langflow.
+- Bỏ các ô cấu hình Langflow ở AI Engines, Model tác vụ và cửa sổ sửa kênh. [AI Engines](/usage/ai-engines) mở vào **Sức khoẻ chatbot**.
+- Bật Agents AI lần đầu mà nhà cung cấp mặc định chưa có khóa API thì app báo còn thiếu gì, thay vì bật xong bot vẫn im lặng.
+- Người vận hành máy chủ: hướng dẫn [chuyển sang native](/admin/langflow-to-native) có thêm phần gỡ Langflow khỏi máy chủ.
+
+## 31/12/2026 · Giao diện mới cho Phiên agent
+
+- [Agents AI → Phiên agent](/admin/agent-sessions#man-hinh) chia hai cột kín màn hình: danh sách bên trái, nội dung phiên bên phải, mỗi bên cuộn riêng.
+- **Danh sách có ảnh**: phiên trong nhóm hiện ảnh nhóm, phiên nhắn riêng hiện ảnh người yêu cầu, kèm logo kênh. Phiên xếp theo ngày, kéo gần hết thì tự tải tiếp.
+- **Lời gọi công cụ liền nhau gom thành một dòng**, bấm vào để xem từng lời gọi. Phiên đang chạy tự chạy theo bước mới nhất, kéo lên đọc lại thì đứng yên.
+- Kế hoạch và nút **Duyệt và chạy** của tác vụ trình duyệt nằm cố định ở dưới, không bị trôi khi đọc.
+- Trên điện thoại, phiên mở thành một màn hình riêng; quay lại thì danh sách ở đúng chỗ cũ.
+- Quyền xem, dữ liệu đã lưu và cách chatbot trả lời không đổi.
+
+## 31/12/2026 · Việc nội bộ ít thẻ trùng hơn
+
+- Nhân viên hoặc khách trích dẫn một tin đã có thẻ việc rồi nói tiếp chuyện đó thì bot [ghi chú vào thẻ cũ](/admin/staff-alerts#tin-noi-tiep), không tạo thẻ mới chỉ vì AI chép lệch một chữ.
+- AI đọc được cả tin được trích dẫn và vài tin gần đó, trên nhóm Zalo OA, Zalo cá nhân và Internbot.
+- Không trích dẫn mà AI đọc hiểu và chắc là chuyện của một việc đang mở thì cũng ghi vào thẻ đó. Nhân viên trao đổi với nhau thì không phát sinh tin báo.
+- Không chắc là việc cũ thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, nên không sót việc.
+- Quyền, người nhận tin báo và cách chatbot trả lời không đổi.
+
+## 31/12/2026 · Tin báo lỗi dễ hiểu hơn
+
+- [Tin báo AI gặp trục trặc và tác vụ chạy lỗi](/admin/staff-alerts#tin-bao-loi) ghi **nguyên nhân**, **việc cần làm** và một **mã ngắn cho kỹ thuật**, thay cho nguyên văn lỗi tiếng Anh.
+- Tin báo chiến dịch gửi lỗi, tin chủ nhóm chưa nhận được, bot chưa mở lời được và trợ lý riêng chưa làm được việc, cùng phần lưu ý của báo cáo vận hành và báo cáo gửi đối soát, ghi lý do bằng lời thường.
+- Tin kết quả đánh giá chat ghi **Nghiêm trọng**, **Cần cải thiện** thay cho mã.
+- Ai nhận tin, khi nào gửi và cách bot trả lời không đổi.
+
 ## 30/12/2026 · Agent mới chạy thẳng AI, không cần Langflow
 
 - **Agent mới** và hai trợ lý tạo sẵn khi bật [Agents AI](/admin/agents) lần đầu chạy native bằng model mặc định của công ty. Công ty chưa lưu khóa AI mà có flow Langflow thì vẫn bắt đầu ở Langflow.

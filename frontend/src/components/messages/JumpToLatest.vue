@@ -3,7 +3,7 @@
        came below. It keeps its own state, so scrolling never redraws the messages. -->
   <Transition name="jump">
     <v-btn v-if="away || beyond || fresh" class="jump-to-latest" :class="{ 'is-told': fresh }" icon size="40" elevation="3"
-      :aria-label="fresh ? t('msg_jump_fresh', { count: fresh }) : t('msg_jump_latest')" :title="t('msg_jump_latest')" @click="toLatest">
+      :aria-label="fresh ? t('msg_jump_fresh', { count: fresh }) : label || t('msg_jump_latest')" :title="label || t('msg_jump_latest')" @click="toLatest">
       <v-icon icon="mdi-chevron-down" />
       <span v-if="fresh" :key="fresh" class="jump-to-latest__count" aria-hidden="true">{{ fresh > 99 ? '99+' : fresh }}</span>
     </v-btn>
@@ -20,6 +20,8 @@ const props = defineProps<{
   fresh?: number
   /** The newest messages are not even loaded. */
   beyond?: boolean
+  /** What the button says where the list is not of messages. */
+  label?: string
 }>()
 const emit = defineEmits<{ latest: [] }>()
 const { t } = useI18n()

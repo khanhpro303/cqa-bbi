@@ -34,7 +34,6 @@ function routeGet(overrides: Record<string, unknown> = {}) {
     const table: Record<string, unknown> = {
       '/tenants/tenant-1/settings': { settings: savedSettings },
       '/tenants/tenant-1/settings/ai/tasks': structuredClone(taskResponse),
-      '/tenants/tenant-1/settings/ai/flows': { flows: {} },
       ...overrides,
     }
     const value = table[url]
@@ -449,40 +448,13 @@ describe('Task models panel (Agents AI)', () => {
     wrapper.unmount()
   })
 
-  it('syncs the selected provider-model pair to Langflow and reloads the flow', async () => {
-    const model = { name: 'gpt-5.4', provider: 'OpenAI' }
-    const next = { name: 'gpt-4o-mini', provider: 'OpenAI' }
-    const modelView = {
-      role: 'internal', flow_id: 'flow-1', name: 'BBI_RAG_Bot_Int',
-      model: model.name, provider: model.provider, managed: true,
-      options: [model, next], shared_roles: ['internal', 'public'],
-    }
-    let flowReads = 0
-    const base = routeGet()
-    mocks.get.mockImplementation(async (url: string) => {
-      if (url.endsWith('/settings/ai/flows')) {
-        flowReads++
-        const internal = { ...modelView, model: flowReads > 1 ? next.name : model.name }
-        return { data: { flows: { internal, public: { ...internal, role: 'public', name: 'BBI_RAG_Bot_Ext' } } } }
-      }
-      return base(url)
-    })
-    mocks.put.mockResolvedValue({ data: { updated_roles: ['internal', 'public'] } })
+  it('lists each agent with its model, and marks the ones still on Langflow', async () => {
     const wrapper = await mountPanel({ agents })
-    const vm = wrapper.vm as any
-    expect(wrapper.get('[data-testid="ai-flow-internal"]').text()).toContain('BBI_RAG_Bot_Int')
-    vm.flowSelections.internal = next
-    await vm.saveFlowAISetting('internal')
-    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai/flows/internal', {
-      provider: next.provider, model: next.name,
-    })
-    expect(vm.flowSettings.public.model).toBe(next.name)
-    expect(flowReads).toBe(2)
-
-    // Agents show their model (native) or the flow they run on (Langflow).
-    expect(vm.agentFlowLabel(agents[0])).toBe('BBI_RAG_Bot_Ext')
-    expect(vm.agentFlowLabel(agents[2])).toContain('flow-xyz')
     expect(wrapper.get('[data-testid="tm-agent-cong-no"]').text()).toContain('9router / cx/gpt-5.6-luna')
+    expect(wrapper.find('[data-testid="tm-agent-legacy-cong-no"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="tm-agent-legacy-khach"]').text()).toBe('ag_badge_langflow')
+    expect(wrapper.find('[data-testid="tm-agent-legacy-rieng"]').exists()).toBe(true)
+    expect(mocks.get.mock.calls.some(([url]) => url.endsWith('/settings/ai/flows'))).toBe(false)
     await wrapper.get('[data-testid="tm-agent-open-cong-no"]').trigger('click')
     expect(wrapper.emitted('open-agent')).toEqual([['a2']])
     wrapper.unmount()
@@ -523,19 +495,10 @@ describe('Task models panel (Agents AI)', () => {
   })
 
   it('uses outlined inputs, top-aligned task rows, and a padded sticky save bar on missing model', async () => {
-    const flow = {
-      role: 'internal', flow_id: 'flow-1', name: 'BBI_RAG_Bot_Int',
-      model: 'gpt-5.4', provider: 'OpenAI', managed: true,
-      options: [{ name: 'gpt-5.4', provider: 'OpenAI' }], shared_roles: [],
-    }
-    mocks.get.mockImplementation(routeGet({
-      '/tenants/tenant-1/settings/ai/flows': { flows: { internal: flow } },
-    }))
     const wrapper = await mountPanel()
     const vm = wrapper.vm as any
 
     expect(wrapper.get('[data-testid="tm-default-model"]').attributes('variant')).toBe('outlined')
-    expect(wrapper.get('[data-testid="ai-flow-internal"] v-autocomplete-stub').attributes('variant')).toBe('outlined')
 
     const taskRow = wrapper.get('[data-testid="ai-task-message_intent"]')
     expect(taskRow.get('v-row-stub').attributes('align')).toBe('start')

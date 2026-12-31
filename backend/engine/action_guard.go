@@ -105,7 +105,7 @@ const (
 )
 
 // NotifyActionsHeld warns staff on Zalo, through the channel's handover alert
-// destination (as the "AI đang lỗi" alert does), that the AI held actions.
+// destination (as the AI failure alert does), that the AI held actions.
 // One message carries every action held in one run of a campaign (RefID). It
 // reports whether the warning was sent.
 func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldAction) bool {

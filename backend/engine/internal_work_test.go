@@ -41,7 +41,7 @@ func TestInternalWorkDecisionKeepsTheModelsStaffChoice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := fmt.Sprintf(`{"action":"create","assignee":%d,"assignment_evidence":"thanh toán giúp","title":"Thanh toán đơn",`+
 				`"detail":"Thanh toán đơn và xác nhận cashback","evidence":"tt đơn này"}`, tc.assignee)
-			decision, err := parseInternalWorkDecision(raw, "@Bbi Mia Huệ ơi tt đơn này hộ c nhé, với xác nhận đơn cashback nhé @Hue Vi", nil, tc.mentions)
+			decision, err := parseInternalWorkDecision(raw, InternalWorkTurn{Text: "@Bbi Mia Huệ ơi tt đơn này hộ c nhé, với xác nhận đơn cashback nhé @Hue Vi"}, nil, tc.mentions)
 			if err != nil || decision.Assignee != tc.want {
 				t.Fatalf("decision = %+v, error = %v, wanted %d", decision, err, tc.want)
 			}
@@ -75,7 +75,7 @@ func TestInternalWorkDecisionMatchesDecomposedVietnamese(t *testing.T) {
 	if len(usableInternalWorkMentions(InternalWorkTurn{Text: turn.Text, Mentions: turn.Mentions})) != 1 {
 		t.Fatalf("composed mention not found in %q: %+v", turn.Text, turn.Mentions)
 	}
-	decision, err := parseInternalWorkDecision(`{"action":"create","title":"Thanh toán đơn","detail":"Thanh toán đơn hàng","evidence":"Huệ ơi thanh toán đơn"}`, text, nil, nil)
+	decision, err := parseInternalWorkDecision(`{"action":"create","title":"Thanh toán đơn","detail":"Thanh toán đơn hàng","evidence":"Huệ ơi thanh toán đơn"}`, InternalWorkTurn{Text: text}, nil, nil)
 	if err != nil || decision.Action != "create" {
 		t.Fatalf("decision = %+v, error = %v", decision, err)
 	}
@@ -83,15 +83,15 @@ func TestInternalWorkDecisionMatchesDecomposedVietnamese(t *testing.T) {
 
 func TestInternalWorkUpdatesRequireEvidenceFromBothTurns(t *testing.T) {
 	open := []models.CustomerCase{{Title: "Nhờ kho soạn hàng", Detail: "Hai áo XL và XXL gửi về CL."}}
-	raw := `{"action":"update","existing":1,"assignee":1,"title":"Soạn hàng","detail":"Đổi một áo sang L","evidence":"đổi áo XL sang L","prior_evidence":"áo XL và XXL"}`
-	decision, err := parseInternalWorkDecision(raw, "Nhờ đổi áo XL sang L nhé", open, nil)
+	raw := `{"action":"update","existing":1,"assignee":1,"title":"Soạn hàng","detail":"Đổi một áo sang L","evidence":"đổi áo XL sang L"}`
+	decision, err := parseInternalWorkDecision(raw, InternalWorkTurn{Text: "Nhờ đổi áo XL sang L nhé"}, open, nil)
 	if err != nil || decision.Existing != 1 || decision.Assignee != 0 {
 		t.Fatalf("update = %+v, error = %v", decision, err)
 	}
-	if _, err := parseInternalWorkDecision(raw, "Nhờ đổi áo XL sang L nhé", []models.CustomerCase{{Title: "Đổi lốp xe"}}, nil); err == nil {
-		t.Fatal("an unrelated open case accepted the update")
+	if _, err := parseInternalWorkDecision(raw, InternalWorkTurn{Text: "Nhờ đổi áo XL sang L nhé"}, nil, nil); err == nil {
+		t.Fatal("an update without an open case was accepted")
 	}
-	ignored, err := parseInternalWorkDecision(`{"action":"ignore","assignee":1}`, "Hàng của @Bbi - Châu ở đâu?", open, nil)
+	ignored, err := parseInternalWorkDecision(`{"action":"ignore","assignee":1}`, InternalWorkTurn{Text: "Hàng của @Bbi - Châu ở đâu?"}, open, nil)
 	if err != nil || ignored.Action != "ignore" || ignored.Assignee != 0 {
 		t.Fatalf("ignored = %+v, error = %v", ignored, err)
 	}
@@ -155,7 +155,7 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 	previous := classifyInternalWork
 	t.Cleanup(func() { classifyInternalWork = previous })
 	classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
-		return parseInternalWorkDecision(`{"action":"create","assignee":1,"assignment_evidence":"@Bbi - Châu nhờ kho soạn","title":"Soạn đồ","detail":"Soạn 1 áo XL","evidence":"nhờ kho soạn"}`, turn.Text, candidates, mentions)
+		return parseInternalWorkDecision(`{"action":"create","assignee":1,"assignment_evidence":"@Bbi - Châu nhờ kho soạn","title":"Soạn đồ","detail":"Soạn 1 áo XL","evidence":"nhờ kho soạn"}`, turn, candidates, mentions)
 	}
 
 	for _, source := range []string{"internbot", "personal_zalo", "zalo_oa"} {
@@ -336,7 +336,7 @@ func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
 				if tc.fail {
 					return internalWorkDecision{}, context.DeadlineExceeded
 				}
-				return parseInternalWorkDecision(tc.answer, turn.Text, candidates, staff)
+				return parseInternalWorkDecision(tc.answer, turn, candidates, staff)
 			}
 			work, err := TrackInternalWork(ctx, InternalWorkTurn{
 				TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062",
@@ -359,7 +359,7 @@ func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
 		}
 		crowd = append(crowd, InternalWorkMention{UserID: "21002", DisplayName: "Hue Vi"})
 		classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, staff []InternalWorkMention) (internalWorkDecision, error) {
-			return parseInternalWorkDecision(`{"action":"create","assignee":0,"title":"Thanh toán đơn","detail":"Thanh toán đơn","evidence":"tt đơn này"}`, turn.Text, candidates, staff)
+			return parseInternalWorkDecision(`{"action":"create","assignee":0,"title":"Thanh toán đơn","detail":"Thanh toán đơn","evidence":"tt đơn này"}`, turn, candidates, staff)
 		}
 		work, err := TrackInternalWork(ctx, InternalWorkTurn{
 			TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062",
@@ -414,8 +414,8 @@ func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
 	})
 }
 
-// Work saved before text was composed keeps combining marks; a model that
-// quotes it in precomposed form, or with JSON-escaped marks, still matches.
+// Work saved before text was composed keeps combining marks; a reply to it is
+// still matched.
 func TestInternalWorkUpdateMatchesDecomposedSavedWork(t *testing.T) {
 	decomposed, err := strconv.Unquote(`"Xa\u0301c nhâ\u0323n cashback cho đơn Mia Hue\u0302\u0323"`)
 	if err != nil {
@@ -423,11 +423,11 @@ func TestInternalWorkUpdateMatchesDecomposedSavedWork(t *testing.T) {
 	}
 	candidates := []models.CustomerCase{{ID: "old", Title: decomposed, Detail: decomposed}}
 	for name, raw := range map[string]string{
-		"precomposed quote":   `{"action":"update","existing":1,"prior_evidence":"Xác nhận cashback","title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"mã đơn 123"}`,
-		"escaped marks quote": `{"action":"update","existing":1,"prior_evidence":"Xa\u0301c nha\u0302\u0323n cashback","title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"ma\u0303 đơn 123"}`,
+		"precomposed quote":   `{"action":"update","existing":1,"title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"mã đơn 123"}`,
+		"escaped marks quote": `{"action":"update","existing":1,"title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"ma\u0303 đơn 123"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			decision, err := parseInternalWorkDecision(raw, "thêm mã đơn 123 nhé", candidates, nil)
+			decision, err := parseInternalWorkDecision(raw, InternalWorkTurn{Text: "thêm mã đơn 123 nhé"}, candidates, nil)
 			if err != nil || decision.Action != "update" || decision.Existing != 1 {
 				t.Fatalf("decision = %+v, error = %v", decision, err)
 			}
@@ -439,16 +439,24 @@ func TestParseInternalWorkDecisionHandlesFencedProseAndNormalizedEvidence(t *tes
 	raw := "Kết quả phân loại:\n```\n" +
 		`{"action":"create","title":"Thêm 1 quần vào đơn CTKM 2 món","detail":"Bổ sung 1 quần vào đơn để đủ điều kiện CTKM 2 món","evidence":"Cho anh lấy thêm   cái quần nữa"}` +
 		"\n```\n"
-	decision, err := parseInternalWorkDecision(raw, "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé", nil, nil)
+	decision, err := parseInternalWorkDecision(raw, InternalWorkTurn{Text: "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé"}, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
 	if decision.Title != "Thêm 1 quần vào đơn CTKM 2 món" || decision.Action != "create" {
 		t.Fatalf("decision = %+v", decision)
 	}
-	if _, err := parseInternalWorkDecision(`{"action":"create","title":"Đổi mũ","detail":"Đổi mũ","evidence":"hoàn toàn không có trong tin"}`,
-		"cho anh lấy thêm cái quần nữa", nil, nil); err == nil {
-		t.Fatal("ungrounded evidence should be rejected")
+	turn := InternalWorkTurn{Text: "cho anh lấy thêm cái quần nữa", History: "Khách: nhờ đổi mũ size L", ReplyContext: "Nhờ soạn 2 áo"}
+	// New work is not lost over a loose quote; the message itself is the evidence.
+	loose, err := parseInternalWorkDecision(`{"action":"create","title":"Thêm quần","detail":"Thêm 1 quần","evidence":"anh muốn lấy thêm quần"}`, turn, nil, nil)
+	if err != nil || loose.Evidence != turn.Text {
+		t.Fatalf("loose quote = %+v, %v", loose, err)
+	}
+	if _, err := parseInternalWorkDecision(`{"action":"create","title":"Đổi mũ","detail":"Đổi mũ","evidence":"nhờ đổi mũ size L"}`, turn, nil, nil); err == nil {
+		t.Fatal("work of an earlier message should be rejected")
+	}
+	if _, err := parseInternalWorkDecision(`{"action":"create","title":"Soạn 2 áo","detail":"Soạn 2 áo","evidence":"soạn 2 áo"}`, turn, nil, nil); err != nil {
+		t.Fatalf("work of the quoted message was lost: %v", err)
 	}
 }
 

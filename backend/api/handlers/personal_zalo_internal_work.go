@@ -446,6 +446,11 @@ func personalZaloRecordQuotes(ctx context.Context, channel models.Channel, req *
 			Mentions:   quoted.req.Mentions,
 			MessageIDs: []string{quoted.req.MessageID}, At: quoted.req.SentAt,
 			LinkEvidence: caselink.Evidence{Messages: []caselink.Message{{ID: quoted.req.MessageID, Text: strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text)), QuoteID: quoted.original}}},
+			LoadContext: func() (string, string) {
+				member := quoted.req
+				resolvePersonalZaloQuoteSources(ctx, &member)
+				return strings.Join(internbotConversationLines(ctx, channel, member), "\n"), personalZaloQuotedContext(member)
+			},
 		}, quoted.original, "")
 		if err != nil {
 			return false, outcomes, err

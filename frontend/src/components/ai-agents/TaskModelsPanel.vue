@@ -115,101 +115,14 @@
       <div v-if="!tasksOnly" class="text-h6 font-weight-bold mb-1" data-testid="tm-section-chatbot">{{ $t('tm_section_chatbot') }}</div>
       <div v-if="!tasksOnly" class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_section_chatbot_desc') }}</div>
 
-      <v-card v-if="!tasksOnly" class="pa-4 pa-sm-5 mb-4" data-testid="ai-flow-model-settings">
-        <div class="d-flex justify-space-between align-center flex-wrap ga-2 mb-1">
-          <div class="text-subtitle-1 font-weight-bold">{{ $t('tm_flows_title') }}</div>
-        </div>
-        <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('tm_flows_desc') }}</div>
-
-        <v-alert v-if="flowSettingsError" type="error" variant="tonal" class="mb-4" data-testid="ai-flow-settings-error">
-          {{ flowSettingsError }}
-        </v-alert>
-        <v-progress-linear v-if="loadingFlowSettings" indeterminate color="primary" class="mb-4" />
-
-        <v-row v-else-if="hasFlowSettings">
-          <v-col v-for="role in flowRoles" :key="role" cols="12" lg="6">
-            <v-card variant="outlined" class="pa-4 h-100 d-flex flex-column" :data-testid="`ai-flow-${role}`">
-              <div class="d-flex align-start justify-space-between ga-2 mb-1">
-                <div class="text-subtitle-2 font-weight-bold">{{ flowRoleLabel(role) }}</div>
-                <v-chip size="small" :color="flowSettings[role]?.managed ? 'success' : 'warning'" variant="tonal">
-                  {{ flowSettings[role]?.managed ? $t('tm_flow_managed') : $t('tm_flow_readonly') }}
-                </v-chip>
-              </div>
-              <div class="text-caption text-medium-emphasis mb-3 text-truncate">
-                {{ flowSettings[role]?.name || flowSettings[role]?.flow_id || $t('tm_flow_missing') }}
-              </div>
-              <v-alert v-if="flowSettings[role]?.management_problem" type="warning" variant="tonal" density="compact" class="mb-3">
-                {{ flowSettings[role]?.management_problem }}
-              </v-alert>
-              <v-alert v-if="(flowSettings[role]?.shared_roles?.length || 0) > 1" type="info" variant="tonal" density="compact" class="mb-3">
-                {{ $t('tm_flow_shared', { roles: sharedFlowRoles(flowSettings[role]!) }) }}
-              </v-alert>
-              <v-autocomplete
-                v-model="flowSelections[role]"
-                :label="$t('tm_flow_model')"
-                :items="flowModelOptions(flowSettings[role])"
-                item-title="title"
-                return-object
-                :disabled="!canEdit || !flowSettings[role]?.managed || !!savingFlowRole"
-                :loading="savingFlowRole === role"
-                variant="outlined"
-                density="compact"
-                persistent-hint
-                :hint="flowSelectionHint(role)"
-                class="mb-3"
-              >
-                <template v-if="flowSelections[role]?.provider || flowSelections[role]?.name" #prepend-inner>
-                  <span class="d-inline-flex align-center ga-1 mr-1">
-                    <AIProviderIcon v-if="flowSelections[role]?.provider" :provider="flowSelections[role]!.provider" :size="16" variant="mark" />
-                    <AIModelIcon
-                      v-if="flowSelections[role]?.name && (!flowSelections[role]?.provider || normalizeAIModelBrand(flowSelections[role]!.name, flowSelections[role]!.provider) !== normalizeAIProvider(flowSelections[role]!.provider))"
-                      :model="flowSelections[role]!.name"
-                      :provider="flowSelections[role]!.provider"
-                      :size="16"
-                    />
-                  </span>
-                </template>
-                <template #item="{ props: itemProps, item }">
-                  <v-list-item v-bind="itemProps" :title="undefined">
-                    <v-list-item-title>
-                      <span class="d-inline-flex align-center ga-2">
-                        <AIModelIcon :model="item.name" :provider="item.provider" :size="16" />
-                        <span>{{ item.name }}</span>
-                        <template v-if="item.provider">
-                          <span class="text-medium-emphasis">·</span>
-                          <AIProviderIcon :provider="item.provider" :size="16" variant="mark" />
-                          <span class="text-medium-emphasis">{{ item.provider }}</span>
-                        </template>
-                      </span>
-                    </v-list-item-title>
-                  </v-list-item>
-                </template>
-              </v-autocomplete>
-              <v-btn
-                v-if="canEdit"
-                color="primary"
-                variant="tonal"
-                class="align-self-start mt-auto"
-                :loading="savingFlowRole === role"
-                :disabled="!canSaveFlow(role) || !!savingFlowRole"
-                :data-testid="`save-ai-flow-${role}`"
-                @click="saveFlowAISetting(role)"
-              >{{ $t('tm_flow_sync') }}</v-btn>
-            </v-card>
-          </v-col>
-        </v-row>
-        <div v-else-if="!flowSettingsError" class="text-body-2 text-medium-emphasis">{{ $t('tm_flow_missing') }}</div>
-      </v-card>
-
       <v-card v-if="!tasksOnly && agents?.length" class="pa-4 pa-sm-5 mb-4" data-testid="tm-agents">
         <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('tm_agents_title') }}</div>
         <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_agents_desc') }}</div>
         <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-          <v-table density="compact" hover style="min-width: 560px;">
+          <v-table density="compact" hover style="min-width: 420px;">
             <thead>
               <tr>
                 <th>{{ $t('ag_col_agent') }}</th>
-                <th>{{ $t('ag_col_runtime') }}</th>
                 <th>{{ $t('tm_agents_col_model') }}</th>
               </tr>
             </thead>
@@ -225,7 +138,6 @@
                   >{{ a.name }}</v-btn>
                   <div v-if="!a.is_active" class="text-caption text-medium-emphasis">{{ $t('ag_inactive') }}</div>
                 </td>
-                <td class="text-no-wrap">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</td>
                 <td>
                   <template v-if="a.runtime === 'native'">
                     <span class="d-inline-flex align-center flex-wrap ga-1 text-body-2">
@@ -241,10 +153,7 @@
                       <span v-if="!a.provider && !a.model">—</span>
                     </span>
                   </template>
-                  <template v-else>
-                    <div class="text-body-2">{{ agentFlowLabel(a) }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ $t('tm_agents_langflow_note') }}</div>
-                  </template>
+                  <span v-else class="cqa-pill is-warning" :data-testid="`tm-agent-legacy-${a.key}`">{{ $t('ag_badge_langflow') }}</span>
                 </td>
               </tr>
             </tbody>
@@ -452,7 +361,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
-import { normalizeAIModelBrand, normalizeAIProvider } from '../../utils/aiProvider'
+import { normalizeAIProvider } from '../../utils/aiProvider'
 import type { Agent } from './types'
 import {
   type AIProvider,
@@ -494,20 +403,6 @@ type TaskAISetting = {
   fallbacks: TaskModelChoice[]
 }
 type TaskModelChoice = { provider: AIProvider | ''; model: string }
-type FlowRole = 'internal' | 'public'
-type FlowModelOption = { title?: string; name: string; provider: string }
-type FlowAISetting = {
-  role: FlowRole
-  flow_id: string
-  name: string
-  model: string
-  provider: string
-  options: FlowModelOption[]
-  source: string
-  managed: boolean
-  management_problem?: string
-  shared_roles?: FlowRole[]
-}
 
 // The task registry's "Chatbot" group is the part around the chatbot; every
 // other group (analysis, ERP, knowledge base, ...) is "other business work".
@@ -912,115 +807,6 @@ async function saveTaskAISettings() {
   }
 }
 
-// ---- Langflow chatbot flows ----
-const flowRoles: FlowRole[] = ['internal', 'public']
-const flowSettings = reactive<Record<FlowRole, FlowAISetting | null>>({ internal: null, public: null })
-const flowSelections = reactive<Record<FlowRole, FlowModelOption | null>>({ internal: null, public: null })
-const loadingFlowSettings = ref(false)
-const savingFlowRole = ref<FlowRole | ''>('')
-const flowSettingsError = ref('')
-const hasFlowSettings = computed(() => flowRoles.some(role => flowSettings[role]))
-
-function flowRoleLabel(role: FlowRole) {
-  return role === 'internal' ? t('tm_flow_internal') : t('tm_flow_public')
-}
-
-function sharedFlowRoles(flow: FlowAISetting) {
-  return (flow.shared_roles || []).map(flowRoleLabel).join(` ${t('tm_and')} `)
-}
-
-function flowModelOptions(flow: FlowAISetting | null) {
-  if (!flow) return []
-  const options = [...(Array.isArray(flow.options) ? flow.options : [])]
-  if (flow.model && !options.some(option => option.name === flow.model && option.provider === flow.provider)) {
-    options.unshift({ name: flow.model, provider: flow.provider })
-  }
-  return options.map(option => ({ ...option, title: option.provider ? `${option.name} · ${option.provider}` : option.name }))
-}
-
-function flowSelectionHint(role: FlowRole) {
-  const flow = flowSettings[role]
-  if (!flow) return t('tm_flow_missing')
-  if (!flow.managed) return flow.management_problem || t('tm_flow_not_managed')
-  return t('tm_flow_current', { model: flow.provider ? `${flow.model} · ${flow.provider}` : flow.model })
-}
-
-function canSaveFlow(role: FlowRole) {
-  const flow = flowSettings[role]
-  const selection = flowSelections[role]
-  return !!flow?.managed && !!selection?.name && (selection.name !== flow.model || selection.provider !== flow.provider)
-}
-
-function applyFlowAISettings(data: any) {
-  for (const role of flowRoles) {
-    const value = data?.flows?.[role]
-    if (!value || typeof value !== 'object') {
-      flowSettings[role] = null
-      flowSelections[role] = null
-      continue
-    }
-    const flow: FlowAISetting = {
-      role,
-      flow_id: String(value.flow_id || ''),
-      name: String(value.name || ''),
-      model: String(value.model || ''),
-      provider: String(value.provider || ''),
-      options: Array.isArray(value.options) ? value.options : [],
-      source: String(value.source || ''),
-      managed: value.managed === true,
-      management_problem: typeof value.management_problem === 'string' ? value.management_problem : undefined,
-      shared_roles: Array.isArray(value.shared_roles)
-        ? value.shared_roles.filter((item: unknown): item is FlowRole => item === 'internal' || item === 'public')
-        : [],
-    }
-    flowSettings[role] = flow
-    flowSelections[role] = flowModelOptions(flow).find(option => option.name === flow.model && option.provider === flow.provider) || null
-  }
-}
-
-async function loadFlowAISettings() {
-  if (loadingFlowSettings.value) return
-  loadingFlowSettings.value = true
-  flowSettingsError.value = ''
-  try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/settings/ai/flows`)
-    applyFlowAISettings(data)
-  } catch (err: any) {
-    flowSettingsError.value = err.response?.data?.message || err.response?.data?.error || t('tm_flows_load_failed')
-  } finally {
-    loadingFlowSettings.value = false
-  }
-}
-
-async function saveFlowAISetting(role: FlowRole) {
-  const selection = flowSelections[role]
-  if (!selection || !canSaveFlow(role) || savingFlowRole.value) return
-  savingFlowRole.value = role
-  flowSettingsError.value = ''
-  try {
-    const { data } = await api.put(`/tenants/${props.tenantId}/settings/ai/flows/${role}`, {
-      model: selection.name,
-      provider: selection.provider,
-    })
-    const updatedRoles: FlowRole[] = Array.isArray(data?.updated_roles) ? data.updated_roles : [role]
-    await loadFlowAISettings()
-    emit('notify', t('tm_flow_synced', { roles: updatedRoles.map(flowRoleLabel).join(` ${t('tm_and')} `) }), 'success')
-  } catch (err: any) {
-    flowSettingsError.value = err.response?.data?.message || err.response?.data?.error || t('tm_flow_sync_failed')
-  } finally {
-    savingFlowRole.value = ''
-  }
-}
-
-// A Langflow agent runs on its own flow, or on the AI Engine flow of its tier.
-function agentFlowLabel(a: Agent) {
-  if (a.langflow_flow_id) return t('tm_agents_own_flow', { id: a.langflow_flow_id })
-  const name = (role: FlowRole) => flowSettings[role]?.name || flowSettings[role]?.flow_id || flowRoleLabel(role)
-  if (a.audience === 'customer') return name('public')
-  if (a.audience === 'staff') return name('internal')
-  return `${name('public')} · ${name('internal')}`
-}
-
 // ---- loading ----
 async function loadCredentials() {
   loadingCreds.value = true
@@ -1034,7 +820,7 @@ async function loadCredentials() {
   }
 }
 
-const loadingAny = computed(() => loadingCreds.value || loadingTaskSettings.value || loadingFlowSettings.value)
+const loadingAny = computed(() => loadingCreds.value || loadingTaskSettings.value)
 
 function ensureTaskCatalogs() {
   const used = new Set<AIProvider | ''>([defaultDraft.provider])
@@ -1050,7 +836,6 @@ function ensureTaskCatalogs() {
 async function loadAll() {
   const requests = [loadTaskAISettings()]
   if (!props.credentials) requests.push(loadCredentials())
-  if (!props.tasksOnly) requests.push(loadFlowAISettings())
   await Promise.all(requests)
   ensureTaskCatalogs()
 }
@@ -1073,9 +858,9 @@ watch(() => props.tenantId, (next, prev) => {
 onMounted(loadAll)
 
 defineExpose({
-  taskAISettings, defaultDraft, defaultSaved, creds, flowSettings, flowSelections, taskSections,
+  taskAISettings, defaultDraft, defaultSaved, creds, taskSections,
   selectTaskProvider, selectPriorityProvider, setPriorityModel, addTaskFallback, removeTaskFallback, moveTaskPriority,
-  loadTaskAISettings, saveTaskAISettings, selectDefaultProvider, saveDefault, saveFlowAISetting, modelItems, agentFlowLabel, providerHint,
+  loadTaskAISettings, saveTaskAISettings, selectDefaultProvider, saveDefault, modelItems, providerHint,
 })
 </script>
 

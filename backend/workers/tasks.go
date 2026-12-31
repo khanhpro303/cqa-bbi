@@ -1771,7 +1771,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if durableReply {
 			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName, isWhitelisted,
-				payload, nativeMentions, workAttachments)
+				payload, nativeMentions, workAttachments, func() string {
+					if matchedGroup.ZaloGroupID == "" {
+						return ""
+					}
+					return renderGroupLines(recentGroupLines(ctx, sessionKey))
+				})
 			for _, outcome := range outcomes {
 				if staffGroupReply && outcome.Event.Kind == "followup" {
 					continue

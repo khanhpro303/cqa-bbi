@@ -1,159 +1,95 @@
 <template>
-  <div class="as" data-testid="agent-sessions-panel">
-    <!-- Toolbar: search, filters and the few things a manager starts from here -->
-    <v-card class="as-toolbar pa-3 mb-3">
-      <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('as_intro') }}</div>
-      <div class="d-flex flex-wrap align-center ga-2">
-        <v-text-field
-          v-model="filters.q"
-          :placeholder="$t('as_search')"
-          prepend-inner-icon="mdi-magnify"
-          density="compact"
-          variant="outlined"
-          hide-details
-          clearable
-          class="as-search"
-          data-testid="sessions-search"
+  <!-- Every run of the agents: the list beside the run that is open, the way a
+       coding agent shows its sessions. On a phone, one at a time. -->
+  <div ref="panel" class="as" data-testid="agent-sessions-panel">
+    <div class="cqa-floating as-desk" :class="{ 'has-open': !!selectedId, 'is-phone': phone, 'is-single': single }">
+      <section class="as-side" :aria-label="$t('as_list_label')" data-testid="sessions-list">
+        <SessionListHead
+          v-model:q="filters.q"
+          v-model:source="filters.source"
+          v-model:agent="filters.agent"
+          v-model:state="filters.state"
+          :tr="tr"
+          :sources="sources"
+          :agents="agents"
+          :loading="loading"
+          :can-edit="canEdit"
+          :can-review="canReview"
+          :can-create-browser="canCreateBrowser"
+          :config-subtitle="configSubtitle"
+          @create="openCreate"
+          @refresh="reload"
+          @select-mode="startSelect"
+          @delete-matching="deleteMatchingDialog = true"
+          @retention="retentionDialog = true"
+          @load-grants="loadGrants()"
+          @open-agent="(id: string) => $emit('open-agent', id)"
         />
-        <v-select
-          v-model="filters.source"
-          :items="sourceItems"
-          density="compact"
-          variant="outlined"
-          hide-details
-          class="as-filter"
-          data-testid="sessions-source"
+        <SmoothFold :open="selecting">
+          <div class="as-picking" data-testid="sessions-select-bar">
+            <div class="as-picking-line">
+              <strong>{{ $t('as_selected', { n: selected.length }) }}</strong>
+              <v-btn size="small" variant="text" class="text-none" :disabled="!pickableIds.length" data-testid="sessions-select-all" @click="selectAll">
+                {{ allSelected ? $t('as_select_none') : $t('as_select_all') }}
+              </v-btn>
+              <v-btn v-if="selectMode === 'review'" size="small" color="primary" variant="flat" class="text-none" :disabled="!selected.length || selected.length > MAX_REVIEW" data-testid="sessions-review-selected" @click="askReview(pickedSessions())">
+                {{ $t('as_review') }}
+              </v-btn>
+              <v-btn v-else size="small" color="error" variant="flat" class="text-none" :disabled="!selected.length" data-testid="sessions-delete-selected" @click="askDelete(selected)">
+                {{ $t('delete') }}
+              </v-btn>
+              <v-btn size="small" variant="text" icon="mdi-close" :aria-label="$t('cancel')" data-testid="sessions-select-stop" @click="stopSelect" />
+            </div>
+            <p v-if="selectMode === 'review'">{{ $t('as_review_hint', { n: MAX_REVIEW }) }}</p>
+          </div>
+        </SmoothFold>
+        <v-alert v-if="error" type="error" variant="tonal" density="compact" class="ma-3" data-testid="sessions-error">
+          {{ error }}
+          <template #append><v-btn size="small" variant="text" @click="reload">{{ $t('retry') }}</v-btn></template>
+        </v-alert>
+        <v-skeleton-loader v-if="loading && !sessions.length" type="list-item-avatar-three-line@6" color="transparent" aria-hidden="true" />
+        <div v-else-if="!sessions.length" class="cqa-empty" data-testid="sessions-empty">
+          <v-icon size="32">mdi-robot-outline</v-icon>
+          <span>{{ filtered ? $t('as_empty_filtered') : $t('as_empty') }}</span>
+        </div>
+        <SessionList
+          v-else
+          :sessions="sessions"
+          :faces-of="facesOf"
+          :open-id="selectedId"
+          :now="now"
+          :tr="tr"
+          :locale="intlLocale"
+          :picking="selecting"
+          :picked="selected"
+          :locked-of="lockedOf"
+          :has-more="!!next"
+          :loading-more="loadingMore"
+          @pick="onRow"
+          @more="loadMore"
         />
-        <v-select
-          v-model="filters.agent"
-          :items="agentItems"
-          density="compact"
-          variant="outlined"
-          hide-details
-          class="as-filter"
-          data-testid="sessions-agent"
-        />
-        <v-spacer />
-        <v-btn icon="mdi-refresh" variant="text" :loading="loading" :aria-label="$t('as_refresh')" data-testid="sessions-refresh" @click="reload" />
-        <v-btn v-if="canReview" variant="outlined" prepend-icon="mdi-creation-outline" data-testid="sessions-review-mode" @click="startSelect('review')">{{ $t('as_review_mode') }}</v-btn>
-        <v-menu location="bottom end">
-          <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" variant="outlined" prepend-icon="mdi-broom" data-testid="sessions-cleanup">{{ $t('as_cleanup') }}</v-btn>
-          </template>
-          <v-list density="compact">
-            <v-list-item v-if="canEdit" prepend-icon="mdi-checkbox-multiple-marked-outline" :title="$t('as_select_mode')" data-testid="sessions-select-mode" @click="startSelect('delete')" />
-            <v-list-item v-if="canEdit" prepend-icon="mdi-filter-remove-outline" :title="$t('as_delete_matching')" data-testid="sessions-delete-matching" @click="deleteMatchingDialog = true" />
-            <v-list-item prepend-icon="mdi-timer-sand" :title="$t('as_retention')" data-testid="sessions-retention" @click="retentionDialog = true" />
-          </v-list>
-        </v-menu>
-        <v-menu v-if="agents.length" location="bottom end" @update:model-value="(open: boolean) => open && loadGrants()">
-          <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" variant="outlined" prepend-icon="mdi-cog-outline" data-testid="sessions-config-agent">{{ $t('as_config_agent') }}</v-btn>
-          </template>
-          <v-list density="compact" max-height="360" class="as-menu">
-            <v-list-item
-              v-for="agent in agents"
-              :key="agent.id"
-              :title="agent.name"
-              :subtitle="configSubtitle(agent)"
-              :data-testid="`sessions-config-${agent.id}`"
-              @click="$emit('open-agent', agent.id)"
-            />
-          </v-list>
-        </v-menu>
-        <v-btn v-if="canCreateBrowser" color="primary" variant="flat" prepend-icon="mdi-web-plus" data-testid="sessions-create-browser" @click="openCreate">
-          {{ $t('as_new_browser') }}
-        </v-btn>
-      </div>
-      <v-chip-group v-model="filters.state" selected-class="text-primary" class="mt-2" data-testid="sessions-state">
-        <v-chip v-for="state in stateItems" :key="state.value" :value="state.value" filter variant="tonal" size="small">{{ state.title }}</v-chip>
-      </v-chip-group>
-    </v-card>
+      </section>
 
-    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="sessions-error">
-      {{ error }}
-      <template #append><v-btn size="small" variant="text" @click="reload">{{ $t('retry') }}</v-btn></template>
-    </v-alert>
-
-    <div class="as-split" :class="{ 'as-has-detail': !!selectedId }">
-      <!-- Session list -->
-      <v-card class="as-pane as-list" data-testid="sessions-list">
-        <v-progress-linear v-if="loading" indeterminate color="primary" />
-        <div v-if="selecting" class="as-select-bar" data-testid="sessions-select-bar">
-          <span class="text-body-2">{{ $t('as_selected', { n: selected.length }) }}</span>
-          <v-spacer />
-          <v-btn size="small" variant="text" :disabled="!pickableIds.length" data-testid="sessions-select-all" @click="selectAll">
-            {{ allSelected ? $t('as_select_none') : $t('as_select_all') }}
-          </v-btn>
-          <v-btn v-if="selectMode === 'review'" size="small" color="primary" variant="flat" :disabled="!selected.length || selected.length > MAX_REVIEW" data-testid="sessions-review-selected" @click="askReview(pickedSessions())">
-            {{ $t('as_review') }}
-          </v-btn>
-          <v-btn v-else size="small" color="error" variant="flat" :disabled="!selected.length" data-testid="sessions-delete-selected" @click="askDelete(selected)">
-            {{ $t('delete') }}
-          </v-btn>
-          <v-btn size="small" variant="text" icon="mdi-close" :aria-label="$t('cancel')" data-testid="sessions-select-stop" @click="stopSelect" />
-        </div>
-        <div v-if="selectMode === 'review'" class="px-3 py-2 text-caption text-medium-emphasis">{{ $t('as_review_hint', { n: MAX_REVIEW }) }}</div>
-        <div v-if="!loading && !sessions.length" class="pa-8 text-center text-medium-emphasis" data-testid="sessions-empty">
-          <v-icon size="36" class="mb-2">mdi-robot-outline</v-icon>
-          <div>{{ filtered ? $t('as_empty_filtered') : $t('as_empty') }}</div>
-        </div>
-        <button
-          v-for="session in sessions"
-          :key="session.id"
-          type="button"
-          class="as-item"
-          :class="{
-            'as-item-selected': !selecting && session.id === selectedId,
-            'as-item-selecting': selecting,
-            'as-item-checked': selecting && selected.includes(session.id),
-            'as-item-locked': selecting && !pickable(session),
-          }"
-          :title="selecting && !pickable(session) ? $t(selectMode === 'review' ? 'as_review_not_pickable' : 'as_not_deletable') : undefined"
-          :data-testid="`session-${session.id}`"
-          @click="onRow(session)"
-        >
-          <v-icon v-if="selecting" size="18" class="as-check" :color="selected.includes(session.id) ? 'primary' : undefined">{{ checkIcon(session) }}</v-icon>
-          <span v-else class="as-dot" :class="[`bg-${statusMeta(session.status, tr).color}`, { 'as-dot-live': isActive(session) }]" />
-          <span class="as-item-main">
-            <span class="as-item-title">{{ session.title || sourceMeta(session.source, tr).label }}</span>
-            <span class="as-item-meta">
-              <v-icon size="13">{{ sourceMeta(session.source, tr).icon }}</v-icon>
-              <span class="as-item-meta-text">{{ metaLine(session) }}</span>
-            </span>
-            <span v-if="session.works.length || session.tool_calls" class="as-item-tags">
-              <span v-for="work in session.works.slice(0, 2)" :key="work.id" class="as-tag" :class="`text-${workMeta(work, tr).color}`">
-                <v-icon size="12">{{ workMeta(work, tr).icon }}</v-icon>{{ work.code ? `#${work.code}` : workMeta(work, tr).label }}
-              </span>
-              <span v-if="session.tool_calls" class="as-tag">
-                <v-icon size="12">mdi-wrench-outline</v-icon>{{ session.tool_calls }}
-                <span v-if="session.tool_errors" class="text-error ml-1">· {{ $t('as_tool_error_count', { n: session.tool_errors }) }}</span>
-              </span>
-            </span>
-          </span>
-          <span class="as-item-side">
-            <span class="as-time">{{ relativeTime(session.updated_at, intlLocale, now) }}</span>
-            <span class="as-state" :class="`text-${statusMeta(session.status, tr).color}`">{{ statusMeta(session.status, tr).label }}</span>
-          </span>
-        </button>
-        <div v-if="next" class="pa-3 text-center">
-          <v-btn variant="text" size="small" :loading="loadingMore" data-testid="sessions-more" @click="loadMore">{{ $t('as_load_more') }}</v-btn>
-        </div>
-      </v-card>
-
-      <!-- Session detail -->
-      <v-card class="as-pane as-detail pa-4" data-testid="sessions-detail">
+      <section class="as-main" :aria-label="$t('as_timeline')" data-testid="sessions-detail">
         <!-- Without a loaded session (loading, gone) the list is still one tap away on a phone -->
-        <v-btn v-if="selectedId && !detail" class="as-back mb-2" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="sessions-back" @click="back">
+        <v-btn v-if="selectedId && !detail" class="as-back ma-2" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="sessions-back" @click="back">
           {{ $t('as_back') }}
         </v-btn>
-        <v-alert v-if="detailError" type="warning" variant="tonal" density="compact" class="mb-3">{{ detailError }}</v-alert>
+        <v-alert v-if="detailError" type="warning" variant="tonal" density="compact" class="ma-4 flex-grow-0">
+          {{ detailError }}
+          <template v-if="!detail" #append><v-btn size="small" variant="text" @click="loadDetail(selectedId)">{{ $t('retry') }}</v-btn></template>
+        </v-alert>
         <SessionDetail
           v-if="detail"
+          :key="detail.session.id"
+          class="as-run"
+          fill
           :tenant-id="tenantId"
           :session="detail.session"
           :events="detail.events"
-          :requester-photo="requesterPhoto"
+          :pending="!!detail.pending"
+          :requester-photo="facesOf(detail.session).requester"
+          :group-photo="facesOf(detail.session).group"
           :tr="tr"
           :locale="intlLocale"
           :loading="detailLoading"
@@ -167,11 +103,12 @@
           @back="back"
         />
         <v-progress-linear v-else-if="detailLoading" indeterminate color="primary" />
-        <div v-else-if="!selectedId" class="as-pick text-medium-emphasis">
-          <v-icon size="40" class="mb-2">mdi-text-box-search-outline</v-icon>
-          <div>{{ $t('as_pick') }}</div>
+        <div v-else-if="!selectedId" class="as-blank">
+          <v-icon size="40">mdi-timeline-text-outline</v-icon>
+          <strong>{{ $t('as_pick') }}</strong>
+          <p>{{ $t('as_intro') }}</p>
         </div>
-      </v-card>
+      </section>
     </div>
 
     <BrowserTaskCreateDialog
@@ -226,20 +163,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { useElementWidth } from '../../composables/useElementWidth'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
-import { useRequesterPhoto } from './useRequesterPhoto'
+import { useSessionPhotos } from './useSessionPhotos'
 import type { Agent } from '../ai-agents/types'
 import SessionDetail from './SessionDetail.vue'
+import SessionList from './SessionList.vue'
+import SessionListHead from './SessionListHead.vue'
+import SmoothFold from './SmoothFold.vue'
 import BrowserTaskCreateDialog from './BrowserTaskCreateDialog.vue'
 import SessionDeleteMatchingDialog from './SessionDeleteMatchingDialog.vue'
 import SessionReviewDialog from './SessionReviewDialog.vue'
 import SessionRetentionDialog from './SessionRetentionDialog.vue'
 import type { AgentSession, BrowserGrant, SessionAction, SessionCursor, SessionEvent, SessionPage, SessionSource } from './types'
-import { isActive, reviewable, personName, relativeTime, runtimeLabel, sourceMeta, statusMeta, workMeta, type Translator } from './sessionFormat'
+import { isActive, reviewable, runtimeLabel, sourceMeta, type Translator } from './sessionFormat'
 
 const PAGE = 30
 const POLL_MS = 5000
@@ -250,11 +191,17 @@ const MAX_DELETE = 200
 const MAX_REVIEW = 10
 // Sent by the backend whenever a recorded run changes (agentsession writer).
 const LIVE_EVENT = 'agent_sessions_updated'
+// Below it the app is on a phone (Vuetify's md, styles/surfaces.css).
+const PHONE = '(max-width: 839.98px)'
+// The room the list and a run need side by side.
+const TWO_PANES = 720
 
 const props = defineProps<{ tenantId: string, agents: Agent[], canEdit: boolean, canEditRetention?: boolean, canReview?: boolean, canEditRules?: boolean }>()
 const emit = defineEmits<{
   (event: 'open-agent', id: string): void
   (event: 'notify', text: string, color?: string): void
+  /** On a phone, an open run takes the whole screen. */
+  (event: 'reading', open: boolean): void
 }>()
 
 const route = useRoute()
@@ -275,8 +222,9 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
 const selectedId = ref(typeof route.query?.session === 'string' ? route.query.session : '')
-const detail = ref<{ session: AgentSession, events: SessionEvent[] } | null>(null)
-const requesterPhoto = useRequesterPhoto(() => props.tenantId, () => detail.value?.session)
+// `pending`: what its row on the list says, until its steps are read.
+const detail = ref<{ session: AgentSession, events: SessionEvent[], pending?: boolean } | null>(null)
+const { facesOf, askPage } = useSessionPhotos(() => props.tenantId, () => detail.value?.session)
 const detailLoading = ref(false)
 const detailError = ref('')
 const acting = ref('')
@@ -308,15 +256,6 @@ let pollTimer: number | undefined
 let clockTimer: number | undefined
 let searchTimer: number | undefined
 
-const sourceItems = computed(() => [
-  { title: t('as_source_all'), value: '' },
-  ...sources.value.map(source => ({ title: sourceMeta(source.key, tr).label, value: source.key })),
-])
-const agentItems = computed(() => [
-  { title: t('as_agent_all'), value: '' },
-  ...props.agents.map(agent => ({ title: agent.name, value: agent.id })),
-])
-const stateItems = computed(() => ['active', 'attention', 'done', 'failed'].map(value => ({ title: t(`as_state_${value}`), value })))
 const filtered = computed(() => !!((filters.q || '').trim() || filters.source || filters.agent || filters.state))
 const pickableIds = computed(() => sessions.value.filter(pickable).map(session => session.id))
 const allSelected = computed(() => pickableIds.value.length > 0 && pickableIds.value.every(id => selected.value.includes(id)))
@@ -367,7 +306,8 @@ async function loadList(silent = false) {
   }
   const limit = silent ? Math.min(Math.max(sessions.value.length, PAGE), 100) : PAGE
   try {
-    const { data } = await api.get<SessionPage>(base(), { params: params(null, limit) })
+    const asked = params(null, limit)
+    const { data } = await api.get<SessionPage>(base(), { params: asked })
     if (version !== listVersion || stopped) return
     const head = Array.isArray(data?.sessions) ? data.sessions : []
     sources.value = Array.isArray(data?.sources) ? data.sources : []
@@ -385,6 +325,7 @@ async function loadList(silent = false) {
     sessions.value = [...head, ...tail]
     next.value = tail.length ? next.value : data?.next || null
     error.value = ''
+    void askPage(head, asked)
   } catch {
     if (version === listVersion && !silent) error.value = t('as_load_failed')
   } finally {
@@ -404,11 +345,14 @@ async function loadMore() {
   const version = listVersion
   loadingMore.value = true
   try {
-    const { data } = await api.get<SessionPage>(base(), { params: params(next.value) })
+    const asked = params(next.value)
+    const { data } = await api.get<SessionPage>(base(), { params: asked })
     if (version !== listVersion || stopped) return
     const seen = new Set(sessions.value.map(session => session.id))
-    sessions.value = [...sessions.value, ...(data?.sessions || []).filter(session => !seen.has(session.id))]
+    const more = (data?.sessions || []).filter(session => !seen.has(session.id))
+    sessions.value = [...sessions.value, ...more]
     next.value = data?.next || null
+    void askPage(more, asked)
   } catch {
     emit('notify', t('as_load_failed'), 'error')
   } finally {
@@ -436,7 +380,8 @@ async function loadDetail(id: string, silent = false) {
     if (status(cause) === 404) {
       detail.value = null
       detailError.value = t('as_not_found')
-    } else if (!silent) {
+    } else if (!silent || detail.value?.pending) {
+      if (detail.value?.pending) detail.value = null
       detailError.value = t('as_detail_failed')
     }
   } finally {
@@ -453,27 +398,96 @@ async function reload() {
 }
 
 function setQuery(session: string) {
+  if ((route.query?.session || '') === session) return
   const query = { ...(route.query || {}) } as Record<string, unknown>
+  // On a phone an open run is a screen of its own: Back leads to the list.
+  const opens = phone.value && !!session && !query.session
   if (session) query.session = session
   else delete query.session
-  if ((route.query?.session || '') !== session) void router.replace({ query: query as never })
+  void (opens ? router.push({ query: query as never }) : router.replace({ query: query as never }))
+}
+
+/** The page before this one, as the router notes it in the history, is this list with no run open. */
+function cameFromList() {
+  const list = new URL(window.location.href)
+  list.searchParams.delete('session')
+  return window.history.state?.back === list.pathname + list.search
+}
+
+async function open(id: string) {
+  selectedId.value = id
+  const row = sessions.value.find(session => session.id === id)
+  detail.value = row ? { session: row, events: [], pending: true } : null
+  await loadDetail(id)
 }
 
 async function select(id: string) {
   if (id === selectedId.value && detail.value) return
-  selectedId.value = id
-  detail.value = null
+  const opened = open(id)
   setQuery(id)
-  await loadDetail(id)
+  await opened
 }
 
-function back() {
+function close() {
   detailVersion++
   selectedId.value = ''
   detail.value = null
   detailError.value = ''
+}
+
+/** On the way back already: a second tap must not leave the page. */
+let leaving = false
+function back() {
+  if (leaving) return
+  // The list then comes back as with the browser's own Back: the watch below
+  // closes the run after the browser has put its old scroll position in place.
+  if (phone.value && cameFromList()) {
+    leaving = true
+    return router.back()
+  }
+  close()
   setQuery('')
 }
+
+// The Back button of the browser, or a link to another run.
+watch(() => route.query?.session, asked => {
+  leaving = false
+  const id = typeof asked === 'string' ? asked : ''
+  if (id === selectedId.value) return
+  if (id) return void open(id)
+  close()
+})
+
+// ---------- Phone ----------
+const phoneQuery = window.matchMedia?.(PHONE)
+const phone = ref(!!phoneQuery?.matches)
+const onPhone = (change: MediaQueryListEvent) => { phone.value = change.matches }
+phoneQuery?.addEventListener?.('change', onPhone)
+onBeforeUnmount(() => phoneQuery?.removeEventListener?.('change', onPhone))
+// The list scrolls with the page there: a reader who comes back finds their place in it.
+let listAt = 0
+watch(() => phone.value && !!selectedId.value, (open, before) => {
+  if (open) listAt = window.scrollY
+  emit('reading', open)
+  if (before && !open) void nextTick(() => window.scrollTo({ top: listAt, behavior: 'instant' }))
+}, { immediate: true })
+
+// ---------- One pane at a time ----------
+const panel = useTemplateRef('panel')
+const width = useElementWidth(panel)
+/** The open run takes the place of the list: on a phone, and where both do not fit. */
+const single = computed(() => phone.value || (width.value > 0 && width.value < TWO_PANES))
+// The focus leaves the pane that hides: for the way back, and from there for the
+// row. Elsewhere it stays, as in a note being written while the page narrows.
+watch(() => (single.value ? selectedId.value : ''), async (id, before) => {
+  const at = document.activeElement
+  const hides = panel.value?.querySelector(id ? '.as-side' : '.as-main')
+  const loose = !at || at === document.body || !!hides?.contains(at)
+  await nextTick()
+  if (!loose || !single.value || !!id === !!before) return
+  const target = id ? '.sd-back, .as-back' : `[data-testid="session-${CSS.escape(before)}"]`
+  panel.value?.querySelector<HTMLElement>(target)?.focus({ preventScroll: phone.value })
+})
 
 // Runs an action the backend offered for this session (approve, reject,
 // confirm a review...). The session says what to call; nothing is hardcoded.
@@ -529,9 +543,9 @@ function onRow(session: AgentSession) {
     : [...selected.value, session.id]
 }
 
-function checkIcon(session: AgentSession): string {
-  if (!pickable(session)) return 'mdi-checkbox-blank-off-outline'
-  return selected.value.includes(session.id) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'
+// Why a row cannot be picked, '' when it can.
+function lockedOf(session: AgentSession): string {
+  return pickable(session) ? '' : t(selectMode.value === 'review' ? 'as_review_not_pickable' : 'as_not_deletable')
 }
 
 function selectAll() {
@@ -627,13 +641,6 @@ async function loadGrants(force = false) {
   }
 }
 
-// "Agent · requester · group" on one line that truncates at its end.
-function metaLine(session: AgentSession): string {
-  return [session.agent.name || session.agent.key || '—', personName(session.requester), session.group?.name || '']
-    .filter(Boolean)
-    .join(' · ')
-}
-
 function configSubtitle(agent: Agent): string {
   const parts = [runtimeLabel(agent.runtime)]
   if (grantsLoaded.value && !browserUnavailable.value) {
@@ -700,119 +707,48 @@ defineExpose({
 </script>
 
 <style scoped>
-.as-search { flex: 1 1 260px; min-width: 200px; }
-.as-filter { flex: 1 1 150px; max-width: 220px; }
-.as-split {
+/* The height the window has left (`is-fill` of the page); each pane scrolls on its own. */
+.as { display: flex; flex: 1 1 0; flex-direction: column; min-block-size: 0; }
+.as-desk {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-.as-pane {
-  height: calc(100vh - 380px);
-  min-height: 480px;
-  overflow-y: auto;
-}
-.as-item {
-  display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 14px;
-  border: 0;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.as-item:hover { background: rgba(var(--v-theme-on-surface), 0.04); }
-.as-item-selecting { grid-template-columns: 20px minmax(0, 1fr) auto; }
-.as-item-checked { background: rgba(var(--v-theme-primary), 0.06); }
-.as-item-locked { opacity: .5; cursor: not-allowed; }
-.as-check { margin-top: 1px; }
-.as-select-bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px 6px 14px;
+  grid-template-columns: clamp(290px, 31%, 360px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  /* In a window too low for the list, the page scrolls after all. */
+  min-block-size: 340px;
+  margin-block-end: 0;
   background: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  isolation: isolate;
 }
-.as-item-selected {
-  background: rgba(var(--v-theme-primary), 0.08);
-  box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
+.as-side { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; border-inline-end: 1px solid var(--cqa-line); }
+.as-main { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
+.as-picking { padding: 6px 8px 6px 16px; border-block-end: 1px solid var(--cqa-line); background: rgba(var(--v-theme-primary), 0.05); }
+.as-picking-line { display: flex; align-items: center; gap: 4px; font-size: 0.8125rem; }
+.as-picking-line strong { flex: 1; min-inline-size: 0; font-weight: 600; }
+.as-picking p { margin: 2px 8px 4px 0; color: var(--cqa-muted); font-size: 0.75rem; line-height: 1.45; }
+.as-blank { display: grid; place-content: center; justify-items: center; gap: 8px; block-size: 100%; padding: 32px; color: var(--cqa-muted); text-align: center; }
+.as-blank strong { color: rgb(var(--v-theme-on-surface)); font-weight: 600; }
+.as-blank p { max-inline-size: 46ch; margin: 0; font-size: 0.875rem; line-height: 1.55; }
+.as-back { display: none; align-self: flex-start; }
+
+/* No room for both: the open run takes the place of the list. */
+.is-single { grid-template-columns: minmax(0, 1fr); }
+.is-single > .as-side { border-inline-end: 0; }
+.is-single > .as-main, .is-single.has-open > .as-side { display: none; }
+.is-single.has-open > .as-main { display: flex; }
+.is-single .as-back { display: inline-flex; }
+.is-single :deep(.sd-back) { display: inline-grid; }
+/* Rows that were hidden have no place to glide from. */
+.is-single :deep(.row-move) { transition: none; }
+/* On a phone the list is as long as it is, and the page scrolls. */
+.as-desk.is-phone:not(.has-open) { flex: none; min-block-size: 240px; }
+.is-phone:not(.has-open) .as-side :deep(.sl) { flex: none; overflow: visible; }
+.as-desk.is-phone.has-open { min-block-size: 0; border-width: 0 !important; border-radius: 0 !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .as-run { animation: run-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .is-phone .as-run { animation-name: run-over; }
 }
-.as-item-selected:hover { background: rgba(var(--v-theme-primary), 0.1); }
-.as-dot {
-  width: 8px;
-  height: 8px;
-  margin-top: 7px;
-  border-radius: 50%;
-}
-.as-dot-live { animation: as-pulse 1.4s ease-in-out infinite; }
-@keyframes as-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .3 } }
-.as-item-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.as-item-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.4;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-}
-.as-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  font-size: 12px;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.as-item-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.as-item-tags { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; }
-.as-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-.as-item-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-.as-time { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
-.as-state { font-weight: 600; }
-.as-back { display: none; }
-.as-pick {
-  height: 100%;
-  min-height: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-}
-/* The page's own width, not the screen's: an open artifact panel narrows it. */
-.as { container-type: inline-size; }
-@container (max-width: 880px) {
-  .as-split { grid-template-columns: minmax(0, 1fr); }
-  .as-pane { height: auto; min-height: 0; overflow: visible; }
-  .as-split.as-has-detail .as-list { display: none; }
-  .as-split:not(.as-has-detail) .as-detail { display: none; }
-  .as-back { display: inline-flex; }
-}
+@keyframes run-in { from { opacity: 0; } }
+@keyframes run-over { from { opacity: 0.4; transform: translateX(56px); } }
 </style>

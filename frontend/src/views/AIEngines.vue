@@ -6,11 +6,11 @@
     </template>
 
     <div class="engine-content">
-      <div v-show="section === 'langflow'">
-        <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
+      <div v-show="section === 'chatbot'">
+        <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" open />
       </div>
 
-      <template v-if="['langflow', 'prompts', 'memory', 'erp'].includes(section)">
+      <template v-if="['prompts', 'memory', 'erp'].includes(section)">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('loading')" />
         <v-alert v-else-if="loadFailed" variant="tonal" type="error">
           {{ t('engine_load_error') }}
@@ -19,39 +19,6 @@
       </template>
 
       <template v-if="!loading && !loadFailed">
-        <v-card v-show="section === 'langflow'" data-testid="langflow-config">
-          <div class="panel-heading">
-            <v-icon class="panel-icon" icon="mdi-transit-connection-variant" />
-            <div>
-              <h2>Langflow</h2>
-              <p>{{ t('engine_langflow_desc') }}</p>
-            </div>
-          </div>
-          <div class="form-body">
-            <div class="field-label">{{ t('engine_connection') }}
-              <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
-            </div>
-            <v-text-field v-model="langflow.baseUrl" :readonly="!isOwner" :label="t('base_url')"
-              placeholder="https://langflow.example.com" prepend-inner-icon="mdi-link-variant" hide-details />
-            <v-text-field v-model="langflow.token" :readonly="!isOwner" :label="t('application_token')"
-              :type="showKey ? 'text' : 'password'" prepend-inner-icon="mdi-key-outline"
-              :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'" @click:append-inner="showKey = !showKey"
-              placeholder="••••••••" hide-details />
-            <div class="field-label">{{ t('engine_flows') }}</div>
-            <div class="pair">
-              <v-text-field v-model="langflow.publicFlowId" :readonly="!canEdit" :label="t('engine_flow_public')"
-                prepend-inner-icon="mdi-account-group-outline" hide-details />
-              <v-text-field v-model="langflow.flowId" :readonly="!canEdit" :label="t('engine_flow_internal')"
-                prepend-inner-icon="mdi-badge-account-outline" hide-details />
-            </div>
-          </div>
-          <ConnectionNotice :notice="langflowNotice" name="Langflow" :save-label="t('save')" class="mx-4 mx-sm-6 mb-4" />
-          <div v-if="canEdit" class="panel-actions">
-            <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">{{ t('test_connection') }}</v-btn>
-            <v-btn color="primary" variant="flat" :loading="saving" @click="save('langflow')">{{ t('save') }}</v-btn>
-          </div>
-        </v-card>
-
         <div v-if="visited.has('prompts')" v-show="section === 'prompts'">
           <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="canOpenAgents" :engine-prompts="enginePrompts"
             @open-engine-prompt="openPromptModal" />
@@ -150,7 +117,6 @@ import KiotVietSettingsCard from '../components/settings/KiotVietSettingsCard.vu
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import { useAuthStore } from '../stores/auth'
 import { useConnectionNotice } from '../composables/connectionNotice'
-import ConnectionNotice from '../components/ConnectionNotice.vue'
 import TaskPromptsCard, { type EnginePrompt } from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'
@@ -167,7 +133,7 @@ const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPer
 const canOpenAgents = computed(() => authStore.canView('ai_agent_management'))
 const navigation = computed<SectionGroup[]>(() => [
   { title: t('engine_operations'), items: [
-    { key: 'langflow', title: t('engine_langflow'), icon: 'mdi-transit-connection-variant' },
+    { key: 'chatbot', title: t('engine_chatbot'), icon: 'mdi-heart-pulse' },
     { key: 'prompts', title: t('engine_prompts'), icon: 'mdi-script-text-outline' },
     ...(isManager.value ? [{ key: 'browser', title: t('engine_browser'), icon: 'mdi-application-outline' }] : []),
   ] },
@@ -186,10 +152,10 @@ const navigation = computed<SectionGroup[]>(() => [
   ] },
 ])
 // The callback card removes the OAuth query immediately. Keep its outcome visible.
-const initialSection = sepayOAuthCallbackKeys.some(key => key in route.query) ? 'sepay' : 'langflow'
+const initialSection = sepayOAuthCallbackKeys.some(key => key in route.query) ? 'sepay' : 'chatbot'
 const section = computed(() => {
   const requested = route.query.section || initialSection
-  return navigation.value.flatMap(group => group.items).find(item => item.key === requested)?.key || 'langflow'
+  return navigation.value.flatMap(group => group.items).find(item => item.key === requested)?.key || 'chatbot'
 })
 
 // Load integrations on first visit, then keep their local drafts across navigation.
@@ -197,13 +163,11 @@ const visited = reactive(new Set<string>())
 const loading = ref(true)
 const loadFailed = ref(false)
 
-const showKey = ref(false)
 const snackbar = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
 
 const saving = ref(false)
-const testing = ref(false)
 const healthCard = ref<InstanceType<typeof ChatbotHealthCard> | null>(null)
 
 const savingERP = ref(false)
@@ -224,10 +188,10 @@ const promptFields = {
 
 const enginePrompts = computed(() => [
   { key: 'crm_analysis', group: 'crm', title: t('engine_prompt_zalo'), description: t('crm_system_prompt_crm_analysis_hint'),
-    hint: 'crm_system_prompt_crm_analysis_hint', value: langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value,
+    hint: 'crm_system_prompt_crm_analysis_hint', value: crmPrompts.crmAnalysis || crmAnalysisDefaultPrompt.value,
     default: crmAnalysisDefaultPrompt.value, readonly: !canEdit.value },
   { key: 'messenger_insights', group: 'crm', title: t('engine_prompt_messenger'), description: t('messenger_insights_system_prompt_hint'),
-    hint: 'messenger_insights_system_prompt_note', value: langflow.systemPromptMessengerInsights || messengerInsightsDefaultPrompt.value,
+    hint: 'messenger_insights_system_prompt_note', value: crmPrompts.messengerInsights || messengerInsightsDefaultPrompt.value,
     default: messengerInsightsDefaultPrompt.value, readonly: !canEdit.value },
 ] satisfies EnginePrompt[])
 const currentPrompt = computed(() => enginePrompts.value.find(p => p.key === promptModalType.value)!)
@@ -246,19 +210,13 @@ async function savePromptModal() {
   const text = promptModalText.value
   const value = prompt.key === 'crm_analysis' && text.trim() === prompt.default.trim() ? '' : text
   if (!await save('prompts', { [promptFields[prompt.key]]: value })) return
-  if (prompt.key === 'crm_analysis') langflow.systemPromptCrmAnalysis = value
-  if (prompt.key === 'messenger_insights') langflow.systemPromptMessengerInsights = value
+  if (prompt.key === 'crm_analysis') crmPrompts.crmAnalysis = value
+  if (prompt.key === 'messenger_insights') crmPrompts.messengerInsights = value
   promptModalOpen.value = false
 }
 
-const langflow = reactive({
-  baseUrl: '',
-  flowId: '',
-  publicFlowId: '',
-  token: '',
-  systemPromptCrmAnalysis: '',
-  systemPromptMessengerInsights: '',
-})
+// What the company wrote over the built-in prompts; empty follows the default.
+const crmPrompts = reactive({ crmAnalysis: '', messengerInsights: '' })
 
 const erp = reactive({
   url: '',
@@ -276,11 +234,8 @@ const astradb = reactive({
   collection: '',
 })
 
-const { notice: langflowNotice, markSaved: markLangflowSaved, start: startLangflow } = useConnectionNotice(() =>
-  [langflow.baseUrl, langflow.token, langflow.flowId, langflow.publicFlowId])
 const { notice: erpNotice, markSaved: markERPSaved, start: startERP } = useConnectionNotice(() =>
   [erp.url, erp.dbName, erp.username, erp.password])
-const langflowReady = () => !!langflow.baseUrl && !!langflow.flowId
 const erpReady = () => !!erp.url && !!erp.username && !!erp.password
 
 const listTenNhomVthh = ref<string[]>([])
@@ -339,17 +294,10 @@ async function loadSettings() {
     const settings = data.settings
     if (!settings || typeof settings !== 'object') throw new Error('missing settings')
 
-    langflow.baseUrl = settings.ai_engine_langflow_url || ''
-    langflow.flowId = settings.ai_engine_langflow_flow_id || ''
-    langflow.publicFlowId = settings.ai_engine_langflow_public_flow_id || ''
-    langflow.systemPromptCrmAnalysis = settings.ai_engine_system_prompt_crm_analysis || ''
-    langflow.systemPromptMessengerInsights = settings.ai_engine_system_prompt_messenger_insights || ''
+    crmPrompts.crmAnalysis = settings.ai_engine_system_prompt_crm_analysis || ''
+    crmPrompts.messengerInsights = settings.ai_engine_system_prompt_messenger_insights || ''
     messengerInsightsDefaultPrompt.value = settings.ai_engine_system_prompt_messenger_insights_default || ''
     crmAnalysisDefaultPrompt.value = settings.ai_engine_system_prompt_crm_analysis_default || ''
-
-    if (settings.ai_engine_langflow_token) {
-      langflow.token = settings.ai_engine_langflow_token
-    }
 
     erp.url = settings.erp_api_url || ''
     erp.dbName = settings.erp_api_db || ''
@@ -369,7 +317,6 @@ async function loadSettings() {
       astradb.token = settings.astradb_token
     }
 
-    markLangflowSaved(langflowReady())
     markERPSaved(erpReady())
 
     if (data.private_endpoints && data.private_endpoints.length > 0) {
@@ -403,59 +350,26 @@ async function loadSettings() {
 }
 
 // A prompt or connection save must not write settings from another panel.
-async function save(panel: 'langflow' | 'memory' | 'prompts', prompt?: Record<string, string>) {
+async function save(panel: 'memory' | 'prompts', prompt?: Record<string, string>) {
   if (!canEdit.value || saving.value || loading.value || loadFailed.value) return false
   saving.value = true
   promptError.value = ''
-  const changes = panel === 'langflow'
-    ? { langflow_flow_id: langflow.flowId ?? '', langflow_public_flow_id: langflow.publicFlowId ?? '' }
-    : panel === 'memory'
-      ? { astradb_keyspace: astradb.keyspace ?? '', astradb_collection: astradb.collection ?? '' }
-      : prompt
-  const connection = !isOwner.value || panel === 'prompts' ? {} : panel === 'langflow'
-    ? { langflow_base_url: langflow.baseUrl, langflow_token: langflow.token }
-    : { astradb_api_endpoint: astradb.apiEndpoint, astradb_token: astradb.token }
-  const request = panel === 'langflow' ? startLangflow() : null
-  const ready = langflowReady()
+  const changes = panel === 'prompts' ? prompt : {
+    astradb_keyspace: astradb.keyspace ?? '', astradb_collection: astradb.collection ?? '',
+    ...(isOwner.value ? { astradb_api_endpoint: astradb.apiEndpoint, astradb_token: astradb.token } : {}),
+  }
   try {
-    await api.patch(`/tenants/${tenantId.value}/settings/ai-engines`, { ...changes, ...connection })
-    if (request) {
-      markLangflowSaved(ready, request.submitted)
-      request.saved()
-    } else showSnack(panel === 'memory' ? t('conn_notice_saved', { name: 'Astra DB' }) : t('success'), 'success')
+    await api.patch(`/tenants/${tenantId.value}/settings/ai-engines`, changes)
+    showSnack(panel === 'memory' ? t('conn_notice_saved', { name: 'Astra DB' }) : t('success'), 'success')
     void healthCard.value?.run?.()
     return true
   } catch (err: any) {
     const message = err.response?.data?.error || t('error')
     if (panel === 'prompts') promptError.value = message
-    else if (request) request.saveFailed(err.response?.data?.message || err.response?.data?.error)
     else showSnack(message, 'error')
     return false
   } finally {
     saving.value = false
-  }
-}
-
-async function testConnection() {
-  const request = startLangflow()
-  if (!langflowReady()) {
-    request.testFailed(t('conn_need_langflow'))
-    return
-  }
-
-  testing.value = true
-  try {
-    const { data } = await api.post(`/tenants/${tenantId.value}/settings/ai-engines/test`, {
-      langflow_base_url: langflow.baseUrl,
-      langflow_flow_id: langflow.flowId,
-      langflow_public_flow_id: langflow.publicFlowId,
-      langflow_token: langflow.token,
-    })
-    request.passed((data.warnings || []).join(' '))
-  } catch (err: any) {
-    request.testFailed(err.response?.data?.message)
-  } finally {
-    testing.value = false
   }
 }
 

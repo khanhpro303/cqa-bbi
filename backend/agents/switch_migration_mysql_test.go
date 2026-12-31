@@ -82,7 +82,7 @@ func TestMigrateSingleSwitchMySQL(t *testing.T) {
 	} {
 		plan, err := PlanTurn(ctx, oldBot, oldChannels[0], tier)
 		if err != nil || plan.AgentKey() != want.key || plan.Selection.Agent.SystemPrompt != want.prompt ||
-			len(plan.Selection.Agent.Tools) != len(AllToolNames()) {
+			len(plan.Selection.Agent.Tools) != len(AllToolNames()) || plan.Selection.Agent.Runtime != RuntimeLangflow {
 			t.Errorf("old bot, %s plan = %+v %v", tier, plan, err)
 		}
 		plan, err = PlanTurn(ctx, prepared, preparedChannels[1], tier)

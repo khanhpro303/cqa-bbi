@@ -41,3 +41,7 @@ This project is indexed by GitNexus as **cqa-bbi-stock-main** (17333 symbols, 62
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+## Relay 9Router trên VPS
+
+Khi relay cấp quyền theo IP, `cqa-app` phải dùng IP tĩnh khai báo trong Docker Compose production. Relay chỉ cho phép đúng IP đó. Sau mỗi lần deploy, tạo lại container hoặc reboot VPS, kiểm tra IP thực tế khớp cấu hình và xác nhận `GET /v1/models` từ `cqa-app` với API key đã lưu trả HTTP 200.

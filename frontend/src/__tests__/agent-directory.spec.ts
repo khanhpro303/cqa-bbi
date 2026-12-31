@@ -31,7 +31,7 @@ function agent(over: Partial<Agent>): Agent {
 }
 const agents = [
   agent({ key: 'kh', name: 'Trợ lý khách hàng', audience: 'customer', tools: ['a', 'b'] }),
-  agent({ key: 'nb', name: 'Trợ lý nội bộ', audience: 'staff', tools: ['a'], options: { sepay_lookup: true } as Agent['options'] }),
+  agent({ key: 'nb', name: 'Trợ lý nội bộ', audience: 'staff', runtime: 'native', tools: ['a'], options: { sepay_lookup: true } as Agent['options'] }),
   agent({ key: 'cn', name: 'Công nợ', audience: 'staff', is_active: false }),
 ]
 const defaultTeam = { id: 'default', name: 'Mặc định', channels: [] }
@@ -52,6 +52,12 @@ it('groups agents by audience with a count per section', () => {
   expect(wrapper.get('[data-testid="agent-row-kh"] .team-chip').text()).toBe('Mặc định')
   expect(wrapper.get('[data-testid="agent-row-nb"]').text()).toContain('SePay')
   expect(wrapper.get('[data-testid="agent-row-cn"]').text()).toContain('ag_not_in_team')
+})
+
+it('marks the agents still on Langflow', () => {
+  const wrapper = mountDirectory()
+  expect(wrapper.get('[data-testid="agent-legacy-kh"]').text()).toBe('ag_badge_langflow')
+  expect(wrapper.find('[data-testid="agent-legacy-nb"]').exists()).toBe(false)
 })
 
 it('filters by search text without accents and by agents outside any team', async () => {

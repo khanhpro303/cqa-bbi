@@ -59,7 +59,7 @@ Thẻ này kiểm tra những phần CQA đang chạy trên đó, mỗi phút m�
 | Lịch chạy tự động | Bộ lập lịch đồng bộ và tác vụ định kỳ |
 | Đồng bộ kênh chat | Kết quả lần đồng bộ gần nhất của các kênh đang bật trong công ty, trừ Zalo cá nhân (tin được đẩy vào, không đồng bộ theo lịch) |
 
-Mọi thành viên đều thấy trạng thái. Người có quyền **AI Engines · Xem** thấy thêm số kênh đang lỗi. Thẻ không gọi thử Langflow, ERP hay nền tảng chat. Muốn kiểm tra chatbot đầy đủ, mở trang [AI Engines](/usage/ai-engines).
+Mọi thành viên đều thấy trạng thái. Người có quyền **AI Engines · Xem** thấy thêm số kênh đang lỗi. Thẻ không gọi thử model AI, ERP hay nền tảng chat. Muốn kiểm tra chatbot đầy đủ, mở trang [AI Engines](/usage/ai-engines).
 
 Nếu không lấy được kết quả, thẻ báo không kiểm tra được thay vì giữ trạng thái cũ.
 

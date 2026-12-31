@@ -141,14 +141,13 @@ describe('Agent editor: sections', () => {
     const { wrapper, vm } = await open()
     vm.draft.name = 'X'
     vm.draft.key = 'x'
-    vm.draft.langflow_flow_id = 'a/b'
     await vm.save()
     expect(mocks.post).not.toHaveBeenCalled()
-    expect(vm.errors).toEqual({ langflow_flow_id: 'ag_err_flow' })
-    expect(shown(wrapper)).toEqual(['ag_section_runtime'])
-    expect(at(wrapper, 'agent-section-runtime').find('.is-error').exists()).toBe(true)
+    expect(vm.errors).toEqual({ system_prompt: 'ag_field_prompt_native_required' })
+    expect(shown(wrapper)).toEqual(['ag_field_prompt'])
+    expect(at(wrapper, 'agent-section-prompt').find('.is-error').exists()).toBe(true)
     expect(at(wrapper, 'agent-unsaved').text()).toContain('ag_wrong_sections')
-    vm.draft.langflow_flow_id = 'flow-1'
+    vm.draft.system_prompt = 'Vai trò.'
     await flushPromises()
     expect(vm.errors).toEqual({})
     expect(at(wrapper, 'agent-unsaved').text()).toBe('')
@@ -171,11 +170,11 @@ describe('Agent editor: saving', () => {
     await at(wrapper, 'agent-name').get('input').setValue('Bot công nợ')
     await box(wrapper, 'lookup_debt').setValue(true)
     await box(wrapper, 'find_customer').setValue(true)
-    vm.draft.provider = 'openai'
+    Object.assign(vm.draft, { provider: 'openai', model: 'gpt-5-mini', system_prompt: 'Vai trò.' })
     await at(wrapper, 'agent-save').trigger('click')
     await flushPromises()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining({
-      key: 'bot-cong-no', name: 'Bot công nợ', audience: 'customer', runtime: 'langflow', tools: ['lookup_debt', 'find_customer'], provider: '', model: '',
+      key: 'bot-cong-no', name: 'Bot công nợ', audience: 'customer', runtime: 'native', tools: ['lookup_debt', 'find_customer'], provider: 'openai', model: 'gpt-5-mini',
     }))
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ id: 'new' })
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
@@ -209,17 +208,37 @@ describe('Agent editor: saving', () => {
   })
 
   it('shows a field error of the server at its field', async () => {
-    const message = 'agent phục vụ khách không được chạy trên flow nội bộ'
+    const message = 'Langflow không trả lời với flow của agent này.'
     mocks.put.mockRejectedValue({ response: { status: 400, data: { error: 'invalid_agent', field: 'langflow_flow_id', message } } })
     const { wrapper, vm } = await open({ agentId: 'a3' })
-    vm.draft.langflow_flow_id = 'internal-flow'
+    vm.draft.name = 'Bot nợ'
     await vm.save()
     await flushPromises()
-    expect(mocks.put).toHaveBeenCalledWith(AGENT_URL, expect.objectContaining({ langflow_flow_id: 'internal-flow', key: 'cong-no' }))
+    expect(mocks.put).toHaveBeenCalledWith(AGENT_URL, expect.objectContaining({ name: 'Bot nợ', key: 'cong-no' }))
     expect(vm.errors).toEqual({ langflow_flow_id: message })
     expect(shown(wrapper)).toEqual(['ag_section_runtime'])
-    expect(at(wrapper, 'agent-flow').text()).toContain(message)
+    expect(wrapper.get('[aria-labelledby="agent-section-runtime"] [role="alert"]').text()).toBe(message)
     expect(wrapper.emitted('saved')).toBeUndefined()
+  })
+
+  it('moves an agent off Langflow, and offers no way onto it', async () => {
+    const { wrapper, vm } = await open({ agentId: 'a3' })
+    await at(wrapper, 'agent-section-runtime').trigger('click')
+    expect(at(wrapper, 'agent-runtime-legacy').text()).toContain('ag_runtime_legacy')
+    expect(has(wrapper, 'agent-model')).toBe(false)
+    await at(wrapper, 'agent-runtime-move').trigger('click')
+    expect(has(wrapper, 'agent-runtime-legacy')).toBe(false)
+    expect(has(wrapper, 'agent-model')).toBe(true)
+    Object.assign(vm.draft, { provider: 'openai', model: 'gpt-5-mini' })
+    await vm.save()
+    expect(mocks.put).toHaveBeenCalledWith(AGENT_URL, expect.objectContaining({ runtime: 'native', provider: 'openai', model: 'gpt-5-mini' }))
+  })
+
+  it('leaves an agent on Langflow alone where the server cannot run it, or for someone who may only look', async () => {
+    const old = await open({ agentId: 'a3', runtimes: ['langflow'] })
+    expect(at(old.wrapper, 'agent-runtime-legacy').text()).toContain('ag_runtime_native_missing')
+    expect(has(old.wrapper, 'agent-runtime-move')).toBe(false)
+    expect(has((await open({ agentId: 'a3', readonly: true })).wrapper, 'agent-runtime-move')).toBe(false)
   })
 
   it('says a refusal out loud when no field here holds it', async () => {
@@ -399,7 +418,7 @@ describe('Agent editor: tools', () => {
 
   it('offers a tool for given tasks, and warns while the agent takes none', async () => {
     const { wrapper, vm } = await open({ catalog: [...catalog, proposeOrder] })
-    vm.draft.audience = 'staff'
+    Object.assign(vm.draft, { audience: 'staff', runtime: 'langflow' })
     await flushPromises()
     expect(at(wrapper, 'tool-propose_order').text()).toContain('ag_tool_tasks_only')
     // Selecting everything leaves out what this agent could not use.
@@ -618,10 +637,10 @@ describe('Agent editor: website access', () => {
   it('checks the access before it saves anything, and shows what is wrong', async () => {
     const { wrapper, vm, access } = await openWithAccess()
     vm.draft.system_prompt = 'sửa'
-    access.grant.enabled = true
+    access.grant.entries = ['https://gone.example.com']
     await vm.save()
     await flushPromises()
-    expect(access.errors.flow_id).toBeTruthy()
+    expect(access.errors.entries).toBeTruthy()
     expect(shown(wrapper)).toEqual(['ag_field_tools'])
     expect(openPanels(wrapper)).toContain('browser_mcp')
     expect(mocks.put).not.toHaveBeenCalled()

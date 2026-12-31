@@ -4,12 +4,23 @@ Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận c�
 
 ## Kiểm tra một câu trả lời
 
-1. Lọc nguồn và trạng thái. Tìm theo người hỏi, nhóm, mã khách hoặc một phần nội dung yêu cầu.
-2. Mở đúng thời điểm. Xem agent nào nhận việc, model, kênh, công cụ được gọi và kết quả cuối cùng.
+1. Tìm ở cột trái theo người hỏi, nhóm, mã khách hoặc một phần nội dung yêu cầu. Bấm một trạng thái để lọc; nguồn và agent nằm sau nút bộ lọc.
+2. Mở đúng thời điểm. Phiên mở ở bên phải: agent nào nhận việc, model, kênh, công cụ được gọi và kết quả cuối cùng.
 3. Nếu bot trả lời sai khách hoặc thiếu thông tin, đối chiếu đối tượng và quyền trong phiên với [CRM Khách hàng](/usage/crm) và [bộ điều phối](./agents.md) của kênh.
 4. Với [việc trình duyệt](./browser-tasks.md), đọc kỹ bước đang chờ trước khi duyệt. Đường dẫn cũ `?tab=browser-tasks` cũng mở **Phiên agent**.
 
-**Người yêu cầu** hiện kèm ảnh khi mở phiên: người giao việc trên app thì ảnh hồ sơ của tài khoản, người nhắn trên Zalo thì ảnh nhân viên CQA đang giữ hoặc ảnh Zalo của họ. Chưa có ảnh thì hiện chữ cái đầu tên.
+## Màn hình
+
+- **Danh sách** xếp theo ngày, phiên mới nhất ở trên. Kéo gần hết thì tự tải tiếp. Phiên trong nhóm hiện ảnh nhóm, phiên
+  nhắn riêng hiện ảnh người yêu cầu, kèm logo kênh.
+- **Ảnh** của người giao việc trên app là ảnh hồ sơ tài khoản. Người nhắn trên Zalo là ảnh nhân viên CQA đang giữ hoặc ảnh
+  Zalo của họ. Ảnh nhóm lấy từ kênh, như ở trang **Tin nhắn**. Chưa có ảnh thì hiện chữ cái đầu tên hoặc biểu tượng nhóm.
+- **Nội dung phiên** đọc từ trên xuống. Từ ba lời gọi công cụ liền nhau được gom thành một dòng, bấm vào để xem từng lời gọi.
+  Phiên đang chạy mở ở bước mới nhất và tự chạy theo; kéo lên đọc lại thì màn hình đứng yên.
+- **Khung dưới cùng** luôn thấy được: kế hoạch và việc chờ duyệt của tác vụ trình duyệt. Đây không phải ô chat, không nhắn
+  được cho khách hay agent từ đây.
+- **Điện thoại**: phiên mở thành một màn hình riêng, nút quay lại đưa về đúng chỗ đang đọc trong danh sách.
+- Nút **…** cạnh ô tìm có **Làm mới**, **Cấu hình agent**, **Chọn phiên để xóa**, **Xóa theo bộ lọc** và **Thời gian lưu**.
 
 Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái công cụ. Thiếu nội dung kết quả trên màn hình chưa đủ để kết luận công cụ trả về rỗng.
 
@@ -17,7 +28,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 | Nguồn | Từ đâu |
 | --- | --- |
-| Chat | Lượt chat Zalo OA / Zalo cá nhân do agent Native hoặc Langflow trả lời |
+| Chat | Lượt chat Zalo OA / Zalo cá nhân do agent trả lời |
 | Console thử | Lượt thử trên console agent, xem thử tài liệu và console Sales (handler gắn nhãn `agentsession.WithSource`) |
 | Việc giao | Lượt chạy của agent khi xử lý [việc được giao](./agent-tasks.md) trong app |
 | Trình duyệt | Tác vụ Trình duyệt MCP: kế hoạch, từng thao tác, bước chờ duyệt |
@@ -26,7 +37,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 - Mỗi lượt agent là một **phiên** (`agent_sessions`) với các **sự kiện**
   (`agent_session_events`): `request`, `thinking`, `tool`, `answer`, `error`.
-- Runtime Native và Langflow cùng trình một token quyền đã ký cho ERP MCP. Mỗi
+- Mọi lượt agent trình một token quyền đã ký cho ERP MCP. Mỗi
   token có mã riêng (`jti`), phiên lấy khóa từ token này, nên lời gọi tool qua
   MCP (trong tiến trình hoặc qua HTTP) tự vào đúng phiên của lượt đó. Không cần
   sửa từng tool. Lời gọi MCP lẻ (không có lượt nào bắt đầu) thành một phiên đã xong.
@@ -51,8 +62,8 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   - Không gồm mô tả agent: chỉ Bộ điều phối đọc, và nhiệm vụ bán hàng ghi thêm
     việc của từng khách vào đó.
   - Không gồm phần viết riêng cho từng lượt (tra cứu ERP theo khách và ngày, tư
-    vấn sản phẩm, ảnh, khuyến mãi, trí nhớ), chữ của cẩm nang có sẵn trong app và
-    nội dung flow trên Langflow. Cẩm nang nào đã đọc thì xem ở các bước của phiên.
+    vấn sản phẩm, ảnh, khuyến mãi, trí nhớ) và chữ của cẩm nang có sẵn trong app.
+    Cẩm nang nào đã đọc thì xem ở các bước của phiên.
   - Lượt của khách chưa xác thực (nhắn riêng trên Zalo OA và Zalo cá nhân) ghi
     thêm mọi quy tắc cố định của lượt đó: trả lời khách chưa xác thực, tư vấn sản
     phẩm, khiếu nại, ảnh tài liệu, khuyến mãi. Mọi khách như vậy của một agent dùng
@@ -67,7 +78,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 
 - Xem: owner/admin có quyền `ai_agent_management` (đọc). Phiên của Sales agent
   cần thêm `sales_agent_management`. Phiên được xét theo id agent đã ghi (phiên
-  Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
+  Langflow cũ đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
   không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
 - Phiên của [trợ lý riêng](./my-assistants.md#ai-thay-va-lam-đuoc-gi) chỉ chủ của trợ lý đó và chủ
   tài khoản thấy, mở, soát hay xóa được; admin khác không thấy.
@@ -75,7 +86,7 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
   khoản luôn thấy, admin khác chỉ thấy khi có quyền xem dữ liệu mà việc đã đọc. Việc đã đọc ghi chú Google Drive không mở cho
   mọi nhân viên thì admin khác không thấy. Việc đã xóa thì không còn biết đã đọc gì, nên cũng chỉ người giao và chủ tài khoản thấy.
 - Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
-  dịch vụ ngoài (model, Langflow) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
+  dịch vụ ngoài (như model AI) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong
   danh mục tool). Tool chỉ dành cho nhân viên và tool ngoài danh mục (SePay,
   báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).
@@ -130,15 +141,15 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
     phiên vẫn còn yêu cầu, kết quả, câu trả lời và báo "đã dọn chi tiết".
   - **Phiên**: giữ `AGENT_SESSION_RUN_RETENTION_DAYS` ngày (mặc định 90,
     không ngắn hơn tầng bước, tối đa 365). Quá hạn thì xóa hẳn.
-- Mỗi tenant chỉnh được 2 số này trên trang (nút **Lưu trữ**, cần quyền ghi
+- Mỗi tenant chỉnh được 2 số này trên trang (**… → Thời gian lưu**, cần quyền ghi
   `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
   Lưu trong `app_settings`, khóa
   `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
 - Bản cấu hình được xóa khi không còn phiên nào trong hạn dùng tới nó.
 - Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
   xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.
-- Xóa tay trên trang: nút xóa trong chi tiết phiên, chọn nhiều phiên rồi
-  **Xóa đã chọn**, hoặc **Xóa theo bộ lọc** (xóa các phiên khớp bộ lọc hiện tại
+- Xóa tay trên trang: nút xóa trong chi tiết phiên, **… → Chọn phiên để xóa**,
+  hoặc **… → Xóa theo bộ lọc** (xóa các phiên khớp bộ lọc hiện tại
   và cũ hơn mốc đã chọn; trang đếm trước rồi mới hỏi xác nhận). Cần quyền ghi
   `ai_agent_management`; phiên của Sales agent cần thêm quyền ghi
   `sales_agent_management`. Mỗi lần xóa ghi vào nhật ký hoạt động
@@ -154,8 +165,11 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   trả `{sessions, next, sources}`. `state`: `active`, `attention`, `done`, `failed`.
 - `GET /api/v1/tenants/:id/agent-sessions/:sessionId` trả `{session, events}`.
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
-- `GET /api/v1/tenants/:id/agent-sessions/:sessionId/requester-photo` trả `{avatar}`: ảnh của
-  người yêu cầu nhắn từ Zalo, rỗng khi không có. Quyền như xem phiên.
+- `GET /api/v1/tenants/:id/agent-sessions/photos` nhận cùng tham số với danh sách, trả
+  `{photos: {"<sessionId>": {requester, group}}, partial}` cho đúng các phiên của trang đó mà người dùng xem được. Chỉ có
+  phiên có ảnh. `partial` là hết giờ khi nhà cung cấp chưa trả lời đủ, nên hỏi lại sau.
+- `GET /api/v1/tenants/:id/agent-sessions/:sessionId/requester-photo` trả `{avatar, group_avatar, partial}`: ảnh của
+  người yêu cầu nhắn từ Zalo và ảnh nhóm, rỗng khi không có. Quyền như xem phiên.
 - `POST /api/v1/tenants/:id/agent-sessions/review` body `{ids}` (tối đa 10) trả
   `{summary, findings: [{cause, title, detail, fix, runs, rule}]}`. 409
   `agent_session_not_reviewable` khi có phiên chưa xong hoặc tác vụ trình duyệt, 409 `ai_not_configured` khi chưa

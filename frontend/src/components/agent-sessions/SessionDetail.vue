@@ -1,227 +1,105 @@
 <template>
-  <div class="sd" data-testid="session-detail">
-    <!-- Header: status, source, title, agent line -->
+  <!-- One run, read from top to bottom: who asked, what the agent did, what it said -->
+  <div class="sd" :class="{ 'is-fill': fill }" data-testid="session-detail">
     <header class="sd-head">
-      <div class="d-flex align-center flex-wrap ga-2 mb-1">
-        <v-btn class="sd-back" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="session-back" @click="$emit('back')">
-          {{ $t('as_back') }}
-        </v-btn>
-        <v-chip size="small" variant="tonal" :color="status.color" :prepend-icon="status.icon" data-testid="session-status">
-          {{ status.label }}
-        </v-chip>
-        <v-chip size="small" variant="outlined" :prepend-icon="source.icon">{{ source.label }}</v-chip>
-        <span v-if="active" class="sd-live"><span class="sd-pulse" />{{ $t('as_live') }}</span>
-        <v-spacer />
-        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('as_refresh')" @click="$emit('refresh')" />
-        <v-btn
-          v-if="canReview && reviewable(session)"
-          size="small"
-          variant="text"
-          color="primary"
-          prepend-icon="mdi-creation-outline"
-          data-testid="session-review"
-          @click="$emit('review')"
-        >
-          {{ $t('as_review_one') }}
-        </v-btn>
-        <v-btn
-          v-if="session.deletable"
-          icon="mdi-delete-outline"
-          variant="text"
-          size="small"
-          color="error"
-          :aria-label="$t('as_delete')"
-          :title="$t('as_delete')"
-          data-testid="session-delete"
-          @click="$emit('delete')"
-        />
+      <v-btn class="sd-back" icon="mdi-arrow-left" variant="text" size="small" :aria-label="$t('as_back')" :title="$t('as_back')" data-testid="session-back" @click="$emit('back')" />
+      <SessionFace :session="session" :photo="requesterPhoto" :group-photo="groupPhoto" :tr="tr" :size="38" />
+      <div class="sd-name">
+        <h3 class="sd-title" :title="session.title">{{ session.title || source.label }}</h3>
+        <div class="sd-sub">
+          <span class="sd-state cqa-state" :class="`is-${status.color}`" aria-hidden="true">{{ status.label }}</span>
+          <span class="sd-agent">{{ agentName(session) }}</span>
+          <span v-if="session.tool_calls">{{ $t('as_tool_count', { n: session.tool_calls }) }}</span>
+          <span v-if="session.tool_errors" class="cqa-state is-error">{{ $t('as_tool_error_count', { n: session.tool_errors }) }}</span>
+          <span v-if="duration">{{ duration }}</span>
+        </div>
       </div>
-      <h3 class="sd-title">{{ session.title || source.label }}</h3>
-      <div class="sd-sub">
-        <span>{{ agentName }}</span>
-        <span v-if="session.runtime">· {{ runtimeLabel(session.runtime) }}</span>
-        <span v-if="session.agent.model" class="sd-mono">· {{ session.agent.model }}</span>
-        <span>· {{ formatTime(session.started_at, locale) }}</span>
-        <span v-if="duration">· {{ duration }}</span>
+      <span class="cqa-pill sd-status" :class="[`is-${status.color}`, { 'is-live': session.status === 'running' }]" data-testid="session-status">{{ status.label }}</span>
+      <div class="sd-tools">
+        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading && !pending" :aria-label="$t('as_refresh')" :title="$t('as_refresh')" @click="$emit('refresh')" />
+        <v-btn v-if="canReview && reviewable(session)" icon="mdi-creation-outline" variant="text" size="small" color="primary" :aria-label="$t('as_review_one')" :title="$t('as_review_one')" data-testid="session-review" @click="$emit('review')" />
+        <v-btn v-if="session.deletable" icon="mdi-delete-outline" variant="text" size="small" :aria-label="$t('as_delete')" :title="$t('as_delete')" data-testid="session-delete" @click="$emit('delete')" />
       </div>
     </header>
 
-    <v-alert v-if="session.error" :type="session.status === 'needs_review' ? 'warning' : 'error'" variant="tonal" density="compact" class="mb-3" data-testid="session-error">
-      {{ errorLabel(session.error, tr) }}
-    </v-alert>
-
-    <!-- What the agent waits for from a person -->
-    <v-card v-if="session.actions?.length" variant="outlined" color="warning" class="sd-ask mb-3" data-testid="session-actions">
-      <div class="pa-3">
-        <div class="d-flex align-center ga-2 mb-2">
-          <v-icon color="warning">mdi-hand-back-right-outline</v-icon>
-          <span class="font-weight-bold text-high-emphasis">{{ prompt }}</span>
-        </div>
-        <div v-if="pendingApproval" class="sd-approval text-high-emphasis mb-2">
-          <div><strong>{{ toolLabel(pendingApproval.tool, tr) }}</strong> <code class="sd-mono">{{ pendingApproval.tool }}</code></div>
-          <div v-if="pendingApproval.output">{{ $t(pendingApproval.tool === 'browser_navigate' ? 'as_approval_website' : 'as_approval_target') }}: <strong>{{ pendingApproval.output }}</strong></div>
-          <div v-if="pendingApproval.text" class="text-truncate">{{ $t('as_approval_at') }}: {{ pendingApproval.text }}</div>
-          <pre v-if="approvalArgs" class="sd-pre mt-1">{{ approvalArgs }}</pre>
-        </div>
-        <template v-for="action in session.actions" :key="`input-${action.key}`">
-          <v-textarea
-            v-if="action.input"
-            v-model="notes[action.key]"
-            :label="$t('as_action_note')"
-            :maxlength="action.input.max"
-            :counter="action.input.max"
-            rows="2"
-            density="compact"
-            class="text-high-emphasis"
-            :data-testid="`session-action-input-${action.key}`"
+    <div class="sd-view">
+      <div ref="scroller" class="sd-scroll" :tabindex="fill ? 0 : undefined">
+        <div class="sd-column">
+          <SessionFacts
+            :tenant-id="tenantId"
+            :session="session"
+            :requester-photo="requesterPhoto"
+            :group-photo="groupPhoto"
+            :tr="tr"
+            :locale="locale"
+            @open-agent="(id: string) => $emit('open-agent', id)"
           />
-        </template>
-        <div class="d-flex flex-wrap ga-2">
-          <v-btn
-            v-for="action in session.actions"
-            :key="action.key"
-            size="small"
-            :color="actionColor(action.style)"
-            :variant="action.style === 'danger' ? 'outlined' : 'flat'"
-            :loading="acting === action.key"
-            :disabled="!!acting || !inputReady(action)"
-            :data-testid="`session-action-${action.key}`"
-            @click="$emit('act', action, notes[action.key]?.trim() || '')"
-          >
-            {{ actionLabel(action.key) }}
-          </v-btn>
+
+          <!-- What the agent made: opened in the side panel, like a coding agent's artifacts -->
+          <section v-if="artifacts.length" class="sd-made" :aria-label="$t('art_section')" data-testid="session-artifacts">
+            <button
+              v-for="a in artifacts"
+              :key="a.id"
+              type="button"
+              class="sd-artifact"
+              :class="{ 'sd-artifact--open': openArtifactId === a.id }"
+              :data-testid="`session-artifact-${a.id}`"
+              @click="openArtifact(a)"
+            >
+              <v-icon size="18" color="primary">{{ artifactIcon(a) }}</v-icon>
+              <span class="sd-artifact-name" :title="a.name">{{ a.name }}</span>
+            </button>
+          </section>
+
+          <v-alert v-if="session.steps_pruned" type="info" variant="tonal" density="compact" class="mb-3" data-testid="session-steps-pruned">
+            {{ $t('as_steps_pruned') }}
+          </v-alert>
+          <v-skeleton-loader v-if="pending" type="list-item-avatar, paragraph, paragraph" color="transparent" :aria-label="$t('loading')" />
+          <SessionTimeline v-else :session="session" :events="events" :requester-photo="requesterPhoto" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" />
+          <v-alert v-if="session.error" :type="session.status === 'needs_review' ? 'warning' : 'error'" variant="tonal" density="compact" class="mt-3" data-testid="session-error">
+            {{ errorLabel(session.error, tr) }}
+          </v-alert>
+          <div v-if="working && !pending" class="sd-working"><BotWaiting>{{ status.label }}…</BotWaiting></div>
         </div>
       </div>
-    </v-card>
+      <JumpToLatest v-if="fill" :scroller="scroller" :label="$t('as_jump_latest')" />
+    </div>
 
-    <!-- Context: who asked, from where, for which work -->
-    <dl class="sd-facts mb-3" data-testid="session-facts">
-      <template v-for="fact in facts" :key="fact.key">
-        <dt>{{ fact.label }}</dt>
-        <dd :data-testid="`fact-${fact.key}`">
-          <template v-if="fact.key === 'works'">
-            <div class="d-flex flex-wrap ga-1">
-              <v-chip
-                v-for="work in session.works"
-                :key="work.id"
-                size="small"
-                variant="tonal"
-                :color="workMeta(work, tr).color"
-                :prepend-icon="workMeta(work, tr).icon"
-                :to="workLink(tenantId, work)"
-                :data-testid="`session-work-${work.id}`"
-              >
-                <span class="sd-chip-text">{{ workMeta(work, tr).label }}<template v-if="work.code"> #{{ work.code }}</template> · {{ work.title }}</span>
-              </v-chip>
-            </div>
-          </template>
-          <template v-else-if="fact.key === 'agent'">
-            <a v-if="session.agent.id" href="#" class="sd-link" @click.prevent="$emit('open-agent', session.agent.id)">{{ fact.value }}</a>
-            <span v-else>{{ fact.value }}</span>
-          </template>
-          <ChannelLabel v-else-if="fact.key === 'channel'" :channel-id="session.channel?.id" :channel-type="session.source" :name="fact.value" />
-          <span v-else-if="fact.key === 'requester'" class="sd-person">
-            <IdentityAvatar :name="fact.value" :src="session.requester?.avatar || requesterPhoto" size="20" />
-            {{ fact.value }}
-            <v-chip v-if="fact.badge" size="x-small" variant="tonal">{{ fact.badge }}</v-chip>
-          </span>
-          <template v-else-if="fact.key === 'target'">
-            <a :href="session.target?.url" target="_blank" rel="noopener noreferrer" class="sd-link">{{ fact.value }}</a>
-          </template>
-          <template v-else>
-            {{ fact.value }}
-            <v-chip v-if="fact.badge" size="x-small" variant="tonal" class="ml-1">{{ fact.badge }}</v-chip>
-          </template>
-        </dd>
-      </template>
-    </dl>
-
-    <!-- Plan: a todo list, like a coding agent's checklist -->
-    <section v-if="plan.length" class="sd-card mb-3" data-testid="session-plan">
-      <div class="d-flex align-center ga-2 mb-2">
-        <span class="sd-section">{{ $t('as_plan') }}</span>
-        <span class="sd-count">{{ $t('as_plan_progress', progress) }}</span>
-      </div>
-      <v-progress-linear :model-value="progress.total ? progress.done * 100 / progress.total : 0" color="primary" height="4" rounded class="mb-2" />
-      <ul class="sd-todo">
-        <li v-for="item in plan" :key="item.key" :class="[`sd-todo-${item.status}`, { 'sd-todo-current': item.current }]">
-          <v-icon size="16" :color="statusMeta(item.status, tr).color">{{ todoIcon(item.status, item.current) }}</v-icon>
-          <div class="sd-todo-body">
-            <div class="sd-todo-title">{{ item.title }}</div>
-            <div v-if="todoNote(item)" class="sd-count">{{ todoNote(item) }}</div>
-            <pre v-if="item.data !== undefined && item.data !== null" class="sd-pre mt-1" data-testid="session-plan-data">{{ pretty(item.data) }}</pre>
-          </div>
-        </li>
-      </ul>
-    </section>
-
-    <!-- What the agent made: opened in the side panel, like a coding agent's artifacts -->
-    <section v-if="artifacts.length" class="sd-card mb-3" data-testid="session-artifacts">
-      <div class="d-flex align-center ga-2 mb-2">
-        <span class="sd-section">{{ $t('art_section') }}</span>
-        <span class="sd-count">{{ artifacts.length }}</span>
-      </div>
-      <div class="sd-artifacts">
-        <button
-          v-for="a in artifacts"
-          :key="a.id"
-          type="button"
-          class="sd-artifact"
-          :class="{ 'sd-artifact--open': openArtifactId === a.id }"
-          :data-testid="`session-artifact-${a.id}`"
-          @click="openArtifact(a)"
-        >
-          <v-icon size="18" color="primary">{{ artifactIcon(a) }}</v-icon>
-          <span class="sd-artifact-name" :title="a.name">{{ a.name }}</span>
-        </button>
-      </div>
-    </section>
-
-    <!-- Transcript -->
-    <section class="sd-card">
-      <div class="d-flex align-center ga-2 mb-2">
-        <span class="sd-section">{{ $t('as_timeline') }}</span>
-        <span v-if="session.tool_calls" class="sd-count">
-          {{ $t('as_tool_count', { n: session.tool_calls }) }}<template v-if="session.tool_errors"> · {{ $t('as_tool_error_count', { n: session.tool_errors }) }}</template>
-        </span>
-      </div>
-      <v-alert v-if="session.steps_pruned" type="info" variant="tonal" density="compact" class="mb-2" data-testid="session-steps-pruned">
-        {{ $t('as_steps_pruned') }}
-      </v-alert>
-      <v-progress-linear v-if="loading && !events.length" indeterminate color="primary" class="mb-2" />
-      <SessionTimeline :session="session" :events="events" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" />
-      <div v-if="active" class="sd-working"><BotWaiting>{{ status.label }}…</BotWaiting></div>
-    </section>
+    <SessionDock v-if="!pending" class="sd-dock" :session="session" :events="events" :tr="tr" :acting="acting" @act="(action: SessionAction, note: string) => $emit('act', action, note)" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getActivePinia } from 'pinia'
+import SessionDock from './SessionDock.vue'
+import SessionFace from './SessionFace.vue'
+import SessionFacts from './SessionFacts.vue'
 import SessionTimeline from './SessionTimeline.vue'
-import ChannelLabel from '../channels/ChannelLabel.vue'
-import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import BotWaiting from '../BotWaiting.vue'
+import JumpToLatest from '../messages/JumpToLatest.vue'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
-import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
-import {
-  errorLabel, formatCost, formatNumber, formatTime, isActive, livePlan, personKind, personName, planProgress, pretty,
-  reviewable, runtimeLabel, sessionDuration, sourceMeta, statusMeta, toolLabel, totalTokens, workLink, workMeta,
-  type Translator,
-} from './sessionFormat'
+import { useStickToEnd } from './useStickToEnd'
+import type { AgentSession, SessionAction, SessionEvent } from './types'
+import { agentName, errorLabel, isActive, reviewable, sessionDuration, sourceMeta, statusMeta, type Translator } from './sessionFormat'
 
 const props = defineProps<{
   tenantId: string
   session: AgentSession
   events: SessionEvent[]
-  /** For a requester the run comes without a photo of; see useRequesterPhoto. */
+  /** For faces the run comes without; see useSessionPhotos. */
   requesterPhoto?: string
+  groupPhoto?: string
   tr: Translator
   locale: string
   loading?: boolean
+  /** Only what the list knows is here yet; its steps are being read. */
+  pending?: boolean
   acting?: string
   canReview?: boolean
+  /** It has the height of its parent and scrolls by itself. Without it, the page scrolls. */
+  fill?: boolean
 }>()
 defineEmits<{
   (event: 'act', action: SessionAction, note: string): void
@@ -232,9 +110,13 @@ defineEmits<{
   (event: 'review'): void
 }>()
 
-const notes = reactive<Record<string, string>>({})
-watch(() => props.session.id, () => { for (const key of Object.keys(notes)) delete notes[key] })
+const status = computed(() => statusMeta(props.session.status, props.tr))
+const source = computed(() => sourceMeta(props.session.source, props.tr))
+const duration = computed(() => sessionDuration(props.session))
+/** At work, not waiting for a person: that is what the dock is for. */
+const working = computed(() => isActive(props.session) && props.session.status !== 'waiting')
 
+// ---------- Artifacts ----------
 // The run's artifacts, oldest first.
 const artifacts = computed(() => props.events
   .map(e => artifactOfEvent(e, props.tenantId))
@@ -249,13 +131,14 @@ function openArtifact(a: ArtifactRef) {
 }
 
 // Another run's artifact does not stay open beside this one.
-watch(() => props.session.id, () => {
-  if (panel?.isOpen && !artifacts.value.some(a => a.id === panel.activeId)) panel.close()
-})
+watch(() => [props.session.id, !!props.pending], () => {
+  if (!props.pending && panel?.isOpen && !artifacts.value.some(a => a.id === panel.activeId)) panel.close()
+}, { immediate: true })
 // What a live run makes opens as it is made; an open panel follows the run.
-watch(() => [props.session.id, artifacts.value.map(a => a.id).join(',')] as const, ([run, now], before) => {
+watch(() => [props.session.id, artifacts.value.map(a => a.id).join(','), !!props.pending] as const, ([run, now], before) => {
   if (!panel) return
-  const sameRun = before !== undefined && before[0] === run
+  // The steps of a run just opened were there before: nothing was made just now.
+  const sameRun = before !== undefined && before[0] === run && !before[2]
   const added = sameRun && now.length > before[1].length && now.startsWith(before[1])
   if (added && (isActive(props.session) || panel.isOpen)) {
     openArtifact(artifacts.value[artifacts.value.length - 1])
@@ -264,174 +147,80 @@ watch(() => [props.session.id, artifacts.value.map(a => a.id).join(',')] as cons
   }
 })
 
-const status = computed(() => statusMeta(props.session.status, props.tr))
-const source = computed(() => sourceMeta(props.session.source, props.tr))
-const active = computed(() => isActive(props.session))
-const duration = computed(() => sessionDuration(props.session))
-const agentName = computed(() => props.session.agent.name || props.session.agent.key || props.session.agent.id || '—')
-const plan = computed(() => livePlan(props.session.plan))
-const progress = computed(() => planProgress(props.session.plan))
-const prompt = computed(() => {
-  const key = `as_action_prompt_${props.session.status}`
-  return props.tr.te(key) ? props.tr.t(key) : status.value.label
-})
-// The approval the buttons decide: the last request that carries its call.
-const pendingApproval = computed(() => {
-  if (props.session.status !== 'waiting') return undefined
-  return [...props.events].reverse().find(e => e.kind === 'approval' && e.input !== undefined && e.input !== null)
-})
-const approvalArgs = computed(() => pretty(pendingApproval.value?.input))
-
-interface Fact { key: string, label: string, value: string, badge?: string }
-const facts = computed<Fact[]>(() => {
-  const s = props.session
-  const t = props.tr.t
-  const tokens = totalTokens(s)
-  const rows: Fact[] = [
-    { key: 'requester', label: t('as_ctx_requester'), value: personName(s.requester), badge: personKind(s.requester, props.tr) },
-    { key: 'group', label: t('as_ctx_group'), value: s.group?.name || s.group?.id || '' },
-    { key: 'channel', label: t('as_ctx_channel'), value: s.channel?.name || s.channel?.id || '' },
-    { key: 'customer', label: t('as_ctx_customer'), value: s.customer_code || '' },
-    { key: 'works', label: t('as_ctx_works'), value: s.works?.length ? String(s.works.length) : '' },
-    { key: 'target', label: t('as_ctx_target'), value: s.target?.url || '' },
-    { key: 'agent', label: t('as_ctx_agent'), value: [agentName.value, runtimeLabel(s.runtime)].filter(Boolean).join(' · ') },
-    { key: 'setup', label: t('as_ctx_setup'), value: s.agent.setup?.slice(0, 8) || '' },
-    { key: 'usage', label: t('as_ctx_usage'), value: tokens ? formatNumber(tokens, props.locale) : '' },
-    { key: 'cost', label: t('as_ctx_cost'), value: formatCost(s.usage?.cost_usd) },
-  ]
-  return rows.filter(row => row.value)
-})
-
-function todoNote(item: SessionPlanItem): string {
-  return [
-    item.detail || '',
-    item.attempts ? props.tr.t('as_attempts', { n: item.attempts }) : '',
-    item.tool_calls ? props.tr.t('as_calls', { n: item.tool_calls }) : '',
-  ].filter(Boolean).join(' · ')
-}
-
-function todoIcon(status: string, current?: boolean): string {
-  if (current || status === 'in_progress' || status === 'running') return 'mdi-checkbox-blank-circle'
-  if (status === 'succeeded' || status === 'reviewed') return 'mdi-checkbox-marked-circle-outline'
-  if (status === 'failed') return 'mdi-close-circle-outline'
-  if (status === 'needs_review') return 'mdi-alert-circle-outline'
-  return 'mdi-checkbox-blank-circle-outline'
-}
-
-function actionColor(style?: string): string {
-  return style === 'danger' ? 'error' : style === 'warning' ? 'warning' : 'primary'
-}
-
-function actionLabel(key: string): string {
-  const id = `as_action_${key}`
-  return props.tr.te(id) ? props.tr.t(id) : key
-}
-
-function inputReady(action: SessionAction): boolean {
-  if (!action.input?.required) return true
-  const value = notes[action.key]?.trim() || ''
-  return !!value && value.length <= action.input.max
-}
+// ---------- Scrolling ----------
+const scroller = ref<HTMLElement | null>(null)
+useStickToEnd(
+  scroller,
+  () => `${props.session.id}${props.pending ? '…' : ''}`,
+  () => {
+    const last = props.events[props.events.length - 1]
+    return [props.events.length, last?.id, last?.status, props.session.status].join('|')
+  },
+  () => isActive(props.session),
+)
 </script>
 
 <style scoped>
-.sd { display: flex; flex-direction: column; }
-.sd-head { margin-bottom: 12px; }
-.sd-back { display: none; }
-.sd-title {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  margin: 2px 0 2px;
+/* The end of the text keeps clear of the round buttons in the corner (ChatLauncher.vue). */
+.sd { --sd-side: 20px; --sd-corner: 52px; display: flex; flex-direction: column; min-inline-size: 0; container: run / inline-size; }
+.sd.is-fill { flex: 1 1 0; min-block-size: 0; }
+.sd-head { display: flex; flex: none; align-items: center; gap: 12px; min-block-size: 62px; padding: 10px 12px 10px 18px; border-block-end: 1px solid var(--cqa-line); }
+/* AgentSessionsPanel shows it where the run takes the place of the list. */
+.sd-back { display: none; flex: none; }
+.sd-name { flex: 1; min-inline-size: 0; }
+.sd-title { margin: 0; overflow: hidden; font-size: 1rem; font-weight: 650; line-height: 1.35; letter-spacing: normal; text-overflow: ellipsis; white-space: nowrap; }
+.sd-sub { display: flex; gap: 0 12px; overflow: hidden; color: var(--cqa-muted); font-size: 0.7813rem; line-height: 1.5; white-space: nowrap; }
+.sd-sub > * { flex: none; }
+.sd-sub > .sd-agent { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.sd-status { flex: none; }
+.sd-sub > .sd-state { display: none; font-weight: 600; }
+.sd-tools { display: flex; flex: none; }
+.sd-view { position: relative; }
+.is-fill > .sd-view { flex: 1 1 0; min-block-size: 0; }
+.is-fill .sd-scroll { block-size: 100%; overflow: hidden auto; overscroll-behavior: contain; }
+.sd-scroll:focus-visible { outline: 2px solid rgba(var(--v-theme-primary), 0.5); outline-offset: -2px; }
+.sd-column, .sd-dock {
+  inline-size: min(100% - var(--sd-side) - var(--sd-corner), 780px);
+  margin-inline: max(var(--sd-side), min((100% - 780px) / 2, 100% - 780px - var(--sd-corner))) 0;
 }
-.sd-sub {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 6px;
-  font-size: 12.5px;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-.sd-mono, .sd-pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.sd-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: rgb(var(--v-theme-info));
-}
-.sd-pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgb(var(--v-theme-info));
-  animation: sd-pulse 1.4s ease-in-out infinite;
-}
-@keyframes sd-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .25 } }
-.sd-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 16px;
-  margin: 0;
-  font-size: 13px;
-}
-.sd-facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); white-space: nowrap; }
-.sd-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.sd-link { color: rgb(var(--v-theme-primary)); text-decoration: none; }
-.sd-person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.sd-link:hover { text-decoration: underline; }
-.sd-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sd-card {
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
-.sd-section { font-size: 13px; font-weight: 700; letter-spacing: .01em; }
-.sd-count { font-size: 12px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
-.sd-todo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.sd-todo li { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; }
-.sd-todo li .v-icon { margin-top: 2px; }
-.sd-todo-body { min-width: 0; flex: 1; }
-.sd-todo-title { overflow-wrap: anywhere; }
-.sd-todo-succeeded .sd-todo-title, .sd-todo-reviewed .sd-todo-title {
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  text-decoration: line-through;
-}
-.sd-todo-current .sd-todo-title { font-weight: 600; color: rgb(var(--v-theme-info)); }
-.sd-pre {
-  max-height: 200px;
-  overflow: auto;
-  margin: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.sd-artifacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sd-column { padding-block: 18px 28px; }
+.sd-made { display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 16px; }
 .sd-artifact {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: 100%;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  font-size: 13px;
+  max-inline-size: 100%;
+  min-block-size: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--cqa-line);
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
   cursor: pointer;
-  transition: border-color .15s, background-color .15s;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
-.sd-artifact:hover, .sd-artifact:focus-visible { border-color: rgba(var(--v-theme-primary), 0.6); background: rgba(var(--v-theme-primary), 0.03); }
+.sd-artifact:hover { border-color: rgba(var(--v-theme-primary), 0.6); background: rgba(var(--v-theme-primary), 0.03); }
+.sd-artifact:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
 .sd-artifact--open { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.06); }
-.sd-artifact-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; font-weight: 500; }
-.sd-approval { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
-.sd-working {
-  margin-top: 6px;
-  font-size: 13px;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+.sd-artifact-name { max-inline-size: 280px; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.sd-working { margin-block-start: 10px; color: var(--cqa-muted); font-size: 0.8125rem; }
+/* What it waits for stays in sight, whether the run scrolls or the page. */
+.sd-dock { position: sticky; inset-block-end: 12px; z-index: 1; flex: none; margin-block-end: 14px; border-radius: 14px; background: rgb(var(--v-theme-surface)); }
+/* In a low window it scrolls, so that its buttons can be reached and the run is still seen. */
+.is-fill > .sd-dock { flex: 0 1 auto; max-block-size: 72%; overflow-y: auto; }
+
+/* On a phone those buttons are in the top bar. */
+@media (max-width: 839.98px) { .sd { --sd-side: 14px; --sd-corner: 14px; } }
+
+@container run (max-width: 560px) {
+  .sd-head { gap: 10px; padding-inline: 8px 6px; }
+  .sd-tools .v-btn { inline-size: 36px; }
 }
-@container (max-width: 880px) {
-  .sd-back { display: inline-flex; }
+/* No room for the pill beside the title: the state goes under it, in words. */
+@container run (max-width: 480px) {
+  .sd-status { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sd-sub > .sd-state { display: inline; }
 }
 </style>

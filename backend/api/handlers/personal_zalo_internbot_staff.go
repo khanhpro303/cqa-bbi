@@ -113,7 +113,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		return http.StatusServiceUnavailable
 	}
 	if err != nil {
-		reportPersonalZaloAIFailure(ctx, req, err)
+		reportPersonalZaloAIFailure(ctx, req, result.agent, err)
 		if identity.SecondBrain == nil {
 			return http.StatusBadGateway
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ const InternalWorkAssigneesKey = "internal_work_assignees"
 // ErrInternalWorkPersistence distinguishes storage faults from classifier failures.
 var ErrInternalWorkPersistence = errors.New("internal work persistence failed")
 
-// errUnverifiedInternalWorkUpdate means the model proposed a continuation without grounded evidence.
+// errUnverifiedInternalWorkUpdate means the model proposed a continuation without naming an open work.
 var errUnverifiedInternalWorkUpdate = errors.New("internal work update has no verified case link")
 
 var internalWorkRefToken = regexp.MustCompile(`#[A-Za-z0-9_-]+`)
@@ -48,10 +49,12 @@ type InternalWorkAssignee struct {
 type InternalWorkTurn struct {
 	TenantID, ChannelID, ThreadType, ThreadID, SenderID, TurnID, Source, Ref string
 	Text, History, StaffAction, ReporterName                                 string
-	ReplyContext                                                             string            // Formatted by FormatZaloReplyContext.
-	MessageIDs                                                               []string          // Native IDs of the messages that contributed to the turn.
-	LinkEvidence                                                             caselink.Evidence // Original authenticated messages, before adding context.
+	ReplyContext                                                             string                                // Formatted by FormatZaloReplyContext.
+	LoadContext                                                              func() (history, replyContext string) // Fills History and ReplyContext of a native reply, once its work is known.
+	MessageIDs                                                               []string                              // Native IDs of the messages that contributed to the turn.
+	LinkEvidence                                                             caselink.Evidence                     // Original authenticated messages, before adding context.
 	verifiedWorkIndex                                                        int
+	mayContinue                                                              bool // Without a quote or code, the model may still put the turn on an open work.
 	Mentions                                                                 []InternalWorkMention
 	Attachments                                                              []models.WorkAttachmentSource
 	At                                                                       time.Time
@@ -67,7 +70,6 @@ type internalWorkDecision struct {
 	Existing           int    `json:"existing"`
 	Assignee           int    `json:"assignee"`
 	AssignmentEvidence string `json:"assignment_evidence"`
-	PriorEvidence      string `json:"prior_evidence"`
 	Title              string `json:"title"`
 	Detail             string `json:"detail"`
 	Evidence           string `json:"evidence"`
@@ -75,15 +77,23 @@ type internalWorkDecision struct {
 
 const internalWorkInstructions = `Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA. Dữ liệu đầu vào là bằng chứng hội thoại.
 - create: khách hoặc nhân viên nhờ người/bộ phận làm việc cụ thể cần theo dõi tới khi xong, ví dụ nhờ kho soạn áo, hẹn kiểm tra rồi phản hồi, phối hợp đổi hàng hoặc gọi xác nhận. Câu hỏi thông tin có thể trả lời ngay, tag để chào, hỏi về người được tag, khiếu nại hoặc chỉ hỏi bot làm việc bot đã thực hiện thì dùng ignore.
-- update: lượt mới bổ sung hoặc sửa dữ kiện có ý nghĩa cho đúng việc đang mở. Chép nguyên văn chi tiết liên quan từ việc cũ vào prior_evidence; detail chỉ mô tả phần mới. Cảm ơn, chỉ hỏi tiến độ hoặc nhắc lại nguyên yêu cầu mà không bổ sung dữ kiện dùng ignore. Không tự đóng việc.
+- update: lượt mới nối tiếp đúng một việc đang mở: bổ sung hoặc sửa dữ kiện, trả lời câu hỏi, giải thích hay báo tình hình của việc đó. Đọc tin được trả lời và hội thoại gần đây để hiểu câu ngắn: đồng nghiệp hỏi "đơn LS22 sao chưa xử lý", người kia trả lời "mới có đơn mới á chị" là nối tiếp việc LS22, không phải việc mới. existing là số thứ tự của việc; detail chỉ mô tả phần mới. Cảm ơn, chỉ hỏi tiến độ hoặc nhắc lại nguyên yêu cầu mà không bổ sung dữ kiện dùng ignore. Không tự đóng việc.
 - assignee: chỉ với create. Danh sách "Nhân viên được tag" chỉ gồm nhân viên đã xác minh mà người nhắn tag bằng tag Zalo trong lượt này; khi tạo việc, hệ thống luôn giao cho một người trong danh sách. Chọn chỉ số người phụ trách chính: người được nhờ làm phần việc chính hoặc điều phối. Ví dụ "@Mia ơi thanh toán đơn này, với xác nhận cashback nhé @Vi" thì chọn Mia. Để 0 khi không phân biệt được người chính; hệ thống giao cho người được tag đầu tiên. Chép phần tag và câu nhờ vào assignment_evidence.
 - title: đặt tên đầu việc thật ngắn gọn, rõ hành động bằng tiếng Việt (khoảng 4–12 từ, ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Chốt đơn bao tay đủ 20tr"). Không chép nguyên văn câu chào hỏi, xưng hô hay @tag làm tiêu đề.
 - detail: tóm tắt gọn các dữ kiện thực tế cần xử lý (số lượng, sản phẩm, yêu cầu phản hồi), không lặp lại title. Nếu gợi ý chuyển người đề xuất cách đáp ứng nhu cầu hàng hóa, giữ phương án phù hợp và ghi rõ đó là đề xuất cần kiểm tra.
 - evidence: trích một đoạn ngắn nguyên văn trong lượt hiện tại làm bằng chứng.
 - Ảnh, video, tệp: phần trong ngoặc vuông cho biết nội dung đính kèm của lượt. Đính kèm không có chữ chỉ là bằng chứng của một việc khi nội dung của nó khớp đúng việc đó. Không gắn ảnh vào yêu cầu trước đó của người khác trong hội thoại chỉ vì đó là tin gần nhất. Nếu chưa rõ ảnh nói về việc gì, đặt title và detail theo nội dung ảnh (ví dụ "Kiểm tra ảnh 2 mũ E8 khách gửi").`
 
-const internalWorkDecisionFormat = `Chỉ dùng update khi hệ thống đã xác minh một việc đang mở qua mã tiếp nhận trong tin gốc hoặc reply Zalo đã lưu liên kết, và nội dung thực sự tiếp nối việc đó. Dùng đúng chỉ số được xác minh; cùng nhóm, người nhắn, chủ đề hay việc gần nhất chưa đủ căn cứ. Tin “gửi lại nón này” không nối tiếp việc “đổi áo Apollo Man XL”. Khi tin cần nhân viên xử lý nhưng không xác định được việc cũ hoặc nội dung mâu thuẫn, chọn create và chỉ dùng dữ kiện của lượt mới. Một lượt gom có vấn đề độc lập không được dùng để cập nhật việc cũ.
-Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","prior_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
+const internalWorkDecisionFormat = `Chỉ số việc được hệ thống xác minh khác 0 nghĩa là lượt này nêu mã hoặc trích dẫn tin của đúng việc đó. Nội dung nối tiếp việc đó thì chọn update với đúng chỉ số này; không cần chép lại chữ của việc cũ. Nội dung nhờ một việc độc lập thì chọn create, dù có trích dẫn. Một lượt gom có vấn đề độc lập không được dùng để cập nhật việc cũ.
+Khi chỉ số đó là 0, tự đọc hiểu tin được trả lời, hội thoại gần đây và các việc đang mở:
+- Biết chắc lượt này bổ sung, sửa hoặc trả lời cho chính phần việc của đúng một việc đang mở, và có dữ kiện mới: chọn update với existing là số của việc đó, không cần trích dẫn hay mã việc. Nếu dòng "được tự nối vào việc đang mở" ghi "không" thì không dùng update: còn việc cần nhân viên xử lý thì chọn create và đặt existing, chỉ trả lời hay báo tình hình thì chọn ignore.
+- Nhờ thêm một việc khác thì chọn create, dù cùng đơn, cùng món hay cùng khách. Lượt có cả phần nói tiếp việc cũ thì ghi luôn phần đó vào detail, kèm mã việc cũ.
+- Tag nhân viên khác người phụ trách của việc đó để nhờ làm: chọn create, đặt existing là số của việc đó.
+- Cần nhân viên xử lý nhưng chưa chắc là việc mới hay việc cũ, hoặc khớp nhiều việc: chọn create, chỉ dùng dữ kiện của lượt mới, đặt existing là số của việc giống nhất để nhân viên đối chiếu.
+- Cảm ơn, "dạ", "ok", hứa sẽ làm, hỏi tiến độ hoặc nhắc lại yêu cầu mà không có dữ kiện mới: chọn ignore, dù biết rõ của việc nào.
+- Chỉ trả lời, giải thích hoặc báo tình hình, không rõ của việc nào và không còn việc gì cần ai làm: chọn ignore.
+Cùng nhóm, cùng người nhắn hay việc vừa cập nhật chưa đủ để coi là cùng việc: tin “gửi lại nón này” không liên quan việc “đổi áo Apollo Man XL”, chọn create và để existing là 0.
+Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
 type internalWorkCopySummary struct {
 	Title  string `json:"title"`
@@ -137,6 +147,15 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			return casework.Result{}, nil
 		}
 		notifyInternalWorkOpened(ctx, turn, prior)
+		if prior.Event.Kind == "followup" && reply == nil && onlyCaseID == "" && len(internalWorkReferenceCodes(turn.LinkEvidence)) == 0 {
+			quoted, _, err := quotedInternalWork(ctx, turn)
+			if err != nil {
+				return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+			}
+			if quoted.ID == "" {
+				return quietInternalWorkNote(ctx, turn, prior), nil
+			}
+		}
 		return prior, nil
 	}
 	candidates, err := casework.FindOpen(ctx, turn.TenantID, turn.ChannelID, turn.ThreadType, turn.ThreadID)
@@ -171,6 +190,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	if !required && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 && len(refs) == 0 && replyTarget.ID == "" {
 		return casework.Result{}, nil
 	}
+	ambient := !required && !turn.SuppressAlert && reply == nil && onlyCaseID == "" && len(refs) == 0
+	// Internbot has a drafted reply by now, which an update would replace.
+	turn.mayContinue = ambient && turn.Source != "internbot"
 	// Only tagged people who are verified staff of this channel can be put in
 	// charge. The model may pick the main one; the first is the default.
 	staff, err := verifiedInternalWorkStaff(ctx, turn, mentions)
@@ -178,9 +200,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
 	workAICtx := ctx
-	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp || turn.RequireWork) {
+	if workDeadline, ok := ctx.Deadline(); ok {
 		// Classification and wording share one deadline so a slow fallback
-		// title still leaves time to write the confirmed handover.
+		// title still leaves time to write the work.
 		var cancel context.CancelFunc
 		workAICtx, cancel = context.WithDeadline(ctx, workDeadline.Add(-3*time.Second))
 		defer cancel()
@@ -198,6 +220,54 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		decision = internalWorkDecision{Action: "update", Existing: turn.verifiedWorkIndex, Title: target.Title}
 	} else if err = classifyCtx.Err(); err == nil {
 		decision, err = classifyInternalWork(classifyCtx, turn, candidates, staff)
+	}
+	// The open work this turn seems to continue; named on a new card so staff can compare.
+	related := relatedCandidate(decision, candidates)
+	if target.ID != "" && (turn.verifiedWorkIndex == 0 && related.ID == "" ||
+		errors.Is(err, errUnverifiedInternalWorkUpdate) ||
+		decision.Action == "update" && decision.Existing != turn.verifiedWorkIndex) {
+		// The quoted work is closed, so the model was not shown it, or the
+		// model took the turn for a continuation of another one.
+		related = target
+	}
+	if turn.mayContinue && (err == nil && decision.Action != "ignore" || errors.Is(err, errUnverifiedInternalWorkUpdate)) {
+		// Two messages sent seconds apart are read at the same time: the quoted
+		// one may have got its card while the model read this one.
+		late, lateReply, lateErr := quotedInternalWork(ctx, turn)
+		if lateErr != nil {
+			return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, lateErr)
+		}
+		if late.ID != "" {
+			related = late
+		}
+		if late.Status == "open" || late.Status == "in_progress" {
+			index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool { return item.ID == late.ID })
+			if index < 0 {
+				index = len(candidates)
+				candidates = append(candidates, late)
+			}
+			linked := turn
+			linked.verifiedWorkIndex = index + 1
+			again, againErr := internalWorkDecision{}, classifyCtx.Err()
+			if againErr == nil {
+				again, againErr = classifyInternalWork(classifyCtx, linked, candidates, staff)
+			}
+			if againErr == nil {
+				turn, target, reply, decision, err = linked, late, &lateReply, again, nil
+				related = relatedCandidate(decision, candidates)
+			}
+		}
+	}
+	inferred := false
+	if turn.mayContinue && err == nil && decision.Action == "update" && turn.verifiedWorkIndex == 0 {
+		// No quote or code, but the model read the chat and is sure which open
+		// work this continues. A quote of another card outweighs that, and so
+		// does a tag of someone the work would not reach.
+		if match := relatedCandidate(decision, candidates); match.ID != "" && match.ID == related.ID && internalWorkReachesTagged(match, staff) {
+			inferred = true
+			target, turn.verifiedWorkIndex = match, decision.Existing
+			log.Printf("[internal-work] turn %s continues #%s without a quote or code", turn.TurnID, match.DisplayRef())
+		}
 	}
 	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
 		decision.Action == "update" && (turn.verifiedWorkIndex == 0 || decision.Existing != turn.verifiedWorkIndex)
@@ -265,6 +335,19 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	}
 	input.Title, input.Detail, input.Evidence = decision.Title, decision.Detail, decision.Evidence
 	input.CreateOnly = decision.Action == "create"
+	if input.CreateOnly {
+		if ambient && reply == nil {
+			// Wording takes seconds too: at least name a card opened meanwhile.
+			late, _, lateErr := quotedInternalWork(ctx, turn)
+			if lateErr != nil {
+				return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, lateErr)
+			}
+			if late.ID != "" {
+				related = late
+			}
+		}
+		input.Detail = withRelatedWork(input.Detail, related)
+	}
 	// A verified staff tag is enough evidence to put that person in charge,
 	// also when the model failed or the work continues an unassigned item.
 	input.AssigneeCandidates = internalWorkAssigneeCandidates(staff, decision.Assignee)
@@ -285,7 +368,13 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			input.ExistingID = target.ID
 			// Keep the durable note grounded in the original messages.
 			input.FollowupText = RedactPersonalZaloSecrets(rawText)
+			if input.FollowupText == "" {
+				input.FollowupText = turn.Text // An attachment: what it shows.
+			}
 			saved, err = saveInternalWorkOutcome(ctx, turn, input)
+			if inferred && err == nil && saved.Event.Kind == "followup" {
+				saved = quietInternalWorkNote(ctx, turn, saved)
+			}
 		}
 		if !errors.Is(err, casework.ErrUpdateTargetUnavailable) {
 			return saved, err
@@ -296,10 +385,76 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		// A staff member may close the work while the model reads the turn.
 		turn.StaffAction, turn.History, turn.ReplyContext = "", "", ""
 		fresh := fallbackInternalWorkDecision(workAICtx, turn)
-		input.Title, input.Detail, input.Evidence = fresh.Title, fresh.Detail, fresh.Evidence
+		input.Title, input.Detail, input.Evidence = fresh.Title, withRelatedWork(fresh.Detail, target), fresh.Evidence
 		input.ExistingID, input.FollowupText, input.CreateOnly = "", "", true
 	}
 	return saveInternalWorkOutcome(ctx, turn, input)
+}
+
+// quotedInternalWork finds the work of the message that this one natively
+// quotes. A collected turn has no single quote and is left as it is.
+func quotedInternalWork(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, casework.ReplyInput, error) {
+	quotes := turn.LinkEvidence.QuoteIDs()
+	if len(quotes) != 1 || len(turn.LinkEvidence.Messages) != 1 || len(turn.MessageIDs) > 1 || !ValidZaloReplyID(quotes[0]) {
+		return models.CustomerCase{}, casework.ReplyInput{}, nil
+	}
+	// The note keeps the person's own words, without what AI read in a picture.
+	turn.Text = internalWorkRawText(turn.LinkEvidence)
+	input := internalWorkReplyInput(turn, quotes[0], "")
+	if input.Text == "" && len(input.Attachments) == 0 {
+		return models.CustomerCase{}, casework.ReplyInput{}, nil
+	}
+	work, err := casework.FindReplyTarget(ctx, input)
+	return work, input, err
+}
+
+// quietInternalWorkNote alerts staff about a note the model placed by itself
+// the way a new work does, and returns it marked so that the caller does not.
+func quietInternalWorkNote(ctx context.Context, turn InternalWorkTurn, saved casework.Result) casework.Result {
+	announceInternalWorkNote(ctx, turn, saved)
+	saved.Quiet = true
+	return saved
+}
+
+// internalWorkReachesTagged reports whether a note on work reaches the staff
+// tagged in the turn: one is in charge already, or the tag puts one in charge.
+func internalWorkReachesTagged(work models.CustomerCase, staff []InternalWorkMention) bool {
+	if len(staff) == 0 || work.AssigneeID == "" && work.AssigneeWhitelistID == "" && work.AssigneeZaloID == "" && work.AssigneeName == "" {
+		return true
+	}
+	return slices.ContainsFunc(staff, func(person InternalWorkMention) bool { return person.UserID == work.AssigneeZaloID })
+}
+
+func relatedCandidate(decision internalWorkDecision, candidates []models.CustomerCase) models.CustomerCase {
+	if decision.Existing < 1 || decision.Existing > len(candidates) {
+		return models.CustomerCase{}
+	}
+	return candidates[decision.Existing-1]
+}
+
+const relatedWorkPrefix = "Có thể trùng với #"
+
+// withRelatedWork names the open work a new card may repeat on the first line
+// of its detail, where the board and the staff alert show it.
+func withRelatedWork(detail string, related models.CustomerCase) string {
+	if related.ID == "" || related.DisplayRef() == "" {
+		return detail
+	}
+	line := relatedWorkPrefix + related.DisplayRef()
+	if title := UntrustedText(related.Title); title != "" {
+		line += ": " + strings.TrimRight(clipInternalWorkRunes(title, 120), ". ")
+	}
+	line += "."
+	return strings.TrimSpace(line + "\n" + detail)
+}
+
+// splitRelatedWork separates the line of withRelatedWork from the detail.
+func splitRelatedWork(detail string) (line, rest string) {
+	if !strings.HasPrefix(detail, relatedWorkPrefix) {
+		return "", detail
+	}
+	line, rest, _ = strings.Cut(detail, "\n")
+	return line, strings.TrimSpace(rest)
 }
 
 func assignInternalWorkFromTurn(ctx context.Context, input casework.Input, target models.CustomerCase, staff []InternalWorkMention) (casework.Result, error) {
@@ -674,10 +829,17 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	}
 	input.WriteString("Việc đang mở:\n")
 	for index, item := range candidates {
-		fmt.Fprintf(&input, "%d. #%s %s — %s\n", index+1, UntrustedText(item.DisplayRef()),
-			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(item.Detail, 550)))
+		// The other card a detail names is not what this work is about.
+		_, detail := splitRelatedWork(item.Detail)
+		fmt.Fprintf(&input, "%d. #%s %s — %s%s\n", index+1, UntrustedText(item.DisplayRef()),
+			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(detail, 550)), internalWorkCandidateNote(item, turn.At))
 	}
 	fmt.Fprintf(&input, "Chỉ số việc được hệ thống xác minh và cho phép xem xét cập nhật (0 nếu không có): %d\n", turn.verifiedWorkIndex)
+	mayContinue := "không"
+	if turn.mayContinue {
+		mayContinue = "có"
+	}
+	fmt.Fprintf(&input, "Khi chỉ số đó là 0, được tự nối vào việc đang mở: %s\n", mayContinue)
 	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
 	if err != nil {
 		return internalWorkDecision{}, err
@@ -689,7 +851,36 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	if err != nil {
 		return internalWorkDecision{}, err
 	}
-	return parseInternalWorkDecision(response.Content, turn.Text, candidates, mentions)
+	return parseInternalWorkDecision(response.Content, turn, candidates, mentions)
+}
+
+// internalWorkCandidateNote says who an open work involves and how recent it
+// is, which tells apart works about the same thing.
+func internalWorkCandidateNote(item models.CustomerCase, now time.Time) string {
+	var parts []string
+	if name := UntrustedText(item.ReporterName); name != "" {
+		parts = append(parts, "người nhắn: "+name)
+	}
+	if name := UntrustedText(item.AssigneeName); name != "" {
+		parts = append(parts, "phụ trách: "+name)
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if age := now.Sub(item.UpdatedAt); !item.UpdatedAt.IsZero() {
+		switch {
+		case age < time.Hour:
+			parts = append(parts, fmt.Sprintf("cập nhật %d phút trước", max(0, int(age.Minutes()))))
+		case age < 24*time.Hour:
+			parts = append(parts, fmt.Sprintf("cập nhật %d giờ trước", int(age.Hours())))
+		default:
+			parts = append(parts, fmt.Sprintf("cập nhật %d ngày trước", int(age.Hours()/24)))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) string {
@@ -781,16 +972,16 @@ func sanitizeInternalWorkTitle(raw string) string {
 	return ""
 }
 
-func parseInternalWorkDecision(raw, current string, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
+func parseInternalWorkDecision(raw string, turn InternalWorkTurn, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var decision internalWorkDecision
-	current = norm.NFC.String(current)
+	current := norm.NFC.String(turn.Text)
 	extracted := extractJSONObject(raw)
 	if err := json.Unmarshal([]byte(extracted), &decision); err != nil {
 		return internalWorkDecision{}, err
 	}
 	// After decoding, so escaped combining marks are composed too.
 	for _, field := range []*string{&decision.Title, &decision.Detail, &decision.Evidence,
-		&decision.PriorEvidence, &decision.AssignmentEvidence} {
+		&decision.AssignmentEvidence} {
 		*field = norm.NFC.String(*field)
 	}
 	current = UntrustedText(current)
@@ -803,12 +994,24 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 	if decision.Action == "review" {
 		return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
 	}
-	if decision.Title == "" || decision.Detail == "" || decision.Evidence == "" || !groundedInternalWorkEvidence(current, decision.Evidence) {
-		return internalWorkDecision{}, errors.New("internal work decision has no grounded description")
-	}
 	switch decision.Action {
 	case "create":
-		decision.Existing = 0
+		if decision.Title == "" || decision.Detail == "" {
+			return internalWorkDecision{}, errors.New("internal work decision has no description")
+		}
+		if decision.Evidence == "" || !groundedInternalWorkEvidence(current, decision.Evidence) {
+			// A quote of an older line is that line's work, not this turn's. A
+			// loose quote of this turn is fine: the turn itself is the evidence.
+			if decision.Evidence != "" && groundedInternalWorkEvidence(turn.History, decision.Evidence) &&
+				!groundedInternalWorkEvidence(turn.ReplyContext, decision.Evidence) {
+				return internalWorkDecision{}, errors.New("internal work decision describes an earlier message")
+			}
+			decision.Evidence = clipInternalWorkRunes(current, 1000)
+		}
+		// On a new work, existing only names one it may repeat.
+		if decision.Existing < 1 || decision.Existing > len(candidates) {
+			decision.Existing = 0
+		}
 		// The list holds verified staff only, so the index just names the main
 		// one; an index the model cannot tell apart falls back to the first tag.
 		if decision.Assignee < 1 || decision.Assignee > len(mentions) {
@@ -824,13 +1027,15 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 			}
 		}
 	case "update":
+		if decision.Existing == 0 {
+			// A quote or a code already says which work it is.
+			decision.Existing = turn.verifiedWorkIndex
+		}
 		if decision.Existing < 1 || decision.Existing > len(candidates) {
 			return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
 		}
-		prior := candidates[decision.Existing-1]
-		quote := UntrustedText(decision.PriorEvidence)
-		if len([]rune(quote)) < 5 || !groundedInternalWorkEvidence(prior.Title+" "+prior.Detail, quote) {
-			return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
+		if decision.Title == "" {
+			decision.Title = candidates[decision.Existing-1].Title
 		}
 		decision.Assignee = 0
 	default:

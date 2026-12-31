@@ -220,6 +220,8 @@ type personalZaloAIResult struct {
 	caseTurnID    string
 	caseText      string
 	orderSummary  string
+	// agent is who the turn went to, to name its model when it fails.
+	agent agents.Agent
 }
 
 func personalZaloAIHandoverGuide(channel models.Channel, staffRequest bool) string {
@@ -259,6 +261,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	// coordinator or a sales mission picked another one.
 	ctx = engine.WithUsageAgentKey(ctx, plan.AgentKey())
 	flowCtx = engine.WithUsageAgentKey(flowCtx, plan.AgentKey())
+	result.agent = plan.Selection.Agent
 	runner := ai.runner(req, options.identity, plan, options.draft)
 	native := engine.RunsWithoutLangflow(runner)
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"regexp"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -21,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 )
 
 // Channel metadata keys of the "AI is failing" alert. Both switches are on
@@ -42,7 +45,7 @@ const (
 	aiFailureThreshold = 3
 
 	aiFailureSource  = "ai_failure"
-	aiFailureSubject = "[CQA] AI đang lỗi"
+	aiFailureSubject = "[CQA] AI đang gặp trục trặc"
 	aiFailureMaxErr  = 300
 )
 
@@ -189,9 +192,8 @@ func IsPermanentAIError(err error) bool {
 	return false
 }
 
-var aiFailureSecret = regexp.MustCompile(`(?i)(bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk|pk|rk|xai|gsk|AIza)[-_A-Za-z0-9]{12,}|(?:api[_-]?key|token|key|password)=[^\s&"]+)`)
-
-// aiFailureErrorText is the error as staff read it: secrets hidden, clipped.
+// aiFailureErrorText is the error in its own words, secrets hidden and
+// clipped: for the server log and templates that print {loi}.
 func aiFailureErrorText(f AIFailure) string {
 	if f.Err == nil {
 		if f.Empty {
@@ -199,11 +201,39 @@ func aiFailureErrorText(f AIFailure) string {
 		}
 		return "Không rõ"
 	}
-	text := strings.Join(strings.Fields(aiFailureSecret.ReplaceAllString(f.Err.Error(), "[đã ẩn]")), " ")
-	if r := []rune(text); len(r) > aiFailureMaxErr {
-		text = string(r[:aiFailureMaxErr]) + "…"
+	return plainerr.Clean(f.Err.Error(), aiFailureMaxErr)
+}
+
+// aiFailureWords explains f to staff: why it failed, what to do, and the
+// short code support asks for.
+func aiFailureWords(f AIFailure) (cause, action, code string) {
+	var found plainerr.Diagnosis
+	if f.Err != nil {
+		found = plainerr.Diagnose(f.Err.Error(), f.Provider, f.Model, ai.HTTPStatus(f.Err))
+	} else {
+		code := strings.Trim(strings.TrimSpace(f.Provider)+" / "+strings.TrimSpace(f.Model)+": trả lời rỗng", " /:")
+		found = plainerr.Diagnosis{Known: true, Codes: []string{code}, Causes: []string{plainerr.ServiceName(f.Provider) + " không đưa ra câu trả lời"}}
 	}
-	return text
+	switch {
+	case len(found.Fixes) > 0:
+		action = "Nhờ quản trị viên " + strings.Join(found.Fixes, ", ") + "."
+	case found.Known:
+		action = "Lỗi này thường tự hết sau ít phút. Nếu còn nhận thêm tin này, nhờ quản trị viên kiểm tra."
+	default:
+		action = "Nhờ quản trị viên kiểm tra theo mã lỗi bên dưới."
+	}
+	if strings.TrimSpace(f.Customer) != "" {
+		action = "Anh/chị xem và trả lời giúp người đang chờ. " + action
+	}
+	return plainerr.Sentence(strings.Join(found.Causes, "; ")), action, strings.Join(found.Codes, "; ")
+}
+
+// aiFailureImpact is what staff may notice while the task fails.
+func aiFailureImpact(task string) string {
+	if task == "" || task == AIFailureBotTask {
+		return "Bot chưa trả lời được tin nhắn này."
+	}
+	return "Phần này có thể bị bỏ sót hoặc kém chính xác cho tới khi AI chạy lại."
 }
 
 // aiFailureTaskLabel is the task's title in the AI Engine registry.
@@ -265,16 +295,21 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 	if model == "" {
 		model = "(không rõ)"
 	}
+	cause, action, code := aiFailureWords(f)
 	body := FillMessageTemplate(TaskPromptText(f.TenantID, PromptAIFailureAlert), map[string]string{
-		"kenh":   channel.Name,
-		"tac_vu": aiFailureTaskLabel(task),
-		"model":  model,
-		"loi":    aiFailureErrorText(f),
-		"khach":  strings.TrimSpace(f.Customer),
-		"so_lan": fmt.Sprint(count),
-		"phut":   fmt.Sprint(int(aiFailureWindow.Minutes())),
-		"gio":    time.Now().In(location).Format("15:04 02/01/2006"),
-	}, map[string]bool{"neu_khach": strings.TrimSpace(f.Customer) != ""})
+		"kenh":        channel.Name,
+		"tac_vu":      aiFailureTaskLabel(task),
+		"model":       model,
+		"loi":         aiFailureErrorText(f),
+		"nguyen_nhan": cause,
+		"anh_huong":   aiFailureImpact(task),
+		"can_lam":     action,
+		"ma_loi":      code,
+		"khach":       strings.TrimSpace(f.Customer),
+		"so_lan":      fmt.Sprint(count),
+		"phut":        fmt.Sprint(int(aiFailureWindow.Minutes())),
+		"gio":         time.Now().In(location).Format("15:04 02/01/2006"),
+	}, map[string]bool{"neu_khach": strings.TrimSpace(f.Customer) != "", "neu_nhieu_lan": count > 1})
 
 	delivered := false
 	selection, configured := ReadZaloStaffRecipient(channel.Metadata, MetaAIFailureZaloRecipient)
@@ -294,9 +329,10 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 		}
 	}
 	for _, out := range parseAlertOutputs(channel.Metadata, MetaAIFailureOutputs) {
-		text := body
+		// Both read HTML: a "<" in an error or a name must not break it.
+		text := html.EscapeString(body)
 		if out.Type == "email" {
-			text = strings.ReplaceAll(body, "\n", "<br>")
+			text = strings.ReplaceAll(text, "\n", "<br>")
 		}
 		destination, err := aiFailureDestinationFor(ctx, f.TenantID, out)
 		if err == nil {

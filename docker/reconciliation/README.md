@@ -17,7 +17,7 @@ configured Google Drive root. The feature remains disabled while
 
 The application requests read-only Drive and Sheets scopes. It exchanges this
 JSON key for short-lived Google OAuth access tokens. The key belongs only on the
-backend host and is independent of the Langflow and Zalo credentials.
+backend host and is independent of the Zalo credentials.
 
 Check the Drive folder and any customer export for excess file or link access
 before activating the feature. Drive exports the entire workbook as PDF. The
@@ -80,9 +80,6 @@ rollback is required.
 
 ## Secret boundaries
 
-- `LANGFLOW_API_KEY` is a deployment-level administrator credential. Keep it in
-  the main protected `.env` or the deployment secret manager; never expose it
-  to a tenant or include it in this profile.
 - `ai_agent_erp_token_public` is the tenant-scoped public ERP agent token stored
   in CQA `AppSetting`. Configure it through the existing CQA AI Engine settings;
   it is not a Docker environment variable.

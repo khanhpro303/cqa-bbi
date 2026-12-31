@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"gorm.io/gorm"
 )
 
@@ -158,7 +159,7 @@ func digestChats(ctx context.Context, database *gorm.DB, tenantID string, chats 
 	wg.Wait()
 	var warnings []string
 	if failures > 0 {
-		warnings = append(warnings, fmt.Sprintf("AI không tóm tắt được %d hội thoại Zalo (lỗi cuối: %v)", failures, lastErr))
+		warnings = append(warnings, fmt.Sprintf("AI không tóm tắt được %d hội thoại Zalo (lỗi cuối: %s)", failures, plainerr.Reason(lastErr.Error())))
 	}
 	if skipped > 0 {
 		warnings = append(warnings, fmt.Sprintf("Bỏ qua tóm tắt AI cho %d hội thoại ít tin hơn (giới hạn %d hội thoại mỗi báo cáo)", skipped, maxDigests))

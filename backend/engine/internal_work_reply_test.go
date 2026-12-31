@@ -46,7 +46,7 @@ func TestRecordInternalWorkReplyUsesPersistedCollectedMessageIDsMySQL(t *testing
 			replyClassifications.Add(1)
 			return internalWorkDecision{
 				Action: "update", Existing: turn.verifiedWorkIndex, Title: "Đổi sang cỡ L",
-				Detail: "Khách đổi sang cỡ L.", Evidence: "đổi sang cỡ L", PriorEvidence: "OF600 cỡ M",
+				Detail: "Khách đổi sang cỡ L.", Evidence: "đổi sang cỡ L",
 			}, nil
 		}
 		return internalWorkDecision{

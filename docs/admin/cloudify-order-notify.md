@@ -178,7 +178,7 @@ Anh/chị theo dõi Mã vận đơn: {ma_van_don} của ĐVVC: {nha_van_chuyen} 
 
 Ngoài các biến của 3.1, mẫu 3.2 có `{ma_van_don}` (mã vận đơn của hãng) và `{link_theo_doi}`. `{nha_van_chuyen}` là tên hãng (ví dụ GHTK qua Goship). Mỗi vận đơn gửi tối đa một tin 3.2. Đơn chưa nối, đơn đã hủy, khách không khớp hoặc vận đơn thử nghiệm thì không gửi. Đơn lên bảng kê sau khi đã xếp tin thì tin bị bỏ qua lúc gửi với lý do **Đã có bảng kê**.
 
-AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
+AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery`, cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
 
 ## Báo nhóm nội bộ khi có bảng kê mới (chiến dịch CRM)
 

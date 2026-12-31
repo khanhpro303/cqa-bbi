@@ -138,7 +138,7 @@ const props = defineProps<{
   // Built-in guides a topic with the same key extends.
   builtinGuides?: BuiltinGuide[]
   runtimes: string[]
-  // Where a new agent starts; Langflow when the server does not say.
+  // The model a new agent starts on, when the server says it can answer.
   newAgent?: NewAgentRuntime
   readonly?: boolean
   // Names of the teams the agent is in (it cannot be deleted while > 0).
@@ -276,7 +276,8 @@ async function load() {
   draft.value = emptyAgent()
   loading.value = !isNew.value
   if (isNew.value) {
-    draft.value = withAgentRules({ ...emptyAgent(), ...props.newAgent, kind: kindItems.value[0] }, props.catalog)
+    const start = props.newAgent?.runtime === 'native' ? props.newAgent : {}
+    draft.value = withAgentRules({ ...emptyAgent(), ...start, kind: kindItems.value[0] }, props.catalog)
     stored.value = copyAgent(draft.value)
     loadedIdentity.value = identity
     return

@@ -115,12 +115,12 @@ https://<domain>/api/v1/channels/facebook/callback
 
 Gateway và app phải dùng đúng các shared secret theo vai trò. Cổng quản trị gateway không nên mở công khai.
 
-## AI, Langflow và embedding
+## AI và embedding
 
 Các nhóm chính:
 
-- `LANGFLOW_API_URL`, `LANGFLOW_API_KEY`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` cho runtime Langflow.
-- `LANGFLOW_EMBEDDING_*` cho embedding tương thích OpenAI của luồng cũ.
+- `LANGFLOW_EMBEDDING_API_KEY`, `LANGFLOW_EMBEDDING_MODEL`, `LANGFLOW_EMBEDDING_BASE_URL` cho embedding tương thích OpenAI. Tên còn chữ Langflow nhưng app gọi thẳng nhà cung cấp, nên **giữ lại** cả sau khi gỡ Langflow.
+- `LANGFLOW_API_URL`, `LANGFLOW_API_KEY`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` chỉ dành cho agent còn chạy Langflow. Để trống khi cài mới, bỏ theo [hướng dẫn gỡ Langflow](/admin/langflow-to-native).
 - `ASTRA_DB_*` cho Astra DB.
 - `CHAT_MEMORY_VECTOR_STORE`, `CHAT_MEMORY_ASTRA_COLLECTION`, `CHAT_MEMORY_VECTORIZE_*` cho chỉ mục bộ nhớ chat.
 - `CHAT_MEMORY_EMBEDDING_*` cho model embedding của bộ nhớ và kho kiến thức.
