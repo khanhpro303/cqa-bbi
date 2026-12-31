@@ -17,7 +17,7 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 
 | Mục | Dùng để làm gì | Kiểm tra sau khi đổi |
 | --- | --- | --- |
-| **Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ trạng thái phía trên cho biết chatbot đang sẵn sàng hay thiếu cấu hình. | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
+| **Chatbot & Langflow** | Địa chỉ Langflow, Application Token, flow cho khách và flow nội bộ. Thẻ **Sức khoẻ AI chatbot Zalo** phía trên kiểm tra từng kênh theo cách agent đang chạy: agent Langflow thì kiểm tra đúng flow của nó, agent native thì kiểm tra model và khóa đã lưu (không gọi thử model). Không còn agent nào chạy Langflow thì thẻ không báo lỗi Langflow nữa. Xem [cách chuyển sang native](../admin/langflow-to-native.md). | Owner bấm **Kiểm tra kết nối**. Kết quả kiểm tra cả flow khách và flow nội bộ. |
 | **Prompt cho các tác vụ AI** | Sửa cách hệ thống phân loại, trả lời và xử lý từng nghiệp vụ, và [lời dặn bot về từng công cụ](#loi-dan-ve-cong-cu). Các prompt được chia theo nhóm để dễ tìm. | Mở đúng prompt, đọc phần mô tả, lưu rồi thử bằng màn hình tương ứng. **Khôi phục mặc định** chỉ đổi bản đang soạn, cần bấm **Lưu** để áp dụng. |
 | **Trình duyệt MCP** | Nhà cung cấp trình duyệt ([Steel hoặc Kitesurf của Cloudflare](../admin/browser-tasks.md#chon-nha-cung-cap-trinh-duyet)) và key, website agent được mở, đăng nhập website đã lưu, công tắc bật và giới hạn mỗi tác vụ. Dùng chung cho mọi agent. Quyền của từng agent nằm ở **Agents AI**. | Trang ghi **Đã thiết lập xong** khi đủ bước. Xem [Tác vụ trình duyệt](../admin/browser-tasks.md). |
 

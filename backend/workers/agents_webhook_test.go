@@ -527,16 +527,16 @@ func TestAgentTurnFlow(t *testing.T) {
 		{agentPlan("STAFF "), agents.TierPublic, "public"},
 		{agentPlan("staff"), agents.TierPrivate, "staff"},
 	} {
-		if got, _ := agentTurnFlow(tc.plan, lf, tc.tier); got != tc.want {
+		if got, _ := AgentTurnFlow(tc.plan, lf, tc.tier); got != tc.want {
 			t.Errorf("%s %+v: flow %s, want %s", tc.tier, tc.plan.Selection.Agent, got, tc.want)
 		}
 	}
 	lf.PublicFlowID = ""
-	if got, _ := agentTurnFlow(agentPlan(""), lf, agents.TierPublic); got != "" {
+	if got, _ := AgentTurnFlow(agentPlan(""), lf, agents.TierPublic); got != "" {
 		t.Errorf("public specialist used the missing public flow's staff fallback %q", got)
 	}
 	lf.FlowID, lf.PublicFlowID = "37593e48-052f-4be3-abcc-94a21465b3aa", "{37593E48-052F-4BE3-ABCC-94A21465B3AA}"
-	if got, _ := agentTurnFlow(agentPlan(lf.PublicFlowID), lf, agents.TierPublic); got != "" {
+	if got, _ := AgentTurnFlow(agentPlan(lf.PublicFlowID), lf, agents.TierPublic); got != "" {
 		t.Errorf("public specialist used the staff flow by its equivalent UUID %q", got)
 	}
 }

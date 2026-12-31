@@ -63,10 +63,21 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 	runtime := &recordingRuntime{text: "Dạ."}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
+	var lockKey string
+	var lease time.Duration
+	runtime.onRun = func(ctx context.Context) {
+		// A long run: little is left of the lease the lock was taken with.
+		if ok, err := client.PExpire(ctx, lockKey, 5*time.Second).Result(); err != nil || !ok {
+			t.Errorf("the agent runs without the session lock: %v", err)
+		}
+	}
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "openapi.zalo.me" {
 			return nil, fmt.Errorf("no network in this test: %s", r.URL)
+		}
+		if strings.Contains(r.URL.Path, "/message") {
+			lease = client.PTTL(context.Background(), lockKey).Val()
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"sent"}}`))}, nil
 	})
@@ -115,9 +126,12 @@ func TestZaloOAStaffTurnMySQL(t *testing.T) {
 				t.Fatal(err)
 			}
 			task := asynq.NewTask(TypeZaloWebhook, body)
-			runtime.inputs = nil
+			runtime.inputs, lockKey, lease = nil, session+":lock", 0
 			if err := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)(t.Context(), task); err != nil || len(runtime.inputs) != 1 {
 				t.Fatalf("%d runs, %v", len(runtime.inputs), err)
+			}
+			if lease < engine.SessionLockTTL-10*time.Second {
+				t.Errorf("the answer was sent with %v left of the session lock", lease)
 			}
 			in := runtime.inputs[0]
 			if in.Tier != agents.TierPrivate || strings.Contains(in.SystemPrompt, unlinked) != c.told {

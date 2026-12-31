@@ -169,8 +169,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	var replies []string
 	flowCalls := 0
 	failNetwork := false
+	var onSend func()
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
+		if onSend != nil {
+			onSend()
+		}
 		if failNetwork {
 			return nil, fmt.Errorf("unexpected network call after durable work reply: %s %s", req.Method, req.URL)
 		}
@@ -478,7 +482,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		recorded := ""
 		runtime.onRun = func(ctx context.Context) {
 			recorded = engine.AgentRunMeta(ctx, runtime.inputs[0].PermissionToken, agentsession.Meta{}).Setup
+			// A long run: little is left of the lease the lock was taken with.
+			db.RedisClient.PExpire(ctx, guestKey+":lock", 5*time.Second)
 		}
+		var lease time.Duration
+		onSend = func() { lease = db.RedisClient.PTTL(context.Background(), guestKey+":lock").Val() }
+		defer func() { onSend = nil }()
 		agents.RegisterRuntime(agents.RuntimeNative, runtime)
 		agentRuntime = agents.RuntimeNative
 		defer func() { agentRuntime = ""; agents.RegisterRuntime(agents.RuntimeNative, nil) }()
@@ -495,6 +504,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if !strings.Contains(runtime.inputs[0].SystemPrompt, part.Text) {
 				t.Errorf("recorded %s was not in the prompt", part.Key)
 			}
+		}
+		if lease < engine.SessionLockTTL-10*time.Second {
+			t.Errorf("the answer was sent with %v left of the session lock", lease)
 		}
 		if strings.Contains(recorded, question) || strings.Contains(recorded, senderID) {
 			t.Error("the setup holds something from the chat")

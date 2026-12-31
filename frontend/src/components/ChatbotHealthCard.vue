@@ -86,7 +86,7 @@
                 <v-icon :color="statusColor(c.status)" size="small" class="mr-2">{{ statusIcon(c.status) }}</v-icon>
               </template>
               <v-list-item-title class="text-body-2 font-weight-medium">
-                {{ c.label }}<span v-if="c.channel" class="text-grey"> · {{ c.channel }}</span>
+                <AIProviderIcon v-if="c.provider" :provider="c.provider" :size="16" variant="mark" alt="" class="mr-1" />{{ c.label }}<span v-if="c.channel" class="text-grey"> · {{ c.channel }}</span>
               </v-list-item-title>
               <v-list-item-subtitle v-if="c.detail" class="text-wrap text-caption mt-0.5">{{ c.detail }}</v-list-item-subtitle>
               <div v-if="c.fix && c.status !== 'ok'" class="text-caption mt-1" :class="c.status === 'error' ? 'text-error' : 'text-warning'">
@@ -124,11 +124,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
+import AIProviderIcon from './AIProviderIcon.vue'
 import { formatTime } from './agent-sessions/sessionFormat'
 
 const props = defineProps<{ tenantId: string }>()
 
-interface HealthCheck { key: string; label: string; status: 'ok' | 'warn' | 'error'; detail?: string; fix?: string; channel?: string }
+interface HealthCheck { key: string; label: string; status: 'ok' | 'warn' | 'error'; detail?: string; fix?: string; channel?: string; provider?: string }
 interface HealthReport { status: 'ok' | 'warn' | 'error'; checks: HealthCheck[]; checked: string }
 
 const report = ref<HealthReport | null>(null)

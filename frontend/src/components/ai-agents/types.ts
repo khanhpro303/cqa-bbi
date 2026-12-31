@@ -216,6 +216,10 @@ export function errorCodeOf(err: unknown): string {
   return (err as { response?: { data?: { error?: string } } })?.response?.data?.error || ''
 }
 
+// What the server starts a new agent on: the company's default AI model called
+// directly, or Langflow where only that can answer.
+export type NewAgentRuntime = Pick<Agent, 'runtime' | 'provider' | 'model'>
+
 export function emptyAgent(): Agent {
   return {
     id: '', key: '', name: '', description: '', audience: 'customer', runtime: 'langflow',
