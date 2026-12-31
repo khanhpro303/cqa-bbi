@@ -125,6 +125,8 @@ export interface ChatAbilities {
   /** They may use the chat in Telegram, or have a bot from when they could. */
   telegram?: boolean
   max_text: number
+  /** How many seconds they can speak for in place of typing; 0 where the server cannot write speech down. */
+  voice?: number
 }
 
 /** What the mascot shows. */

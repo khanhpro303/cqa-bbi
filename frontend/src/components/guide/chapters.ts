@@ -249,6 +249,7 @@ export const CHAT_STEPS: GuideStep[] = [
   { key: 'chat_actions', target: 'chat-abilities', chatPanel: 'abilities' },
   { key: 'chat_history', target: 'chat-history', chatPanel: 'chat' },
   // Last, so that learning what the person may do moves no step before them.
+  { key: 'chat_voice', target: 'chat-voice', fallback: 'chat-input', chatPanel: 'chat', whenChat: ({ voice }) => !!voice },
   { key: 'chat_telegram', target: 'chat-menu', chatPanel: 'chat', whenChat: ({ telegram }, access) => !!telegram && access.edit('app_chat_telegram') },
   { key: 'chat_brain', target: 'chat-input', chatPanel: 'chat', whenChat: ({ tools }) => tools.some(({ name }) => name === 'second_brain_draft') },
 ]

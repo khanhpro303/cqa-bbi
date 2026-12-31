@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Nói thay vì gõ với Hỏi CQA
+
+- **[Nút micro trong Hỏi CQA](/admin/app-chat#noi-voi-tro-ly)**: nói tiếng Việt, tối đa 2 phút mỗi lần. Lời nói thành chữ trong ô soạn tin để bạn đọc lại rồi tự gửi. Dùng được trên máy tính, điện thoại và trong luồng cạnh hội thoại khách.
+- **[Tin thoại trên Telegram](/admin/app-chat#telegram)**: bot riêng của bạn nhắn lại câu nghe được rồi trả lời. Trước đây bot báo không đọc được.
+- Máy chủ của công ty tự chép lời nói, không gửi ra ngoài, không lưu đoạn ghi âm và không tốn chi phí AI.
+- Tên hãng và mã hàng như LS2, KiotViet hay bị chép sai, nên đọc lại trước khi gửi.
+- Bot trả lời khách, tin thoại của khách trên Zalo và ô trả lời khách không đổi.
+
 ## 31/12/2026 · Bot và báo cáo không còn nhầm nhân viên với khách
 
 **Số liệu thay đổi:** Trang chủ, Báo cáo vận hành, tác vụ chấm hội thoại và danh sách chờ trả lời nay chỉ tính chat với khách. Số mới thường **thấp hơn** số trước ngày cập nhật, không phải do ít khách hơn. Báo cáo đã lưu không tự tính lại.

@@ -920,7 +920,9 @@ func securityHeaders() gin.HandlerFunc {
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
 		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src https://www.facebook.com https://web.facebook.com; frame-ancestors 'none'")
-		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		// The microphone is for speaking to the in-app chat. nginx sends the same
+		// line (docker/nginx.conf, nginx-ssl.conf): the stricter of two counts.
+		c.Header("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
 		c.Next()
 	}
 }

@@ -54,6 +54,8 @@ type appChatAsk struct {
 	AnchorMessageID string `json:"anchor_message_id"`
 
 	files []agenttask.GivenFile
+	// heard: what a voice message says is in Text (app_chat_voice.go).
+	heard bool
 	// onTelegram is set for a question from the member's Telegram bot, and
 	// runs with the saving of it (appchat.AskedOnTelegram).
 	onTelegram func(tx *gorm.DB, chat models.AppChat, answer models.AppChatMessage) error

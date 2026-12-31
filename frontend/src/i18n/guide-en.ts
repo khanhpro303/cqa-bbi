@@ -171,6 +171,8 @@ export default {
   guide_chat_unavailable: 'The assistant isn’t ready to answer right now. You can still explore the guide.',
   guide_chat_history_title: 'Find a conversation',
   guide_chat_history_text: 'Select the clock to search and reopen past chats. To review your permissions, choose ⋮ → {abilities}.',
+  guide_chat_voice_title: 'Speak instead of typing',
+  guide_chat_voice_text: 'Press the microphone, allow the browser to use it, then speak Vietnamese. Press the tick when you are done. Your words appear in the message box for you to read and correct before you send them.',
   guide_chat_telegram_title: 'Ask CQA from Telegram',
   guide_chat_telegram_text: 'Choose ⋮ → {telegram} to connect a bot of your own. The first time, follow the three steps on screen. It answers with exactly your permissions.',
   guide_chat_brain_title: 'Teach the second brain of the company',

@@ -178,10 +178,13 @@ type Message struct {
 	Caption  string     `json:"caption"`
 	Photo    []File     `json:"photo"`
 	Document *File      `json:"document"`
+	Voice    *Voice     `json:"voice"`
 	Contact  *Contact   `json:"contact"`
 	Origin   *Origin    `json:"forward_origin"`
 	ReplyTo  *Message   `json:"reply_to_message"`
 	Quote    *TextQuote `json:"quote"`
+	// Heard is what the app wrote down of Voice; Telegram does not send it.
+	Heard string `json:"cqa_heard,omitempty"`
 }
 
 // File is a document, or one size of a photo; the last size is the largest.
@@ -189,6 +192,13 @@ type File struct {
 	ID   string `json:"file_id"`
 	Name string `json:"file_name"`
 	Size int64  `json:"file_size"`
+}
+
+// Voice is a voice message: Opus in an Ogg file.
+type Voice struct {
+	ID       string `json:"file_id"`
+	Duration int    `json:"duration"` // seconds
+	Size     int64  `json:"file_size"`
 }
 
 // Contact is a shared contact.
