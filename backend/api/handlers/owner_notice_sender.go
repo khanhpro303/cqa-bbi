@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"gorm.io/gorm"
 )
 
@@ -237,11 +238,11 @@ func ownerPageCaption(notice cloudifyorders.OwnerNotice, page, total int) string
 // Each part has its own delivery id, so a retry never sends a part twice.
 func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models.Channel, userID string, notice cloudifyorders.OwnerNotice) error {
 	if strings.TrimSpace(s.cfg.PersonalZaloGatewayBaseURL) == "" {
-		return errors.New("personal Zalo gateway is not configured")
+		return errors.New("máy chủ chưa kết nối cổng Zalo cá nhân")
 	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
-		return errors.New("chatbot is off")
+		return errors.New("Agents AI đang tắt")
 	}
 	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, s.cfg.PersonalZaloGatewayBaseURL)
 	if err != nil {
@@ -249,7 +250,7 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 	}
 	account := findPersonalZaloGatewayAccount(accounts, channel.TenantID, channel.ID)
 	if account == nil || account.ID == "" || account.AccountExternalID != channel.ExternalID || account.ZaloUID != channel.ExternalID {
-		return errors.New("personal Zalo account is not bound")
+		return errors.New("tài khoản Zalo cá nhân của kênh chưa liên kết đúng")
 	}
 	if account.Status != "connected" {
 		return errPersonalZaloGatewayDisconnected
@@ -273,7 +274,7 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 			"caption": ownerPageCaption(notice, i+1, len(notice.Pages)),
 		}); err != nil {
 			// The owner has the text; staff send the receipt by hand.
-			s.alertMissingPages(ctx, channel, notice, fmt.Sprintf("Zalo cá nhân chưa gửi được phiếu QR: %v", err))
+			s.alertMissingPages(ctx, channel, notice, "Zalo cá nhân chưa gửi được phiếu QR", err)
 			return nil
 		}
 	}
@@ -334,7 +335,7 @@ func (s *ownerNoticeSender) sendOA(ctx context.Context, channel models.Channel, 
 			err = adapter.SendDirectImage(ctx, userID, attachment)
 		}
 		if err != nil {
-			s.alertMissingPages(ctx, channel, notice, fmt.Sprintf("Zalo OA chưa gửi được phiếu QR trang %d: %v", i+1, err))
+			s.alertMissingPages(ctx, channel, notice, fmt.Sprintf("Zalo OA chưa gửi được phiếu QR trang %d", i+1), err)
 			return nil
 		}
 	}
@@ -451,7 +452,9 @@ func (s *ownerNoticeSender) alertStaff(ctx context.Context, notice cloudifyorder
 }
 
 // alertMissingPages tells staff the owner got the text but not the receipt.
-func (s *ownerNoticeSender) alertMissingPages(ctx context.Context, channel models.Channel, notice cloudifyorders.OwnerNotice, reason string) {
+func (s *ownerNoticeSender) alertMissingPages(ctx context.Context, channel models.Channel, notice cloudifyorders.OwnerNotice, problem string, cause error) {
+	log.Printf("[owner-notice] event %s: %s: %v", notice.EventID, problem, cause)
+	reason := problem + " (" + ownerSendProblem(cause) + ")"
 	destination, err := s.staffDestination(ctx, []models.Channel{channel})
 	if err != nil {
 		log.Printf("[owner-notice] event %s: %s; no staff recipient: %v", notice.EventID, reason, err)
@@ -472,11 +475,21 @@ func ownerRouteReason(route string, err error) string {
 	if label == "" {
 		label = route
 	}
-	message := err.Error()
-	if r := []rune(message); len(r) > 160 {
-		message = string(r[:160]) + "…"
+	return label + " (" + ownerSendProblem(err) + ")"
+}
+
+// ownerSendProblem says to staff why a send failed; the log has the error.
+func ownerSendProblem(err error) string {
+	var uncertain *cloudifyorders.PersonalNoticeDeliveryUncertain
+	switch {
+	case errors.Is(err, errPersonalZaloGatewayDisconnected):
+		return "tài khoản Zalo của kênh đang mất kết nối"
+	case errors.Is(err, cloudifyorders.ErrInternbotDraftDeliveryUnknown), errors.As(err, &uncertain):
+		return "chưa rõ tin đã tới chưa, kiểm tra trước khi gửi lại"
+	case errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged):
+		return "nơi nhận vừa thay đổi"
 	}
-	return label + " (" + message + ")"
+	return plainerr.Reason(err.Error())
 }
 
 var _ cloudifyorders.OwnerNoticeSender = (*ownerNoticeSender)(nil)

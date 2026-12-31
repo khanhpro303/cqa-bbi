@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 )
 
 // campaignAlertDedupeWindow caps how often the scheduler path sends a failure
@@ -30,39 +31,77 @@ type alertFail struct {
 	Reason    string
 }
 
+// campaignRunReasons words the codes a run stores (CampaignRun.ErrorMessage).
+var campaignRunReasons = map[string]string{
+	"group_not_found":                 "Nhóm không tồn tại",
+	"group_archived":                  "Nhóm đã được lưu trữ",
+	"group_has_no_zalo_group":         "Nhóm chưa liên kết nhóm Zalo",
+	"group_not_on_channel":            "Nhóm không thuộc kênh gửi",
+	"group_has_no_customer_code":      "Nhóm chưa gắn mã khách hàng",
+	"group_customer_code_unavailable": "Chưa đọc được mã khách hàng của nhóm",
+	"channel_inactive":                "Kênh gửi đang tắt",
+
+	"debt_report_not_configured":        "Chưa cấu hình tác vụ Báo cáo công nợ",
+	"debt_report_failed":                "Không đọc được công nợ từ Cloudify",
+	"debt_group_no_customer_code":       "Nhóm chưa gắn mã khách hàng",
+	"debt_group_unavailable":            "Nhóm không còn nhận được tin",
+	"debt_invalid_message":              "Nội dung tin nhắc nợ không hợp lệ",
+	"debt_personal_target_unavailable":  "Nhóm chưa bật Chatbot hoặc Internbot chưa sẵn sàng nhận bản nháp",
+	"debt_personal_sender_unavailable":  "Tài khoản Zalo cá nhân chưa sẵn sàng gửi tin",
+	"debt_personal_send_failed":         "Zalo cá nhân chưa gửi được tin",
+	"debt_personal_gateway_unavailable": "Máy chủ chưa kết nối cổng Zalo cá nhân",
+	"debt_zalo_outcome_unknown":         "Chưa rõ tin nhắc nợ đã gửi chưa, không gửi lại tự động",
+	"debt_send_interrupted":             "Lượt gửi bị ngắt giữa chừng",
+	"debt_delivery_state_failed":        "Chưa lưu được trạng thái gửi, kiểm tra nhóm trước khi gửi lại",
+
+	"offer_group_unavailable":            "Nhóm không còn nhận được tin",
+	"offer_audience_failed":              "Chưa chọn được khách phù hợp để chào hàng",
+	"offer_matcher_unavailable":          "Chưa chọn được khách phù hợp để chào hàng",
+	"offer_document_unavailable":         "Không đọc được tài liệu sản phẩm",
+	"offer_product_content_missing":      "Sản phẩm chưa có nội dung để soạn tin",
+	"offer_customer_profile_error":       "Không đọc được hồ sơ khách",
+	"offer_ai_not_configured":            "Chưa chọn model AI để soạn tin",
+	"offer_ai_failed":                    "AI chưa soạn được tin chào hàng",
+	"offer_ai_invalid_draft":             "Tin AI soạn không đạt yêu cầu nên không gửi",
+	"offer_invalid_message":              "Nội dung tin chào hàng không hợp lệ",
+	"offer_image_failed":                 "Chưa gửi được ảnh sản phẩm",
+	"offer_destination_changed":          "Nhóm hoặc mã khách vừa thay đổi nên chưa gửi",
+	"offer_personal_target_unavailable":  "Nhóm chưa bật Chatbot hoặc Internbot chưa sẵn sàng nhận bản nháp",
+	"offer_personal_sender_unavailable":  "Tài khoản Zalo cá nhân chưa sẵn sàng gửi tin",
+	"offer_personal_send_failed":         "Zalo cá nhân chưa gửi được tin",
+	"offer_personal_gateway_unavailable": "Máy chủ chưa kết nối cổng Zalo cá nhân",
+	"offer_zalo_outcome_unknown":         "Chưa rõ tin chào hàng đã gửi chưa, không gửi lại tự động",
+	"offer_send_interrupted":             "Lượt gửi bị ngắt giữa chừng",
+	"offer_delivery_state_failed":        "Chưa lưu được trạng thái gửi, kiểm tra nhóm trước khi gửi lại",
+
+	"broadcast_empty_message":               "Tin không có nội dung",
+	"broadcast_personal_target_unavailable": "Nhóm chưa bật Chatbot hoặc Internbot chưa sẵn sàng nhận bản nháp",
+	"broadcast_personal_sender_unavailable": "Tài khoản Zalo cá nhân chưa sẵn sàng gửi tin",
+	"broadcast_personal_send_failed":        "Zalo cá nhân chưa gửi được tin",
+	"broadcast_zalo_outcome_unknown":        "Chưa rõ tin đã gửi chưa, không gửi lại tự động",
+}
+
 // friendlyRunError maps a CampaignRun.ErrorMessage (sentinel code or raw error)
 // to a Vietnamese reason for the alert message.
 func friendlyRunError(code string) string {
 	code = strings.TrimSpace(code)
-	switch code {
-	case "group_not_found":
-		return "Nhóm không tồn tại"
-	case "group_has_no_zalo_group":
-		return "Nhóm chưa liên kết nhóm Zalo"
-	case "channel_inactive":
-		return "Kênh gửi đang tắt"
-	case "debt_report_not_configured":
-		return "Chưa cấu hình tác vụ Báo cáo công nợ"
-	case "debt_report_failed":
-		return "Không đọc được công nợ từ Cloudify"
-	case "debt_group_no_customer_code":
-		return "Nhóm chưa gắn mã khách hàng"
-	case "debt_personal_target_unavailable":
-		return "Nhóm chưa bật Chatbot hoặc Internbot chưa sẵn sàng nhận bản nháp"
-	case "debt_zalo_outcome_unknown":
-		return "Chưa rõ tin nhắc nợ đã gửi chưa, không gửi lại tự động"
+	if reason := campaignRunReasons[code]; reason != "" {
+		return reason
 	}
-	// "text sent but N/M image(s) failed: ..." -> "Gửi chữ OK nhưng N/M ảnh lỗi"
+	// "text sent but N/M image(s) failed: ..." -> "Đã gửi tin nhưng N/M ảnh chưa gửi được"
 	if strings.HasPrefix(code, "text sent but ") {
 		var n, m int
 		if _, err := fmt.Sscanf(code, "text sent but %d/%d image(s) failed", &n, &m); err == nil {
-			return fmt.Sprintf("Gửi chữ OK nhưng %d/%d ảnh lỗi", n, m)
+			return fmt.Sprintf("Đã gửi tin nhưng %d/%d ảnh chưa gửi được", n, m)
 		}
 	}
 	if code == "" {
 		return "Lỗi không xác định"
 	}
-	return code
+	if kind, _, found := strings.Cut(code, " ("); found && (kind == "offer_zalo_rejected" || kind == "debt_zalo_rejected") {
+		code = "zalo api error " + strings.Trim(strings.TrimPrefix(code, kind), " ()")
+	}
+	return plainerr.Sentence(plainerr.Reason(code))
 }
 
 // buildCampaignAlertMessage renders the aggregated failure alert. Pure (no I/O)

@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -405,7 +406,7 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 	vars := map[string]string{"tro_ly": name, "viec": root.Title, "lien_ket": link}
 	var template string
 	var show map[string]bool
-	body := t.Result
+	body, reworded := t.Result, false
 	q, asks := ReadQuestion(t.Question)
 	switch {
 	case t.Status == WaitingHuman && asks:
@@ -419,6 +420,10 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 		template = engine.PromptMyAssistantDone
 		if t.Status == Failed {
 			body = t.Error
+			if !plainerr.Written(body) {
+				// The page keeps the provider's own words.
+				body, reworded = plainerr.Sentence(plainerr.Reason(body))+".", true
+			}
 		}
 		files, err := s.Files(ctx, t.TenantID, t.RootID)
 		if err != nil {
@@ -429,7 +434,7 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 			names = append(names, f.Name)
 		}
 		vars["file"] = clip(strings.Join(names, ", "), noticeMaxListRunes)
-		more := len(files) > 0 || zaloUnits(strings.TrimSpace(body)) > noticeMaxBodyUnits
+		more := reworded || len(files) > 0 || zaloUnits(strings.TrimSpace(body)) > noticeMaxBodyUnits
 		show = map[string]bool{"neu_xong": t.Status == Succeeded, "neu_loi": t.Status == Failed, "neu_file": len(files) > 0, "neu_xem_them": more && link != ""}
 	default:
 		return "", nil
