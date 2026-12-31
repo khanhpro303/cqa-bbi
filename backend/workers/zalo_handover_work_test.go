@@ -171,14 +171,14 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	}
 
 	matched, _, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", payload, nil, nil, nil)
 	if err != nil || !matched || len(calls) != 2 {
 		t.Fatalf("matched=%t calls=%d err=%v", matched, len(calls), err)
 	}
 	missingQuote = "original-b"
 	before := len(calls)
 	matchedAgain, partial, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", payload, nil, nil, nil)
 	if err != nil || matchedAgain || len(partial) != 0 || len(calls) != before {
 		t.Fatalf("mixed reply batch partially wrote: matched=%t outcomes=%+v calls=%d err=%v", matchedAgain, partial, len(calls), err)
 	}
@@ -199,7 +199,7 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	calls = nil
 	payload.CollectedMsgIDs = append(payload.CollectedMsgIDs, "unquoted-request")
 	matched, _, err = recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "Khách A", payload, nil, nil)
+		"group", "Khách A", payload, nil, nil, nil)
 	if err != nil || matched || len(calls) != 0 {
 		t.Fatalf("legacy mixed batch was partially consumed: matched=%t calls=%d err=%v", matched, len(calls), err)
 	}

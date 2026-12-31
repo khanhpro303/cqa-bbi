@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Việc nội bộ ít thẻ trùng hơn
+
+- Nhân viên hoặc khách trích dẫn một tin đã có thẻ việc rồi nói tiếp chuyện đó thì bot [ghi chú vào thẻ cũ](/admin/staff-alerts#tin-noi-tiep), không tạo thẻ mới chỉ vì AI chép lệch một chữ.
+- AI đọc được cả tin được trích dẫn và vài tin gần đó, trên nhóm Zalo OA, Zalo cá nhân và Internbot.
+- Không chắc là việc cũ thì bot vẫn tạo thẻ và ghi **Có thể trùng với #mã việc** ở đầu phần chi tiết, nên không sót việc.
+- Quyền, người nhận tin báo và cách chatbot trả lời không đổi.
+
 ## 31/12/2026 · Tin báo lỗi dễ hiểu hơn
 
 - [Tin báo AI gặp trục trặc và tác vụ chạy lỗi](/admin/staff-alerts#tin-bao-loi) ghi **nguyên nhân**, **việc cần làm** và một **mã ngắn cho kỹ thuật**, thay cho nguyên văn lỗi tiếng Anh.

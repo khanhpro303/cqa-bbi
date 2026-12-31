@@ -89,3 +89,17 @@ Nhân viên **trích dẫn (Trả lời)** tin về việc trong chat riêng v�
 **Trong nhóm nội bộ đã bật [Báo tiến độ việc ngay trong nhóm](./dong-nghiep.md#trong-nhom)**, trích dẫn tin việc của bot cũng đổi trạng thái đúng việc và bot trả lời ngay tại nhóm.
 
 **Trong các nhóm khác**, nhân viên trích dẫn một tin gắn với việc để báo tiến độ thì hệ thống ghi vào việc đó. Bot không trả lời trong nhóm và không nhắn riêng cho ai. Tin gọi bot, hoặc tin nhắn khi đang nói chuyện với bot, vẫn được bot trả lời như bình thường.
+
+#### Tin nối tiếp hay việc mới {#tin-noi-tiep}
+
+Khi đọc hội thoại, AI thấy tin mới, tin được trích dẫn, vài tin gần đó và các việc đang mở của cuộc chat, rồi chọn:
+
+| Tin mới | Kết quả |
+|---|---|
+| Trích dẫn tin đã có thẻ, hoặc nêu mã việc, và nói tiếp chuyện đó | Ghi chú vào thẻ cũ |
+| Trích dẫn tin đã có thẻ nhưng nhờ một việc khác | Tạo thẻ mới |
+| Giống một việc đang mở nhưng không có trích dẫn hay mã việc | Tạo thẻ mới, dòng đầu phần chi tiết ghi **Có thể trùng với #mã việc** để nhân viên đối chiếu |
+| Trích dẫn tin của một việc đã đóng mà vẫn cần xử lý | Tạo thẻ mới, có dòng **Có thể trùng với #mã việc** |
+| Chỉ trả lời hay giải thích, không trích dẫn tin có thẻ và không còn việc cần ai làm | Không tạo thẻ |
+
+Khi kênh bật **Báo việc nội bộ mới**, dòng này cũng nằm trong tin báo. Đối chiếu thấy trùng thì hủy thẻ mới, không trùng thì xử lý như việc bình thường. Bot không tự gộp và không tự đóng thẻ. Cách AI phân loại sửa ở prompt **Zalo phân loại và phân công việc nội bộ**.

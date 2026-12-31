@@ -789,9 +789,10 @@ var pickInternalWorkStream = func(ctx context.Context, work models.CustomerCase,
 		log.Printf("[internal-work-alert] stream model unavailable: %v", err)
 		return ""
 	}
+	_, detail := splitRelatedWork(work.Detail)
 	var input strings.Builder
 	fmt.Fprintf(&input, "<viec>\nTên việc: %s\nChi tiết: %s\nTrích tin nhắn: %s\n</viec>\n<luong>\n",
-		UntrustedText(work.Title), UntrustedText(zaloHandoverPhrase(work.Detail, 800)), UntrustedText(zaloHandoverPhrase(work.Evidence, 300)))
+		UntrustedText(work.Title), UntrustedText(zaloHandoverPhrase(detail, 800)), UntrustedText(zaloHandoverPhrase(work.Evidence, 300)))
 	for _, st := range streams {
 		fmt.Fprintf(&input, "%s: %s", st.Key, UntrustedText(st.Name))
 		if d := UntrustedText(st.Description); d != "" {

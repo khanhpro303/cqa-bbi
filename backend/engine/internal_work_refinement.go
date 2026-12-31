@@ -119,6 +119,7 @@ func RefinePendingInternalWork(ctx context.Context) int {
 }
 
 type internalWorkRefinementPlan struct {
+	relatedLine     string // see withRelatedWork; kept when the detail is rewritten
 	rawText         string
 	extractedAction string
 	turn            InternalWorkTurn
@@ -128,10 +129,10 @@ type internalWorkRefinementPlan struct {
 
 func extractInternalWorkRefinementTurn(item models.CustomerCase) internalWorkRefinementPlan {
 	title := strings.TrimSpace(item.Title)
-	detail := strings.TrimSpace(item.Detail)
+	relatedLine, detail := splitRelatedWork(strings.TrimSpace(item.Detail))
 	evidence := strings.TrimSpace(item.Evidence)
 
-	plan := internalWorkRefinementPlan{}
+	plan := internalWorkRefinementPlan{relatedLine: relatedLine}
 	if evidence == "" && detail != "" {
 		if firstLine, rest, ok := strings.Cut(detail, "\n"); ok {
 			firstTrim := strings.TrimSpace(firstLine)
@@ -216,6 +217,7 @@ func refineInternalWorkRecord(ctx context.Context, item models.CustomerCase) (bo
 		return false, nil
 	}
 
+	_, detail := splitRelatedWork(strings.TrimSpace(item.Detail))
 	needDetailFromAI := plan.needsDetail && plan.extractedAction == ""
 	var summary internalWorkCopySummary
 	if ctx.Err() == nil && (plan.needsTitle || needDetailFromAI) {
@@ -235,19 +237,19 @@ func refineInternalWorkRecord(ctx context.Context, item models.CustomerCase) (bo
 
 	switch {
 	case plan.extractedAction != "":
-		updates["detail"] = clipInternalWorkRunes(plan.extractedAction, 4000)
+		updates["detail"] = clipInternalWorkRunes(plan.relatedLine+"\n"+plan.extractedAction, 4000)
 		if strings.TrimSpace(item.Evidence) == "" {
 			updates["evidence"] = clipInternalWorkRunes(plan.rawText, 1000)
 		}
 	case needDetailFromAI && summary.Detail != "" &&
 		normalizeComparableWorkText(summary.Detail) != normalizeComparableWorkText(plan.rawText) &&
 		!looksLikeRawInternalWorkText(summary.Detail, plan.rawText):
-		updates["detail"] = clipInternalWorkRunes(summary.Detail, 4000)
+		updates["detail"] = clipInternalWorkRunes(plan.relatedLine+"\n"+summary.Detail, 4000)
 		if strings.TrimSpace(item.Evidence) == "" {
 			updates["evidence"] = clipInternalWorkRunes(plan.rawText, 1000)
 		}
 	case updates["title"] != nil && strings.TrimSpace(item.Evidence) == "" &&
-		plan.rawText != "" && normalizeComparableWorkText(item.Detail) != normalizeComparableWorkText(plan.rawText):
+		plan.rawText != "" && normalizeComparableWorkText(detail) != normalizeComparableWorkText(plan.rawText):
 		updates["evidence"] = clipInternalWorkRunes(plan.rawText, 1000)
 	}
 
