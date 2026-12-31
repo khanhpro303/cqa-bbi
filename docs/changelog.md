@@ -1,5 +1,14 @@
 # Lịch sử cập nhật
 
+## 31/12/2026 · Giao diện mới cho Phiên agent
+
+- [Agents AI → Phiên agent](/admin/agent-sessions#man-hinh) chia hai cột kín màn hình: danh sách bên trái, nội dung phiên bên phải, mỗi bên cuộn riêng.
+- **Danh sách có ảnh**: phiên trong nhóm hiện ảnh nhóm, phiên nhắn riêng hiện ảnh người yêu cầu, kèm logo kênh. Phiên xếp theo ngày, kéo gần hết thì tự tải tiếp.
+- **Lời gọi công cụ liền nhau gom thành một dòng**, bấm vào để xem từng lời gọi. Phiên đang chạy tự chạy theo bước mới nhất, kéo lên đọc lại thì đứng yên.
+- Kế hoạch và nút **Duyệt và chạy** của tác vụ trình duyệt nằm cố định ở dưới, không bị trôi khi đọc.
+- Trên điện thoại, phiên mở thành một màn hình riêng; quay lại thì danh sách ở đúng chỗ cũ.
+- Quyền xem, dữ liệu đã lưu và cách chatbot trả lời không đổi.
+
 ## 31/12/2026 · Việc nội bộ ít thẻ trùng hơn
 
 - Nhân viên hoặc khách trích dẫn một tin đã có thẻ việc rồi nói tiếp chuyện đó thì bot [ghi chú vào thẻ cũ](/admin/staff-alerts#tin-noi-tiep), không tạo thẻ mới chỉ vì AI chép lệch một chữ.

@@ -58,6 +58,7 @@ func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/agent-sessions", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "r"))
 	write := middleware.RequirePermission(models.PermAIAgentManagement, "w")
 	group.GET("", a.list)
+	group.GET("/photos", a.listPhotos)
 	group.GET("/retention", a.retention)
 	group.PUT("/retention", write, middleware.RequirePermission(models.PermSalesAgentManagement, "w"), a.saveRetention)
 	// A review reads the tenant's prompts and rules, as the prompt preview.

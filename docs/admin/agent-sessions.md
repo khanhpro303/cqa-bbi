@@ -4,12 +4,23 @@ Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận c�
 
 ## Kiểm tra một câu trả lời
 
-1. Lọc nguồn và trạng thái. Tìm theo người hỏi, nhóm, mã khách hoặc một phần nội dung yêu cầu.
-2. Mở đúng thời điểm. Xem agent nào nhận việc, model, kênh, công cụ được gọi và kết quả cuối cùng.
+1. Tìm ở cột trái theo người hỏi, nhóm, mã khách hoặc một phần nội dung yêu cầu. Bấm một trạng thái để lọc; nguồn và agent nằm sau nút bộ lọc.
+2. Mở đúng thời điểm. Phiên mở ở bên phải: agent nào nhận việc, model, kênh, công cụ được gọi và kết quả cuối cùng.
 3. Nếu bot trả lời sai khách hoặc thiếu thông tin, đối chiếu đối tượng và quyền trong phiên với [CRM Khách hàng](/usage/crm) và [bộ điều phối](./agents.md) của kênh.
 4. Với [việc trình duyệt](./browser-tasks.md), đọc kỹ bước đang chờ trước khi duyệt. Đường dẫn cũ `?tab=browser-tasks` cũng mở **Phiên agent**.
 
-**Người yêu cầu** hiện kèm ảnh khi mở phiên: người giao việc trên app thì ảnh hồ sơ của tài khoản, người nhắn trên Zalo thì ảnh nhân viên CQA đang giữ hoặc ảnh Zalo của họ. Chưa có ảnh thì hiện chữ cái đầu tên.
+## Màn hình
+
+- **Danh sách** xếp theo ngày, phiên mới nhất ở trên. Kéo gần hết thì tự tải tiếp. Phiên trong nhóm hiện ảnh nhóm, phiên
+  nhắn riêng hiện ảnh người yêu cầu, kèm logo kênh.
+- **Ảnh** của người giao việc trên app là ảnh hồ sơ tài khoản. Người nhắn trên Zalo là ảnh nhân viên CQA đang giữ hoặc ảnh
+  Zalo của họ. Ảnh nhóm lấy từ kênh, như ở trang **Tin nhắn**. Chưa có ảnh thì hiện chữ cái đầu tên hoặc biểu tượng nhóm.
+- **Nội dung phiên** đọc từ trên xuống. Từ ba lời gọi công cụ liền nhau được gom thành một dòng, bấm vào để xem từng lời gọi.
+  Phiên đang chạy mở ở bước mới nhất và tự chạy theo; kéo lên đọc lại thì màn hình đứng yên.
+- **Khung dưới cùng** luôn thấy được: kế hoạch và việc chờ duyệt của tác vụ trình duyệt. Đây không phải ô chat, không nhắn
+  được cho khách hay agent từ đây.
+- **Điện thoại**: phiên mở thành một màn hình riêng, nút quay lại đưa về đúng chỗ đang đọc trong danh sách.
+- Nút **…** cạnh ô tìm có **Làm mới**, **Cấu hình agent**, **Chọn phiên để xóa**, **Xóa theo bộ lọc** và **Thời gian lưu**.
 
 Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái công cụ. Thiếu nội dung kết quả trên màn hình chưa đủ để kết luận công cụ trả về rỗng.
 
@@ -130,15 +141,15 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
     phiên vẫn còn yêu cầu, kết quả, câu trả lời và báo "đã dọn chi tiết".
   - **Phiên**: giữ `AGENT_SESSION_RUN_RETENTION_DAYS` ngày (mặc định 90,
     không ngắn hơn tầng bước, tối đa 365). Quá hạn thì xóa hẳn.
-- Mỗi tenant chỉnh được 2 số này trên trang (nút **Lưu trữ**, cần quyền ghi
+- Mỗi tenant chỉnh được 2 số này trên trang (**… → Thời gian lưu**, cần quyền ghi
   `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
   Lưu trong `app_settings`, khóa
   `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
 - Bản cấu hình được xóa khi không còn phiên nào trong hạn dùng tới nó.
 - Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
   xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.
-- Xóa tay trên trang: nút xóa trong chi tiết phiên, chọn nhiều phiên rồi
-  **Xóa đã chọn**, hoặc **Xóa theo bộ lọc** (xóa các phiên khớp bộ lọc hiện tại
+- Xóa tay trên trang: nút xóa trong chi tiết phiên, **… → Chọn phiên để xóa**,
+  hoặc **… → Xóa theo bộ lọc** (xóa các phiên khớp bộ lọc hiện tại
   và cũ hơn mốc đã chọn; trang đếm trước rồi mới hỏi xác nhận). Cần quyền ghi
   `ai_agent_management`; phiên của Sales agent cần thêm quyền ghi
   `sales_agent_management`. Mỗi lần xóa ghi vào nhật ký hoạt động
@@ -154,8 +165,11 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   trả `{sessions, next, sources}`. `state`: `active`, `attention`, `done`, `failed`.
 - `GET /api/v1/tenants/:id/agent-sessions/:sessionId` trả `{session, events}`.
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
-- `GET /api/v1/tenants/:id/agent-sessions/:sessionId/requester-photo` trả `{avatar}`: ảnh của
-  người yêu cầu nhắn từ Zalo, rỗng khi không có. Quyền như xem phiên.
+- `GET /api/v1/tenants/:id/agent-sessions/photos` nhận cùng tham số với danh sách, trả
+  `{photos: {"<sessionId>": {requester, group}}, partial}` cho đúng các phiên của trang đó mà người dùng xem được. Chỉ có
+  phiên có ảnh. `partial` là hết giờ khi nhà cung cấp chưa trả lời đủ, nên hỏi lại sau.
+- `GET /api/v1/tenants/:id/agent-sessions/:sessionId/requester-photo` trả `{avatar, group_avatar, partial}`: ảnh của
+  người yêu cầu nhắn từ Zalo và ảnh nhóm, rỗng khi không có. Quyền như xem phiên.
 - `POST /api/v1/tenants/:id/agent-sessions/review` body `{ids}` (tối đa 10) trả
   `{summary, findings: [{cause, title, detail, fix, runs, rule}]}`. 409
   `agent_session_not_reviewable` khi có phiên chưa xong hoặc tác vụ trình duyệt, 409 `ai_not_configured` khi chưa
