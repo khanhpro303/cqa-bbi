@@ -197,6 +197,9 @@ func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldA
 		log.Printf("[action-guard] channel %s: no Zalo warning destination: %v", channel.ID, sendErr)
 		return false
 	}
+	// Kept also when sending used up the time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	recordActionGuardLog(ctx, channel.TenantID, held[0].Check, recipient, body, sendErr)
 	if sendErr != nil {
 		log.Printf("[action-guard] channel %s: Zalo warning failed: %v", channel.ID, sendErr)

@@ -70,3 +70,31 @@ func TestResendingSkipsOtherCustomers(t *testing.T) {
 		t.Errorf("another customer: %v, held %v", err, b.held)
 	}
 }
+
+// Customers the AI holds wait until their message went out, also when the run
+// that was to send it stops halfway.
+func TestStillHeld(t *testing.T) {
+	debt := &models.Campaign{Debt: &models.CampaignDebtConfig{}}
+	seg := models.CampaignSegment{HeldCount: 2, HeldCodes: models.JSONStringSlice{"S084", "S090"}}
+	for name, c := range map[string]struct {
+		campaign  *models.Campaign
+		run       models.CampaignRun
+		held      []string
+		delivered []string
+		cutShort  bool
+		want      string
+		count     int
+	}{
+		"everyone had their turn":            {debt, models.CampaignRun{}, nil, []string{"S084"}, false, "", 0},
+		"held again":                         {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, []string{"S090"}, false, "S084", 1},
+		"held again and cut short":           {debt, models.CampaignRun{HeldCount: 1}, []string{"S084"}, nil, true, "S084 S090", 2},
+		"one sent, one failed":               {debt, models.CampaignRun{}, nil, []string{"S084 - Chợ Bảo Hộ"}, true, "S090", 1},
+		"group message failed":               {&models.Campaign{}, models.CampaignRun{ErrorMessage: "gateway"}, nil, nil, true, "S084 S090", 2},
+		"group message sent without picture": {&models.Campaign{}, models.CampaignRun{ErrorMessage: textSentPrefix + "1/2 image(s) failed"}, nil, nil, true, "", 0},
+	} {
+		b := &campaignBroadcast{campaign: c.campaign, delivered: c.delivered}
+		if count, codes := b.stillHeld(seg, c.run, c.held, c.cutShort); count != c.count || strings.Join(codes, " ") != c.want {
+			t.Errorf("%s: %d %v, want %d %q", name, count, codes, c.count, c.want)
+		}
+	}
+}

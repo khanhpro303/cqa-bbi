@@ -120,8 +120,8 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 		fail("group_customer_code_unavailable")
 		return
 	}
-	if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) != nil {
-		run.Status = "skipped"
+	if err := b.guard(ctx, ActionCampaignBroadcast, group, codes, content); err != nil {
+		skipBroadcast(run, err)
 		return
 	}
 	result, err := sendCampaignOfferPersonal(ctx, CampaignOfferNotice{
@@ -135,7 +135,7 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 	switch result.Status {
 	case CampaignDebtSent:
 		if result.ImagesSent < len(images) {
-			fail(fmt.Sprintf("text sent but %d/%d image(s) failed", len(images)-result.ImagesSent, len(images)))
+			fail(fmt.Sprintf(textSentPrefix+"%d/%d image(s) failed", len(images)-result.ImagesSent, len(images)))
 			return
 		}
 		run.Status, run.SentCount, run.FailCount = "success", 1, 0

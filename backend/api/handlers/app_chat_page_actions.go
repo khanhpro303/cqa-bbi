@@ -496,7 +496,7 @@ var appPageActions = []appPageAction{
 		Done: func(answer appPageRow) string {
 			done := "Đã gửi " + cmp.Or(answer.text("sent"), "0") + " tin, lỗi " + cmp.Or(answer.text("fail"), "0") + " tin."
 			if held := cmp.Or(answer.text("held"), "0"); held != "0" {
-				done += " AI giữ lại " + held + " tin vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Muốn gửi thì vào trang Chiến dịch."
+				done += " AI giữ lại " + held + " tin vì trái với điều đã được dạy hoặc AI chưa kiểm tra được. Lịch một lần thì gửi lại ở trang Chiến dịch, lịch lặp thì lượt sau hỏi lại."
 			}
 			return done
 		},

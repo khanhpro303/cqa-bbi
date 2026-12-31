@@ -25,6 +25,7 @@ export function useWhitelistLink() {
       return (await api.put(url, { user_id: userId })).data
     } catch (err: any) {
       if (err.response?.data?.error !== 'memory_owner_unconfirmed') throw err
+      answerHandover(null) // One question at a time: an unanswered one is taken back.
       const same = await new Promise<boolean | null>(answer => {
         handover.value = { ...names, taught: err.response.data.taught, answer }
       })

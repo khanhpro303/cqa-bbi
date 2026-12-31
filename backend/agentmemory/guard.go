@@ -130,6 +130,12 @@ func actionMemories(ctx context.Context, a engine.ActionCheck) ([]models.AgentMe
 	owned, args := "scope = ?", []any{models.AgentMemoryCompany}
 	for _, v := range responsible {
 		cond, own := ownerSQL(v)
+		if v.UserID == "" {
+			// A record without an account now still looks after its customers:
+			// what was taught on it keeps holding, whoever taught it. Nobody
+			// reads it here: a reason from a personal memory is masked.
+			cond, own = "owner_staff_id IN ?", []any{v.StaffIDs}
+		}
 		owned += " OR (scope = ? AND " + cond + ")"
 		args = append(append(args, models.AgentMemoryPersonal), own...)
 	}

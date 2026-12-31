@@ -50,7 +50,7 @@ Mốc **Bảng kê giao hàng mới** gửi vào một nhóm nội bộ đã xá
 - **Bản nháp** chưa chạy lịch.
 - **Đang chạy** nhận lịch hoặc sự kiện mới.
 - **Tạm dừng** ngừng nhận lượt mới cho tới khi kích hoạt lại.
-- **Đã xong**: bạn kết thúc, hoặc chiến dịch chỉ có lịch một lần đã gửi hết.
+- **Đã xong**: bạn kết thúc, hoặc app tự chuyển khi nhắc nợ, ưu đãi lịch một lần đã gửi hết, hay bạn đã **Gửi ngay** chiến dịch lịch một lần.
 
 Trong **Quản lý chiến dịch**, có thể lọc, tìm kiếm, mở dashboard, gửi ngay, tạm dừng, kích hoạt, sửa hoặc xóa. Chiến dịch chăm sóc theo mốc không có nút gửi ngay vì chỉ chạy theo sự kiện.
 

@@ -314,8 +314,8 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		// (main or reminder) — see applyMentions.
 		tags := b.buildMentionTags(ctx, group, seg)
 		// Last, so that nothing slow stands between it and the send.
-		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) != nil {
-			run.Status = "skipped"
+		if err := b.guard(ctx, ActionCampaignBroadcast, group, codes, content); err != nil {
+			skipBroadcast(&run, err)
 			break
 		}
 		content = applyMentions(content, tags, b.campaign.MentionPlacement, b.campaign.MentionGreeting)
@@ -332,7 +332,7 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 			heldCodes = append(heldCodes, h.Check.CustomerCodes...)
 		}
 	}
-	b.recordHeld(seg, run, heldCodes)
+	b.recordHeld(seg, run, heldCodes, (run.Status == "error" && !completedWithRejectedCodes) || run.ErrorMessage == errOfferDestinationChanged.Error())
 	finished := time.Now()
 	run.FinishedAt = &finished
 	if claimed == nil {
@@ -348,25 +348,55 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	return run, completedWithRejectedCodes
 }
 
-// recordHeld keeps on the segment which of its sends wait for somebody. A run
-// cut short leaves those it did not get to waiting.
-func (b *campaignBroadcast) recordHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string) {
-	count := run.HeldCount
-	if count == 0 && seg.HeldCount > 0 && (run.Status == "error" || run.ErrorMessage == errOfferDestinationChanged.Error()) {
-		count, codes = seg.HeldCount, seg.HeldCodes
-		if b.campaign.Personalized() { // one message for each customer
-			codes = slices.DeleteFunc(slices.Clone(codes), func(c string) bool { return hasCustomerCode(b.delivered, c) })
-			count = len(codes)
-		}
+// skipBroadcast ends the run of a message the guard did not let go.
+func skipBroadcast(run *models.CampaignRun, err error) {
+	run.Status = "skipped"
+	if !errors.Is(err, errSendHeld) {
+		run.ErrorMessage = err.Error()
 	}
+}
+
+// recordHeld keeps on the segment which of its sends wait for somebody: those
+// this run held (codes) and, when it was cut short, those of an earlier run it
+// did not get to.
+func (b *campaignBroadcast) recordHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string, cutShort bool) {
+	count, codes := b.stillHeld(seg, run, codes, cutShort)
 	if count == seg.HeldCount && slices.Equal(codes, []string(seg.HeldCodes)) {
 		return
 	}
-	if err := db.DB.Model(&models.CampaignSegment{}).Where("id = ?", seg.ID).
-		UpdateColumns(map[string]any{"held_count": count, "held_codes": models.JSONStringSlice(codes)}).Error; err != nil {
-		log.Printf("[campaign] %s: record held sends of segment %s: %v", b.campaign.ID, seg.ID, err)
+	held := map[string]any{"held_count": count, "held_codes": models.JSONStringSlice(codes)}
+	result := db.DB.Model(&models.CampaignSegment{}).Where("id = ?", seg.ID).UpdateColumns(held)
+	if result.Error == nil && result.RowsAffected == 0 && seg.RunAt != nil {
+		// Edited during the send: the segment has a new id.
+		result = db.DB.Model(&models.CampaignSegment{}).Where("campaign_id = ? AND group_id = ? AND run_at = ?", seg.CampaignID, seg.GroupID, *seg.RunAt).
+			UpdateColumns(held)
+	}
+	if result.Error != nil {
+		log.Printf("[campaign] %s: record held sends of segment %s: %v", b.campaign.ID, seg.ID, result.Error)
 	}
 }
+
+func (b *campaignBroadcast) stillHeld(seg models.CampaignSegment, run models.CampaignRun, codes []string, cutShort bool) (int, []string) {
+	if !cutShort || seg.HeldCount == 0 {
+		return run.HeldCount, codes
+	}
+	if !b.campaign.Personalized() { // one message for the group
+		if run.HeldCount > 0 || strings.HasPrefix(run.ErrorMessage, textSentPrefix) {
+			return run.HeldCount, codes
+		}
+		return seg.HeldCount, seg.HeldCodes
+	}
+	for _, c := range seg.HeldCodes {
+		if !hasCustomerCode(b.delivered, c) && !hasCustomerCode(codes, c) {
+			codes = append(codes, c)
+		}
+	}
+	return len(codes), codes
+}
+
+// textSentPrefix starts the error of a broadcast whose text went out without
+// all of its images.
+const textSentPrefix = "text sent but "
 
 // createCampaignRow inserts a row that belongs to a campaign. It returns
 // gorm.ErrRecordNotFound when the campaign was deleted meanwhile, for example
@@ -410,7 +440,7 @@ func (b *campaignBroadcast) sendToGroup(ctx context.Context, zaloGroupID, conten
 		}
 	}
 	if len(imgErrs) > 0 {
-		return fmt.Errorf("text sent but %d/%d image(s) failed: %s",
+		return fmt.Errorf(textSentPrefix+"%d/%d image(s) failed: %s",
 			len(imgErrs), len(attachmentIDs), strings.Join(imgErrs, "; "))
 	}
 	return nil
