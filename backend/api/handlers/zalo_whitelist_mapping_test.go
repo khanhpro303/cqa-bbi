@@ -414,7 +414,12 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 // person when they taught the AI on it: the memories follow the person.
 func TestWhitelistHandoverAsksAboutMemoriesMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.UserTenant{}, &models.ZaloWhitelist{}, &models.AgentMemory{}, &models.ManagedInternalWork{},
+	// The members' table first, on its own: with models that point to a user,
+	// gorm makes it from the link alone, without the role.
+	if err := database.AutoMigrate(&models.UserTenant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.AgentMemory{}, &models.ManagedInternalWork{},
 		&models.PersonalZaloIdentityLink{}, &models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}
@@ -428,9 +433,10 @@ func TestWhitelistHandoverAsksAboutMemoriesMySQL(t *testing.T) {
 	for _, row := range []any{
 		&models.User{ID: "lan", Email: "lan@example.test", Name: "Lan"}, &models.User{ID: "hoa", Email: "hoa@example.test", Name: "Hoa"},
 		&models.UserTenant{UserID: "lan", TenantID: tenant, Role: "member"}, &models.UserTenant{UserID: "hoa", TenantID: tenant, Role: "member"},
-		&models.ZaloWhitelist{ID: "wl-new-owner", TenantID: tenant, Name: "Máy công ty 1", ZaloUserID: "31", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
-		&models.ZaloWhitelist{ID: "wl-same", TenantID: tenant, Name: "Máy công ty 2", ZaloUserID: "32", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
-		&models.ZaloWhitelist{ID: "wl-nothing", TenantID: tenant, Name: "Máy công ty 3", ZaloUserID: "33", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		&models.Channel{ID: "oa-handover", TenantID: tenant, ChannelType: "zalo_oa", Name: "Zalo OA", ExternalID: "oa-handover-ext", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		&models.ZaloWhitelist{ID: "wl-new-owner", TenantID: tenant, ChannelID: "oa-handover", Name: "Máy công ty 1", ZaloUserID: "31", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		&models.ZaloWhitelist{ID: "wl-same", TenantID: tenant, ChannelID: "oa-handover", Name: "Máy công ty 2", ZaloUserID: "32", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
+		&models.ZaloWhitelist{ID: "wl-nothing", TenantID: tenant, ChannelID: "oa-handover", Name: "Máy công ty 3", ZaloUserID: "33", Status: "active", UserID: "lan", CreatedAt: now, UpdatedAt: now},
 		memory("mem-new-owner", "wl-new-owner"), memory("mem-same", "wl-same"),
 	} {
 		if err := database.Create(row).Error; err != nil {

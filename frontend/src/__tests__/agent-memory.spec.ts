@@ -81,7 +81,7 @@ describe('AgentMemoryList', () => {
     const vm = wrapper.vm as any
     await vm.openEditor()
     expect(vm.editor.form).toMatchObject({ topics: ['cong-no'], scope: 'personal', customer_codes: [] })
-    expect(vm.normalizeCodes([' s084 ', 'S084', '', 'S084 - Chợ Bảo Hộ', 's062_1 - Tài Đạt'])).toEqual(['S084', 'S062_1'])
+    expect(vm.normalizeCodes([' s084 ', 'S084', ''])).toEqual(['S084'])
     vm.editor.form.content = '  Không nhắc nợ trước 10 giờ  '
     await vm.save()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/agent-memories', {

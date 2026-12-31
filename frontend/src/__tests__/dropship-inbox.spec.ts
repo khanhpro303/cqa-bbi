@@ -40,6 +40,7 @@ function mountDropship() {
       renderStubDefaultSlot: true,
       stubs: {
         ShipmentCard: false,
+        ShipmentDetail: false,
         ConnectionCard: false,
         BookingSummary: false,
         VAutocomplete: SelectStub,
@@ -242,6 +243,8 @@ it('sends a VietQR the AI held only after a person confirms', async () => {
   const wrapper = mountDropship()
 
   try {
+    await flushPromises()
+    await wrapper.get('.shipment-card').trigger('click')
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === 'dropship_send_held_qr')!.trigger('click')
     expect(mocks.post).not.toHaveBeenCalled()
