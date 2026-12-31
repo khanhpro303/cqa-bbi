@@ -104,7 +104,7 @@
     <v-card v-if="tab === 'agents' && canViewAgents" class="cqa-floating" variant="flat" elevation="0" data-testid="panel-agents">
       <div class="cqa-floating-head">
         <p class="flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</p>
-        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" data-guide="agents-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
+        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" :disabled="!loaded" data-guide="agents-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
       </div>
       <AgentDirectory :agents="agents" :loaded="loaded" :teams-of="teamsOfAgent" :channel-avatar-url="channelAvatarUrl" @open="openAgent" />
     </v-card>
@@ -196,6 +196,7 @@
       :shared-rules="sharedRules"
       :builtin-guides="builtinGuides"
       :runtimes="runtimes"
+      :new-agent="newAgent"
       :readonly="!canEditAgent(editingAgentId)"
       :kinds="createKinds"
       :team-names="editingAgentId ? teamsOfAgent(editingAgentId).map(team => team.name) : []"
@@ -237,7 +238,7 @@ import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamBoard from '../components/ai-agents/TeamBoard.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
-import type { Agent, AgentKind, AgentSettings, BuiltinGuide, KnowledgeTag, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
+import type { Agent, AgentKind, AgentSettings, BuiltinGuide, KnowledgeTag, NewAgentRuntime, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
@@ -300,6 +301,7 @@ const catalog = ref<ToolInfo[]>([])
 const sharedRules = ref<ToolRuleRef[]>([])
 const builtinGuides = ref<BuiltinGuide[]>([])
 const runtimes = ref<string[]>(['langflow'])
+const newAgent = ref<NewAgentRuntime>()
 const agents = ref<Agent[]>([])
 const teams = ref<Team[]>([])
 const refreshChannelAvatars = computed(() =>
@@ -460,6 +462,7 @@ async function loadCatalog() {
   sharedRules.value = data.shared_rules || []
   builtinGuides.value = data.builtin_guides || []
   runtimes.value = data.runtimes || ['langflow']
+  newAgent.value = data.new_agent
 }
 async function loadAgents() {
   const { data } = await api.get(`/tenants/${tenantId.value}/ai-agents`)

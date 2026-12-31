@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/workers"
 )
 
 // HealthCheck is one row of the chatbot health report.
@@ -28,6 +30,8 @@ type HealthCheck struct {
 	Detail  string `json:"detail,omitempty"`
 	Fix     string `json:"fix,omitempty"`
 	Channel string `json:"channel,omitempty"`
+	// Provider is the AI vendor a row is about (its logo is shown).
+	Provider string `json:"provider,omitempty"`
 }
 
 // ChannelLangflowReport shows the EFFECTIVE Langflow config a channel uses at
@@ -50,7 +54,8 @@ type channelLangflowMeta struct {
 
 // GetChatbotHealth runs every check the Zalo chatbot depends on and returns a
 // report the admin UI renders as a checklist with a fix hint per failure.
-// Read-only and cheap: Langflow is probed with GET /flows/{id} (no LLM run).
+// Read-only and cheap: a channel is checked for what its agents run on, a flow
+// with GET /flows/{id} and a native agent's model by its saved key (no LLM run).
 func GetChatbotHealth(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	cfg, _ := config.Load()
@@ -80,13 +85,11 @@ func GetChatbotHealth(c *gin.Context) {
 		add(queueHealth(cfg))
 	}
 
-	// 3. Langflow per active Zalo channel, as the worker will resolve it.
+	// 3. What the agents of each active Zalo channel run on, as the worker will
+	// resolve it. Langflow only counts where an agent runs on it.
 	settings := engine.LoadLangflowTenantSettings(tenantID)
 	tenantCfg := engine.ResolveTenantLangflowConfig(settings, cfg)
-	if tenantCfg.APIKeyWarning != "" {
-		add(HealthCheck{Key: "langflow_api_key", Label: "Langflow API key", Status: "warn",
-			Detail: "Không giải mã được API key đã lưu.", Fix: tenantCfg.APIKeyWarning})
-	}
+	usesLangflow := false
 
 	var channels []models.Channel
 	db.DB.Where("tenant_id = ? AND channel_type IN ? AND is_active = true", tenantID, agents.ChatChannelTypes).Find(&channels)
@@ -94,17 +97,7 @@ func GetChatbotHealth(c *gin.Context) {
 		add(HealthCheck{Key: "zalo_channel", Label: "Kênh Zalo", Status: "error", Detail: "Không có kênh Zalo nào đang hoạt động", Fix: "Kết nối kênh Zalo ở trang Kênh."})
 	}
 
-	probed := map[string]engine.FlowCheck{}
-	probe := func(url, key, flow string) engine.FlowCheck {
-		k := url + "|" + key + "|" + flow
-		if r, ok := probed[k]; ok {
-			return r
-		}
-		r := engine.CheckLangflowFlow(ctx, url, key, flow)
-		probed[k] = r
-		return r
-	}
-
+	backends := backendChecker{ctx: ctx, tenantID: tenantID, cfg: cfg, tenant: tenantCfg, probed: map[string]engine.FlowCheck{}}
 	reports := []ChannelLangflowReport{}
 	for _, ch := range channels {
 		var meta channelLangflowMeta
@@ -113,6 +106,11 @@ func GetChatbotHealth(c *gin.Context) {
 		}
 		ov := engine.LangflowOverrides{APIURL: meta.LangflowAPIURL, APIKey: meta.LangflowAPIKey, FlowID: meta.LangflowFlowID, PublicFlowID: meta.LangflowPublicFlowID}
 		eff := engine.ResolveLangflowConfig(ov, settings, cfg)
+		// Personal Zalo turns only run on the AI Engine connection.
+		personal := ch.ChannelType == "personal_zalo_import"
+		if personal {
+			eff = tenantCfg
+		}
 		reports = append(reports, ChannelLangflowReport{ChannelID: ch.ID, ChannelName: ch.Name, AutoReply: channelAutoReplyEnabled(ch), Effective: eff, HasOverride: !ov.IsEmpty()})
 
 		if !channelAutoReplyEnabled(ch) {
@@ -120,42 +118,58 @@ func GetChatbotHealth(c *gin.Context) {
 		}
 
 		// The channel's coordinator needs an agent for customers or staff.
-		staff, staffErr := agents.ChannelPlan(ctx, tenantID, ch.ID, agents.TierPrivate)
-		customer, customerErr := agents.ChannelPlan(ctx, tenantID, ch.ID, agents.TierPublic)
-		if staffErr == nil && customerErr == nil && staff.Mode != agents.ModeAgent && customer.Mode != agents.ModeAgent {
+		// Read with the request's own context: slow probes of the channels
+		// before this one must not make its agents look unreadable.
+		staff, err := agents.ChannelPlan(c.Request.Context(), tenantID, ch.ID, agents.TierPrivate)
+		var customer agents.Plan
+		if err == nil {
+			customer, err = agents.ChannelPlan(c.Request.Context(), tenantID, ch.ID, agents.TierPublic)
+		}
+		if err != nil {
+			add(HealthCheck{Key: "agent", Channel: ch.Name, Label: "Agent trả lời", Status: "error", Detail: "Không đọc được Bộ điều phối của kênh: " + err.Error()})
+		} else if staff.Mode != agents.ModeAgent && customer.Mode != agents.ModeAgent {
 			add(HealthCheck{Key: "agent", Channel: ch.Name, Label: "Agent trả lời", Status: "error", Detail: "Kênh chưa có agent nào nên bot im lặng",
 				Fix: "Mở trang Agents AI, bật Bộ điều phối của kênh và thêm agent vào đó."})
 		}
 
-		for _, agent := range []struct{ typ, label string }{{"private", "Flow nội bộ (nhân viên)"}, {"public", "Flow khách hàng / nhóm"}} {
-			flow, src := eff.FlowFor(agent.typ)
-			r := probe(eff.APIURL, eff.APIKey, flow)
-			h := HealthCheck{Key: "langflow_" + agent.typ, Channel: ch.Name, Label: agent.label}
-			if r.OK {
-				h.Status = "ok"
-				h.Detail = fmt.Sprintf("%s (flow %s, nguồn: %s)", r.Name, flow, sourceLabel(src))
+		onLangflow := false
+		for _, tier := range []struct {
+			name string
+			plan agents.Plan
+		}{{agents.TierPrivate, staff}, {agents.TierPublic, customer}} {
+			rows, langflow := backends.check(tier.plan, tier.name, eff, turnPlace{personal: personal, guests: true})
+			for _, h := range rows {
+				h.Channel = ch.Name
 				add(h)
-				continue
 			}
-			h.Status = "error"
-			h.Detail = fmt.Sprintf("%s — flow %s (nguồn flow: %s, nguồn key: %s)", r.Detail, flow, sourceLabel(src), sourceLabel(eff.APIKeySource))
-			h.Fix = langflowFixHint(r, eff, src)
-			// The worker self-heals to the AI Engine config when a channel
-			// override is rejected; report that as a warning, not an outage.
-			if eff.UsesChannelOverride() && !eff.Equivalent(tenantCfg, agent.typ) {
-				tFlow, _ := tenantCfg.FlowFor(agent.typ)
-				if tr := probe(tenantCfg.APIURL, tenantCfg.APIKey, tFlow); tr.OK {
-					h.Status = "warn"
-					h.Detail += fmt.Sprintf(". Bot đang tự chuyển sang cấu hình AI Engine (%s) nên vẫn trả lời được.", tr.Name)
-				}
-			}
-			add(h)
+			onLangflow = onLangflow || langflow
 		}
-		if !ov.IsEmpty() {
+		usesLangflow = usesLangflow || onLangflow
+		if onLangflow && !personal && !ov.IsEmpty() {
 			add(HealthCheck{Key: "channel_override", Channel: ch.Name, Label: "Cấu hình Langflow cũ trên kênh", Status: "warn",
 				Detail: "Kênh còn lưu Langflow riêng (kiểu cũ). Giá trị này chỉ được dùng khi AI Engine để trống.",
 				Fix:    "Lưu URL, khoá và flow phù hợp trong AI Engines để ưu tiên cấu hình chung."})
 		}
+	}
+
+	// The sales coordinator answers a mission's customer in place of the
+	// channel's agents.
+	if team, ok, err := agents.SalesTeam(c.Request.Context(), tenantID); err != nil {
+		add(HealthCheck{Key: "agent", Channel: agents.SalesTeamName, Label: "Agent trả lời", Status: "error", Detail: "Không đọc được Bộ điều phối bán hàng: " + err.Error()})
+	} else if ok && team.IsActive {
+		if sel, ok := team.Pick(agents.AudienceCustomer); ok {
+			rows, langflow := backends.check(agents.Plan{Mode: agents.ModeAgent, Selection: sel}, agents.TierPublic, tenantCfg, turnPlace{})
+			for _, h := range rows {
+				h.Channel = team.Name
+				add(h)
+			}
+			usesLangflow = usesLangflow || langflow
+		}
+	}
+
+	if usesLangflow && tenantCfg.APIKeyWarning != "" {
+		add(HealthCheck{Key: "langflow_api_key", Label: "Langflow API key", Status: "warn",
+			Detail: "Không giải mã được API key đã lưu.", Fix: tenantCfg.APIKeyWarning})
 	}
 
 	// 4. ERP (Cloudify) — needed for stock/price/order/debt answers.
@@ -179,6 +193,186 @@ func GetChatbotHealth(c *gin.Context) {
 	})
 }
 
+// backendChecker checks what agents run on: a Langflow flow or their own model.
+type backendChecker struct {
+	ctx      context.Context
+	tenantID string
+	cfg      *config.Config
+	// tenant is the AI Engine connection the worker falls back to when it
+	// rejects a channel's own.
+	tenant engine.LangflowConfig
+	probed map[string]engine.FlowCheck
+}
+
+// turnPlace is where the turns of a checked plan come from.
+type turnPlace struct {
+	// personal is a personal Zalo channel, which refuses some flow settings
+	// the OA accepts.
+	personal bool
+	// guests write there: customers nobody has identified. The sales
+	// coordinator only gets customers of a mission.
+	guests bool
+}
+
+func (b backendChecker) probe(lf engine.LangflowConfig, flow string) engine.FlowCheck {
+	k := lf.APIURL + "|" + lf.APIKey + "|" + flow
+	r, ok := b.probed[k]
+	if !ok {
+		r = engine.CheckLangflowFlow(b.ctx, lf.APIURL, lf.APIKey, flow)
+		b.probed[k] = r
+	}
+	return r
+}
+
+// check returns a row for each flow or model that answers the plan's audience
+// on tier, with the agents that run on it, and whether one of them runs on
+// Langflow. A plan without an agent has none.
+func (b backendChecker) check(plan agents.Plan, tier string, lf engine.LangflowConfig, at turnPlace) (rows []HealthCheck, langflow bool) {
+	if plan.Mode != agents.ModeAgent {
+		return nil, false
+	}
+	names := map[string][]string{}
+	var order []string
+	made := map[string]HealthCheck{}
+	see := func(id, name string, row func() HealthCheck) {
+		if _, ok := made[id]; !ok {
+			order = append(order, id)
+			made[id] = row()
+		}
+		names[id] = append(names[id], name)
+	}
+	for _, a := range plan.Selection.Candidates {
+		turn := plan
+		turn.Selection.Agent = a
+		if _, native := turn.NativeRuntime(); native {
+			see("native|"+a.Provider+"|"+a.Model, a.Name, func() HealthCheck { return b.model(a, tier) })
+			continue
+		}
+		langflow = true
+		if refused := personalFlowRefusal(turn, tier, lf); at.personal && refused != "" {
+			see("refused|"+refused, a.Name, func() HealthCheck {
+				h := flowRow(tier)
+				h.Status, h.Detail = "error", refused
+				h.Fix = "Chọn flow cho khách khác flow nội bộ ở trang AI Engine và ở mục Chạy trên của agent, hoặc chuyển agent sang chạy native ở trang Agents AI."
+				return h
+			})
+			continue
+		}
+		flow, src := workers.AgentTurnFlow(turn, lf, tier)
+		see("langflow|"+flow, a.Name, func() HealthCheck { return b.flow(turn, tier, lf, flow, src) })
+		// A guest is answered from documents on the AI Engine's customer flow
+		// and key, never on the agent's own flow or the channel's connection.
+		if tier == agents.TierPublic && at.guests && agents.AnswersFromDocuments(a) {
+			if !engine.GuestKnowledgeConfigured(b.tenant) {
+				see("guest", a.Name, func() HealthCheck {
+					return HealthCheck{Key: "langflow_guest", Label: guestFlowLabel, Status: "warn",
+						Detail: "khách chưa xác thực chưa được trả lời từ tài liệu, vì flow cho khách và khoá Langflow chưa lưu ở AI Engine hoặc flow này trùng flow nội bộ",
+						Fix:    "Lưu khoá Langflow và một flow cho khách khác flow nội bộ ở trang AI Engine, hoặc chuyển agent sang chạy native ở trang Agents AI."}
+				})
+			} else if flow != b.tenant.PublicFlowID || lf.APIURL != b.tenant.APIURL || lf.APIKey != b.tenant.APIKey {
+				see("guest", a.Name, func() HealthCheck {
+					h := b.flow(turn, tier, b.tenant, b.tenant.PublicFlowID, b.tenant.PublicFlowIDSource)
+					h.Key, h.Label = "langflow_guest", guestFlowLabel
+					return h
+				})
+			}
+		}
+	}
+	for _, id := range order {
+		h := made[id]
+		h.Detail = strings.Join(names[id], ", ") + ": " + h.Detail
+		rows = append(rows, h)
+	}
+	return rows, langflow
+}
+
+// personalFlowRefusal says why a personal Zalo turn does not run on Langflow
+// although a flow is set, or "" (the gates of personalZaloAI).
+func personalFlowRefusal(turn agents.Plan, tier string, lf engine.LangflowConfig) string {
+	staff := canonicalAIFlowID(lf.FlowID)
+	own, _ := turn.Flow(lf.PublicFlowID)
+	switch {
+	case tier == agents.TierPublic && strings.TrimSpace(lf.PublicFlowID) == "":
+		return "Zalo cá nhân chưa có flow riêng cho khách ở AI Engine nên không trả lời"
+	case staff == "" && strings.TrimSpace(lf.PublicFlowID) == "":
+		return "Zalo cá nhân không trả lời khi AI Engine chưa có flow nào"
+	case canonicalAIFlowID(lf.PublicFlowID) == staff:
+		return "Zalo cá nhân không trả lời khi flow khách trùng flow nội bộ ở AI Engine"
+	case tier == agents.TierPublic && staff != "" && canonicalAIFlowID(own) == staff:
+		return "Zalo cá nhân không trả lời khi agent cho khách dùng flow nội bộ"
+	}
+	return ""
+}
+
+const guestFlowLabel = "Flow cho khách chưa xác thực"
+
+// flowRow starts the row of a flow that answers tier.
+func flowRow(tier string) HealthCheck {
+	if tier == agents.TierPrivate {
+		return HealthCheck{Key: "langflow_" + tier, Label: "Flow nội bộ (nhân viên)"}
+	}
+	return HealthCheck{Key: "langflow_" + tier, Label: "Flow khách hàng / nhóm"}
+}
+
+// model checks a native agent's model as its runtime resolves it, without
+// calling the provider.
+func (b backendChecker) model(a agents.Agent, tier string) HealthCheck {
+	h := HealthCheck{Key: "native_" + tier, Label: "Model trả lời khách hàng / nhóm", Status: "ok", Provider: a.Provider,
+		Detail: fmt.Sprintf("gọi thẳng %s, model %s. Đã có khoá API (chưa gọi thử).", aiProviderName(a.Provider), a.Model)}
+	if tier == agents.TierPrivate {
+		h.Label = "Model trả lời nhân viên"
+	}
+	if _, err := engine.ResolveTenantAIModel(b.tenantID, b.cfg, a.Provider, a.Model); err != nil {
+		h.Status = "error"
+		h.Detail = fmt.Sprintf("không dùng được %s, model %s (%v)", aiProviderName(a.Provider), a.Model, err)
+		h.Fix = "Kiểm tra khoá của nhà cung cấp ở Cài đặt → Cấu hình AI và model của agent ở trang Agents AI."
+		if key, _, keyErr := engine.TenantProviderCredentials(b.tenantID, b.cfg, a.Provider); keyErr == nil && key == "" {
+			h.Detail = fmt.Sprintf("chưa có khoá API %s nên agent không trả lời được", aiProviderName(a.Provider))
+			h.Fix = "Owner nhập khoá ở Cài đặt → Cấu hình AI, hoặc chọn nhà cung cấp khác cho agent ở trang Agents AI."
+		}
+	}
+	return h
+}
+
+// flow checks the Langflow flow of a turn, whose agent runs on Langflow.
+func (b backendChecker) flow(turn agents.Plan, tier string, lf engine.LangflowConfig, flow, src string) HealthCheck {
+	h := flowRow(tier)
+	r := b.probe(lf, flow)
+	if r.OK {
+		h.Status, h.Detail = "ok", fmt.Sprintf("%s (flow %s, nguồn: %s)", r.Name, flow, sourceLabel(src))
+		return h
+	}
+	h.Status = "error"
+	h.Detail = fmt.Sprintf("%s — flow %s (nguồn flow: %s, nguồn key: %s)", r.Detail, flow, sourceLabel(src), sourceLabel(lf.APIKeySource))
+	h.Fix = langflowFixHint(r, lf, src)
+	// The worker self-heals to the AI Engine config when Langflow rejects a
+	// channel override (not when it cannot be reached, see
+	// engine.IsLangflowConfigError); report that as a warning, not an outage.
+	if (r.Problem == "bad_key" || r.Problem == "flow_missing") && lf.UsesChannelOverride() && !lf.Equivalent(b.tenant, tier) {
+		tFlow, _ := workers.AgentTurnFlow(turn, b.tenant, tier)
+		if tr := b.probe(b.tenant, tFlow); tr.OK {
+			h.Status = "warn"
+			h.Detail += fmt.Sprintf(". Bot đang tự chuyển sang cấu hình AI Engine (%s) nên vẫn trả lời được.", tr.Name)
+		}
+	}
+	return h
+}
+
+// aiProviderName is how the app writes an AI vendor's name.
+func aiProviderName(provider string) string {
+	switch provider {
+	case "claude":
+		return "Claude"
+	case "gemini":
+		return "Gemini"
+	case "openai":
+		return "OpenAI"
+	case "openrouter":
+		return "OpenRouter"
+	}
+	return provider
+}
+
 func sourceLabel(src string) string {
 	switch src {
 	case engine.LangflowSourceChannel:
@@ -187,6 +381,8 @@ func sourceLabel(src string) string {
 		return "AI Engine"
 	case engine.LangflowSourceEnv:
 		return ".env"
+	case workers.FlowSourceAgent:
+		return "flow riêng của agent"
 	default:
 		return "chưa cấu hình"
 	}
@@ -199,6 +395,8 @@ func langflowFixHint(r engine.FlowCheck, eff engine.LangflowConfig, flowSrc stri
 			return "trang AI Engine (giá trị hiện lấy từ cấu hình cũ của kênh; mở kênh và bấm Lưu để xoá)"
 		case engine.LangflowSourceEnv:
 			return "trang AI Engine (giá trị hiện lấy từ .env)"
+		case workers.FlowSourceAgent:
+			return "trang Agents AI, mục Chạy trên của agent"
 		default:
 			return "trang AI Engine"
 		}
@@ -211,7 +409,7 @@ func langflowFixHint(r engine.FlowCheck, eff engine.LangflowConfig, flowSrc stri
 	case "unreachable":
 		return "Không kết nối được Langflow. Kiểm tra Langflow URL ở " + where(eff.APIURLSource) + " và server Langflow."
 	case "not_configured":
-		return "Nhập Langflow URL và Flow ID ở trang AI Engine."
+		return "Nhập Langflow URL và Flow ID ở trang AI Engine, hoặc chuyển agent sang chạy native ở trang Agents AI."
 	default:
 		return "Kiểm tra cấu hình Langflow ở trang AI Engine."
 	}
@@ -240,7 +438,7 @@ func queueHealth(cfg *config.Config) HealthCheck {
 	h.Detail = fmt.Sprintf("%d worker · chờ %d · đang retry %d · thất bại %d", len(servers), info.Pending, info.Retry, info.Archived)
 	switch {
 	case info.Pending > 50:
-		h.Status, h.Fix = "warn", "Hàng đợi đang dồn; kiểm tra Langflow có chậm không."
+		h.Status, h.Fix = "warn", "Hàng đợi đang dồn; kiểm tra Langflow hoặc nhà cung cấp AI có chậm không."
 	case info.Retry > 0:
 		h.Status, h.Fix = "warn", "Có tin đang retry; xem log [zalo-drop]/[worker] để biết lý do."
 	default:

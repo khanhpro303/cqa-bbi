@@ -255,7 +255,7 @@ func ListAIAgentTools(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"tools": agents.Catalog(), "runtimes": agentRuntimes(), "tool_rules": toolRules, "shared_rules": shared,
-		"builtin_guides": agents.BuiltinGuides()})
+		"builtin_guides": agents.BuiltinGuides(), "new_agent": agents.RuntimeForNewAgent(tenantID)})
 }
 
 // visibleAgentTools are the tool names the agent editor offers, for the

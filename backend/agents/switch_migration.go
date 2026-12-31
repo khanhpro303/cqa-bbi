@@ -133,7 +133,8 @@ func ensureAnsweringTeams(tx *gorm.DB, tenantID string) error {
 		if len(missing) == 0 {
 			continue
 		}
-		ids, err := firstAgents(tx, tenantID, "", missing)
+		// The flow that answered keeps answering.
+		ids, err := firstAgents(tx, tenantID, "", missing, langflowRuntime)
 		if err != nil {
 			return err
 		}
@@ -144,5 +145,5 @@ func ensureAnsweringTeams(tx *gorm.DB, tenantID string) error {
 	if hasDefault {
 		return nil
 	}
-	return createDefaultTeam(tx, tenantID, "")
+	return createDefaultTeam(tx, tenantID, "", langflowRuntime)
 }

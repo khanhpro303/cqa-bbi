@@ -62,7 +62,7 @@ func handleZaloOAGuestKnowledge(
 	}
 	key := zaloOAGuestSessionKey(channel.ID, payload.Sender.ID)
 	lockKey := key + ":lock"
-	lockToken, err := waitForZaloSessionLock(ctx, lockKey)
+	lockToken, err := waitForZaloTurnLock(ctx, lockKey)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,18 @@ func handleZaloOAGuestKnowledge(
 	if memoryEnabled && canAnswer {
 		memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
 	}
+	keepLock := func() {}
+	if engine.RunsWithoutLangflow(runner) {
+		// The run may outlast the lock's lease (native.DefaultTurnTimeout).
+		var lockErr error
+		keepLock, lockErr = engine.KeepSessionLock(ctx, lockKey, lockToken)
+		if lockErr != nil && !isLastAttempt(ctx) {
+			return fmt.Errorf("guest session lock not renewed before the agent's run (sender=%s): %w", payload.Sender.ID, lockErr)
+		}
+	}
+	defer keepLock()
 	result, err := engine.RunGuestKnowledgeWithMemory(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, memory, guest.Rules)
+	keepLock()
 	currentSession, _, sessionErr := readZaloOAGuestSession(ctx, key)
 	if sessionErr != nil || currentSession != sessionID {
 		return sessionErr
