@@ -432,7 +432,7 @@ export default {
   ag_tool_email_customer: 'Soạn và gửi mail cho khách',
   ag_tool_help_email_customer: 'AI viết mail gửi tới email của khách trên Cloudify, kèm được file, cả từ Google Drive. Nhân viên đọc và đồng ý trong chat Zalo riêng, hoặc duyệt trên trang việc, thì mới gửi. Cần quyền CRM: sửa.',
   ag_tool_message_customer: 'Gửi và hẹn giờ gửi tin nhắn',
-  ag_tool_help_message_customer: 'Nhân viên nhắn riêng nhờ bot gửi, hẹn giờ, đổi hoặc hủy tin ở trang Tin nhắn; họ đọc và đồng ý thì tin mới đi. Tự có khi họ có quyền Sửa Hội thoại; Zalo công ty cần thêm Nhắn bằng Zalo công ty.',
+  ag_tool_help_message_customer: 'Nhân viên nhắn riêng nhờ bot gửi, hẹn giờ, đổi hoặc hủy tin ở trang Tin nhắn, kể cả trích dẫn một tin rồi nhờ gửi nguyên văn tin đó; họ đọc và đồng ý thì tin mới đi. Tự có khi họ có quyền Sửa Hội thoại; Zalo công ty cần thêm Nhắn bằng Zalo công ty.',
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
   ag_tool_help_search_drive: 'Tìm, đọc ghi chú nội bộ (second brain) trong kho Google Drive. Việc được giao: phần người giao được đọc, ghi chú hạn chế thì chỉ họ và chủ tài khoản xem. Nhân viên chat Zalo riêng: chỉ ghi chú mở cho mọi nhân viên.',
   ag_tool_second_brain_read: 'Đọc second brain',

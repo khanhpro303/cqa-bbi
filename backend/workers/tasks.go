@@ -126,6 +126,9 @@ type ZaloWebhookPayload struct {
 	ResolvedReplies       []engine.ZaloReply            `json:"-"`
 	ResolvedReplyChain    []engine.ZaloReply            `json:"-"`
 	ResolvedReplyMedia    []zaloOAReplyMedia            `json:"-"`
+	// WholeQuotes: this is a staff member's own chat, where they ask for things
+	// to be done with what they quote (engine.ZaloReply.Whole).
+	WholeQuotes bool `json:"-"`
 }
 
 type zaloOAReplyReference struct {
@@ -1018,6 +1021,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if matchedGroup.ZaloGroupID == "" || (hasGroup && groupMember) {
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
+		payload.WholeQuotes = isWhitelisted && !groupEvent
 		replyContext := zaloOAReplyContext(payload)
 
 		// sessionKey is the ACTIVATION/base key: it stores the active session UUID

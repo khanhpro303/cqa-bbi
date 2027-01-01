@@ -209,6 +209,29 @@ func TestZaloOAReplyContextKeepsNewestDirectEdgesWithinBudget(t *testing.T) {
 	}
 }
 
+// In their own chat staff ask for things to be done with what they quote, so the
+// bot reads all of it, and no more of what that one answered.
+func TestZaloOAStaffQuoteIsReadWhole(t *testing.T) {
+	long := strings.Repeat("Mũ đạt chuẩn va đập. ", 80) + "Hết tin."
+	direct := engine.ZaloReply{MessageID: "original", ReplyMessageID: "reply", Text: long}
+	older := engine.ZaloReply{MessageID: "older", ReplyMessageID: "original", Text: strings.Replace(long, "Hết tin", "Hết tin trước", 1)}
+	for name, payload := range map[string]ZaloWebhookPayload{
+		"a chain": {ResolvedReplies: []engine.ZaloReply{direct}, ResolvedReplyChain: []engine.ZaloReply{direct, older}},
+		"one":     {ResolvedReplies: []engine.ZaloReply{direct}},
+	} {
+		if got := zaloOAReplyContext(payload); strings.Contains(got, "Hết tin") {
+			t.Errorf("%s, a customer's = %s", name, got)
+		}
+		payload.WholeQuotes = true
+		if got := zaloOAReplyContext(payload); !strings.Contains(got, "Hết tin.") || strings.Contains(got, "Hết tin trước") {
+			t.Errorf("%s, a staff member's = %s", name, got)
+		}
+		if payload.ResolvedReplies[0].Whole {
+			t.Errorf("%s: the payload was changed", name)
+		}
+	}
+}
+
 func TestZaloOAArchivedReplyMediaReadsWebhookAttachmentShape(t *testing.T) {
 	media := zaloOAArchivedReplyMedia(models.Message{
 		ExternalMessageID: "media", ConversationID: "conversation",

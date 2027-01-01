@@ -54,15 +54,15 @@ var inboxAccountRefusals = map[string]string{
 	inbox.ReasonStaffAccount:   "Hội thoại này nằm trên Zalo riêng của một nhân viên khác, chỉ người đó nhắn được.",
 }
 
-// loadAppPageAccount adds to a conversation whose Zalo it is on now, and why
-// the member cannot write there.
+// loadAppPageAccount adds to a conversation whose Zalo it is on now, why the
+// member cannot write there, and how long a message it takes.
 func loadAppPageAccount(ctx context.Context, call appPageCall) error {
 	var conversation models.Conversation
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", call.ID, call.Person.tenantID).Take(&conversation).Error; err != nil {
 		return err
 	}
 	able := inboxAbility(ctx, call.Person, conversation)
-	call.Row["account"], call.Row["cannot_send"] = able.Account, able.Reason
+	call.Row["account"], call.Row["cannot_send"], call.Row["max_text"] = able.Account, able.Reason, able.MaxText
 	return nil
 }
 

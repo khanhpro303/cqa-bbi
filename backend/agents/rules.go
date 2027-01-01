@@ -160,6 +160,8 @@ var messageTemplates = []string{
 	engine.PromptCustomerEmailReadBack,
 	engine.PromptCustomerMessageReadBack,
 	engine.PromptCustomerMessageCancelReadBack,
+	engine.PromptCustomerMessageLong,
+	engine.PromptCustomerMessageSame,
 	engine.PromptStaffActionReadBack,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,

@@ -463,16 +463,24 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 // all that this message of the person asks for, and any draft of either kind
 // that no answer has shown yet (workers.CustomerEmailChat.Drafted).
 func (c internalNoticeCaller) shownBeside(tx *gorm.DB, readBack string) (bool, error) {
-	var beside []models.CustomerEmail
-	if err := c.drafts(tx).Select("read_back").Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).Find(&beside).Error; err != nil {
-		return false, err
-	}
-	size := personalZaloUTF16Len(readBack)
-	for _, other := range beside {
-		size += personalZaloUTF16Len(workers.CustomerEmailGap + other.ReadBack)
-	}
-	return size <= workers.CustomerEmailTextLimit, nil
+	room, _, err := c.roomBeside(tx)
+	return err == nil && personalZaloUTF16Len(readBack) <= room, err
 }
+
+// roomBeside is the room left in that message, and what else is shown in it.
+func (c internalNoticeCaller) roomBeside(tx *gorm.DB) (room int, beside []models.CustomerEmail, err error) {
+	err = c.drafts(tx).Select("kind", "customer_name", "body", "read_back").
+		Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).Find(&beside).Error
+	room = workers.CustomerEmailTextLimit
+	for _, other := range beside {
+		room -= personalZaloUTF16Len(workers.CustomerEmailGap + other.ReadBack)
+	}
+	return room, beside, err
+}
+
+// draftShortener words a draft in less room than all of it takes, "" when it
+// cannot; beside is what the same answer shows too.
+type draftShortener func(room int, beside []models.CustomerEmail) string
 
 // agreedDraft is the draft a yes names, and what else the chat holds.
 type agreedDraft struct {
@@ -537,8 +545,8 @@ func (c internalNoticeCaller) claimDraft(ctx context.Context, id string, now tim
 // and of the same wish (same) of this one. dropped are those that say something
 // else and were not carried out. done is the same row when this very message
 // agreed to it: it is processed again. full is what to do when the answer has no
-// room for it.
-func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.CustomerEmail, same func(a, b models.CustomerEmail) bool, full string) (done *models.CustomerEmail, dropped []models.CustomerEmail, err error) {
+// room for it, and shorten, if any, could not help.
+func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.CustomerEmail, same func(a, b models.CustomerEmail) bool, shorten draftShortener, full string) (done *models.CustomerEmail, dropped []models.CustomerEmail, err error) {
 	rows := func(tx *gorm.DB) *gorm.DB { return c.drafts(tx).Where("kind IN ?", draftKindOf(row.Kind).kinds) }
 	var confirmed []models.CustomerEmail
 	if err := rows(db.DB.WithContext(ctx)).Where("confirm_turn_id = ? AND status NOT IN ?", c.turnID, []string{models.WorkNoticeDraft, models.WorkNoticeFailed}).
@@ -570,10 +578,19 @@ func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.Customer
 			}
 		}
 		// All that one message of the person asks for is shown in one answer.
-		if beside, err := c.shownBeside(tx, row.ReadBack); err != nil {
+		room, beside, err := c.roomBeside(tx)
+		if err != nil {
 			return err
-		} else if !beside {
-			return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. %s", full)
+		}
+		if personalZaloUTF16Len(row.ReadBack) > room {
+			shorter := ""
+			if shorten != nil {
+				shorter = shorten(room, beside)
+			}
+			if shorter == "" {
+				return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. %s", full)
+			}
+			row.ReadBack = shorter
 		}
 		return tx.Create(&row).Error
 	})

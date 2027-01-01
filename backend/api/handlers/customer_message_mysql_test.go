@@ -61,6 +61,7 @@ func messagesPageChat(t *testing.T, tenant, channel, name string) string {
 // read it, and their yes in a later message does it once.
 func TestCustomerMessageChatMySQL(t *testing.T) {
 	for _, channel := range []string{"zalo_oa", "personal_zalo_import"} {
+		t.Run(channel+" a quoted message", func(t *testing.T) { testCustomerMessageSources(t, channel) })
 		t.Run(channel, func(t *testing.T) {
 			setDongNghiepFixtureEnv(t)
 			f := newDongNghiepFixture(t, channel)

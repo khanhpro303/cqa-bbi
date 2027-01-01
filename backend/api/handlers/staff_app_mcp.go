@@ -310,7 +310,7 @@ func draftStaffAction(ctx context.Context, caller staffAppCaller, tool string, r
 	if until := prepared.ExpiresAt; !until.IsZero() && until.Before(row.ExpiresAt) {
 		row.ExpiresAt = until.UTC()
 	}
-	done, dropped, err := caller.keepDraft(ctx, row, sameStaffAction, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail, tin nhắn), rồi nhắn tiếp để soạn bản này.")
+	done, dropped, err := caller.keepDraft(ctx, row, sameStaffAction, nil, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail, tin nhắn), rồi nhắn tiếp để soạn bản này.")
 	if err != nil {
 		return nil, err
 	}

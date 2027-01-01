@@ -30,6 +30,25 @@ func TestFormatZaloReplyContextKeepsCurrentQuoteInLongTurn(t *testing.T) {
 	}
 }
 
+// A quote that something may be done with is read whole, unless the turn has no
+// room for it; the other quotes stay short.
+func TestFormatZaloReplyContextKeepsWholeQuotes(t *testing.T) {
+	long := strings.Repeat("Mũ đạt chuẩn ", 150) + "hết tin"
+	short := ZaloReply{MessageID: "older", ReplyMessageID: "original", Text: strings.Replace(long, "hết tin", "hết tin cũ", 1)}
+	got := FormatZaloReplyContext(short, ZaloReply{MessageID: "original", ReplyMessageID: "reply", Text: long, Whole: true})
+	if !strings.Contains(got, `trả lời tin gốc "original": `+long+"\n") || strings.Contains(got, "hết tin cũ") {
+		t.Errorf("whole quote = %s", got)
+	}
+	var many []ZaloReply
+	for i := range 8 {
+		many = append(many, ZaloReply{MessageID: "o" + strconv.Itoa(i), ReplyMessageID: "r" + strconv.Itoa(i), Text: long, Whole: true})
+	}
+	got = FormatZaloReplyContext(many...)
+	if len(got) > zaloWholeQuotesBytes+350 || !strings.Contains(got, `"o0"`) || !strings.Contains(got, `"o7": `+long) || !strings.Contains(got, "…") {
+		t.Errorf("%d bytes: %s", len(got), got)
+	}
+}
+
 func TestZaloReplyReferenceOnImportAndReplay(t *testing.T) {
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,

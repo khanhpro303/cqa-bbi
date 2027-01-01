@@ -405,6 +405,7 @@ func zaloOAReplyContext(payload ZaloWebhookPayload) string {
 		var directReplies []engine.ZaloReply
 		for _, reply := range payload.ResolvedReplyChain {
 			if direct[reply.ReplyMessageID+"\x00"+reply.MessageID] {
+				reply.Whole = payload.WholeQuotes
 				directReplies = append(directReplies, reply)
 			} else {
 				prioritized = append(prioritized, reply)
@@ -415,7 +416,11 @@ func zaloOAReplyContext(payload ZaloWebhookPayload) string {
 		prioritized = append(prioritized, directReplies...)
 		return engine.FormatZaloReplyContext(prioritized...) + zaloOAReplyMediaContext(payload.ResolvedReplyMedia)
 	}
-	return engine.FormatZaloReplyContext(payload.ResolvedReplies...)
+	quoted := slices.Clone(payload.ResolvedReplies)
+	for i := range quoted {
+		quoted[i].Whole = payload.WholeQuotes
+	}
+	return engine.FormatZaloReplyContext(quoted...)
 }
 
 // zaloOAReplyMediaContext retains the source message ID and budgets each media

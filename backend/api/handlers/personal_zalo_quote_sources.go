@@ -198,6 +198,8 @@ func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.Per
 	switch row.ContentType {
 	case "", "text", "link":
 		text = row.Content
+	case "rich":
+		text, _ = zaloObjectText(row.Content)
 	case "image":
 		var media struct {
 			Title       string `json:"title"`

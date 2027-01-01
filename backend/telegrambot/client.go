@@ -211,6 +211,8 @@ type Contact struct {
 // TextQuote is the part of the message replied to that was picked.
 type TextQuote struct {
 	Text string `json:"text"`
+	// Manual: the sender picked it. Telegram may add one by itself.
+	Manual bool `json:"is_manual"`
 }
 
 // Origin is where a forwarded message comes from.

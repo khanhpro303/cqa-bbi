@@ -28,7 +28,14 @@ import (
 // buttons of the Messages page, pressed with the same rights, now or at the
 // time they name (app_chat_schedule.go). A Zalo chat has no card to confirm
 // on, so the draft waits for a yes in a later message the way an email to a
-// customer does (customer_email_mcp.go): the app itself shows it, whole.
+// customer does (customer_email_mcp.go): the app itself shows it, whole, but
+// for a long one that is already written somewhere (customerMessageLong).
+
+// customerMessageLong is how a message too long for one Zalo message is agreed
+// to when its words are not the agent's: one they quoted, or one scheduled
+// before. true: by its start, its end and its length; they have all of it in
+// the chat. false: not in Zalo at all, only where it shows whole.
+const customerMessageLong = true
 
 // customerMessageCaller is a verified staff member who may answer customers on
 // the Messages page.
@@ -59,7 +66,8 @@ func customerMessageMCPTool() erpMCPTool {
 				"action":          map[string]any{"type": "string", "enum": []string{"find", "scheduled", "draft", "cancel", "send", "discard"}},
 				"query":           text("Khi find: tên khách hoặc tên nhóm."),
 				"conversation_id": text("Khi draft: hội thoại nhận tin, lấy từ find. Có replaces thì bỏ trống được."),
-				"text":            text("Khi draft: đúng nguyên văn người nhận sẽ đọc, văn bản thường. Có replaces mà nội dung không đổi thì bỏ trống, không chép lại."),
+				"text":            text("Khi draft: đúng nguyên văn người nhận sẽ đọc, văn bản thường. Có source_id thì chỉ là lời nhắn thêm đặt trước tin gốc, không có thì bỏ trống. Có replaces mà nội dung không đổi thì bỏ trống, không chép lại."),
+				"source_id":       text("Khi draft: mã của tin trong chat này cần gửi tiếp nguyên văn: mã tin gốc trong <tin_duoc_tra_loi>, hoặc source_id trong sources của find và scheduled. Ứng dụng tự lấy đủ nội dung tin đó."),
 				"send_at":         text("Khi draft: giờ gửi YYYY-MM-DD HH:MM theo giờ công ty. Bỏ trống là gửi ngay khi họ đồng ý; có replaces thì bỏ trống là giữ giờ cũ."),
 				"replaces":        text("Khi draft: scheduled_id của tin đã hẹn mà tin này thay cho."),
 				"send_now":        map[string]any{"type": "boolean", "description": "Khi draft có replaces: true nếu họ muốn tin đã hẹn đi ngay thay vì chờ giờ."},
@@ -113,6 +121,7 @@ type customerMessageArgs struct {
 	Query          string `json:"query"`
 	ConversationID string `json:"conversation_id"`
 	Text           string `json:"text"`
+	SourceID       string `json:"source_id"`
 	SendAt         string `json:"send_at"`
 	Replaces       string `json:"replaces"`
 	SendNow        bool   `json:"send_now"`
@@ -203,6 +212,13 @@ func findCustomerMessageTargets(ctx context.Context, caller customerMessageCalle
 	if module == "conversations" {
 		answer["note"] = "Chỉ gồm các hội thoại mới nhất khớp query."
 	}
+	sources, err := caller.messageSources(ctx)
+	if err != nil {
+		log.Printf("[customer-message] channel %s: messages to send on: %v", caller.scope.channel.ID, err)
+	}
+	if len(sources) > 0 {
+		answer["sources"], answer["sources_note"] = sources, messageSourcesNote+" Gửi tiếp: truyền source_id khi draft."
+	}
 	return answer, nil
 }
 
@@ -248,6 +264,21 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 		}
 		old = mine[at]
 	}
+	// kept: the words come from where they are kept, not from the agent.
+	kept := args.Action == "cancel" || old.ID != "" && strings.TrimSpace(args.Text) == ""
+	if source := strings.TrimSpace(args.SourceID); args.Action == "draft" && source != "" {
+		original, err := caller.messageSourceText(ctx, source)
+		if err != nil {
+			return nil, err
+		}
+		text, why := withOriginal(args.Text, original)
+		if why != "" {
+			return nil, notDone("%s", why)
+		}
+		// What the agent adds must show, whatever is left out of the original.
+		kept = personalZaloUTF16Len(args.Text) <= customerMessageAdded
+		args.Text = text
+	}
 	action, id, fields := customerMessageRoute(args, old)
 	if id == "" {
 		return nil, notDone("thiếu conversation_id (khi draft) hoặc scheduled_id (khi cancel). Lấy từ action=find hoặc action=scheduled.")
@@ -263,7 +294,10 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	now := dongNghiepClock().UTC().Truncate(time.Millisecond)
 	message := customerMessageOf(prepared, old)
 	readBack := engine.CustomerMessageReadBack(tenantID, message)
-	if size := personalZaloUTF16Len(readBack); size > workers.CustomerEmailTextLimit {
+	var shorten draftShortener
+	if kept {
+		shorten = shortenCustomerMessage(tenantID, message)
+	} else if size := personalZaloUTF16Len(readBack); size > workers.CustomerEmailTextLimit {
 		return nil, notDone("tin dài %d ký tự (gồm nơi nhận và câu hỏi duyệt), quá %d ký tự nên không hiện trọn trong một tin Zalo để duyệt được. Rút gọn, hoặc mời họ gửi ở trang Tin nhắn hay nhờ Hỏi CQA trên app.", size, workers.CustomerEmailTextLimit)
 	}
 	row := models.CustomerEmail{
@@ -275,7 +309,7 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	if until := prepared.ExpiresAt; !until.IsZero() && until.Before(row.ExpiresAt) {
 		row.ExpiresAt = until.UTC()
 	}
-	done, dropped, err := caller.keepDraft(ctx, row, sameCustomerMessage, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn.")
+	done, dropped, err := caller.keepDraft(ctx, row, sameCustomerMessage, shorten, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn, gửi ở trang Tin nhắn hay nhờ Hỏi CQA trên app.")
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +318,7 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	}
 	answer := customerMessageSummary(row)
 	answer["status"] = models.WorkNoticeDraft
-	next := "Chưa làm gì. Hệ thống tự hiện nguyên văn bản này và câu hỏi duyệt ngay dưới câu trả lời của bạn: chỉ viết một câu ngắn, không chép lại tin, không nói là đã gửi, đã hẹn hay đã hủy. Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và draft_id này."
+	next := "Chưa làm gì. Hệ thống tự hiện bản này và câu hỏi duyệt ngay dưới câu trả lời của bạn (tin gốc quá dài thì hiện đoạn đầu, đoạn cuối và số ký tự, khi gửi vẫn đủ nguyên văn): chỉ viết một câu ngắn, không chép lại tin, không nói là đã gửi, đã hẹn hay đã hủy. Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và draft_id này."
 	if len(dropped) > 0 {
 		lines := make([]string, len(dropped))
 		for i, before := range dropped {
@@ -296,6 +330,38 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	answer["next"] = next
 	return answer, nil
 }
+
+// shortenCustomerMessage shows a message whose words are kept elsewhere when
+// the answer has no room for all of it: as the same one that is shown beside
+// it, or by its start and end.
+func shortenCustomerMessage(tenantID string, message engine.CustomerMessage) draftShortener {
+	frame := personalZaloUTF16Len(engine.CustomerMessageReadBack(tenantID, message)) - personalZaloUTF16Len(message.Text)
+	return func(room int, beside []models.CustomerEmail) string {
+		shown := message
+		shown.Text = ""
+		if at := slices.IndexFunc(beside, func(row models.CustomerEmail) bool {
+			return row.Kind == models.CustomerChatMessage && row.Body == message.Text
+		}); at >= 0 {
+			shown.Text = engine.CustomerMessageSameText(tenantID, beside[at].CustomerName, message.Text)
+		} else if customerMessageLong {
+			shown.Text = engine.CustomerMessageLongText(tenantID, message.Text, min(room, customerMessageLongSize)-frame)
+		}
+		text := engine.CustomerMessageReadBack(tenantID, shown)
+		if shown.Text == "" || personalZaloUTF16Len(text) > room {
+			return ""
+		}
+		return text
+	}
+}
+
+const (
+	// customerMessageLongSize leaves room in the answer for what the bot says
+	// itself.
+	customerMessageLongSize = 1500
+	// customerMessageAdded is always within the start that is shown
+	// (engine.CustomerMessageLongText).
+	customerMessageAdded = 200
+)
 
 // sameCustomerMessage reports whether two drafts are one wish, as two cards of
 // the in-app chat are (appChatTools.supersede): on the same thing, for the same
