@@ -191,7 +191,7 @@ func internalNoticeText(ctx context.Context, userID, body string) (string, error
 		from = "Thông báo từ " + name
 	}
 	body = strings.ReplaceAll(strings.ToValidUTF8(body, ""), "\x00", "")
-	return strings.ReplaceAll(from+": "+strings.TrimSpace(body), "[@", "(@"), nil
+	return strings.ReplaceAll(from+": "+strings.TrimSpace(channels.ZaloPlainText(body)), "[@", "(@"), nil
 }
 
 // sendInternalNotice posts the draft the person agreed to in a later message.

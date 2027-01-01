@@ -24,6 +24,7 @@ func TestClearSessionStateCoversAllSidecars(t *testing.T) {
 		PromptDeliveredSuffix,
 		PromptUndeliveredSuffix,
 		CasualStreakSuffix,
+		chatSessionHoldsSuffix,
 	}
 
 	if len(sessionStateSuffixes) != len(allSuffixes) {

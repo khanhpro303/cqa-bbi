@@ -1167,8 +1167,9 @@ export class ZaloAccountPool {
 
   /**
    * Posts the backend's session-close notice in a chat, outside any turn. It
-   * is skipped while a turn for the chat is running or queued (the person is
-   * talking again) and when staff typed in the chat by hand after idleSince.
+   * is skipped while a turn for the chat is running or queued, or the person it
+   * is about is being collected (they are talking again), and when staff typed
+   * in the chat by hand after idleSince.
    * Uses the same rate limiter and echo guards as chatbot replies.
    */
   async sendSessionNotice(accountId: string, input: {
@@ -1176,6 +1177,10 @@ export class ZaloAccountPool {
     threadId: string;
     text: string;
     idleSince?: number;
+    /** Whom the notice is about; in a group without it, anyone who writes there. */
+    senderId?: string;
+    /** Not a goodbye: it may go out while the person's turn is being collected. */
+    whileCollecting?: true;
     /** CQA's signed rule for this notice; asked again right before the send. */
     recheck?: { token: string; textDigest: string };
   }, requestClosed: () => boolean = () => false): Promise<SessionNoticeOutcome> {
@@ -1185,12 +1190,16 @@ export class ZaloAccountPool {
     const ownId = chatbot.guards.ownId;
     if (!this.chatbotAccountMatches(await this.store.getAccount(accountId), ownId) || input.threadId === ownId) return 'unavailable';
     const threadKey = chatbotThreadKey(input.threadType, input.threadId);
+    // A turn may be collected for minutes: only that of the person who would be
+    // told goodbye holds the notice back.
+    const heldBackBy = (collecting: GatewayChatbotTurnRecord) => !input.whileCollecting &&
+      (input.threadType === 'user' || input.senderId === undefined || collecting.message.senderUid === input.senderId);
     const busy = async () => {
       if ([...chatbot.threads.values()].some((active) =>
         active.threadType === input.threadType && active.threadId === input.threadId)) return true;
       return (await this.store.listChatbotTurns(accountId)).some(([, turn]) =>
         turn.message.threadType === input.threadType && turn.message.threadId === input.threadId &&
-        (isQueuedChatbotTurn(turn) || ['captured', 'processing', 'sending'].includes(turn.status)));
+        isOpenChatbotTurn(turn) && (turn.status !== 'collecting' || heldBackBy(turn)));
     };
     const manual = async () => {
       if (input.idleSince === undefined) return false;
@@ -2257,8 +2266,7 @@ export class ZaloAccountPool {
         (total, instance) => total + (instance.chatbot?.threads.size ?? 0),
         0,
       ),
-      queuedChatbotTurns: turns.filter((turn) =>
-        isQueuedChatbotTurn(turn) || ['captured', 'processing', 'collecting', 'sending'].includes(turn.status)).length,
+      queuedChatbotTurns: turns.filter(isOpenChatbotTurn).length,
       unknownChatbotTurns: turns.filter((turn) => turn.status === 'unknown').length,
       failedChatbotTurns: turns.filter((turn) => turn.status === 'failed' || turn.status === 'expired').length,
     };
@@ -2422,6 +2430,11 @@ async function getOwnProfile(
 function chatbotThreadKey(threadType: IncomingGatewayMessage['threadType'], threadId: string, senderUid = ''): string {
   if (threadType === 'group' && senderUid) return `group:${threadId}:${senderUid}`;
   return `${threadType}:${threadId}`;
+}
+
+/** The turn has not ended: it is collected, waits for its place, or runs. */
+function isOpenChatbotTurn(turn: GatewayChatbotTurnRecord): boolean {
+  return isQueuedChatbotTurn(turn) || ['captured', 'processing', 'collecting', 'sending'].includes(turn.status);
 }
 
 function isQueuedChatbotTurn(turn: GatewayChatbotTurnRecord): boolean {

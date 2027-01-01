@@ -24,6 +24,10 @@ type PersonalZaloSessionTimeoutPayload struct {
 	SessionKey        string `json:"session_key"`
 	SessionID         string `json:"session_id"`
 	TimeoutMinutes    int    `json:"timeout_minutes"`
+	// IdleSince is when the person's last message reached CQA, in Unix
+	// milliseconds: whatever staff wrote by hand after it answers the person.
+	// 0 in tasks scheduled before it existed.
+	IdleSince int64 `json:"idle_since,omitempty"`
 }
 
 func NewPersonalZaloSessionTimeoutTask(payload PersonalZaloSessionTimeoutPayload) (*asynq.Task, error) {

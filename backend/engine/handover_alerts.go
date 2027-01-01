@@ -118,7 +118,7 @@ func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 	if a.WorkUpdate && a.WorkSummary != "" {
 		fmt.Fprintf(&b, "Tóm tắt đầu việc: %s\n", a.WorkSummary)
 	}
-	if action := strings.TrimSpace(a.StaffAction); action != "" {
+	if action := strings.TrimSpace(channels.ZaloPlainText(a.StaffAction)); action != "" {
 		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
 	}
 	fmt.Fprintf(&b, "Thời điểm: %s", at.Format("15:04 02/01/2006"))

@@ -120,7 +120,7 @@ var writeFollowUp = func(ctx context.Context, m models.SalesMission, q models.Sa
 	if text == "" {
 		return "", errors.New("empty follow-up")
 	}
-	return text, nil
+	return channels.ZaloPlainText(text), nil
 }
 
 func tenantLocation(tenantID string) *time.Location {
@@ -285,16 +285,17 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 		needsCode = true
 	}
 	loc := tenantLocation(m.TenantID)
+	question := oneLine(channels.ZaloPlainText(q.Question))
 	vars := map[string]string{
 		"ma": q.Code, "nhiem_vu": oneLine(m.Title), "khach": customerText(m.CustomerCode, m.CustomerName),
 		"gia_dang_chao": orderactions.FormatVND(currentOffer(m)), "gia_hoi": orderactions.FormatVND(q.Price),
-		"cau_hoi": oneLine(q.Question), "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
+		"cau_hoi": question, "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
 	}
 	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1 || needsCode}
 	template := engine.PromptSalesMissionQuestion
 	if q.Kind == KindOpening {
 		template = engine.PromptSalesOpeningQuestion
-		vars["ly_do"] = oneLine(q.Question)
+		vars["ly_do"] = question
 		vars["lua_chon"] = optionLines(q.Options)
 	}
 	text := engine.FillMessageTemplate(engine.TaskPromptInstructions(m.TenantID, template), vars, show)

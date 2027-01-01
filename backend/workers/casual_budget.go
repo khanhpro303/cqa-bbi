@@ -11,6 +11,7 @@ import (
 
 	"github.com/hibiken/asynq"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -246,6 +247,7 @@ func parseCasualReply(content string) (string, casualOutcome) {
 	case text == engine.CasualReplyQuiet:
 		return "", casualQuietAck
 	}
+	text = channels.ZaloPlainText(text)
 	if r := []rune(text); len(r) > casualReplyMaxRunes {
 		text = strings.TrimSpace(string(r[:casualReplyMaxRunes-1])) + "…"
 	}

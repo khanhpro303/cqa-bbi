@@ -1025,7 +1025,7 @@ export default {
   session_goodbye: 'Goodbye message',
   session_goodbye_hint: 'Sent when session closes successfully',
   session_timeout: 'Auto-close session timeout (minutes)',
-  session_timeout_default_hint: 'Leave 0 or empty to use the default of {minutes} minutes, counted from the last message of the customer or staff member.',
+  session_timeout_default_hint: 'Leave 0 or empty to use the default of {minutes} minutes, counted from when the bot finished with the last message of the customer or staff member. A session never closes while the bot is waiting for the rest of a message or answering.',
   session_timeout_notice: 'Send a message when the session times out',
   session_timeout_notice_hint: 'Sent when a session closes after the inactivity timeout. Separate from the goodbye message, which is sent when someone types the end keyword. Group assistant mode always closes silently.',
   personal_zalo_session_timeout_notice_hint: 'Sent when a session closes after the inactivity timeout, separate from the goodbye message. Applies to 1:1 chats and customer sessions in groups (at most one message per group); never for staff sessions, in group assistant mode, or after staff replied by hand. Turning this on turns on sessions for 1:1 chats.',

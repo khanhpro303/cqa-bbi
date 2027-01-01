@@ -189,7 +189,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 				!permissions.ToolAllowed("inventory_by_sku") || permissions.ToolAllowed("lookup_debt") {
 				t.Errorf("agent turn permissions = %+v, %v", permissions, err)
 			}
-			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, answer)
+			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, "Dạ **mẫu này** còn hàng ạ.") // Zalo draws no Markdown
 		case "openapi.zalo.me/v3.0/oa/group/message", "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
 				Message struct{ Text string }

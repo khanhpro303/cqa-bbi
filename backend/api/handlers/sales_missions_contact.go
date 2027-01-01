@@ -47,11 +47,9 @@ func sendSalesPersonalZaloText(ctx context.Context, channel models.Channel, thre
 		Status string `json:"status"`
 	}
 	err = personalZaloGatewayJSONContext(ctx, cfg.PersonalZaloGatewayBaseURL, http.MethodPost,
-		"/api/v1/accounts/"+url.PathEscape(account.ID)+"/chatbot/session-notice", map[string]string{
-			"threadType": threadType,
-			"threadId":   threadID,
-			"text":       strings.TrimSpace(text),
-			"idleSince":  idleSince.UTC().Format(time.RFC3339),
+		"/api/v1/accounts/"+url.PathEscape(account.ID)+"/chatbot/session-notice", personalZaloSessionNotice{
+			ThreadType: threadType, ThreadID: threadID, Text: strings.TrimSpace(text),
+			IdleSince: idleSince.UTC().Format(time.RFC3339), WhileCollecting: true,
 		}, &resp)
 	if err != nil {
 		return "", err

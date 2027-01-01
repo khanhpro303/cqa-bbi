@@ -12,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -316,7 +317,7 @@ func runGroupWorkAgent(ctx context.Context, cfg *config.Config, turn groupWorkTu
 		return "", err
 	}
 	if reply := strings.TrimSpace(result.Text); reply != "" {
-		return reply, nil
+		return channels.ZaloPlainText(reply), nil
 	}
 	return "", errors.New("the agent answered nothing")
 }

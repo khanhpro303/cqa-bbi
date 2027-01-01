@@ -83,12 +83,12 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 
 			var text string
 			sendOAText = func(_ context.Context, _ models.Channel, _, _, sent string) error { text = sent; return nil }
-			if asked, err := Ask(t.Context(), tenant, m.ID, AskInput{Question: "Bán không?", Price: 1_450_000}); err != nil || asked.Code != "asked" {
+			if asked, err := Ask(t.Context(), tenant, m.ID, AskInput{Question: "**Bán** không?", Price: 1_450_000}); err != nil || asked.Code != "asked" {
 				t.Fatalf("ask = %+v, %v", asked, err)
 			}
 			var q models.SalesMissionQuestion
 			must(db.DB.Take(&q, "mission_id = ?", m.ID).Error)
-			if strings.Contains(text, "ghi mã "+q.Code) != c.code || q.NeedsCode != c.code {
+			if !strings.Contains(text, "Bán không?") || strings.Contains(text, "ghi mã "+q.Code) != c.code || q.NeedsCode != c.code {
 				t.Errorf("needs the code: %v; the question reads %q", q.NeedsCode, text)
 			}
 			status := func() string {

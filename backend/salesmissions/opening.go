@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/plainerr"
@@ -364,7 +365,7 @@ var writeOpening = func(ctx context.Context, m models.SalesMission, crmGroupID s
 	if text == "" {
 		return "", errors.New("empty opening message")
 	}
-	return text, nil
+	return channels.ZaloPlainText(text), nil
 }
 
 // leaksFloor: text names the floor price while the bot may not offer it yet.

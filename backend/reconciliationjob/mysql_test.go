@@ -61,7 +61,7 @@ func (w *fakeWorld) runner(now time.Time) *Runner {
 		if w.aiFails {
 			return `{"oops":true}`, nil
 		}
-		return "Dạ em chào anh Hùng, BBI gửi anh bảng đối soát tháng 11/2026 ở tin ngay sau ạ.", nil
+		return "Dạ em chào anh Hùng, BBI gửi anh **bảng đối soát tháng 11/2026** ở tin ngay sau ạ.", nil
 	}
 	rn.Personal = func(ctx context.Context, d ZaloDelivery) SendResult {
 		if err := d.Recheck(ctx); err != nil {
@@ -222,7 +222,8 @@ func TestRunnerSendsOncePerRoundMySQL(t *testing.T) {
 	if rows["KH04"].Status != StatusUnconfirmed {
 		t.Fatalf("KH04: %+v", rows["KH04"])
 	}
-	if len(w.sent) != 2 || len(w.sent[0].DeliveryID) != 64 || !strings.Contains(w.sent[0].Message, "Dư nợ cuối kỳ") {
+	if len(w.sent) != 2 || len(w.sent[0].DeliveryID) != 64 || !strings.Contains(w.sent[0].Message, "Dư nợ cuối kỳ") ||
+		!strings.Contains(w.sent[0].Message, "gửi anh bảng đối soát tháng 11/2026 ở tin") {
 		t.Fatalf("sends: %+v", w.sent)
 	}
 	if len(w.asked) != 2 || !strings.Contains(w.asked[0], "Nhắc thanh toán trước ngày 10.") || !strings.HasPrefix(w.asked[0], engine.PromptReconSendZaloAI) {

@@ -105,7 +105,7 @@ func (a assistantProposals) proposeCustomerMessage(ctx context.Context, t models
 	if json.Unmarshal(data, &args) != nil {
 		return agenttask.Proposal{}, notDone("tham số không hợp lệ.")
 	}
-	d := messageProposal{ID: uuid.NewString(), Text: strings.TrimSpace(args.Text)}
+	d := messageProposal{ID: uuid.NewString(), Text: strings.TrimSpace(channels.ZaloPlainText(args.Text))}
 	if d.Text == "" || utf8.RuneCountInString(d.Text) > maxCustomerMessage {
 		return agenttask.Proposal{}, notDone("cần text, tối đa %d ký tự.", maxCustomerMessage)
 	}

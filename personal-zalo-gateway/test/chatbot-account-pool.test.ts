@@ -2027,6 +2027,42 @@ test('a session-close notice is skipped after a manual reply or while the chat i
   assert.equal(sendMessage.mock.callCount(), 1);
 });
 
+test('no goodbye while a turn is being collected, though other notices still go out', { timeout: 5_000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({}));
+  const { account, listener, pool, store } = await connectFixture(t, { ownId: '10001', sendMessage });
+  t.mock.method(globalThis, 'fetch', async () => Response.json(
+    { conversation_defer: { mode: 'chatbot', idle_ms: 210_000, max_wait_ms: 420_000 } }, { status: 202 }));
+  await listener.message(directMessage('7300001', '20003'));
+  const turns = await store.listChatbotTurns(account.id);
+  assert.deepEqual(turns.map(([, turn]) => turn.status), ['collecting']);
+  const health = await pool.healthSnapshot();
+  assert.equal(health.queuedChatbotTurns, 1);
+
+  const goodbye = { threadType: 'user' as const, threadId: '20003', text: 'Hẹn gặp lại' };
+  assert.equal(await pool.sendSessionNotice(account.id, goodbye), 'skipped_busy');
+  assert.equal(sendMessage.mock.callCount(), 0);
+  // Someone else's chat is not held back by it.
+  assert.equal(await pool.sendSessionNotice(account.id, { ...goodbye, threadId: '20004' }), 'sent');
+  // The word that staff will answer cannot wait for the whole turn.
+  assert.equal(await pool.sendSessionNotice(account.id, { ...goodbye, text: 'Nhân viên sẽ trả lời', whileCollecting: true }), 'sent');
+});
+
+test("in a group only the turn of the person it is about holds a goodbye back", { timeout: 5_000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({}));
+  const { account, listener, pool, store } = await connectFixture(t, { ownId: '10001', sendMessage });
+  t.mock.method(globalThis, 'fetch', async () => Response.json(
+    { conversation_defer: { mode: 'chatbot', idle_ms: 210_000, max_wait_ms: 420_000 } }, { status: 202 }));
+  await listener.message(groupMessage('7300002', '20003'));
+  assert.deepEqual((await store.listChatbotTurns(account.id)).map(([, turn]) => turn.status), ['collecting']);
+
+  const goodbye = { threadType: 'group' as const, threadId: '50005', text: 'Hẹn gặp lại' };
+  assert.equal(await pool.sendSessionNotice(account.id, goodbye), 'skipped_busy');
+  assert.equal(await pool.sendSessionNotice(account.id, { ...goodbye, senderId: '20003' }), 'skipped_busy');
+  assert.equal(await pool.sendSessionNotice(account.id, { ...goodbye, senderId: '20004' }), 'sent');
+});
+
 test('a manual reply arriving during the durable notice guard wins the race', { timeout: 5_000 }, async (t) => {
   configureTestChatbot(t);
   const sendMessage = t.mock.fn(async () => ({}));

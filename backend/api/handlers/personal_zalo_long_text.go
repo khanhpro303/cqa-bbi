@@ -13,7 +13,6 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
-	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 // answerPersonalZaloLongText tells a person who trains the vault that their
@@ -65,9 +64,14 @@ func (ai personalZaloAI) answerPersonalZaloLongText(c *gin.Context, ctx context.
 		} else if !approved {
 			return http.StatusNoContent
 		}
+		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
+		if err != nil {
+			return fail("session", err)
+		}
+		defer ai.holdPersonalZaloSession(ctx, session, req, personalZaloLongTextHolder, true).release(ctx)
 		// A colleague may write to this account without the bot: it stays out of
 		// a chat that nobody opened, as with any other message.
-		if open, err := ai.personalZaloChatOpen(ctx, channel, req); err != nil {
+		if open, err := personalZaloChatOpen(ctx, session, req); err != nil {
 			return fail("session", err)
 		} else if !open {
 			return http.StatusNoContent
@@ -88,11 +92,7 @@ func (ai personalZaloAI) answerPersonalZaloLongText(c *gin.Context, ctx context.
 // personalZaloChatOpen reports whether the bot answers in the 1:1 chat of req
 // now: always without an opening keyword, else while a session runs or when the
 // message opens one.
-func (ai personalZaloAI) personalZaloChatOpen(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (bool, error) {
-	session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
-	if err != nil {
-		return false, err
-	}
+func personalZaloChatOpen(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest) (bool, error) {
 	if strings.TrimSpace(strings.ReplaceAll(session.SessionKeyword, ";", "")) == "" || personalZaloMatchesKeyword(req.Text, session.SessionKeyword) {
 		return true, nil
 	}

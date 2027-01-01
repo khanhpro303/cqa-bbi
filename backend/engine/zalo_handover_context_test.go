@@ -7,7 +7,7 @@ import (
 
 func TestZaloHandoverContextKeepsInternalActionOutOfCustomerReply(t *testing.T) {
 	const fallback = "Phản hồi dự phòng."
-	context := parseZaloHandoverContext(`{"topic":"điểm nhận kiện hàng.","staff_action":"Kiểm tra ở kho trước khi hẹn khách. OTP: 123456"}`)
+	context := parseZaloHandoverContext(`{"topic":"**điểm nhận kiện hàng**.","staff_action":"Kiểm tra ở kho trước khi hẹn khách. OTP: 123456"}`)
 	if strings.Contains(context.StaffAction, "123456") || !strings.Contains(context.StaffAction, "Kiểm tra ở kho") {
 		t.Fatalf("unexpected staff action: %q", context.StaffAction)
 	}

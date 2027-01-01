@@ -2,10 +2,7 @@ package handlers
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -116,7 +113,7 @@ func TestPersonalZaloIdleSessionClose(t *testing.T) {
 		t.Fatalf("session TTL=%s, want timeout + 1 minute", ttl)
 	}
 	run := func(id string) int {
-		got, err := closeIdlePersonalZaloSession.Run(t.Context(), client, []string{key}, id, personalZaloTimeoutGrace.Milliseconds()).Int()
+		got, err := closeIdlePersonalZaloSession.Run(t.Context(), client, []string{key}, id, engine.ChatSessionIdleWindow.Milliseconds()).Int()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +166,7 @@ func TestPersonalZaloGoodbyePendingAcrossRetries(t *testing.T) {
 	closedAt := time.Now()
 	closeOnce := func() int {
 		got, err := closeIdlePersonalZaloSession.Run(t.Context(), client, []string{payload.SessionKey, pendingKey},
-			payload.SessionID, personalZaloTimeoutGrace.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
+			payload.SessionID, engine.ChatSessionIdleWindow.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
 			personalZaloGoodbyePendingValue(payload, closedAt)).Int()
 		if err != nil {
 			t.Fatal(err)
@@ -209,6 +206,20 @@ func TestPersonalZaloGoodbyePendingAcrossRetries(t *testing.T) {
 	if claimed, err := claimPersonalZaloGroupTimeoutNotice(t.Context(), other); err != nil || claimed {
 		t.Fatalf("second goodbye in the window: %t %v", claimed, err)
 	}
+	// A goodbye that was not said leaves the group to the next one, but only
+	// its own claim goes back.
+	if err := releasePersonalZaloGroupTimeoutNotice(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, _ := claimPersonalZaloGroupTimeoutNotice(t.Context(), other); claimed {
+		t.Fatal("a session gave back a claim it did not hold")
+	}
+	if err := releasePersonalZaloGroupTimeoutNotice(t.Context(), payload); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := claimPersonalZaloGroupTimeoutNotice(t.Context(), other); err != nil || !claimed {
+		t.Fatalf("goodbye after one that was not said: %t %v", claimed, err)
+	}
 	// The customer writes again: a newer session makes the old goodbye obsolete.
 	if err := client.Set(t.Context(), payload.SessionKey, "s2", 30*time.Second).Err(); err != nil {
 		t.Fatal(err)
@@ -229,8 +240,7 @@ func TestPersonalZaloGoodbyePendingAcrossRetries(t *testing.T) {
 	if still, err := personalZaloGoodbyeStillPending(t.Context(), newer); err != nil || !still {
 		t.Fatalf("the newer session's goodbye: %t %v", still, err)
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{payload.TenantID, payload.ChannelID, payload.AccountExternalID, payload.ThreadID}, "\x00")))
-	_ = client.Del(t.Context(), "personal_zalo_timeout_notice:"+hex.EncodeToString(digest[:])).Err()
+	_ = client.Del(t.Context(), personalZaloGroupTimeoutNoticeKey(payload)).Err()
 }
 
 // The gateway's yes is given once per notice: an attempt whose answer was

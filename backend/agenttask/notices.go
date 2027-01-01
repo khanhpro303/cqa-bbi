@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -411,7 +412,7 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 	switch {
 	case t.Status == WaitingHuman && asks:
 		template, body = engine.PromptMyAssistantAsks, q.Text
-		vars["lua_chon"] = clip(strings.Join(q.Options, " / "), noticeMaxListRunes)
+		vars["lua_chon"] = clip(channels.ZaloPlainText(strings.Join(q.Options, " / ")), noticeMaxListRunes)
 		if q.Until != nil {
 			vars["han"] = tenantTime(t.TenantID, *q.Until)
 		}
@@ -439,7 +440,7 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 	default:
 		return "", nil
 	}
-	body = strings.TrimSpace(body)
+	body = strings.TrimSpace(channels.ZaloPlainText(body)) // the page draws the Markdown
 	write := func(bodyUnits int) string {
 		vars["noi_dung"] = clipUnits(body, bodyUnits)
 		return strings.TrimSpace(engine.FillMessageTemplate(engine.TaskPromptText(t.TenantID, template), vars, show))

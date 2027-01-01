@@ -338,7 +338,8 @@ func TestReplyDoneThatTheAgentDidNotWriteMySQL(t *testing.T) {
 
 				reply := chat.say(t, "97"+quoted, quoted, "Đã xong")
 
-				want := claims(work) + "\n\n" + "Trạng thái trên thẻ lúc này: việc #" + work.DisplayRef() + " đang ở Cần làm.\n" +
+				// Zalo draws no Markdown.
+				want := strings.ReplaceAll(claims(work), "**", "") + "\n\n" + "Trạng thái trên thẻ lúc này: việc #" + work.DisplayRef() + " đang ở Cần làm.\n" +
 					"Việc đã xong thì bạn trả lời (trích dẫn) lại tin báo việc, hoặc đổi trạng thái ở trang Việc nội bộ nhé."
 				if reply != want || chat.status(t, work) != "open" {
 					t.Fatalf("status=%s reply=%q\nwant %q", chat.status(t, work), reply, want)

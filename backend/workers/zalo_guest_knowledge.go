@@ -55,7 +55,7 @@ func handleZaloOAGuestKnowledge(
 	flow engine.LangflowConfig,
 	meta ChannelMetadata,
 	text string,
-) error {
+) (turnErr error) {
 	sentAt, validTime := strictZaloWebhookTime(payload.Timestamp)
 	if db.RedisClient == nil || !validTime || !validZaloOAReplyScope(creds, firstNonBlank(creds.OAId, channel.ExternalID), "", payload) {
 		return nil
@@ -113,10 +113,23 @@ func handleZaloOAGuestKnowledge(
 			return fmt.Errorf("open Zalo OA guest session: %w", err)
 		}
 	case !ending:
-		active, err := db.RedisClient.Expire(ctx, key, ttl).Result()
-		if err != nil || !active {
+		// The session stays open while the bot works on the answer; its
+		// silence starts after that, or after the last try.
+		value := sessionID + ":" + strconv.FormatInt(changedAt, 10)
+		life, err := engine.HoldChatSession(ctx, key, value, payload.Sender.ID, ttl)
+		if err != nil || life.ID != value {
 			return err
 		}
+		defer func() {
+			if turnRunsAgain(ctx, turnErr) {
+				return
+			}
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), zaloSessionReleaseTimeout)
+			defer cancel()
+			if _, err := engine.SettleChatSession(releaseCtx, key, value, payload.Sender.ID, ttl); err != nil {
+				log.Printf("[worker] cannot settle guest session %s: %v", sessionID, err)
+			}
+		}()
 		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
 		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
 	}
@@ -290,6 +303,7 @@ func handleZaloOAGuestKnowledge(
 	if engine.IsZaloQuietReply(reply) {
 		return nil
 	}
+	reply = channels.ZaloPlainText(reply)
 	if reply == "" {
 		reply = botEmptyAnswerMessage
 		imageIDs = nil

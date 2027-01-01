@@ -43,7 +43,11 @@ type assistantChat struct {
 func newAssistantChat(t *testing.T, channel models.Channel) assistantChat {
 	t.Helper()
 	testDB := chatMemoryScopeTestDB(t)
-	if err := testDB.AutoMigrate(&models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{}, &models.AssistantChat{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+	// On its own: next to User, gorm takes user_tenants for a bare join table.
+	if err := testDB.AutoMigrate(&models.UserTenant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := testDB.AutoMigrate(&models.User{}, &models.AITeam{}, &models.AITeamMember{}, &models.AIAgent{}, &models.AIAgentRevision{}, &models.ZaloWhitelist{}, &models.AssistantChat{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
 		t.Fatal(err)
 	}
 	f := assistantChat{db: testDB, tenant: pkg.NewUUID(), staff: pkg.NewUUID(), clerk: pkg.NewUUID(), channel: channel}

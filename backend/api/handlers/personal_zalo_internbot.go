@@ -11,9 +11,9 @@ import (
 	"unicode/utf16"
 
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -181,12 +181,14 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 {
+		holdInternbotCollection(ctx, req, mode)
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 			"mode": "internbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
 			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
 		}})
 		return http.StatusAccepted
 	}
+	defer leaveInternbotSession(ctx, req, mode)
 	if handled, status := ai.handleInternbotProductDefect(c, ctx, originalRequest, mode, identity); handled {
 		return status
 	}
@@ -303,10 +305,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
 	}
 	if !linked && !handover && label != "CASUAL" {
-		scope, err := ai.internbotScope(ctx, channel, req, mode)
+		scope, settle, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
+		defer settle()
 		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, lines))
 		if !req.SentAt.IsZero() {
 			conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
@@ -504,6 +507,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
 		result.reply, recentArrivalImagesRequested = workers.ParseRecentArrivalImageRequest(result.reply)
+		result.reply = channels.ZaloPlainText(result.reply)
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			note := strings.TrimSpace(strings.Join([]string{updateNotes, work.Text}, "\n"))
 			if note == "" {
@@ -630,28 +634,44 @@ func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, 
 	return identity, identity.AgentType == "private", err
 }
 
+// internbotSessionKey names the sender's session with the Internbot, which
+// starts anew when the Internbot is switched on again.
+func internbotSessionKey(req personalZaloChatbotRequest, mode personalZaloInternbotConfig) string {
+	return "internbot:" + mode.Version + ":" + personalZaloSessionKey(req)
+}
+
+// internbotScope names the conversation that the Internbot answers in and holds
+// the sender's session for it. The caller calls settle when the answer is done.
 func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
-	mode personalZaloInternbotConfig) (string, error) {
-	base := "internbot:" + mode.Version + ":" + personalZaloSessionKey(req)
+	mode personalZaloInternbotConfig) (scope string, settle func(), err error) {
+	base := internbotSessionKey(req, mode)
 	session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if db.RedisClient == nil {
 		if session.Managed || req.ThreadType == personalZaloThreadGroup {
-			return "", errors.New("Redis is required for Internbot session expiration")
+			return "", nil, errors.New("Redis is required for Internbot session expiration")
 		}
-		return personalZaloSessionFlowScope(req, base), nil
+		return personalZaloSessionFlowScope(req, base), func() {}, nil
 	}
 	ttl := time.Duration(session.SessionTimeoutMinutes) * time.Minute
-	id, err := db.RedisClient.GetEx(ctx, base, ttl).Result()
-	if errors.Is(err, redis.Nil) {
-		id, err = replacePersonalZaloSession(ctx, base, ttl)
+	life, err := engine.HoldChatSession(ctx, base, "", personalZaloTurnHolder, ttl)
+	if err == nil && life.ID == "" {
+		if life.ID, err = replacePersonalZaloSession(ctx, base, ttl); err == nil {
+			_, err = engine.HoldChatSession(ctx, base, life.ID, personalZaloTurnHolder, ttl)
+		}
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return personalZaloSessionFlowScope(req, base+":"+id), nil
+	return personalZaloSessionFlowScope(req, base+":"+life.ID), func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), personalZaloSessionReleaseTimeout)
+		defer cancel()
+		if _, err := engine.SettleChatSession(ctx, base, life.ID, personalZaloTurnHolder, ttl); err != nil {
+			log.Printf("[internbot] channel %s: cannot settle the session: %v", req.ChannelID, err)
+		}
+	}, nil
 }
 
 // formatPersonalZaloInternbotDraft fills the tenant's frame (edited in AI
@@ -695,7 +715,7 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 	// limit, shared when the frame repeats it.
 	vars := map[string]string{
 		"nhom": source, "khach": sender, "gio": req.SentAt.In(location).Format("15:04"),
-		"tin_nhan": customerMessage, "viec_can_lam": staffAction,
+		"tin_nhan": customerMessage, "viec_can_lam": channels.ZaloPlainText(staffAction),
 	}
 	show := map[string]bool{"neu_can_nhan_vien": handover}
 	if simulated == "" {

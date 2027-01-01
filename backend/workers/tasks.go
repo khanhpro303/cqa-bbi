@@ -336,6 +336,12 @@ func isLastAttempt(ctx context.Context) bool {
 	return retried >= maxRetry
 }
 
+// turnRunsAgain reports whether asynq will run the task again after it ended
+// with err.
+func turnRunsAgain(ctx context.Context, err error) bool {
+	return err != nil && !errors.Is(err, asynq.SkipRetry) && !isLastAttempt(ctx)
+}
+
 // quietGroupCasualTurn reports whether a turn is small talk inside a Zalo
 // group, which the bot ignores instead of warning and ending the session.
 func quietGroupCasualTurn(intent, zaloGroupID string) bool {
@@ -1030,6 +1036,29 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// disagree on the exact key. For 1:1 chats, and for groups when the feature
 		// is off, workKey == sessionKey (byte-identical to the previous behaviour).
 		workKey := engine.BuildSessionKey(matchedChannel.ID, payload.Sender.ID, matchedGroup.ZaloGroupID)
+		// Group assistant mode: the bot reads the whole customer group and
+		// answers only when needed (group_assistant.go).
+		groupAssistant := groupAssistantOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode)
+		// An open session stays open from here on, while this message waits for
+		// the turn before it, is collected and is answered.
+		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
+		session := zaloSessionHold{client: asynqClient, ttl: sessionTTL,
+			timeout: SessionTimeoutPayload{
+				SessionKey: sessionKey, TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
+				ZaloUserID: payload.Sender.ID, ZaloGroupID: matchedGroup.ZaloGroupID,
+				TimeoutMessage: meta.SessionTimeoutMessage, Quiet: groupAssistant || !oaTimeoutNoticeOn(meta),
+			},
+			collection: func(sessionID string) string {
+				return zaloTurnCollectionKey(matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, payload.Sender.ID, sessionID)
+			},
+		}
+		collectedIn := ""
+		if payload.CollectedTurn {
+			collectedIn = payload.CollectedSessionID
+		}
+		if _, err := session.hold(ctx, collectedIn); err != nil {
+			return err
+		}
 		liveHandoverEligible := zaloOALiveWorkEligible(payload.SignatureVerified, isCustomer, isWhitelisted,
 			matchedGroup.ZaloGroupID, groupMember)
 		staffHandoverEligible := false
@@ -1169,9 +1198,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return work.Reply(confirmed, fallback)
 		}
 
-		// Group assistant mode: the bot reads the whole customer group and
-		// answers only when needed (group_assistant.go).
-		groupAssistant := groupAssistantOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode)
 		groupName, groupRole := groupSpeaker(isCustomer, whitelistRec.Name, customerRec.Name)
 		botAccountMentioned := false
 		staffRequestText := messageText
@@ -1236,10 +1262,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			var err error
 			lockToken, err = waitForZaloTurnLock(ctx, lockKey)
 			if err != nil {
+				// The session stays held: a turn of the same sender has the lock,
+				// and lets go of it.
 				return err
 			}
 			defer engine.ReleaseSessionLock(ctx, lockKey, lockToken)
 		}
+		// Under the lock still: the sender's next turn may be waiting for it.
+		defer func() { session.release(ctx, turnRunsAgain(ctx, taskErr)) }()
 		// Replay protection must happen after the per-session lock, but before
 		// any classifier, case, work, or alert side effect.  The shared helper
 		// claims the turn even when this message has no native mentions.
@@ -1544,14 +1574,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
-		// Check session
-		var activeSessionID string
-		if db.RedisClient != nil {
-			var err error
-			activeSessionID, err = db.RedisClient.Get(ctx, sessionKey).Result()
-			if err != nil && !errors.Is(err, redis.Nil) {
-				return fmt.Errorf("read current Zalo session: %w", err)
-			}
+		// Check session: the turn before this one may have closed or replaced it.
+		activeSessionID, err := session.hold(ctx, collectedIn)
+		if err != nil {
+			return err
 		}
 		// A delayed collected turn belongs to the exact session in which its
 		// source bubbles arrived. Never reopen a closed session or carry it into
@@ -1878,7 +1904,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
-		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		saysGoodbye := matchesSessionKeyword(userText, meta.SessionEndKeyword)
 		if saysGoodbye && isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			agenttask.EndChat(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser))
@@ -1952,23 +1977,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return err
 			}
 			activeSessionID = sessionID
+			if _, err := session.hold(ctx, activeSessionID); err != nil {
+				return err
+			}
 			switch {
 			case opened && start == zaloSessionManual:
-				if asynqClient != nil {
-					timeoutTask, err := NewSessionTimeoutTask(SessionTimeoutPayload{
-						SessionKey:     sessionKey,
-						SessionID:      activeSessionID,
-						TenantID:       matchedChannel.TenantID,
-						ChannelID:      matchedChannel.ID,
-						ZaloUserID:     payload.Sender.ID,
-						ZaloGroupID:    matchedGroup.ZaloGroupID,
-						TimeoutMessage: meta.SessionTimeoutMessage,
-						Quiet:          groupAssistant || !oaTimeoutNoticeOn(meta),
-					})
-					if err == nil {
-						_, _ = asynqClient.Enqueue(timeoutTask, asynq.ProcessIn(time.Duration(meta.SessionTimeout)*time.Minute))
-					}
-				}
 				// Record the trigger message; the welcome sent with this ctx
 				// lands in the same chat-memory session.
 				ctx = startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
@@ -1996,8 +2009,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case opened && start == zaloSessionAssistant:
 				log.Printf("[group-assistant] opened session %s for group %s", activeSessionID, matchedGroup.ZaloGroupID)
 			}
-			// Automatic starts process this same turn. The normal keep-alive
-			// below schedules the idle timeout.
+			// Automatic starts process this same turn.
 		}
 
 		// Images: the tenant's AI model reads what the customer sent, and the
@@ -2101,28 +2113,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		// Keep session alive
-		if db.RedisClient != nil {
-			db.RedisClient.Expire(ctx, sessionKey, sessionTTL)
-		}
-		if asynqClient != nil {
-			timeoutTask, err := NewSessionTimeoutTask(SessionTimeoutPayload{
-				SessionKey:     sessionKey,
-				SessionID:      activeSessionID,
-				TenantID:       matchedChannel.TenantID,
-				ChannelID:      matchedChannel.ID,
-				ZaloUserID:     payload.Sender.ID,
-				ZaloGroupID:    matchedGroup.ZaloGroupID,
-				TimeoutMessage: meta.SessionTimeoutMessage,
-				Quiet:          groupAssistant || !oaTimeoutNoticeOn(meta),
-			})
-			if err == nil {
-				_, _ = asynqClient.Enqueue(timeoutTask, asynq.ProcessIn(time.Duration(meta.SessionTimeout)*time.Minute))
-			}
-		}
-
 		// A tag with no accompanying question is the account-level equivalent of
-		// an opening keyword. It uses the common keep-alive above, then returns the
+		// an opening keyword. Like one, it opens or keeps the session and gets the
 		// configured welcome before any draft handling, classifier or model call.
 		if botAccountMentioned && userText == "" {
 			if err := adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, meta.SessionWelcomeMessage); err != nil {
@@ -2442,7 +2434,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				// A turn that will run again records its case or hands
 				// over then: only its last attempt falls back to staff.
-				if taskErr != nil && !errors.Is(taskErr, asynq.SkipRetry) && !isLastAttempt(ctx) {
+				if turnRunsAgain(ctx, taskErr) {
 					return
 				}
 				bg := context.WithoutCancel(ctx)
@@ -4087,6 +4079,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = engine.ZaloProductRequestReply(replyText, savedProductRequest)
 		}
 		modelAnswers := replyText == modelReplyText
+		if !action && !permissionHandover { // else it is ours, and may be an order to confirm as it was staged
+			replyText = channels.ZaloPlainText(replyText)
+		}
 		if !action && !permissionHandover && !caseState.Recorded && replyText != botEmptyAnswerMessage && strings.TrimSpace(replyText) != "" {
 			// What the agent says about a work, beside how its card stands.
 			if status := engine.QuotedWorkStatus(ctx, matchedChannel.TenantID, quotedWorks); status != "" {
@@ -4354,7 +4349,7 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			return fmt.Errorf("failed to get session TTL: %w", err)
 		}
 
-		if ttl > zaloOAIdleCloseWindow {
+		if ttl > engine.ChatSessionIdleWindow {
 			log.Printf("[worker] session %s was extended (remaining TTL: %v), skipping timeout", payload.SessionID, ttl)
 			return nil
 		}
@@ -5343,10 +5338,6 @@ redis.call('DEL', unpack(KEYS))
 return 1
 `)
 
-// zaloOAIdleCloseWindow: a session with more time left than this was
-// extended by a newer message and is not idle.
-const zaloOAIdleCloseWindow = 65 * time.Second
-
 // closeIdleZaloOASession reports whether it closed the session, with its
 // flow state. A group's session is shared by its members; with per-sender
 // sessions (perSenderGroup) each member's flow state hangs off its own key,
@@ -5363,7 +5354,7 @@ func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string, p
 		}
 		keys = append(keys, sidecars...)
 	}
-	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, keys, sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
+	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, keys, sessionID, engine.ChatSessionIdleWindow.Milliseconds()).Int()
 	return n == 1, err
 }
 

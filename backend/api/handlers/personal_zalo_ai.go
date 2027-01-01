@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
@@ -25,6 +26,10 @@ type personalZaloAI struct {
 	cfg         *config.Config
 	scoped      *engine.LangflowClient
 	settingKeys []string
+	// queue takes what is due in a chat later: the idle check of its session
+	// and the word that staff will answer. nil without Redis, and in previews,
+	// which are no chat.
+	queue *asynq.Client
 }
 
 func newPersonalZaloAI(cfg *config.Config) personalZaloAI {

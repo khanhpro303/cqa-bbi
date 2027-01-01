@@ -103,7 +103,7 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	}
 	ask := func(id string) {
 		t.Helper()
-		if _, err := f.store.Ask(t.Context(), f.tenant, id, AgentActor(helper.ID), Question{Kind: AskQuestion, Text: "Lấy kho nào?", Options: []string{"Quận 7", "Thủ Đức"}}, time.Hour); err != nil {
+		if _, err := f.store.Ask(t.Context(), f.tenant, id, AgentActor(helper.ID), Question{Kind: AskQuestion, Text: "Lấy **kho nào**?", Options: []string{"**Quận 7**", "Thủ Đức"}}, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
