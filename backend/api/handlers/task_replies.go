@@ -529,7 +529,7 @@ var replyCodes = map[string]string{
 	inbox.CodeQuota:          "đã hết lượt nhắn cho khách này",
 	inbox.CodeFile:           "kênh không nhận loại file này",
 	inbox.CodeFileLarge:      "file quá nặng",
-	inbox.CodeNoAccess:       "kênh không còn cho CQA gửi tin, cần kết nối lại",
+	inbox.CodeNoAccess:       "Pancake không nhận token của trang này, chủ workspace cần lưu lại Page access token (Messenger: Chất lượng CSKH › Phân loại › Pancake; Instagram, Shopee: cài đặt kênh ở trang Kênh chat)",
 	inbox.CodeNoPermission:   "người giao việc không còn quyền nhắn bằng tài khoản này",
 }
 

@@ -249,7 +249,7 @@ describe('words for an agent never reach the customer', () => {
 
 describe('a message that did not go out', () => {
   const state = (item: Partial<OutgoingMessage>, over: object = {}) => mount(SendState, {
-    props: { item: { id: 'o1', client_id: 'x', text: 'Chào', content_type: 'text', attachments: [], status: 'failed', created_at: '', ...item }, app: 'Zalo', mine: true, canSend: true, ...over },
+    props: { item: { id: 'o1', client_id: 'x', text: 'Chào', content_type: 'text', attachments: [], status: 'failed', created_at: '', ...item }, app: 'Zalo', channelType: 'zalo_oa', mine: true, canSend: true, ...over },
     global: { plugins: [i18n], stubs: { VIcon: true } },
   })
   const does = (wrapper: ReturnType<typeof state>) => [wrapper.find(find('send-again')).exists(), wrapper.find(find('send-discard')).exists()]
@@ -266,6 +266,19 @@ describe('a message that did not go out', () => {
     expect(does(unsure)).toEqual([true, false])
     expect(does(state({ status: 'unknown' }))).toEqual([true, true])
     expect(does(state({}, { mine: false }))).toEqual([false, false])
+  })
+
+  it('sends the owner to where the refused token of this channel is kept', () => {
+    const refused = (channelType: string) => state({ error: 'no_access' }, { channelType }).text()
+    expect(refused('facebook')).toContain('Chất lượng CSKH › Phân loại › Pancake')
+    for (const type of ['instagram', 'shopee']) {
+      expect(refused(type)).toContain('trang Kênh chat')
+      expect(refused(type)).not.toContain('Chất lượng CSKH')
+    }
+    for (const type of ['facebook', 'instagram', 'shopee']) expect(refused(type)).toContain('Page access token')
+    // The other reasons are the same on every channel, and a new one is still words.
+    expect(state({ error: 'channel_off' }, { channelType: 'facebook' }).text()).toContain('Kênh đang tắt.')
+    expect(state({ error: 'not_known_yet' }, { channelType: 'facebook' }).text()).toContain('Kênh không nhận tin này.')
   })
 })
 

@@ -3,12 +3,15 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -94,12 +97,34 @@ func SavePancakePageToken(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "configuration unavailable"})
 		return
 	}
-	if err := pancakelabels.SavePageToken(db.DB.WithContext(c.Request.Context()), channel, body.Token, cfg.EncryptionKey); err != nil {
+	token := strings.TrimSpace(body.Token)
+	if err := pancakelabels.CheckToken(token); err != nil {
+		pancakeLabelError(c, err)
+		return
+	}
+	if token != "" && !pancakeTakesPageToken(c, channel, token) {
+		return
+	}
+	if err := pancakelabels.SavePageToken(db.DB.WithContext(c.Request.Context()), channel, token, cfg.EncryptionKey); err != nil {
 		pancakeLabelError(c, err)
 		return
 	}
 	db.LogActivity(channel.TenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "pancake_labels.page_token_saved", "channel", channel.ID, "", "", c.ClientIP())
-	c.JSON(http.StatusOK, gin.H{"has_page_token": body.Token != ""})
+	c.JSON(http.StatusOK, gin.H{"has_page_token": token != ""})
+}
+
+// pancakeTakesPageToken tries a Page's token before it replaces the stored one,
+// as is done for a Page of another platform. When it is not taken, it has
+// answered.
+func pancakeTakesPageToken(c *gin.Context, channel models.Channel, token string) bool {
+	refused, err := askPancakeForPage(c, channel.ChannelType, channels.PancakeCredentials{PageID: channel.ExternalID, PageToken: token})
+	switch {
+	case refused:
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Chưa lưu: Pancake không nhận token này cho Fanpage %s. Lấy Page access token của đúng Fanpage này ở Pancake → Cài đặt → Công cụ, không dùng User access token.", channel.Name)})
+	case err != nil:
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Chưa lưu: chưa hỏi được Pancake để thử token. Hãy thử lại sau ít phút."})
+	}
+	return err == nil
 }
 
 func pancakeClient(c *gin.Context, channel models.Channel) (*pancake.Client, bool) {

@@ -182,8 +182,9 @@
                     class="min-width-0 flex-grow-1"
                     :label="t('quality_pancake_page_token')"
                     :hint="draftData?.has_page_token ? t('quality_pancake_token_saved') : t('quality_pancake_page_token_hint')"
+                    :error-messages="tokenErrors.page"
                     persistent-hint
-                    :disabled="saving"
+                    :disabled="saving || savingToken === 'page'"
                     variant="outlined"
                     density="compact"
                   />
@@ -206,8 +207,9 @@
                     class="min-width-0 flex-grow-1"
                     :label="t('quality_pancake_user_token')"
                     :hint="draftData?.connection?.has_user_token ? t('quality_pancake_token_saved') : t('quality_pancake_user_token_hint')"
+                    :error-messages="tokenErrors.user"
                     persistent-hint
-                    :disabled="saving"
+                    :disabled="saving || savingToken === 'user'"
                     variant="outlined"
                     density="compact"
                   />
@@ -483,6 +485,8 @@ const policyBaseline = ref('')
 const pageTokenInput = ref('')
 const userTokenInput = ref('')
 const savingToken = ref<'' | 'page' | 'user'>('')
+// Why a token was not saved, beside its field until the next try.
+const tokenErrors = ref({ page: '', user: '' })
 const draftLoading = ref(false)
 const refreshingCatalog = ref(false)
 const saving = ref(false)
@@ -512,6 +516,7 @@ function invalidateActions() {
   refreshingCatalog.value = false
   syncing.value = false
   savingToken.value = ''
+  tokenErrors.value = { page: '', user: '' }
 }
 
 const isViewingCurrent = computed(() =>
@@ -706,6 +711,7 @@ async function saveToken(kind: 'page' | 'user') {
   if (!value || (kind === 'page' && !targetChannel)) return
   const sequence = ++actionSequence.token
   savingToken.value = kind
+  tokenErrors.value = { ...tokenErrors.value, [kind]: '' }
   try {
     const path = kind === 'page'
       ? `/tenants/${targetTenant}/pancake-labels/${targetChannel}/token`
@@ -718,7 +724,7 @@ async function saveToken(kind: 'page' | 'user') {
     await loadDraftData(false)
   } catch (error: any) {
     if (disposed || sequence !== actionSequence.token || props.tenantId !== targetTenant || draftSource.value !== targetSource || (kind === 'page' && draftChannelId.value !== targetChannel)) return
-    emit('notify', error?.response?.data?.error || t('quality_pancake_token_error'), 'error')
+    tokenErrors.value = { ...tokenErrors.value, [kind]: error?.response?.data?.error || t('quality_pancake_token_error') }
   } finally {
     if (sequence === actionSequence.token) savingToken.value = ''
   }
@@ -799,6 +805,8 @@ async function saveAndApply() {
   }
   saving.value = true
   drawerError.value = ''
+  tokenErrors.value = { page: '', user: '' }
+  let token: '' | 'page' | 'user' = '' // the one being saved
   const targetTenant = props.tenantId
   const targetChannel = draftChannelId.value
   const targetSource = draftSource.value
@@ -808,15 +816,18 @@ async function saveAndApply() {
   const policySaved = Boolean(targetChannel && isPolicyDirty.value)
   try {
     if (targetUserToken) {
+      token = 'user'
       await api.put(`/tenants/${targetTenant}/pancake-labels/connection`, { token: targetUserToken })
       if (disposed || props.tenantId !== targetTenant || draftSource.value !== targetSource || draftChannelId.value !== targetChannel) return
       userTokenInput.value = ''
     }
     if (targetPageToken) {
+      token = 'page'
       await api.put(`/tenants/${targetTenant}/pancake-labels/${targetChannel}/token`, { token: targetPageToken })
       if (disposed || props.tenantId !== targetTenant || draftSource.value !== targetSource || draftChannelId.value !== targetChannel) return
       pageTokenInput.value = ''
     }
+    token = ''
     if (policySaved) {
       await api.put(`/tenants/${targetTenant}/${targetApiBase}/${targetChannel}/policy`, {
         enabled: draftPolicyEnabled.value,
@@ -836,6 +847,7 @@ async function saveAndApply() {
     if (disposed || props.tenantId !== targetTenant || draftSource.value !== targetSource || draftChannelId.value !== targetChannel) return
     const msg = error?.response?.data?.error || t('quality_meta_save_error')
     drawerError.value = msg
+    if (token) tokenErrors.value = { ...tokenErrors.value, [token]: msg }
     emit('notify', msg, 'error')
   } finally {
     saving.value = false

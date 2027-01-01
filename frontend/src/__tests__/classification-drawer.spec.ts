@@ -116,15 +116,15 @@ const SwitchStub = defineComponent({
   ]),
 })
 const TextFieldStub = defineComponent({
-  props: ['modelValue', 'label', 'disabled'],
+  props: ['modelValue', 'label', 'disabled', 'errorMessages'],
   emits: ['update:modelValue'],
-  setup: (props, { emit, attrs }) => () => h('input', {
+  setup: (props, { emit, attrs }) => () => [h('input', {
     ...attrs,
     'aria-label': props.label,
     value: props.modelValue ?? '',
     disabled: Boolean(props.disabled),
     onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
-  }),
+  }), props.errorMessages ? h('div', { role: 'alert' }, props.errorMessages) : null],
 })
 const TooltipStub = defineComponent({
   props: ['text', 'disabled'],
@@ -637,6 +637,79 @@ describe('Classification button and side drawer', () => {
     await flushPromises()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-one/pancake-labels/page-a/token', { token: 'secret-page-token' })
     expect(wrapper.find('#classification-drawer').exists()).toBe(false)
+  })
+
+  it('keeps a refused Page token and the reason in view until another is saved', async () => {
+    const { wrapper } = mountServiceQuality('vi')
+    await flushPromises()
+    await wrapper.get('.sq-classify-btn').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.get('#classification-drawer')
+    await drawer.findAll('select')[0]!.setValue('page-a')
+    await drawer.get('button[data-value="pancake"]').trigger('click')
+    await flushPromises()
+    const field = drawer.findAll('input[type="password"]')[0]!
+    const save = () => drawer.get('.token-save').trigger('click').then(() => flushPromises())
+
+    await field.setValue('wrong-token')
+    mocks.put.mockRejectedValueOnce({ response: { status: 400, data: { error: 'Chưa lưu: Pancake không nhận token này' } } })
+    await save()
+    expect(drawer.text()).toContain('Chưa lưu: Pancake không nhận token này')
+    expect((field.element as HTMLInputElement).value).toBe('wrong-token')
+
+    await field.setValue('right-token')
+    mocks.put.mockResolvedValueOnce({ data: { has_page_token: true } })
+    await save()
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/tenant-one/pancake-labels/page-a/token', { token: 'right-token' })
+    expect(drawer.text()).not.toContain('Chưa lưu: Pancake không nhận token này')
+    expect((field.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('takes nothing more into a token field while that token is being tried', async () => {
+    const { wrapper } = mountServiceQuality('vi')
+    await flushPromises()
+    await wrapper.get('.sq-classify-btn').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.get('#classification-drawer')
+    await drawer.findAll('select')[0]!.setValue('page-a')
+    await drawer.get('button[data-value="pancake"]').trigger('click')
+    await flushPromises()
+    const [page, user] = drawer.findAll('input[type="password"]').map(field => field.element as HTMLInputElement)
+    await drawer.findAll('input[type="password"]')[0]!.setValue('slow-token')
+    let answer = (_: unknown) => {}
+    mocks.put.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    await drawer.get('.token-save').trigger('click')
+    expect([page!.disabled, user!.disabled]).toEqual([true, false])
+    answer({ data: { has_page_token: true } })
+    await flushPromises()
+    expect(page!.disabled).toBe(false)
+  })
+
+  it('tells by the field which token the whole form could not save, and no longer the reason before', async () => {
+    const { wrapper } = mountServiceQuality('vi')
+    await flushPromises()
+    await wrapper.get('.sq-classify-btn').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.get('#classification-drawer')
+    await drawer.findAll('select')[0]!.setValue('page-a')
+    await drawer.get('button[data-value="pancake"]').trigger('click')
+    await flushPromises()
+    const [page, user] = drawer.findAll('input[type="password"]')
+    const byField = () => drawer.findAll('.pancake-tokens [role="alert"]').map(alert => alert.text())
+
+    await page!.setValue('wrong-token')
+    mocks.put.mockRejectedValueOnce({ response: { status: 400, data: { error: 'Token sai' } } })
+    await drawer.get('.token-save').trigger('click')
+    await flushPromises()
+    expect(byField()).toEqual(['Token sai'])
+
+    // The user token is stored, the Page token is not: the form stays open with the one that is left.
+    await user!.setValue('user-token')
+    mocks.put.mockResolvedValueOnce({ data: { has_user_token: true } }).mockRejectedValueOnce({ response: { status: 502, data: { error: 'Chưa hỏi được Pancake' } } })
+    await drawer.findAll('.classification-drawer-footer button').find(button => button.text() === 'Lưu')!.trigger('click')
+    await flushPromises()
+    expect(byField()).toEqual(['Chưa hỏi được Pancake'])
+    expect([page, user].map(field => (field!.element as HTMLInputElement).value)).toEqual(['wrong-token', ''])
   })
 
   it('refreshes catalog & metrics, starts sync with capturing_intake timer cleanup, and ignores stale source responses', async () => {
