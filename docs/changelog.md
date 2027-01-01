@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Mở hội thoại nguồn từ bảng Kanban việc nội bộ
+
+- **Nút [Mở hội thoại nguồn](/usage/internal-work)** trong chi tiết việc nay bấm được cả khi mở việc từ bảng Kanban. Trước đây chỉ bấm được khi mở từ **Danh sách**.
+- Người không có quyền xem Tin nhắn không còn thấy nút này trên bảng Kanban, giống bên Danh sách. Không có quyền mới.
+
 ## 01/01/2027 · AI tự đặt hạn cho việc nội bộ
 
 - **Việc không ai nói hạn vẫn có hạn**: AI chọn mức gấp, hệ thống tính giờ theo [lịch làm việc](/usage/general-settings#lich-lam-viec). Áp dụng cho việc bot ghi từ chat, việc giao qua Đồng nghiệp, Hỏi CQA, Telegram và nút **Gợi ý hạn** ở form Tạo việc. Hạn có nhãn **AI đề xuất** kèm lý do.

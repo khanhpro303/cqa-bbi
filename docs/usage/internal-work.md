@@ -16,6 +16,7 @@ Người nhận phải là thành viên workspace và có danh tính Zalo đủ 
 
 - **Kanban** có các trạng thái Cần làm, Đang làm, Đã xong và Đã hủy. Có thể tìm, lọc theo phạm vi, người phụ trách và việc quá hạn.
 - **Danh sách** phù hợp khi cần xem chi tiết, lịch sử, tệp đính kèm và nguồn hội thoại.
+- Ở cả hai cách xem, mở chi tiết việc rồi bấm **Mở hội thoại nguồn** để tới đúng tin nhắn đã tạo ra việc. Nút chỉ hiện với người có quyền xem [Tin nhắn](/usage/messages).
 
 Chủ workspace và quản trị viên có thể thêm, đổi tên, đổi màu, sắp xếp hoặc xóa cột. Mỗi cột vẫn thuộc một trong bốn trạng thái chuẩn. Kéo thẻ sang cột khác trạng thái sẽ cập nhật trạng thái việc.
 

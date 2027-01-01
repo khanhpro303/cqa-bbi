@@ -49,8 +49,12 @@
         v-show="internalWorkView === 'board'"
         :tenant-id="tenantId"
         :can-delete="isAdmin"
+        :can-open-source="canMessages"
         :deleted-case-id="workDeletedFromList"
+        :deleted-session-id="deletedSessionId"
         @deleted="workDeletedFromBoard = $event"
+        @open-session="openSessionById"
+        @open-conversation="openConversation"
       >
         <template #view-switch>
           <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary" class="internal-work-view-switch">
