@@ -35,6 +35,11 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	if console.Source != agentsession.SourceConsole {
 		t.Fatalf("console meta = %+v", console)
 	}
+	// What the person wrote and the work's own name come with the turn.
+	asked := AgentRunMeta(agentsession.WithAsk(context.Background(), " FF800 còn không? ", "Tồn FF800"), token, agentsession.Meta{Brief: "<tin_nhom>"})
+	if asked.Ask != "FF800 còn không?" || asked.Title != "Tồn FF800" || asked.Brief != "<tin_nhom>" || meta.Ask != "" || meta.Title != "" {
+		t.Fatalf("asked meta = %+v", asked)
+	}
 	// Two turns signed alike in the same second stay two sessions.
 	again, err := SignPermissionToken(GroupPermissionContext{TenantID: "t1", AgentType: "public"}, "01234567890123456789012345678901")
 	if err != nil {

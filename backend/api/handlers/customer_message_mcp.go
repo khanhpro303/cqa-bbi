@@ -430,6 +430,12 @@ func (c internalNoticeCaller) pointingAt(tx *gorm.DB, before models.CustomerEmai
 	}), err
 }
 
+// A receipt or approval may have arrived since pointingAt read this draft.
+func dropUnshownDependentDraft(rows *gorm.DB, id string) (bool, error) {
+	gone := rows.Where("id = ? AND status = ? AND shown_at IS NULL", id, models.WorkNoticeDraft).Delete(&models.CustomerEmail{})
+	return gone.RowsAffected == 1, gone.Error
+}
+
 // sameCustomerMessage reports whether two drafts are one wish, as two cards of
 // the in-app chat are (appChatTools.supersede): on the same thing, for the same
 // time and in place of the same message.
@@ -548,10 +554,13 @@ func discardCustomerMessage(ctx context.Context, caller customerMessageCaller, i
 	}
 	var lines []string
 	for _, other := range lost {
-		if err := caller.messages(db.DB.WithContext(ctx)).Where("id = ?", other.ID).Delete(&models.CustomerEmail{}).Error; err != nil {
+		removed, err := dropUnshownDependentDraft(caller.messages(db.DB.WithContext(ctx)), other.ID)
+		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, customerMessageLine(other))
+		if removed {
+			lines = append(lines, customerMessageLine(other))
+		}
 	}
 	if len(lines) > 0 {
 		answer["dropped_not_sent"] = lines

@@ -8,6 +8,7 @@ type BrowserTask struct {
 	AgentID      string `gorm:"size:36;not null"`
 	CreatedBy    string `gorm:"size:36;not null"`
 	Runtime      string `gorm:"size:32;not null"`
+	Title        string `gorm:"size:255;not null;default:''"` // the AI's short name of Goal, empty until it has one
 	Goal         string `gorm:"type:text;not null"`
 	EntryURL     string `gorm:"type:text;not null"`
 	Origins      []byte `gorm:"type:json"` // websites approved during the task

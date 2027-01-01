@@ -168,7 +168,7 @@ useStickToEnd(
 /* AgentSessionsPanel shows it where the run takes the place of the list. */
 .sd-back { display: none; flex: none; }
 .sd-name { flex: 1; min-inline-size: 0; }
-.sd-title { margin: 0; overflow: hidden; font-size: 1rem; font-weight: 650; line-height: 1.35; letter-spacing: normal; text-overflow: ellipsis; white-space: nowrap; }
+.sd-title { display: -webkit-box; margin: 0; overflow: hidden; font-size: 1rem; font-weight: 650; line-height: 1.35; letter-spacing: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .sd-sub { display: flex; gap: 0 12px; overflow: hidden; color: var(--cqa-muted); font-size: 0.7813rem; line-height: 1.5; white-space: nowrap; }
 .sd-sub > * { flex: none; }
 .sd-sub > .sd-agent { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }

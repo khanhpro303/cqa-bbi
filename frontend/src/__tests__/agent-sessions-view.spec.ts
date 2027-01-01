@@ -62,6 +62,19 @@ function serve(rows: AgentSession[], photos: Record<string, { requester?: string
   })
 }
 const askedPhotos = () => mocks.get.mock.calls.filter(([url]) => String(url).endsWith('/agent-sessions/photos'))
+type Measure = (entries: { contentRect: { width: number } }[]) => void
+/** Says how wide the page is to everything that measures itself (the panel, the list). */
+function stubWidth() {
+  const told = new Set<Measure>()
+  vi.stubGlobal('ResizeObserver', class {
+    tell: Measure
+    constructor(tell: Measure) { this.tell = tell; told.add(tell) }
+    observe() {}
+    unobserve() {}
+    disconnect() { told.delete(this.tell) }
+  })
+  return (width: number) => told.forEach(tell => tell([{ contentRect: { width } }]))
+}
 const mountPanel = () => shallowMount(AgentSessionsPanel, { props: { tenantId: 'tenant-1', agents: [], canEdit: true }, global: panelGlobal })
 
 beforeEach(() => {
@@ -170,6 +183,21 @@ describe('the list', () => {
     expect(row.text()).toContain('Nhóm Đại lý A')
     expect(row.findAll('img').map(img => img.attributes('src'))).toEqual(expect.arrayContaining([zaloFace, groupFace]))
     wrapper.unmount()
+  })
+
+  it('keeps the highlight on the open row when names wrap at another width', async () => {
+    const measured = stubWidth()
+    serve([session()])
+    mocks.route.value.query = { session: 'run:abc' }
+    const wrapper = mountPanel()
+    await flushPromises()
+    const row = wrapper.find('[data-testid="session-run:abc"]').element.parentElement!
+    Object.defineProperty(row, 'offsetHeight', { configurable: true, value: 97 })
+    measured(900)
+    await nextTick()
+    expect((wrapper.find('.sl-mark').element as HTMLElement).style.height).toBe('97px')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 
   it('asks for the photos of a page once, with the filters of the list', async () => {
@@ -424,13 +452,7 @@ describe('opening a run', () => {
   })
 
   it('takes the place of the list on every phone width and where both do not fit', async () => {
-    let measured: (width: number) => void = () => {}
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(tell: (entries: { contentRect: { width: number } }[]) => void) { measured = width => tell([{ contentRect: { width } }]) }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    })
+    const measured = stubWidth()
     serve([session()])
     const wide = mountPanel()
     await flushPromises()
@@ -472,13 +494,7 @@ describe('opening a run', () => {
   })
 
   it('leaves the keyboard where someone writes when the page narrows', async () => {
-    let measured: (width: number) => void = () => {}
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(tell: (entries: { contentRect: { width: number } }[]) => void) { measured = width => tell([{ contentRect: { width } }]) }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    })
+    const measured = stubWidth()
     serve([session()])
     mocks.route.value.query = { session: 'run:abc' }
     const wrapper = mount(AgentSessionsPanel, {

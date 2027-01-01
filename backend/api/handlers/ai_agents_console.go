@@ -327,6 +327,7 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if input == "" {
 		input = message
 	}
+	ctx = agentsession.WithAsk(ctx, message, "")
 	finish := func(res agents.RunResult, source string, err error) (agents.RunResult, string, error) {
 		if trace := agentConsoleTraceForTurn(&scope); err == nil && trace != nil && !trace.receiptRead.Load() {
 			res.Text = workers.EnforceArrivalHandover(ctx, message, res.Text, &scope, permission, agentToken)

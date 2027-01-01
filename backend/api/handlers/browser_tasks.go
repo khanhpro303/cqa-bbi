@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/browseragent/playwright"
@@ -113,6 +115,17 @@ func (a BrowserTaskAPI) create(c *gin.Context) {
 		browserTaskError(c, err)
 		return
 	}
+	agentsession.NameLater(func(ctx context.Context, name agentsession.Namer) {
+		title := name(ctx, agentsession.NameRequest{TenantID: tenant, Ask: task.Goal, Meta: agentsession.Meta{
+			Source: SourceBrowser, RequesterID: task.CreatedBy, AgentID: agent.ID, AgentKey: agent.Key,
+		}})
+		if title == "" {
+			return // the task is listed by the start of its goal
+		}
+		if err := a.Store.Name(ctx, tenant, task.ID, title); err != nil {
+			log.Printf("[browser-task] name task %s: %v", task.ID, err)
+		}
+	})
 	// A failed enqueue is recovered from the queued MySQL row by the worker.
 	if a.Enqueue != nil {
 		_ = a.Enqueue(ctx, tenant, task.ID)

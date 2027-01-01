@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,7 +71,7 @@ func (p browserSessions) List(ctx context.Context, v agentsession.Viewer, q agen
 		return nil, err
 	}
 	db := p.api.Store.DB.WithContext(ctx).Model(&models.BrowserTask{}).
-		Select("id", "agent_id", "created_by", "runtime", "goal", "status", "entry_url", "error_code", "tokens", "created_at", "updated_at").
+		Select("id", "agent_id", "created_by", "runtime", "title", "goal", "status", "entry_url", "error_code", "tokens", "created_at", "updated_at").
 		Where("tenant_id = ?", v.TenantID)
 	if visible != nil {
 		db = db.Where("agent_id IN ?", visible)
@@ -90,7 +91,7 @@ func (p browserSessions) List(ctx context.Context, v agentsession.Viewer, q agen
 	}
 	if text := strings.TrimSpace(q.Text); text != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%"
-		db = db.Where("goal LIKE ? OR entry_url LIKE ?", like, like)
+		db = db.Where("title LIKE ? OR goal LIKE ? OR entry_url LIKE ?", like, like, like)
 	}
 	db = q.Before.After(db, SourceBrowser)
 	var rows []models.BrowserTask
@@ -212,7 +213,7 @@ func (p browserSessions) Get(ctx context.Context, v agentsession.Viewer, id stri
 
 func browserSession(t models.BrowserTask) agentsession.Session {
 	s := agentsession.Session{
-		ID: t.ID, Source: SourceBrowser, Runtime: t.Runtime, Status: browserStatus(t.Status), Title: agentsession.TitleOf(t.Goal),
+		ID: t.ID, Source: SourceBrowser, Runtime: t.Runtime, Status: browserStatus(t.Status), Title: agentsession.TitleOf(cmp.Or(t.Title, t.Goal)),
 		Error: t.ErrorCode, Agent: agentsession.AgentRef{ID: t.AgentID}, Works: []agentsession.Work{},
 		Target: &agentsession.Target{URL: t.EntryURL}, StartedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}

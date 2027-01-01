@@ -115,7 +115,7 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			_, prompt = engine.AddOrderLookupInstruction("", prompt, &scope, false)
 			_, prompt = engine.AddDebtLookupInstruction("", prompt, &scope, false)
 		}
-		ctx = agentsession.WithSource(ctx, agentsession.SourceTask)
+		ctx = agentsession.WithAsk(agentsession.WithSource(ctx, agentsession.SourceTask), t.Goal, agentTaskOwnTitle(t))
 		res, err := rt.Run(ctx, agents.RunInput{
 			Agent: agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
 			Input: turn.Input, SystemPrompt: prompt, PermissionToken: permission,
@@ -362,6 +362,15 @@ func (n agentTaskNames) sees(root models.AgentTask) bool {
 	return (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) || agenttask.DataVisible(root, n.viewerHas)
 }
 
+// agentTaskOwnTitle is the name a task was given; "" when its title is only the
+// request's own first line.
+func agentTaskOwnTitle(t models.AgentTask) string {
+	if strings.HasPrefix(t.Goal, strings.TrimSuffix(t.Title, "…")) {
+		return ""
+	}
+	return t.Title
+}
+
 // restrictedView is a tree for a colleague who may not see its data: the
 // task as it was given, and how it goes. What someone asks their own
 // assistant is theirs too: of that, only the task's name is left, none when it
@@ -371,10 +380,7 @@ func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
 	v := n.view(root)
 	v.Result, v.Error, v.Question, v.Restricted = "", "", nil, true
 	if root.OwnerUserID != "" && root.OwnerUserID != n.viewer {
-		if strings.HasPrefix(root.Goal, strings.TrimSuffix(root.Title, "…")) {
-			v.Title = ""
-		}
-		v.Goal, v.Expected, v.Inputs = "", "", nil
+		v.Title, v.Goal, v.Expected, v.Inputs = agentTaskOwnTitle(root), "", "", nil
 	}
 	if root.ConversationID != "" {
 		v.Title, v.Goal, v.Expected, v.Inputs = "", "", "", nil

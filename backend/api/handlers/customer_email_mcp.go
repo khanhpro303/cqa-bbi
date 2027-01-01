@@ -584,10 +584,13 @@ func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.Customer
 					return err
 				}
 				for _, other := range lost {
-					if err := rows(tx).Where("id = ?", other.ID).Delete(&models.CustomerEmail{}).Error; err != nil {
+					removed, err := dropUnshownDependentDraft(rows(tx), other.ID)
+					if err != nil {
 						return err
 					}
-					dropped = append(dropped, other)
+					if removed {
+						dropped = append(dropped, other)
+					}
 				}
 			}
 		}

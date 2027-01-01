@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -249,9 +250,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	nativeStock.ID, nativeStock.TenantID = "agent-kho", group.TenantID
 	members = []models.AIAgent{nativeStock, staff}
 	runtime := &recordingRuntime{text: "Dạ mẫu này còn 2 đôi ạ."}
-	recorded := ""
+	recorded, asked := "", ""
 	runtime.onRun = func(ctx context.Context) {
-		recorded = engine.AgentRunMeta(ctx, runtime.inputs[len(runtime.inputs)-1].PermissionToken, agentsession.Meta{}).Setup
+		meta := engine.AgentRunMeta(ctx, runtime.inputs[len(runtime.inputs)-1].PermissionToken, agentsession.Meta{})
+		recorded, asked = meta.Setup, cmp.Or(asked, meta.Ask)
 	}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
@@ -288,6 +290,9 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	if in.Agent.Key != "kho" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.Input, question) ||
 		!strings.HasPrefix(in.SystemPrompt, "CÁCH LÀM VIỆC") || !strings.Contains(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") {
 		t.Errorf("native run input = %+v", in)
+	}
+	if asked != question {
+		t.Errorf("the run is listed by %q, want the sender's words", asked)
 	}
 	// The recorded setup is what this very turn was given.
 	var setup agents.Setup

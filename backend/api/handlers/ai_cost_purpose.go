@@ -89,7 +89,7 @@ var aiCostPurposes = sync.OnceValue(func() map[string]aiCostPurpose {
 	for key, area := range map[string]string{
 		engine.PromptCasualReply: "reply",
 		engine.AITaskAppChat:     "assistant", engine.PromptAppChatTitle: "assistant", engine.PromptAssistantFileReader: "assistant",
-		engine.PromptAgentRunReview: "assistant", engine.PromptAgentGuideToolMapper: "assistant",
+		engine.PromptAgentRunReview: "assistant", engine.PromptAgentGuideToolMapper: "assistant", engine.PromptAgentSessionTitle: "assistant",
 	} {
 		p := all[key]
 		p.Area = area

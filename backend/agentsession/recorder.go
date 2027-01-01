@@ -112,8 +112,12 @@ type Meta struct {
 	ZaloGroupID     string
 	// Setup is the text of what the agent was given (WithSetup).
 	Setup string
-	// Brief is the request the run serves (the user's message, a task goal).
+	// Brief is the request the run serves, as the agent reads it (the user's
+	// message, a given task).
 	Brief string
+	// Ask is what the person wrote, where Brief is a text composed around it,
+	// and Title the name the work already has (WithAsk).
+	Ask, Title string
 }
 
 // Event is one step a writer reports.

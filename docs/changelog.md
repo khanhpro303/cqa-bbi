@@ -8,6 +8,14 @@
 - **Bot đọc đủ tin nhân viên trích dẫn** trong chat riêng, nên nhờ soạn mail, báo nhóm, giao việc hay ghi chú theo “tin này” không còn thiếu phần sau. Telegram đọc đủ tin được trả lời, trước đây 600 ký tự.
 - Không gửi tiếp được ảnh, file, tin đã thu hồi, tin có mã hay mật khẩu: bot nói rõ lý do. Tin Zalo OA gửi đi nay được lưu đúng xuống dòng như lúc gửi. Cách bot trả lời khách và nhóm không đổi, không có quyền mới.
 
+## 01/01/2027 · Phiên agent có tên ngắn theo chủ đề
+
+- **Mỗi phiên trong [Phiên agent](/admin/agent-sessions#ten-phien)** nay hiện tên ngắn do AI đặt, ví dụ **Tồn kho FF800 size L**, thay cho dòng đầu của tin nhắn. Tin nối tiếp như “còn màu đen không” được đặt tên theo phiên liền trước.
+- Có ở mọi nguồn: Zalo OA, Zalo cá nhân, Internbot, console thử, việc giao và việc trình duyệt. Việc giao đã có tên thì dùng đúng tên đó. Trước đây phiên việc giao hiện mã việc.
+- **Ô tìm kiếm** tìm được cả trong tên và trong lời người nhắn. **Xóa theo bộ lọc** lọc giống vậy.
+- Dùng chung model **Đặt tên** với cuộc chat, việc nội bộ và khiếu nại, mỗi phiên thêm một lần gọi model ngắn. Sửa cách đặt tên ở AI Engines, mục **Đặt tên phiên agent**.
+- Bot trả lời không đổi và không chậm đi. Phiên cũ giữ tên cũ. Không có quyền mới.
+
 ## 01/01/2027 · Nhờ bot Zalo làm việc trong ứng dụng như Hỏi CQA
 
 - **Nhắn riêng bot Zalo** để [tìm và thao tác trên các trang](/admin/dong-nghiep#nho-lam-tren-app) (chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu...) và giao việc cho agent của công ty. Trước đây chỉ làm được ở Hỏi CQA.
