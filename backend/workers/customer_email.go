@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -21,6 +22,9 @@ import (
 // every kind of Zalo channel alike, and an email nobody was shown cannot be
 // sent. Their yes must reach the agent too: a short "ok" is not small talk
 // while an email waits, and needs no opening keyword.
+//
+// A chat message the bot is asked to send for them (the message_customer tool,
+// api/handlers/customer_message_mcp.go) waits here the same way.
 
 // CustomerEmailTextLimit is one Zalo text message, in UTF-16 units, on every
 // kind of channel (the OA adapter splits at 1800 characters): an email is read
@@ -82,7 +86,7 @@ func (c CustomerEmailChat) Drafted(ctx context.Context, turnID string) CustomerE
 	if db.DB == nil || c.SenderID == "" || turnID == "" {
 		return drafts
 	}
-	if err := c.waiting(ctx).Select("id", "read_back", "body", "draft_turn_id").Where("draft_turn_id = ? OR shown_at IS NULL", turnID).Order("created_at, id").Find(&drafts.rows).Error; err != nil {
+	if err := c.waiting(ctx).Select("id", "kind", "read_back", "body", "draft_turn_id").Where("draft_turn_id = ? OR shown_at IS NULL", turnID).Order("created_at, id").Find(&drafts.rows).Error; err != nil {
 		// Not shown, so never sent: the person is asked again.
 		log.Printf("[customer-email] channel %s: read the drafts to show: %v", c.ChannelID, err)
 	}
@@ -103,8 +107,9 @@ func (d *CustomerEmailDrafts) Under(reply string) string {
 	own, parts := strings.TrimSpace(reply), make([]string, len(d.rows))
 	for i, row := range d.rows {
 		parts[i] = row.ReadBack
-		// The bot read it back itself: once is enough.
-		if strings.Contains(squeeze(own), squeeze(row.Body)) {
+		// The bot read it back itself: once is enough. A chat message may be
+		// one word, or the cancelling of one: that proves nothing.
+		if body := squeeze(row.Body); (row.Kind == "" || utf8.RuneCountInString(body) >= 40) && strings.Contains(squeeze(own), body) {
 			own = ""
 		}
 	}

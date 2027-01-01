@@ -140,6 +140,10 @@ var toolCatalog = []ToolInfo{
 	// agent, never given by default; it is always a draft until a person agrees:
 	// in the staff member's own Zalo chat, or on the page for a given task.
 	{Name: ToolEmailCustomer, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	// A chat message from the Messages page, now or at a set time: what app_do
+	// (message_send, message_cancel) is in the in-app chat, in the staff member's
+	// own Zalo chat. It comes with their right to answer there, never ticked.
+	{Name: ToolMessageCustomer, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
 	// The Messages page for an agent on a task: every channel's conversations,
 	// and answers to them, which go out in the name of the person who gave the
 	// task once they approve. An agent it is not ticked on still has both for
@@ -270,6 +274,9 @@ const (
 	ToolProposeCustomerMessage = "propose_customer_message"
 	// ToolEmailCustomer drafts an email to a customer and sends it once agreed.
 	ToolEmailCustomer = "email_customer"
+	// ToolMessageCustomer sends or schedules a message to a conversation of the
+	// Messages page, once agreed.
+	ToolMessageCustomer = "message_customer"
 	// ToolReadConversations reads the conversations of every channel, and
 	// ToolProposeReply drafts answers to them.
 	ToolReadConversations = "read_conversations"
@@ -411,6 +418,7 @@ var ToolPermission = map[string][]string{
 	// along only for someone who may see CRM.
 	ToolReadConversations: {"messages"},
 	ToolProposeReply:      {"messages"},
+	ToolMessageCustomer:   {"messages"},
 }
 
 // ToolEditPermission is the one of a tool's permissions that the person must
@@ -425,6 +433,7 @@ var ToolEditPermission = map[string]string{
 	ToolProposeCustomerMessage: "crm",
 	ToolEmailCustomer:          "crm",
 	ToolProposeReply:           "messages",
+	ToolMessageCustomer:        "messages",
 	ToolSecondBrainRead:        "second_brain",
 	ToolSecondBrainDraft:       "second_brain",
 	ToolSecondBrainSave:        "second_brain",

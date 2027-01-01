@@ -456,7 +456,7 @@ const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giú
 // Chat is where an employee writes to a bot: one Zalo account on one channel.
 type Chat struct{ ChannelID, SenderID string }
 
-// emailWaits reports whether an email to a customer waits for the yes of the
+// emailWaits reports whether an email or a message to a customer waits for the yes of the
 // employee userID, which their "ok" may be: in any chat of theirs, or one that
 // they were shown in this one.
 func emailWaits(ctx context.Context, tenantID, userID string, in *Chat) (bool, error) {
@@ -489,7 +489,7 @@ const noteNotSaved = "Ghi chú trong tin này chưa được lưu: anh/chị nh�
 
 // notWaiting answers a code that nothing waits for, while an email waits for a
 // yes: the bot would take the rest of the message for that.
-const notWaiting = "Câu hỏi %s không còn chờ trả lời nên em chưa ghi gì. Mail đang chờ duyệt thì anh/chị nhắn riêng, không kèm mã này."
+const notWaiting = "Câu hỏi %s không còn chờ trả lời nên em chưa ghi gì. Mail hoặc tin đang chờ duyệt thì anh/chị nhắn riêng, không kèm mã này."
 
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 

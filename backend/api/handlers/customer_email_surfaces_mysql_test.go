@@ -114,8 +114,9 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 				}
 			})
 			f.scope(t, "customers", "all")
-			f.member(t, "user-2", `{"crm":"rw","second_brain":"rw"}`)
+			f.member(t, "user-2", `{"crm":"rw","second_brain":"rw","messages":"rw","company_zalo":"rw"}`)
 			channel, message := personalZaloStaffChat(t, f)
+			outgoing := useMessagesPage(t, f.cfg, f.tenant)
 			internbot := strings.HasPrefix(surface, "internbot")
 			// Complaints of an Internbot's turn are simulated: an email is not.
 			simulated, tools := surface == "internbot_complaints", `["email_customer"]`
@@ -163,7 +164,7 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			var brain *engine.SecondBrainGrant // what the turn may do with the second brain
 			old, _ := agents.RuntimeFor(agents.RuntimeNative)
 			t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
-			mcp := ERPMCPHandler()
+			mcp, tool := ERPMCPHandler(), agents.ToolEmailCustomer
 			agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 				runs++
 				if in.Agent.Key != answers {
@@ -175,7 +176,7 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 					t.Errorf("simulate = %v, complaints = %v", p.Simulate, p.Complaints)
 				}
 				text := script(func(args map[string]any) (map[string]any, bool) {
-					body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": agents.ToolEmailCustomer, "arguments": args}})
+					body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 					req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp/erp/"+f.tenant, bytes.NewReader(body))
 					req.Header.Set("Content-Type", "application/json")
 					req.Header.Set("X-Permission-Token", in.PermissionToken)
@@ -430,6 +431,34 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			if reply = say("ok"); reply != "Em đã gửi mail ạ." || len(box.sent) != 3 {
 				t.Errorf("the yes did not reach the writer (%d sent): %q", len(box.sent), reply)
 			}
+
+			// A chat message waits, is shown and is agreed to the same way, with an
+			// agent it is not ticked on.
+			tool = agents.ToolMessageCustomer
+			label, route, answers = "IN_SCOPE", "tra-hang", "tra-hang"
+			anh := messagesPageChat(t, f.tenant, f.channel, "Lê Tuấn Anh")
+			script = func(call func(map[string]any) (map[string]any, bool)) string {
+				body, failed := call(map[string]any{"action": "draft", "conversation_id": anh, "text": "Chào anh"})
+				if failed {
+					t.Fatalf("draft = %v", body)
+				}
+				id = body["draft_id"].(string)
+				return "Em soạn tin Chào anh rồi ạ."
+			}
+			if reply = say("gửi tin Chào anh cho Lê Tuấn Anh giúp"); !strings.HasPrefix(reply, "Em soạn tin Chào anh rồi ạ.\n\n💬 TIN CHỜ DUYỆT, CHƯA GỬI\nTới: Lê Tuấn Anh\n") {
+				t.Errorf("the message is not shown:\n%s", reply)
+			}
+			time.Sleep(customerEmailReadTime + 200*time.Millisecond)
+			script = func(call func(map[string]any) (map[string]any, bool)) string {
+				if body, failed := call(map[string]any{"action": "send", "draft_id": id}); failed || body["status"] != models.WorkNoticeSent {
+					t.Errorf("send = %v", body)
+				}
+				return "Em đã gửi tin ạ."
+			}
+			label, route = "CASUAL", ""
+			if reply = say("ok"); reply != "Em đã gửi tin ạ." || len(outgoing()) != 1 || outgoing()[0].Text != "Chào anh" || outgoing()[0].UserID != "user-2" {
+				t.Errorf("the yes did not send the message (%+v): %q", outgoing(), reply)
+			}
 		})
 	}
 }
@@ -595,7 +624,7 @@ func TestCustomerEmailDriveChatMySQL(t *testing.T) {
 	}
 	long := draft("S002")
 	long["body"] = strings.Repeat("a", 1550)
-	if body, failed := call(ask, agents.ToolEmailCustomer, long); !failed || !strings.Contains(fmt.Sprint(body["message"]), "trong lượt này không hiện trọn") {
+	if body, failed := call(ask, agents.ToolEmailCustomer, long); !failed || !strings.Contains(fmt.Sprint(body["message"]), "đang chờ không hiện trọn") {
 		t.Errorf("two that do not fit one answer: %v", body)
 	}
 	body, failed = call(ask, agents.ToolEmailCustomer, draft("S002"))

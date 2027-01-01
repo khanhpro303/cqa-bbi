@@ -151,7 +151,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// An Internbot answers them in their own chat: so is it there.
 			permissions.MemoryStaff = &engine.MemoryStaff{StaffID: identity.ID, UserID: identity.StaffUserID}
 		}
-		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && slices.ContainsFunc(internbotStaffTools, plan.Allows) {
+		if draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser && (identity.StaffUserID != "" || slices.ContainsFunc(internbotStaffTools, plan.Allows)) {
 			permissions.StaffMessage = &engine.StaffMessage{UserID: identity.StaffUserID, TurnID: dongNghiepTurnID(req), TurnAt: personalZaloTurnStart(req)}
 		}
 		permissions.Assistants = personalZaloAssistants(ctx, req, identity)

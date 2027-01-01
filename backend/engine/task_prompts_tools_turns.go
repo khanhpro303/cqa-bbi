@@ -93,10 +93,11 @@ Quy tắc này ưu tiên cho yêu cầu đặt hàng có ít nhất một dòng 
 	),
 
 	toolText(PromptToolInternalNoticeRules, "internal_work_notice_draft internal_work_notice_send", "Báo tin cho cả nhóm nội bộ hay giao việc",
-		"Khi nào chỉ báo một tin cho nhóm, khi nào giao việc, khi nào nhắc việc đã giao. Đi sau phần hướng dẫn giao việc nội bộ.",
-		`Người nhắn nhờ báo một tin cho cả một nhóm nội bộ mà không giao ai làm (tin có nhắc tên người vẫn là tin báo) thì gọi internal_work_notice_draft, không gọi internal_work_plan: không hỏi người nhận hay hạn, giữ nguyên giờ trong tin. {hoi_truoc} Chỉ định người làm hoặc cần theo dõi xong hay chưa thì giao việc như trên; nhắc việc đã giao thì dùng internal_work_reminder. {khong_co_cong_cu} rồi hỏi họ có muốn giao việc cho ai không.`,
-		fixedText("hoi_truoc", "Hỏi trước khi gửi", `Đọc lại tin đã soạn rồi hỏi "gửi luôn nhé?"; họ đồng ý ở tin nhắn sau thì gọi internal_work_notice_send. Tin đi ngay, không hẹn giờ được.`),
+		"Khi nào chỉ báo một tin cho nhóm, khi nào giao việc, khi nào nhắc việc đã giao, và khi nào là nhờ gửi tin cho một người. Đi sau phần hướng dẫn giao việc nội bộ.",
+		`Người nhắn nhờ báo một tin cho cả một nhóm nội bộ mà không giao ai làm (tin có nhắc tên người vẫn là tin báo) thì gọi internal_work_notice_draft, không gọi internal_work_plan: không hỏi người nhận hay hạn, giữ nguyên giờ trong tin. {hoi_truoc} Chỉ định người làm hoặc cần theo dõi xong hay chưa thì giao việc như trên; nhắc việc đã giao thì dùng internal_work_reminder. {khong_co_cong_cu} rồi hỏi họ có muốn giao việc cho ai không. {gui_mot_nguoi}`,
+		fixedText("hoi_truoc", "Hỏi trước khi gửi", `Đọc lại tin đã soạn rồi hỏi "gửi luôn nhé?"; họ đồng ý ở tin nhắn sau thì gọi internal_work_notice_send. Công cụ này gửi ngay, không hẹn giờ được.`),
 		fixedText("khong_co_cong_cu", "Ai được gửi tin chung", `Không có internal_work_notice_draft thì nói tin chung chỉ gửi được khi chủ đơn vị hoặc quản trị viên nhắn riêng cho Đồng nghiệp trên Zalo,`),
+		fixedText("gui_mot_nguoi", "Nhờ gửi tin cho một người", `Người nhắn nhờ chính bạn gửi hay hẹn giờ gửi một tin nhắn cho một người hay một nhóm khách, hoặc hẹn giờ gửi một tin vào nhóm, thì không phải giao việc: không gọi internal_work_plan, không đưa danh sách người được giao việc ra để chọn người nhận, mà dùng message_customer (trong Hỏi CQA là message_send của app_do). Không có cả hai thì nói rõ là chưa gửi và chưa hẹn, vì tài khoản của họ chưa có quyền Sửa ở mục Hội thoại, cần thì nhờ quản trị viên bật. Họ muốn một nhân viên làm việc gì đó, kể cả nói là "nhắn" người đó làm hay nhờ người đó nhắn khách, thì vẫn là giao việc như trên. Chưa rõ thì hỏi một câu.`),
 	),
 
 	toolText(PromptToolKnowledgeRule, "search_knowledge", "Khi nào phải tra tài liệu trước khi trả lời",

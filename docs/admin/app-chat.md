@@ -214,7 +214,7 @@ Nhắn, ví dụ, “9h sáng mai gửi tin chào anh Huy”. Thẻ ghi đúng n
 - Đến giờ ứng dụng kiểm tra lại quyền, kênh và tài khoản Zalo. Không gửi được thì tin báo lỗi trong hội thoại, và ứng dụng báo lại trong đúng cuộc chat đã hẹn, có chấm đỏ như báo cáo của agent; cuộc chat đang dùng trên Telegram thì báo cả ở đó.
 - Máy chủ khởi động lại đúng giờ hẹn thì tin đi ngay khi chạy lại. Trễ quá 10 phút thì không gửi nữa và báo cho người hẹn.
 - Zalo OA, Messenger, Instagram và Shopee giới hạn thời gian nhắn cho khách đã im lặng lâu. Hẹn quá xa thì đến giờ kênh có thể từ chối.
-- Chưa hẹn được qua bot Zalo của nhân viên, và tin do agent soạn trong việc được giao vẫn đi ngay khi bạn duyệt. Nhắc đồng nghiệp thì dùng việc nội bộ; việc lặp lại thì dùng [lịch của trợ lý riêng](/admin/my-assistants), gửi khách định kỳ thì dùng **Chiến dịch**.
+- Nhắn riêng bot Zalo cũng [nhờ gửi và hẹn tin được](./dong-nghiep.md#nho-gui-tin), cùng quyền; ở đó bạn đồng ý bằng một tin nhắn thay cho bấm thẻ. Tin do agent soạn trong việc được giao vẫn đi ngay khi bạn duyệt. Nhắc đồng nghiệp thì dùng việc nội bộ; việc lặp lại thì dùng [lịch của trợ lý riêng](/admin/my-assistants), gửi khách định kỳ thì dùng **Chiến dịch**.
 
 ## Riêng tư, chi phí và giới hạn
 

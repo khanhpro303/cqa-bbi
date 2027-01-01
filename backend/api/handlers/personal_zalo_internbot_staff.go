@@ -34,7 +34,8 @@ import (
 // what they teach the AI (agentmemory). Staff in group chats stay silent.
 
 // internbotStaffTools act for real in the name of the staff member an Internbot
-// answers. Their turn is signed with who they are (engine.StaffMessage).
+// answers. Their turn is signed with who they are (engine.StaffMessage), as is
+// that of anyone with a CQA account, for agents.ToolMessageCustomer.
 var internbotStaffTools = append([]string{agents.ToolEmailCustomer}, internbotWorkTools...)
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn

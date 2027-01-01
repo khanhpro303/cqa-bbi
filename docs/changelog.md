@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Nhờ bot Zalo gửi và hẹn tin cho từng người
+
+- **Nhắn riêng bot Zalo**, ví dụ “10h30 gửi tin này cho Lê Tuấn Anh”, bot nay [soạn tin và hẹn gửi](/admin/dong-nghiep#nho-gui-tin) như Hỏi CQA. Trước đây bot hiểu nhầm thành giao việc nội bộ và chỉ tìm trong danh sách nhân viên.
+- Bot hiện nguyên văn tin, nơi nhận và giờ gửi; bạn đồng ý ở tin nhắn sau thì tin mới đi. Đổi giờ và hủy tin đã hẹn cũng nhắn ở đó.
+- Có ở Zalo OA, Chatbot Zalo cá nhân và Internbot, với mọi agent Nhân viên, không cần tick công cụ. Không có quyền mới: ai được trả lời khách ở trang Tin nhắn thì nhờ bot gửi được, Zalo công ty vẫn cần **Nhắn bằng Zalo công ty**.
+
 ## 01/01/2027 · Token Pancake sai được báo ngay khi lưu
 
 - **[Lưu Page access token của Fanpage](/usage/pancake)** nay thử với Pancake trước. Token sai thì báo lỗi ngay dưới ô nhập và token cũ vẫn giữ nguyên. Trước đây token nào cũng báo đã lưu, tới lúc trả lời khách mới biết hỏng. Instagram và Shopee vốn đã thử khi lưu.

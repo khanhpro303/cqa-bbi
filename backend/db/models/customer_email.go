@@ -8,10 +8,17 @@ import "time"
 // a draft that a newer one replaces is deleted. Status takes the values of
 // InternalWorkNotice.Status. (An email drafted in a given task lives in the
 // task: its question and its history.)
+//
+// A chat message they asked the bot to send or schedule, or a scheduled one to
+// cancel, waits here the same way (Kind, the message_customer tool): what is
+// shown in the chat, agreed to there and dropped there is one list, whatever it
+// is. The message itself is then the Messages page's (InboxOutgoing).
 type CustomerEmail struct {
 	ID          string `gorm:"type:char(36);primaryKey"`
 	TenantID    string `gorm:"type:char(36);not null;index:idx_customer_email_open,priority:1;index:idx_customer_email_customer,priority:1"`
 	ActorUserID string `gorm:"type:char(36);not null"`
+	// Kind is empty for an email, CustomerChatMessage for a message.
+	Kind string `gorm:"type:varchar(20);not null;default:''"`
 	// The private chat the email was asked for in.
 	SourceChannelID string `gorm:"type:char(36);not null;index:idx_customer_email_open,priority:2"`
 	SenderZaloID    string `gorm:"type:varchar(128);not null;index:idx_customer_email_open,priority:3"`
@@ -30,6 +37,9 @@ type CustomerEmail struct {
 	// Files (JSON, or empty) are the attached ones: what the person was told of
 	// them, where they are and what they held.
 	Files string `gorm:"type:text"`
+	// Args (JSON) is what a message does once agreed to; of its other fields,
+	// CustomerName is the conversation, Recipients its channel, Body the words.
+	Args string `gorm:"type:text"`
 	// ReadBack is the whole email as the app itself shows it to the person
 	// under the bot's answer. ShownAt is when it did: nobody can agree to an
 	// email before that.
@@ -43,6 +53,9 @@ type CustomerEmail struct {
 	UpdatedAt   time.Time  `gorm:"precision:3;not null"`
 	Tenant      Tenant     `gorm:"foreignKey:TenantID;constraint:OnDelete:CASCADE"`
 }
+
+// CustomerChatMessage is the Kind of a chat message.
+const CustomerChatMessage = "message"
 
 func (CustomerEmail) TableName() string { return "customer_emails" }
 

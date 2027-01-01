@@ -283,6 +283,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleInternalGroupMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleCustomerEmailMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleCustomerMessageMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
@@ -390,6 +391,10 @@ func ERPMCP(c *gin.Context) {
 		// open to all of them.
 		if params.Name == agents.ToolSearchDrive && staffDriveTurn(tenantID, agentType, turn.permissions) {
 			reply(handleStaffDriveTool(c.Request.Context(), tenantID, turn.permissions, params.Arguments))
+			return
+		}
+		if params.Name == agents.ToolMessageCustomer {
+			reply(handleCustomerMessageTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
 			return
 		}
 		if agenttask.IsTool(params.Name) {
