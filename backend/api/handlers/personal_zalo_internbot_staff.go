@@ -53,6 +53,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		// Staff write in several bubbles like customers: wait for the turn
 		// as Internbot does for a customer. The gateway collects it in
 		// "chatbot" mode, whose collected turn may get a direct reply.
+		holdInternbotCollection(ctx, req, mode)
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 			"mode": "chatbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
 			"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
@@ -60,6 +61,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		}})
 		return http.StatusAccepted
 	}
+	defer leaveInternbotSession(ctx, req, mode)
 
 	if err := notePersonalZaloSentFiles(ctx, req); err != nil {
 		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
@@ -87,10 +89,11 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
-	scope, err := ai.internbotScope(ctx, channel, req, mode)
+	scope, settle, err := ai.internbotScope(ctx, channel, req, mode)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
+	defer settle()
 	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotStaffRecent, lines))
 	if !req.SentAt.IsZero() {
 		conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)

@@ -326,15 +326,20 @@ test('session notices are authenticated, validated and passed to the pool', asyn
     assert.equal((await app.inject({ method: 'POST', url, payload })).statusCode, 401);
     const headers = { authorization: `Bearer ${adminSecret}` };
     for (const invalid of [{ ...payload, threadType: 'room' }, { ...payload, threadId: 'abc' }, { ...payload, text: ' ' },
-      { ...payload, idleSince: 'yesterday' }]) {
+      { ...payload, idleSince: 'yesterday' }, { ...payload, whileCollecting: 'yes' }, { ...payload, senderId: 'Lan' }]) {
       assert.equal((await app.inject({ method: 'POST', url, headers, payload: invalid })).statusCode, 400);
     }
     const response = await app.inject({ method: 'POST', url, headers, payload });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { status: 'skipped_manual' });
-    assert.deepEqual(calls, [[account.id, {
-      threadType: 'group', threadId: '50005', text: 'Hẹn gặp lại', idleSince: Date.parse('2026-11-28T10:00:00Z'),
-    }]]);
+    const notice = { threadType: 'group', threadId: '50005', text: 'Hẹn gặp lại', idleSince: Date.parse('2026-11-28T10:00:00Z') };
+    assert.deepEqual(calls, [[account.id, notice]]);
+    for (const whileCollecting of [true, false]) {
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...payload, whileCollecting } })).statusCode, 200);
+    }
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...payload, senderId: '20003' } })).statusCode, 200);
+    assert.deepEqual(calls.slice(1), [[account.id, { ...notice, whileCollecting: true }], [account.id, notice],
+      [account.id, { ...notice, senderId: '20003' }]]);
   } finally {
     await app.close();
   }

@@ -1001,7 +1001,7 @@ export default {
   session_goodbye: 'Câu tạm biệt',
   session_goodbye_hint: 'Gửi khi đóng session thành công',
   session_timeout: 'Thời gian đóng session tự động (phút)',
-  session_timeout_default_hint: 'Để 0 hoặc trống: dùng mặc định {minutes} phút. Tính từ tin nhắn cuối của khách hoặc nhân viên.',
+  session_timeout_default_hint: 'Để 0 hoặc trống: dùng mặc định {minutes} phút. Tính từ lúc bot xử lý xong tin nhắn cuối của khách hoặc nhân viên. Bot đang chờ gom tin hay đang trả lời thì phiên không đóng.',
   session_timeout_notice: 'Gửi tin nhắn khi tự đóng phiên',
   session_timeout_notice_hint: 'Gửi khi phiên tự đóng vì hết thời gian chờ. Khác với Câu tạm biệt (gửi khi người dùng gõ từ khóa đóng). Chế độ trợ lý nhóm luôn đóng im lặng.',
   personal_zalo_session_timeout_notice_hint: 'Gửi khi phiên tự đóng vì hết thời gian chờ, khác với Câu tạm biệt. Áp dụng cho chat 1:1 và phiên của khách trong nhóm (tối đa 1 tin mỗi nhóm); không gửi cho phiên của nhân viên, ở chế độ trợ lý nhóm, hay khi nhân viên đã trả lời tay. Bật mục này sẽ bật phiên cho chat 1:1.',

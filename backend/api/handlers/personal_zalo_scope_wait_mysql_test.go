@@ -80,7 +80,7 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	})
 
 	var mu sync.Mutex
-	var notices []map[string]string
+	var notices []personalZaloSessionNotice
 	var cfg *config.Config
 	// relinkInLimiter relinks the group while the notice waits in the
 	// gateway's rate limiter, after CQA's own pre-send check.
@@ -108,8 +108,10 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 				ID: "gateway-account", TenantID: tenant, ChannelID: channel, AccountExternalID: "100", ZaloUID: "100", Status: "connected",
 			}}})
 		case "/api/v1/accounts/gateway-account/chatbot/session-notice":
-			var body map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			var body personalZaloSessionNotice
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
 			if relinkInLimiter.CompareAndSwap(true, false) {
 				if err := relink(); err != nil {
 					w.WriteHeader(http.StatusInternalServerError)
@@ -200,8 +202,8 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run(queued); err != nil || sent() != 1 || notices[0]["threadId"] != group.ZaloGroupID ||
-		notices[0]["threadType"] != personalZaloThreadGroup || notices[0]["text"] != message {
+	if err := run(queued); err != nil || sent() != 1 || notices[0].ThreadID != group.ZaloGroupID ||
+		notices[0].ThreadType != personalZaloThreadGroup || notices[0].Text != message || !notices[0].WhileCollecting {
 		t.Fatalf("matching group wait: err=%v notices=%v", err, notices)
 	}
 
@@ -238,15 +240,15 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 // callPersonalZaloNoticeCheck plays the gateway's callback through the real
 // route auth: both HMAC signatures (the account's import secret and the
 // gateway deployment secret). A request missing either is refused first.
-func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice map[string]string,
+func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice personalZaloSessionNotice,
 	importSecret, gatewaySecret string) int {
 	t.Helper()
-	digest := sha256.Sum256([]byte(notice["text"]))
+	digest := sha256.Sum256([]byte(notice.Text))
 	requestID := pkg.NewUUID()
 	body, _ := json.Marshal(map[string]string{
 		"request_id": requestID, "tenant_id": tenant, "channel_id": channel, "account_external_id": account,
-		"thread_type": notice["threadType"], "thread_id": notice["threadId"],
-		"text_digest": fmt.Sprintf("%x", digest), "notice_token": notice["recheckToken"],
+		"thread_type": notice.ThreadType, "thread_id": notice.ThreadID,
+		"text_digest": fmt.Sprintf("%x", digest), "notice_token": notice.RecheckToken,
 	})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

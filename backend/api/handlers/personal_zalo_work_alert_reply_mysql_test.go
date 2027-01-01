@@ -284,8 +284,8 @@ func TestPersonalZaloStaffTalksToGroup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(func() { client.Del(context.Background(), key, key+personalZaloStaffSuffix) })
 			if tc.followup {
-				for _, k := range []string{key, key + personalZaloStaffSuffix} {
-					if err := client.Set(t.Context(), k, "session", time.Minute).Err(); err != nil {
+				for k, value := range map[string]string{key: "session", key + personalZaloStaffSuffix: personalZaloStaffFollowupValue("session", time.Now().Add(time.Minute))} {
+					if err := client.Set(t.Context(), k, value, time.Minute).Err(); err != nil {
 						t.Fatal(err)
 					}
 				}

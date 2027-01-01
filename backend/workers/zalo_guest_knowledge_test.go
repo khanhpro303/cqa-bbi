@@ -16,6 +16,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -89,6 +90,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "public"},
 	}
 	agentsOn, turnOff := true, false
+	var duringRun func()
 	approvedCustomer := false
 	audience := agents.AudienceCustomer
 	agentTools := []string{"search_knowledge"}
@@ -184,6 +186,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			body = `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`
 		case "langflow.test/api/v1/run/public":
 			flowCalls++
+			if duringRun != nil {
+				duringRun()
+			}
 			if turnOff {
 				agentsOn = false
 			}
@@ -467,6 +472,22 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	assertResult(question, "", 1)
 	agentsOn, turnOff = true, false
 
+	t.Run("a slow answer finds its session open", func(t *testing.T) {
+		before := channel.Metadata
+		defer func() { channel.Metadata, duringRun = before, nil }()
+		channel.Metadata = strings.TrimSuffix(before, "}") + `,"session_timeout_minutes":1}`
+		var during time.Duration
+		duringRun = func() { during = client.PTTL(context.Background(), guestKey).Val() }
+		resetResult()
+		send(question, "user_send_text", true)
+		assertResult(question, answer, 1)
+		if during < native.DefaultTurnTimeout {
+			t.Errorf("the session would close %v into the answer", during)
+		}
+		if left := client.PTTL(t.Context(), guestKey).Val(); left > time.Minute || left < 55*time.Second {
+			t.Errorf("after the answer the session has %v left, want a minute", left)
+		}
+	})
 	t.Run("the guest's files are read once the channel allows it", func(t *testing.T) {
 		before := channel.Metadata
 		defer func() { channel.Metadata = before }()
