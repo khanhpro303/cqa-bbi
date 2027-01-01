@@ -30,13 +30,13 @@ Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái côn
 Mỗi phiên hiện tên ngắn theo chủ đề, ví dụ “Chào em, cho chị hỏi FF800 size L còn hàng không” thành **Tồn kho FF800 size L**.
 
 - **Ai đặt**: model của tác vụ **Đặt tên** ([Cấu hình AI](/usage/ai-settings#_2-chon-model-cho-tung-viec)), cùng model đang đặt tên cuộc chat, việc nội bộ và khiếu nại. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên phiên agent**.
-- **Áp dụng cho mọi nguồn**: Zalo OA, Zalo cá nhân, Internbot, console thử, việc giao và việc trình duyệt. Việc giao có tên riêng thì dùng đúng tên đó, không gọi AI. Việc chưa có tên, hoặc tên chỉ là đoạn đầu của yêu cầu, được đặt một lần cho mọi lượt chạy.
+- **Áp dụng cho mọi nguồn**: Zalo OA, Zalo cá nhân, Internbot, console thử, việc giao và việc trình duyệt. Việc giao có tên riêng thì dùng đúng tên đó, không gọi AI. Việc chưa có tên, hoặc tên chỉ là đoạn đầu của yêu cầu, được AI đặt tên, các lượt chạy sau trong bảy ngày dùng lại tên đó.
 - **Tin nối tiếp** như “còn màu đen không” được đặt tên theo phiên liền trước của cùng người trong cùng cuộc chat, cách nhau không quá 30 phút. Phiên của Sales agent không được dùng để đặt tên cho phiên của agent khác.
 - **Đặt tên chạy song song**, không làm chậm và không đổi câu trả lời. Lúc mới bắt đầu, hoặc khi AI lỗi, phiên hiện dòng đầu của yêu cầu. Phiên không có yêu cầu thì hiện tên nguồn.
-- **AI đọc gì**: lời người nhắn (kèm mô tả ảnh, video họ gửi, nếu app đã đọc) và tên phiên liền trước; không đọc câu trả lời hay kết quả công cụ. Phần này được gửi cho nhà cung cấp của model **Đặt tên**, có thể khác nhà cung cấp của agent, và chỉ bằng API key của công ty.
+- **AI đọc gì**: lời người nhắn (trên Zalo OA kèm mô tả ảnh, video họ gửi, nếu app đã đọc) và tên phiên liền trước; không đọc câu trả lời hay kết quả công cụ. Phần này được gửi cho nhà cung cấp của model **Đặt tên**, có thể khác nhà cung cấp của agent, và chỉ bằng API key của công ty.
 - **Chi phí**: mỗi phiên thêm một lần gọi model ngắn, nên chọn model nhẹ. Ghi theo tác vụ `agent_session_title`.
 - Ai không xem được phiên thì cũng không thấy tên.
-- Phiên có từ trước khi có tính năng này giữ tên cũ. Ô tìm kiếm tìm trong tên và trong lời người nhắn.
+- Phiên có từ trước khi có tính năng này giữ tên cũ và chỉ tìm được theo tên đó. Với phiên mới, ô tìm kiếm tìm cả trong tên và trong lời người nhắn.
 
 Cuộc chat ở **Hỏi CQA** (trong app và Telegram) không vào trang này, tên của chúng nằm trong Lịch sử trò chuyện. [MCP ngoài](./mcp.md) chỉ đọc dữ liệu nên không có phiên.
 
