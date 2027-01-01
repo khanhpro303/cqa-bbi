@@ -54,7 +54,7 @@ func TestToolTextsNameWhatTheCodeHas(t *testing.T) {
 	for _, tools := range [][]erpMCPTool{
 		erpMCPListedTools(toolTextFixture, agents.TierPublic, false, false), erpMCPListedTools(toolTextFixture, agents.TierPrivate, false, false),
 		erpMCPOrderTools, reconciliationMCPTools(), salesMissionMCPTools(), dongNghiepMCPTools(), internalGroupMCPTools(), agentMemoryMCPTools(),
-		assistantMCPTools(), secondBrainTools(true), {customerEmailMCPTool(""), chartMCPTool(), shipmentMCPTool("")}, shipmentStaffMCPTools(""),
+		assistantMCPTools(), secondBrainTools(true), {customerEmailMCPTool(""), customerMessageMCPTool(), chartMCPTool(), shipmentMCPTool("")}, shipmentStaffMCPTools(""),
 	} {
 		for _, tool := range tools {
 			raw, _ := json.Marshal(tool.InputSchema)

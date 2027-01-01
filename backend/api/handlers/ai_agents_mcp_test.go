@@ -89,6 +89,8 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = false
 	}
+	// So does the button of the Messages page, for whoever may press it.
+	served[agents.ToolMessageCustomer], listed[agents.ToolMessageCustomer] = true, false
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
 	auto := agents.Agent{OwnerUserID: "fixture", Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()

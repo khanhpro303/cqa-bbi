@@ -21,6 +21,9 @@
   "customer-email": [
    "email_customer"
   ],
+  "customer-message": [
+   "message_customer"
+  ],
   "erp-mcp-preview/private": [
    "search_knowledge",
    "complaint_record"
@@ -1118,7 +1121,7 @@
   },
   {
    "name": "internal_work_guide",
-   "description": "sha256:c9baec5e4b1346088e5384194791e33a53a234147347750c03777af48874e1b6",
+   "description": "sha256:33c75abe866983975c5de80068bb5145369393abd0984825270a42877d34eab4",
    "read_by": [
     "prompt/ai-engine"
    ]
@@ -1141,7 +1144,7 @@
   },
   {
    "name": "internal_work_plan",
-   "description": "Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
+   "description": "Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. Người nhắn nhờ chính bạn gửi hay hẹn giờ gửi một tin nhắn cho ai đó thì không phải giao việc, không dùng công cụ này; nhắn một nhân viên để họ làm việc gì đó thì vẫn là giao việc. ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1157,7 +1160,7 @@
   },
   {
    "name": "internal_work_plan",
-   "description": "Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
+   "description": "Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. Người nhắn nhờ chính bạn gửi hay hẹn giờ gửi một tin nhắn cho ai đó thì không phải giao việc, không dùng công cụ này; nhắn một nhân viên để họ làm việc gì đó thì vẫn là giao việc. ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
    "schema": "3ddd725c19dd61ca",
    "read_by": [
     "internal-work"
@@ -1464,6 +1467,14 @@
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
+   ]
+  },
+  {
+   "name": "message_customer",
+   "description": "Gửi ngay hoặc hẹn giờ gửi một tin nhắn cho một người hay một nhóm, thay nhân viên đang nhắn và ghi tên họ. Dùng khi họ nhờ chính bạn gửi tin; cần một đồng nghiệp làm việc gì đó và theo dõi tới khi xong thì mới là giao việc. Người nhận là hội thoại có ở trang Tin nhắn, không phải danh sách nhân viên được giao việc. Tin đi từ tài khoản của chính hội thoại đó: Zalo riêng của người đang nhắn, Zalo công ty (cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác; không gửi được bằng Zalo riêng của đồng nghiệp. Chỉ gửi chữ, không kèm file hay ảnh. action=find: tìm hội thoại theo tên khách hoặc tên nhóm trong query, lấy conversation_id. Nhiều hội thoại cùng tên thì nêu tên và kênh rồi hỏi gửi vào đâu, không tự đoán; không thấy thì nói là người đó chưa có hội thoại ở trang Tin nhắn. action=draft: lưu bản nháp với conversation_id và text, CHƯA gửi. Sửa thì gọi draft lại với đủ nội dung, bản mới thay bản cũ. Họ vừa đồng ý bản trước vừa nhờ tin mới thì gọi send cho bản trước rồi mới draft. Họ nêu giờ gửi thì bắt buộc truyền send_at (YYYY-MM-DD HH:MM theo giờ công ty, trong 30 ngày tới; giờ hiện tại là now trong kết quả find và scheduled), không được bỏ qua. Giờ chưa rõ (\"lát nữa\", \"chiều mai\") thì hỏi lại trước. Không nêu giờ thì bỏ trống: tin đi ngay khi họ đồng ý. Đến giờ ứng dụng tự gửi đúng nguyên văn, kể cả khi khách đã nhắn thêm. Không hẹn lặp lại được. action=scheduled: các tin chính họ đã hẹn và chưa gửi, kèm scheduled_id. Đổi giờ hay nội dung: draft với replaces là scheduled_id và chỉ phần cần đổi; muốn tin đó đi ngay thì thêm send_now=true. Hủy: action=cancel với scheduled_id. Cả hai cũng chờ họ đồng ý. Tin đã gửi không thu hồi được. Hệ thống tự hiện nguyên văn tin, nơi nhận, giờ gửi và câu hỏi duyệt ngay dưới câu trả lời của bạn: bạn chỉ viết một câu ngắn, không chép lại tin. action=send: thực hiện bản nháp draft_id, chỉ khi nhân viên đồng ý ở tin nhắn SAU tin đã soạn. status=sent là đã xong, nói đúng theo result; failed là chắc chắn chưa làm, kèm reason; unconfirmed là chưa rõ, không làm lại. action=discard: bỏ bản nháp khi họ không muốn nữa.",
+   "schema": "322a5cf515fe514a",
+   "read_by": [
+    "customer-message"
    ]
   },
   {

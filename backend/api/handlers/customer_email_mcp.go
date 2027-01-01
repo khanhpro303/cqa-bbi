@@ -102,10 +102,15 @@ func acknowledgeCustomerEmails(ctx context.Context, req personalZaloChatbotReque
 	return true, chat.Shown(ctx, shown.IDs, req.DeliverySentAt)
 }
 
-func (c customerEmailCaller) emails(tx *gorm.DB) *gorm.DB {
+// drafts are what this person asked for in this chat, emails and messages.
+func (c internalNoticeCaller) drafts(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&models.CustomerEmail{}).
 		Where("tenant_id = ? AND source_channel_id = ? AND sender_zalo_id = ? AND actor_user_id = ?",
 			c.scope.channel.TenantID, c.scope.channel.ID, c.sender, c.userID)
+}
+
+func (c customerEmailCaller) emails(tx *gorm.DB) *gorm.DB {
+	return c.drafts(tx).Where("kind = ?", "")
 }
 
 func customerEmailMCPTool(tenantID string) erpMCPTool {
@@ -205,26 +210,42 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 		}
 		note += fmt.Sprintf("\n- email_id %s, gửi %s, tiêu đề \"%s\"", row.ID, engine.UntrustedText(row.CustomerName), engine.UntrustedText(row.Subject))
 	}
-	// What else their next words may be a yes to.
+	return note + c.waitsBeside(ctx, "", shown)
+}
+
+// waitsBeside tells what else the next words of this person may be a yes to,
+// next to the emails (kind empty) or messages they were shown at that time.
+func (c internalNoticeCaller) waitsBeside(ctx context.Context, kind string, shown time.Time) string {
+	what, other := "mail", "tin nhắn chờ gửi, đổi giờ hoặc hủy"
+	if kind == models.CustomerChatMessage {
+		what, other = "tin nhắn", "mail chờ gửi"
+	}
 	before, after, err := salesmissions.Asked(ctx, c.scope.channel.TenantID, c.userID, shown)
-	var notes int64
+	var notes, others int64
 	if err == nil {
 		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ? AND expires_at > ?",
 			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown, time.Now()).Count(&notes).Error
 	}
+	if err == nil {
+		err = c.drafts(db.DB.WithContext(ctx)).Where("kind <> ? AND status = ? AND expires_at > ?", kind, models.WorkNoticeDraft, dongNghiepClock()).Count(&others).Error
+	}
 	if err != nil {
 		log.Printf("[customer-email] channel %s: read what else waits: %v", c.scope.channel.ID, err)
 	}
+	note := ""
 	if len(before) > 0 {
-		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời từ trước mail này: " + strings.Join(before, ", ") +
-			". Tin nói về giá hay việc bán hàng là trả lời câu đó, không phải đồng ý gửi mail: nhờ họ nhắn lại kèm mã câu hỏi."
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời từ trước " + what + " này: " + strings.Join(before, ", ") +
+			". Tin nói về giá hay việc bán hàng là trả lời câu đó, không phải đồng ý gửi " + what + ": nhờ họ nhắn lại kèm mã câu hỏi."
 	}
 	if len(after) > 0 {
-		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời, hỏi sau mail này: " + strings.Join(after, ", ") +
-			". Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào, trả lời câu hỏi kia thì nhắn kèm mã của nó."
+		note += "\nHọ còn câu hỏi về nhiệm vụ bán hàng chờ trả lời, hỏi sau " + what + " này: " + strings.Join(after, ", ") +
+			". Tin chỉ nói đồng ý mà không nhắc tới " + what + " thì chưa gửi: hỏi lại họ đồng ý điều nào, trả lời câu hỏi kia thì nhắn kèm mã của nó."
 	}
 	if notes > 0 {
-		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số hoặc bằng nút Lưu trên liên kết đã gửi, soạn sau mail này. Tin chỉ nói đồng ý mà không nhắc tới mail thì chưa gửi: hỏi lại họ đồng ý điều nào."
+		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số hoặc bằng nút Lưu trên liên kết đã gửi, soạn sau " + what + " này. Tin chỉ nói đồng ý mà không nhắc tới " + what + " thì chưa gửi: hỏi lại họ đồng ý điều nào."
+	}
+	if others > 0 {
+		note += "\nHọ còn " + other + " trong chat này. Tin chỉ nói đồng ý mà không rõ là " + what + " hay thứ kia, hay cả hai, thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
 	return note
 }
@@ -358,16 +379,10 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 			}
 		}
 		// All that one message of the person asks for is shown in one answer.
-		var beside []models.CustomerEmail
-		if err := caller.emails(tx).Select("read_back").Where("status = ? AND draft_turn_id = ?", models.WorkNoticeDraft, caller.turnID).Find(&beside).Error; err != nil {
+		if beside, err := caller.shownBeside(tx, readBack); err != nil {
 			return err
-		}
-		size := personalZaloUTF16Len(readBack)
-		for _, other := range beside {
-			size += personalZaloUTF16Len(workers.CustomerEmailGap + other.ReadBack)
-		}
-		if size > workers.CustomerEmailTextLimit {
-			return notDone("các mail soạn trong lượt này không hiện trọn trong một tin Zalo được. Mời nhân viên duyệt mail đã soạn trước, rồi nhắn tiếp để soạn mail này.")
+		} else if !beside {
+			return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả tin nhắn), rồi nhắn tiếp để soạn mail này.")
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return err
@@ -392,40 +407,101 @@ func draftCustomerEmail(ctx context.Context, caller customerEmailCaller, code, s
 	return answer, nil
 }
 
+// shownBeside reports whether readBack still fits in the one message that shows
+// all that this message of the person asks for, and any draft of either kind
+// that no answer has shown yet (workers.CustomerEmailChat.Drafted).
+func (c internalNoticeCaller) shownBeside(tx *gorm.DB, readBack string) (bool, error) {
+	var beside []models.CustomerEmail
+	if err := c.drafts(tx).Select("read_back").Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).Find(&beside).Error; err != nil {
+		return false, err
+	}
+	size := personalZaloUTF16Len(readBack)
+	for _, other := range beside {
+		size += personalZaloUTF16Len(workers.CustomerEmailGap + other.ReadBack)
+	}
+	return size <= workers.CustomerEmailTextLimit, nil
+}
+
+// agreedDraft is the draft a yes names, and what else the chat holds.
+type agreedDraft struct {
+	// row may be carried out now; done was, by an earlier call.
+	row, done *models.CustomerEmail
+	// waiting may be agreed to now, sent was agreed to lately.
+	waiting, sent []models.CustomerEmail
+	// unseen: one waits that the person has not had the time to read.
+	unseen, expired bool
+}
+
+// agreed finds draft id among query, the person's drafts of one kind. Nobody
+// agrees to what they were not shown, or in the message that asked for it.
+func (c internalNoticeCaller) agreed(query *gorm.DB, id string, now time.Time) (agreedDraft, error) {
+	var found agreedDraft
+	var rows []models.CustomerEmail
+	if err := query.Where("status = ? OR attempted_at >= ? OR id = ?", models.WorkNoticeDraft, now.Add(-internalNoticeRecentFor), id).
+		Order("created_at, id").Limit(50).Find(&rows).Error; err != nil {
+		return found, err
+	}
+	for i, r := range rows {
+		switch {
+		case r.Status != models.WorkNoticeDraft && r.ID == id:
+			return agreedDraft{done: &rows[i]}, nil
+		case r.Status != models.WorkNoticeDraft:
+			found.sent = append(found.sent, r)
+		case !now.Before(r.ExpiresAt):
+			found.expired = true
+		case r.ShownAt == nil || c.turnID == r.DraftTurnID || c.turnAt < r.ShownAt.Add(customerEmailReadTime).UnixMilli():
+			found.unseen = true
+		default:
+			found.waiting = append(found.waiting, r)
+			if r.ID == id {
+				found.row = &rows[i]
+			}
+		}
+	}
+	return found, nil
+}
+
+// claimDraft takes a draft for this turn to carry out, once. taken is what
+// another call made of it meanwhile.
+func (c internalNoticeCaller) claimDraft(ctx context.Context, id string, now time.Time) (taken *models.CustomerEmail, err error) {
+	rows := func() *gorm.DB { return c.drafts(db.DB.WithContext(ctx)).Where("id = ?", id) }
+	claimed := rows().Where("status = ?", models.WorkNoticeDraft).
+		Updates(map[string]any{"status": models.WorkNoticeSending, "confirm_turn_id": c.turnID, "attempted_at": now, "updated_at": now})
+	if claimed.Error != nil || claimed.RowsAffected == 1 {
+		return nil, claimed.Error
+	}
+	var found []models.CustomerEmail
+	if err := rows().Find(&found).Error; err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, notDone("bản nháp này đã được thay bằng bản mới hơn. Đọc lại bản mới cho nhân viên rồi hỏi lại.")
+	}
+	return &found[0], nil
+}
+
 // sendDraftedCustomerEmail sends the draft the person agreed to in a later
 // message.
 func sendDraftedCustomerEmail(ctx context.Context, caller customerEmailCaller, id string) (gin.H, error) {
 	now := dongNghiepClock().UTC().Truncate(time.Millisecond)
 	tenantID := caller.scope.channel.TenantID
-	emails := func() *gorm.DB { return caller.emails(db.DB.WithContext(ctx)) }
-	var rows []models.CustomerEmail
-	if err := emails().Where("status = ? OR attempted_at >= ? OR id = ?", models.WorkNoticeDraft, now.Add(-internalNoticeRecentFor), id).
-		Order("created_at, id").Limit(50).Find(&rows).Error; err != nil {
+	found, err := caller.agreed(caller.emails(db.DB.WithContext(ctx)), id, now)
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	var row models.CustomerEmail
-	var waiting, sent []gin.H
-	expired, unseen := false, false
-	for _, r := range rows {
-		switch {
-		case r.Status != models.WorkNoticeDraft && r.ID == id:
-			return customerEmailOutcome(r, now), nil
-		case r.Status != models.WorkNoticeDraft:
-			sent = append(sent, customerEmailOutcome(r, now))
-		case !now.Before(r.ExpiresAt):
-			expired = true
-		case r.ShownAt == nil || caller.turnID == r.DraftTurnID || caller.turnAt < r.ShownAt.Add(customerEmailReadTime).UnixMilli():
-			unseen = true
-		default:
+	case found.done != nil:
+		return customerEmailOutcome(*found.done, now), nil
+	case found.row == nil:
+		var waiting, sent []gin.H
+		for _, r := range found.waiting {
 			waiting = append(waiting, customerEmailSummary(r))
-			if r.ID == id {
-				row = r
-			}
 		}
+		for _, r := range found.sent {
+			sent = append(sent, customerEmailOutcome(r, now))
+		}
+		return nothingToEmail(waiting, sent, found.unseen, found.expired), nil
 	}
-	if row.ID == "" {
-		return nothingToEmail(waiting, sent, unseen, expired), nil
-	}
+	row := *found.row
 	files, err := customerEmailFilesOf(row)
 	if err != nil {
 		return nil, err
@@ -442,21 +518,10 @@ func sendDraftedCustomerEmail(ctx context.Context, caller customerEmailCaller, i
 		return nil, err
 	}
 	now = dongNghiepClock().UTC().Truncate(time.Millisecond)
-	claimed := emails().Where("id = ? AND status = ?", row.ID, models.WorkNoticeDraft).
-		Updates(map[string]any{"status": models.WorkNoticeSending, "confirm_turn_id": caller.turnID, "attempted_at": now, "updated_at": now})
-	if claimed.Error != nil {
-		return nil, claimed.Error
-	}
-	if claimed.RowsAffected != 1 {
-		// Another call took it, or a newer draft replaced it.
-		var taken []models.CustomerEmail
-		if err := emails().Where("id = ?", row.ID).Find(&taken).Error; err != nil {
-			return nil, err
-		}
-		if len(taken) == 0 {
-			return nil, notDone("bản nháp này đã được thay bằng bản mới hơn. Đọc lại bản mới cho nhân viên rồi hỏi lại.")
-		}
-		return customerEmailOutcome(taken[0], now), nil
+	if taken, err := caller.claimDraft(ctx, row.ID, now); err != nil {
+		return nil, err
+	} else if taken != nil {
+		return customerEmailOutcome(*taken, now), nil
 	}
 	row.AttemptedAt = &now
 	row.Status, row.Reason = sendCustomerEmail(ctx, tenantID, caller.userID, e, attached)

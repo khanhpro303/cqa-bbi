@@ -162,6 +162,8 @@ var appChatRules = map[string]AppChatRule{
 	// An add-on of the agents it is ticked on, not an ability of this chat.
 	ToolEmailCustomer: appNo("Chỉ agent hoặc trợ lý riêng được gắn công cụ này mới soạn mail cho khách; giao việc bằng give_agent_work hoặc my_assistant_work."),
 
+	ToolMessageCustomer: appNo("Gửi, hẹn giờ và hủy tin cho khách bằng app_do (message_send, message_cancel) ở trang Tin nhắn."),
+
 	// This chat has the Messages page's own: cqa_list_conversations,
 	// cqa_get_messages, cqa_search_messages, and app_do to answer.
 	ToolReadConversations: appNo("Đọc hội thoại bằng cqa_list_conversations, cqa_get_messages và cqa_search_messages."),

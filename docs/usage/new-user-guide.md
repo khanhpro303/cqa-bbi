@@ -33,7 +33,7 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 
 | Bạn cần | Làm ở đâu |
 |---------|-----------|
-| Trả lời khách | **Tin nhắn**: gõ ở ô dưới cùng. Nhãn trên ô soạn cho biết khách thấy tin từ tài khoản nào. [Xem cách chọn Zalo để nhắn](/usage/messages#nhan-bang-zalo-nao). Muốn gửi vào giờ khác thì [nhờ Hỏi CQA hẹn giờ](/admin/app-chat#hen-gio-gui-khach) |
+| Trả lời khách | **Tin nhắn**: gõ ở ô dưới cùng. Nhãn trên ô soạn cho biết khách thấy tin từ tài khoản nào. [Xem cách chọn Zalo để nhắn](/usage/messages#nhan-bang-zalo-nao). Muốn gửi vào giờ khác thì [nhờ Hỏi CQA hẹn giờ](/admin/app-chat#hen-gio-gui-khach), hoặc [nhắn riêng bot Zalo](/admin/dong-nghiep#nho-gui-tin) |
 | Nhờ trợ lý trong lúc chat với khách | Bấm **Luồng việc** (biểu tượng nhánh) ở đầu hội thoại. Gõ **@** để giao cho agent chỉ có khi bạn được dùng agent. [Xem chi tiết](/usage/messages#luong-tro-ly) |
 | Báo tiến độ việc được giao | Mở **Quản trị → Việc nội bộ**, hoặc trả lời (trích dẫn) ngay tin việc bot gửi qua Zalo. [Xem chi tiết](/usage/internal-work) |
 

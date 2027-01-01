@@ -125,11 +125,15 @@ func appPageMessageBody(call appPageCall) (any, error) {
 	return body, nil
 }
 
+// appMessageUnsentHere: tellScheduledMessage writes in the chat it was scheduled
+// in; customerMessageWords says where else.
+const appMessageUnsentHere = "Không gửi được thì ứng dụng báo lại ở đây."
+
 func appPageMessageDone(answer appPageRow) string {
 	rows := answer.rows("outgoing")
 	if len(rows) > 0 {
 		if at, err := time.Parse(time.RFC3339, rows[0].text("send_at")); err == nil {
-			return "Đã hẹn gửi lúc " + at.Format(inboxWhen) + ". Đổi giờ hoặc hủy trước giờ đó: nhắn ở đây, hoặc bấm Hủy ở hội thoại trên trang Tin nhắn. Không gửi được thì ứng dụng báo lại ở đây."
+			return "Đã hẹn gửi lúc " + at.Format(inboxWhen) + ". Đổi giờ hoặc hủy trước giờ đó: nhắn ở đây, hoặc bấm Hủy ở hội thoại trên trang Tin nhắn. " + appMessageUnsentHere
 		}
 	}
 	return "Đã đưa vào hàng gửi, tin đi trong ít giây. Trạng thái gửi hiện ở hội thoại trên trang Tin nhắn."

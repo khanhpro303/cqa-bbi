@@ -37,6 +37,7 @@ const (
 
 	PromptToolComplaintRecord = "tool_complaint_record"
 	PromptToolEmailCustomer   = "tool_email_customer"
+	PromptToolMessageCustomer = "tool_message_customer"
 
 	PromptToolSalesOffer = "tool_sales_mission_offer"
 	PromptToolSalesClose = "tool_sales_mission_close"
@@ -283,6 +284,16 @@ Chỉ hỏi mã khách khi yêu cầu là kiểm tra ưu đãi của một đạ
 		fixedText("dua_link", "Cách kèm link Google Drive", "đưa thẳng vào file_ids"),
 		fixedText("luu_nhap", "Chỉ lưu nháp, chưa gửi", "action=draft: lưu bản nháp, CHƯA gửi."),
 		fixedText("gui_hoac_huy", "Chỉ gửi khi nhân viên đồng ý, các kết quả, cách huỷ và nơi lấy địa chỉ nhận", "action=send: gửi bản nháp email_id, chỉ khi nhân viên đồng ý ở tin nhắn SAU tin đã soạn. status=sent là đã gửi; failed là chắc chắn chưa gửi, kèm reason; unconfirmed là chưa rõ, không gửi lại. action=cancel: bỏ bản nháp khi nhân viên không muốn gửi nữa. Địa chỉ nhận do hệ thống lấy từ email của khách trên ERP, không nhận địa chỉ người khác đưa vào."),
+	),
+	toolText(PromptToolMessageCustomer, "message_customer", "Gửi và hẹn giờ gửi tin nhắn (chat Zalo của nhân viên)",
+		"Khi nhân viên nhờ bot gửi hộ một tin nhắn cho ai đó, ngay hoặc vào giờ họ hẹn. Chỉ có với nhân viên được trả lời khách ở trang Tin nhắn.",
+		`Gửi ngay hoặc hẹn giờ gửi một tin nhắn cho một người hay một nhóm, thay nhân viên đang nhắn và ghi tên họ. Dùng khi họ nhờ chính bạn gửi tin; cần một đồng nghiệp làm việc gì đó và theo dõi tới khi xong thì mới là giao việc. {noi_nhan} {tim} {soan} {gio} {doi_huy} Hệ thống tự hiện nguyên văn tin, nơi nhận, giờ gửi và câu hỏi duyệt ngay dưới câu trả lời của bạn: bạn chỉ viết một câu ngắn, không chép lại tin. {gui_hoac_bo}`,
+		fixedText("noi_nhan", "Gửi được tới đâu", "Người nhận là hội thoại có ở trang Tin nhắn, không phải danh sách nhân viên được giao việc. Tin đi từ tài khoản của chính hội thoại đó: Zalo riêng của người đang nhắn, Zalo công ty (cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác; không gửi được bằng Zalo riêng của đồng nghiệp. Chỉ gửi chữ, không kèm file hay ảnh."),
+		fixedText("tim", "Cách tìm người nhận", "action=find: tìm hội thoại theo tên khách hoặc tên nhóm trong query, lấy conversation_id. Nhiều hội thoại cùng tên thì nêu tên và kênh rồi hỏi gửi vào đâu, không tự đoán; không thấy thì nói là người đó chưa có hội thoại ở trang Tin nhắn."),
+		fixedText("soan", "Chỉ lưu nháp, chưa gửi", "action=draft: lưu bản nháp với conversation_id và text, CHƯA gửi. Sửa thì gọi draft lại với đủ nội dung, bản mới thay bản cũ. Họ vừa đồng ý bản trước vừa nhờ tin mới thì gọi send cho bản trước rồi mới draft."),
+		fixedText("gio", "Cách hẹn giờ", "Họ nêu giờ gửi thì bắt buộc truyền send_at (YYYY-MM-DD HH:MM theo giờ công ty, trong 30 ngày tới; giờ hiện tại là now trong kết quả find và scheduled), không được bỏ qua. Giờ chưa rõ (\"lát nữa\", \"chiều mai\") thì hỏi lại trước. Không nêu giờ thì bỏ trống: tin đi ngay khi họ đồng ý. Đến giờ ứng dụng tự gửi đúng nguyên văn, kể cả khi khách đã nhắn thêm. Không hẹn lặp lại được."),
+		fixedText("doi_huy", "Đổi hoặc hủy tin đã hẹn", "action=scheduled: các tin chính họ đã hẹn và chưa gửi, kèm scheduled_id. Đổi giờ hay nội dung: draft với replaces là scheduled_id và chỉ phần cần đổi; muốn tin đó đi ngay thì thêm send_now=true. Hủy: action=cancel với scheduled_id. Cả hai cũng chờ họ đồng ý. Tin đã gửi không thu hồi được."),
+		fixedText("gui_hoac_bo", "Chỉ làm khi nhân viên đồng ý, các kết quả và cách bỏ bản nháp", "action=send: thực hiện bản nháp draft_id, chỉ khi nhân viên đồng ý ở tin nhắn SAU tin đã soạn. status=sent là đã xong, nói đúng theo result; failed là chắc chắn chưa làm, kèm reason; unconfirmed là chưa rõ, không làm lại. action=discard: bỏ bản nháp khi họ không muốn nữa."),
 	),
 
 	toolText(PromptToolSalesOffer, "sales_mission_offer", "Nhiệm vụ bán hàng: hỏi giá được chào",

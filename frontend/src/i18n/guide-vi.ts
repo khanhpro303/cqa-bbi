@@ -111,7 +111,7 @@ export default {
   guide_messages_title: 'Mọi hội thoại trong một danh sách',
   guide_messages_text: 'Tin mới của mọi kênh tự hiện lên đây. Bấm Chưa đọc hoặc Chờ trả lời để biết ai đang cần bạn, rồi bấm một dòng để mở. Có nhóm Zalo thì hàng trên cùng chuyển nhanh giữa nhóm nội bộ, nhóm khách và nhóm khác.',
   guide_messages_reply_title: 'Trả lời khách ngay tại đây',
-  guide_messages_reply_text: 'Mở một hội thoại, gõ ở ô dưới cùng rồi bấm Gửi. Khách nhận tin từ tài khoản ghi ngay trên ô soạn: Zalo của tôi, Zalo công ty, fanpage, Instagram hoặc Shopee. Nhắn bằng Zalo công ty cần quyền riêng. Ô bị khóa thì đọc lý do ghi ngay tại đó. Muốn gửi vào giờ khác thì nhờ Hỏi CQA, ví dụ “9h sáng mai gửi tin chào khách này”.',
+  guide_messages_reply_text: 'Mở một hội thoại, gõ ở ô dưới cùng rồi bấm Gửi. Khách nhận tin từ tài khoản ghi ngay trên ô soạn: Zalo của tôi, Zalo công ty, fanpage, Instagram hoặc Shopee. Nhắn bằng Zalo công ty cần quyền riêng. Ô bị khóa thì đọc lý do ghi ngay tại đó. Muốn gửi vào giờ khác thì nhờ Hỏi CQA hoặc nhắn riêng bot Zalo, ví dụ “9h sáng mai gửi tin chào anh Huy”.',
   guide_messages_work_title: 'Nhờ agent làm song song',
   guide_messages_work_text: 'Mở một hội thoại, gõ {\'@\'} trong ô trả lời hoặc bấm Luồng việc (biểu tượng nhánh), để giao tra cứu và soạn sẵn cho agent trong lúc bạn vẫn chat với khách. Khách không thấy gì trong luồng. Cần Agents AI đang bật.',
   guide_messages_work_text_phone: 'Mở một hội thoại, gõ {\'@\'} trong ô trả lời hoặc chạm biểu tượng nhánh ở đầu hội thoại, để giao tra cứu và soạn sẵn cho agent. Khách không thấy gì trong luồng. Cần Agents AI đang bật.',
