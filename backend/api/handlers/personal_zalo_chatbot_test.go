@@ -102,6 +102,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	imagePrivate := false
 	imageReads := 0
 	var recordedOrder *models.OrderAction
+	var preparesOrder func(*engine.GroupPermissionContext) // what the ERP turn stages, if set
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_chatbot", func(q *gorm.DB) {
 		table := q.Statement.Table
 		if q.Statement.Schema != nil {
@@ -369,6 +370,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				(!staff && !slices.Equal(permissions.CustomerCodes, []string{"S001"})) {
 				t.Errorf("orders permission has scope %q (allowed=%t), want %q", scope, allowed, wantScope)
 			}
+			if preparesOrder != nil && permissions != nil {
+				preparesOrder(permissions)
+			}
 			if denyERPRead.Load() {
 				call := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+channel.TenantID, strings.NewReader(
 					`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_products","arguments":{"search":"Kính âm MX702","intent":"price"}}}`))
@@ -422,7 +426,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		}
 		if strings.HasSuffix(input.Text, "Đúng rồi ạ") &&
 			strings.Contains(string(raw), "Nhân viên: Anh/chị chọn size M màu đen phải không ạ?") {
-			reply = "Dạ, em ghi nhận anh/chị chọn màu đen ạ."
+			reply = "Dạ, em ghi nhận anh/chị chọn **màu đen** ạ." // Zalo draws no Markdown
 		}
 		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
@@ -925,6 +929,35 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	}
 	erpPaused.Store(false)
 	checkSend(pending, "queue-erp-reenabled", http.StatusOK)
+	t.Run("an order to confirm goes out as it was staged", func(t *testing.T) {
+		client := redis.NewClient(&redis.Options{Addr: "fixture"})
+		client.AddHook(&catalogReplayRedis{values: make(map[string]string)})
+		originalRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient, recordedOrder, preparesOrder = originalRedis, nil, nil; _ = client.Close() })
+		req := fresh
+		req.ThreadType, req.SenderID = personalZaloThreadUser, req.ThreadID
+		req.RequestID, req.MessageID, req.SentAt, req.Text = uuid.NewString(), uuid.NewString(), time.Now(), "Lên đơn giúp em"
+		// The marks belong to the names in the ERP. The confirmation is compared with the draft.
+		recordedOrder = &models.OrderAction{ID: uuid.NewString(), TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
+			CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute), AgentType: "public", CustomerCode: "S001",
+			Kind: orderactions.KindCreate, Status: orderactions.StatusPending,
+			Summary: "1. Áo **VIP** _đen_ x 2" + orderactions.ConfirmationFooter(orderactions.DraftTTL)}
+		preparesOrder = func(p *engine.GroupPermissionContext) {
+			recordedOrder.WorkKey = chatOrderWorkKey(p)
+			if err := client.Set(context.Background(), personalZaloOrderReceiptKey(p.TurnID), recordedOrder.ID, time.Minute).Err(); err != nil {
+				t.Error(err)
+			}
+		}
+		res := submit(req, secret, gatewaySecret)
+		var delivery struct {
+			Reply   string `json:"reply"`
+			Receipt string `json:"delivery_receipt"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &delivery); err != nil || delivery.Reply != strings.TrimSpace(recordedOrder.Summary) || delivery.Receipt == "" {
+			t.Fatalf("status=%d body=%s err=%v", res.Code, res.Body, err)
+		}
+	})
 	t.Run("direct order confirmation replays the saved result with signed delivery", func(t *testing.T) {
 		req := fresh
 		req.ThreadType, req.SenderID = personalZaloThreadUser, req.ThreadID

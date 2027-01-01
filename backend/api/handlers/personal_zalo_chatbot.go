@@ -1235,6 +1235,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			reply = engine.ZaloProductRequestReply(reply, trackedWork)
 		}
 		reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
+		if generation.orderSummary == "" { // an order is confirmed as it was staged
+			reply = channels.ZaloPlainText(reply)
+		}
 		if generation.aboutWorks && generation.orderSummary == "" { // an order is confirmed as it was staged, alone
 			reply = withQuotedWorkStatus(reply, engine.QuotedWorkStatus(ctx, req.TenantID, req.quotedWorks), true, noteDraft != "")
 		}

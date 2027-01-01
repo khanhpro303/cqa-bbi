@@ -53,7 +53,7 @@ func TestBuildHandoverAlertMessage(t *testing.T) {
 		CustomerCode: "KH001",
 		ChatGroup:    "Shop Minh",
 		Message:      "  hàng giao sai màu, gọi lại cho tôi  ",
-		StaffAction:  "Xác nhận màu giao và gọi lại cho khách.",
+		StaffAction:  "**Xác nhận màu giao** và gọi lại cho khách.",
 	}, at)
 	for _, want := range []string{
 		"Khách cần nhân viên hỗ trợ",

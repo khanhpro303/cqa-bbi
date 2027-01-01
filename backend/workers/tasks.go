@@ -4078,6 +4078,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = engine.ZaloProductRequestReply(replyText, savedProductRequest)
 		}
 		modelAnswers := replyText == modelReplyText
+		if !action && !permissionHandover { // else it is ours, and may be an order to confirm as it was staged
+			replyText = channels.ZaloPlainText(replyText)
+		}
 		if !action && !permissionHandover && !caseState.Recorded && replyText != botEmptyAnswerMessage && strings.TrimSpace(replyText) != "" {
 			// What the agent says about a work, beside how its card stands.
 			if status := engine.QuotedWorkStatus(ctx, matchedChannel.TenantID, quotedWorks); status != "" {

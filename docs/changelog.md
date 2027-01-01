@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Tin bot gửi qua Zalo không còn dấu `**`
+
+- **Tin AI viết gửi qua Zalo OA và Zalo cá nhân** (trả lời khách và nhân viên, chào hàng, đối soát, báo việc) nay là chữ thường: bỏ dấu in đậm, in nghiêng, tiêu đề, bảng và khung code mà Zalo không hiển thị được. Nội dung, giá, mã hàng và đường dẫn giữ nguyên.
+- Chat trong app, Telegram và các kênh khác không đổi. Tóm tắt đơn, thư nháp và ghi chú nháp chờ duyệt vẫn giữ đúng từng chữ.
+
 ## 01/01/2027 · Bot không còn chào tạm biệt khi bạn vừa nhắn tiếp
 
 - **Nhắn sát giờ đóng phiên vẫn được trả lời**: bot thường chờ tối đa 7 phút để gom đủ các tin bạn gửi liên tiếp rồi mới trả lời một lần. Trước đây phiên có thể đóng ngay trong lúc chờ, bot chào tạm biệt và bỏ qua câu hỏi. Nay phiên được giữ cho tới khi bot trả lời xong.

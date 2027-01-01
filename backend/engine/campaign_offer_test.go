@@ -22,8 +22,8 @@ import (
 )
 
 func TestCampaignOfferPlainText(t *testing.T) {
-	got, err := renderCampaignOffer("Chào {{name}},", "Cửa hàng A", "Mẫu mới đã về.", "https://example.com/product")
-	if err != nil || got != "Chào Cửa hàng A,\nMẫu mới đã về.\nhttps://example.com/product" {
+	got, err := renderCampaignOffer("*Chào* {{name}},", "Cửa hàng A", "**Mẫu mới** đã về.", "https://example.com/product")
+	if err != nil || got != "*Chào* Cửa hàng A,\nMẫu mới đã về.\nhttps://example.com/product" {
 		t.Fatalf("draft = %q, err = %v", got, err)
 	}
 	for _, body := range []string{"", `{"message":{"text":"not plain text"}}`, "[@1]", "Chào {{name}}"} {

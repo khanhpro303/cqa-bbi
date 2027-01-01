@@ -41,7 +41,7 @@ func TestZaloHandoverWorkContextualReminder(t *testing.T) {
 		ZaloHandoverContext: ZaloHandoverContext{Topic: "lịch đổi hàng"},
 		ConversationWorkMatch: ConversationWorkMatch{
 			Ref: item.Ref, Evidence: brief, CurrentEvidence: text, ContextOnly: true,
-			Brief: brief + " Khách hỏi tiến độ.", CustomerReply: reply,
+			Brief: brief + " Khách hỏi tiến độ.", CustomerReply: strings.Replace(reply, "lịch đổi hàng", "**lịch đổi hàng**", 1),
 		},
 	}
 	for _, threadType := range []string{"user", "group"} {
