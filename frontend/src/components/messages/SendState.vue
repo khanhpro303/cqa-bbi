@@ -17,12 +17,12 @@ import { useI18n } from 'vue-i18n'
 import type { OutgoingMessage } from '../../stores/conversations'
 import { sendError } from './sendWords'
 
-const props = defineProps<{ item: OutgoingMessage; app: string; mine: boolean; canSend: boolean }>()
+const props = defineProps<{ item: OutgoingMessage; app: string; channelType: string; mine: boolean; canSend: boolean }>()
 const emit = defineEmits<{ again: []; discard: [] }>()
 const { t, te } = useI18n()
 const words = computed(() => {
   const { status, local, error = '' } = props.item
-  if (status !== 'unknown') return t('msg_send_failed', { why: sendError(error, { t, te }) })
+  if (status !== 'unknown') return t('msg_send_failed', { why: sendError(error, props.channelType, { t, te }) })
   return t(local ? 'msg_send_unsure' : 'msg_send_unknown', { app: props.app })
 })
 </script>

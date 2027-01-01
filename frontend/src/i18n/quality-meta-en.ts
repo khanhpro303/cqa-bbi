@@ -108,7 +108,7 @@ export default {
   quality_pancake_save_success: "Pancake tag settings saved",
   quality_pancake_enable_tracking: "Enable classification by Pancake tags",
   quality_pancake_tokens_title: "Pancake connection",
-  quality_pancake_tokens_description: "Page access token: Pancake → Settings → Tools (used by the 6-hour tag reconcile, and by staff with edit access to Conversations to answer Messenger customers on the Messages page). User access token: Pancake → Account → Personal settings (used by the realtime websocket; expires within 90 days). Tokens are stored encrypted and never shown again.",
+  quality_pancake_tokens_description: "Page access token: Pancake → Settings → Tools (used by the 6-hour tag reconcile, and by staff with edit access to Conversations to answer Messenger customers on the Messages page). User access token: Pancake → Account → Personal settings (used by the realtime websocket; expires within 90 days). CQA tries the Page access token with Pancake before saving it. Tokens are stored encrypted and never shown again.",
   quality_pancake_page_token: "Page access token for this Page",
   quality_pancake_page_token_hint: "Not saved",
   quality_pancake_user_token: "User access token (shared by all Pages)",

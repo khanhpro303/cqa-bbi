@@ -120,6 +120,7 @@ Cách gắn Zalo với nhân viên: [Zalo này của ai](./personal-zalo.md#zalo
 CQA gửi tin Messenger qua tài khoản Pancake của công ty, bằng **Page access token** của từng Fanpage.
 
 - Chủ workspace lưu token ở **Chất lượng CSKH → Phân loại → Pancake**, chọn từng Fanpage. Đây cũng là token dùng để [đọc tag](./pancake.md); gửi tin không cần bật phân loại theo tag. Fanpage chưa có token thì vẫn đọc được, chỉ ô trả lời bị khóa.
+- Tin báo **Pancake không nhận token của Fanpage này**: token đã lưu sai hoặc hết hiệu lực. Chủ workspace lưu token mới ở đúng chỗ trên, rồi người viết tin bấm **Gửi lại**. Cách lấy token: [Xử lý lỗi nhanh](./pancake.md#xu-ly-loi-nhanh).
 - Fanpage đã có token thì tin mới của khách hiện trong CQA sau khoảng 15 giây, không phải chờ lần đồng bộ kế tiếp.
 - Tin bạn gửi từ CQA cũng hiện trong Pancake và Messenger. Đồng nghiệp trả lời ở Pancake thì tin đó cũng về CQA.
 
@@ -129,6 +130,7 @@ Hai kênh này đi hoàn toàn qua Pancake: CQA đọc tin và gửi tin bằng 
 
 - Tin mới hiện sau khoảng 15 giây. Tin gửi từ CQA cũng hiện trong Pancake, và ngược lại.
 - Chỉ có tin nhắn riêng. Bình luận dưới bài viết và đánh giá sản phẩm không vào CQA.
+- Tin báo **Pancake không nhận token của trang này**: chủ workspace dán token mới trong [cài đặt kênh](./channels.md#pancake), rồi người viết tin bấm **Gửi lại**.
 
 Chưa làm được từ CQA: thu hồi tin, trích dẫn tin, tag thành viên nhóm.
 

@@ -108,7 +108,7 @@ export default {
   quality_pancake_save_success: "Đã lưu cấu hình tag Pancake",
   quality_pancake_enable_tracking: "Bật phân loại bằng tag Pancake",
   quality_pancake_tokens_title: "Kết nối Pancake",
-  quality_pancake_tokens_description: "Page access token: Pancake → Cài đặt → Công cụ (dùng để đối soát tag mỗi 6 giờ, và để nhân viên có quyền Sửa Hội thoại trả lời khách Messenger ngay trong trang Tin nhắn). User access token: Pancake → Tài khoản → Cài đặt cá nhân (dùng cho websocket thời gian thực, hết hạn tối đa 90 ngày). Hệ thống lưu mã hóa và không hiển thị lại token.",
+  quality_pancake_tokens_description: "Page access token: Pancake → Cài đặt → Công cụ (dùng để đối soát tag mỗi 6 giờ, và để nhân viên có quyền Sửa Hội thoại trả lời khách Messenger ngay trong trang Tin nhắn). User access token: Pancake → Tài khoản → Cài đặt cá nhân (dùng cho websocket thời gian thực, hết hạn tối đa 90 ngày). CQA thử Page access token với Pancake trước khi lưu. Hệ thống lưu mã hóa và không hiển thị lại token.",
   quality_pancake_page_token: "Page access token của Fanpage này",
   quality_pancake_page_token_hint: "Chưa lưu",
   quality_pancake_user_token: "User access token (dùng chung mọi Fanpage)",

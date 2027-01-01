@@ -20,7 +20,7 @@ Meta label reads depend on the app's `pages_messaging` access. Pancake tags prov
 ## Setup
 
 1. Open **Chất lượng CSKH**, click **Phân loại**, select **Pancake**, then select one Page.
-2. Save the Page access token (Pancake → Settings → Tools). The owner can also save the workspace-wide User access token (Pancake → Account → Personal settings) for realtime updates.
+2. Save the Page access token (Pancake → Settings → Tools). `SavePancakePageToken` first reads the Page's conversations with it (`tryPancakePage`, the check Instagram and Shopee channels have): a refused token gets HTTP 400, no clear answer gets 502, and neither replaces the stored token. The owner can also save the workspace-wide User access token (Pancake → Account → Personal settings) for realtime updates.
 3. Fetch the tag catalog, map tags to Phù hợp / Tiềm năng / Chưa phù hợp, enable, save. Turn Meta labels off for that Page first.
 4. Click **Đối soát tag** for the first scan.
 

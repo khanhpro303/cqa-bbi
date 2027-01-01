@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Token Pancake sai được báo ngay khi lưu
+
+- **[Lưu Page access token của Fanpage](/usage/pancake)** nay thử với Pancake trước. Token sai thì báo lỗi ngay dưới ô nhập và token cũ vẫn giữ nguyên. Trước đây token nào cũng báo đã lưu, tới lúc trả lời khách mới biết hỏng. Instagram và Shopee vốn đã thử khi lưu.
+- **Câu báo chưa gửi được chỉ đúng chỗ cần sửa**: Messenger là **Chất lượng CSKH › Phân loại › Pancake**, Instagram và Shopee là cài đặt kênh ở trang **Kênh chat**. Tin báo của agent và tin hẹn giờ cũng ghi như vậy.
+- Fanpage đã lưu token sai từ trước cần Owner lưu lại. Bot trả lời khách không đổi. Không có quyền mới.
+
 ## 01/01/2027 · Mở hội thoại nguồn từ bảng Kanban việc nội bộ
 
 - **Nút [Mở hội thoại nguồn](/usage/internal-work)** trong chi tiết việc nay bấm được cả khi mở việc từ bảng Kanban. Trước đây chỉ bấm được khi mở từ **Danh sách**.

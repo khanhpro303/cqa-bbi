@@ -65,8 +65,8 @@ const (
 	CodeFile           = "file_unsupported"
 	CodeFileLarge      = "file_too_large"
 	CodeInterrupted    = "interrupted"
-	// CodeNoAccess: the channel no longer lets CQA send; its owner has to
-	// connect it again.
+	// CodeNoAccess: Pancake, the only way that says so, does not take the Page's
+	// token; the owner has to save another.
 	CodeNoAccess = "no_access"
 	// CodeNoPermission: the member lost the right to write with this account
 	// between pressing send and the message's turn.

@@ -82,11 +82,22 @@ func LoadConnection(database *gorm.DB, tenantID string) (models.PancakeConnectio
 	return conn, err
 }
 
+// maxTokenBytes is the longest Pancake token that is stored.
+const maxTokenBytes = 2048
+
+// CheckToken says whether a token is of a length that can be stored.
+func CheckToken(token string) error {
+	if len(strings.TrimSpace(token)) > maxTokenBytes {
+		return ErrTokenTooLong
+	}
+	return nil
+}
+
 // SavePageToken stores an encrypted page_access_token. An empty token clears it.
 func SavePageToken(database *gorm.DB, channel models.Channel, token, key string) error {
 	token = strings.TrimSpace(token)
-	if len(token) > 2048 {
-		return ErrTokenTooLong
+	if err := CheckToken(token); err != nil {
+		return err
 	}
 	var encrypted []byte
 	if token != "" {
@@ -131,8 +142,8 @@ func PageAccess(channel models.Channel, state models.PancakeLabelState, key stri
 // SaveUserToken stores the encrypted Pancake user token used by the socket.
 func SaveUserToken(database *gorm.DB, tenantID, token, key string) error {
 	token = strings.TrimSpace(token)
-	if len(token) > 2048 {
-		return ErrTokenTooLong
+	if err := CheckToken(token); err != nil {
+		return err
 	}
 	var encrypted []byte
 	if token != "" {

@@ -23,7 +23,7 @@ Token được mã hóa và không hiện lại sau khi lưu. User token dùng c
 1. Vào **Chất lượng CSKH**, bấm **Phân loại**.
 2. Chọn nguồn **Pancake** và chọn một Fanpage cụ thể.
 3. Nếu Fanpage đang bật nguồn Meta, tắt cấu hình Meta trước.
-4. Owner dán và lưu **Page access token**. Lưu **User access token** nếu dùng cập nhật gần thời gian thực.
+4. Owner dán và lưu **Page access token**. CQA thử token với Pancake ngay lúc này: Pancake không nhận thì báo lỗi dưới ô nhập và giữ nguyên token cũ. Lưu **User access token** nếu dùng cập nhật gần thời gian thực; token này không được thử khi lưu, xem trạng thái kết nối ngay bên dưới.
 5. Bấm **Lấy danh mục tag từ Pancake**.
 6. Ánh xạ tag vào ba nhóm **Phù hợp**, **Chưa phù hợp** và **Tiềm năng**. Một tag chỉ được nằm trong một nhóm.
 7. Bật **Phân loại bằng tag Pancake**, rồi lưu cấu hình.
@@ -51,10 +51,13 @@ Khách có tag trên Pancake nhưng chưa khớp với hội thoại trong CQA �
 
 Không coi cảnh báo trong giao diện là thông báo gửi ra email, Messenger hoặc Pancake. CQA chỉ hiển thị trạng thái và số đếm trên màn hình.
 
-## Xử lý lỗi nhanh
+## Xử lý lỗi nhanh {#xu-ly-loi-nhanh}
 
 | Hiện tượng | Cách kiểm tra |
 | --- | --- |
+| Báo “Chưa lưu: Pancake không nhận token này” | Lấy lại **Page access token** của đúng Fanpage đang chọn ở **Pancake → Cài đặt → Công cụ**. Hay nhầm với User access token hoặc token của Facebook. Vẫn lỗi thì kiểm tra tài khoản Pancake còn quyền trên Fanpage đó. |
+| Báo “Chưa lưu: chưa hỏi được Pancake” | Pancake đang bận hoặc mất kết nối. Chờ ít phút rồi lưu lại. |
+| Trả lời khách báo “Pancake không nhận token của Fanpage này” | Token đã lưu không còn dùng được, thường vì có người tạo token mới trong Pancake. Owner lưu token mới, rồi người viết tin bấm **Gửi lại** ở tin lỗi. |
 | Không lấy được danh mục tag | Kiểm tra Page token đúng Fanpage, rồi lưu token mới và thử lại. |
 | Nút đối soát bị khóa | Kiểm tra quyền Sửa của Chất lượng CSKH, chọn một Fanpage đang hoạt động và kiểm tra Page token đã lưu. |
 | Cảnh báo Meta đang bật | Tắt theo dõi Meta của Fanpage trước khi bật Pancake. |

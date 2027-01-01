@@ -25,6 +25,19 @@ var tryPancakePage = func(ctx context.Context, creds channels.PancakeCredentials
 	return channels.NewPancakeAdapter(creds).HealthCheck(ctx)
 }
 
+// askPancakeForPage tries a Page and its token before they are stored. refused
+// says whether Pancake said no to them, rather than gave no clear answer.
+func askPancakeForPage(c *gin.Context, channelType string, creds channels.PancakeCredentials) (refused bool, err error) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), channelHealthCheckTimeout)
+	defer cancel()
+	if err = tryPancakePage(ctx, creds); err == nil {
+		return false, nil
+	}
+	log.Printf("[channels] Pancake did not open %s page: %v", channelType, err)
+	kind := pancake.ErrorKind(err)
+	return kind == "auth" || kind == "permission" || kind == "not_found", err
+}
+
 // pancakePageCredentials are the credentials to store for a Page CQA reaches
 // through Pancake, once Pancake took them. Otherwise it has answered. channelID
 // is the channel they are for, "" for a new one.
@@ -52,16 +65,11 @@ func pancakePageCredentials(c *gin.Context, cfg *config.Config, tenantID, channe
 		refuse(http.StatusConflict, "pancake_page_connected", pancakePageTaken)
 		return creds, nil, false
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), channelHealthCheckTimeout)
-	defer cancel()
-	if err := tryPancakePage(ctx, creds); err != nil {
-		log.Printf("[channels] Pancake did not open %s page: %v", channelType, err)
-		switch pancake.ErrorKind(err) {
-		case "auth", "permission", "not_found":
-			refuse(http.StatusBadRequest, "pancake_token_refused", "Pancake không nhận Page ID hoặc Page access token này")
-		default:
-			refuse(http.StatusBadGateway, "pancake_unavailable", "Chưa hỏi được Pancake, vui lòng thử lại")
-		}
+	if refused, err := askPancakeForPage(c, channelType, creds); refused {
+		refuse(http.StatusBadRequest, "pancake_token_refused", "Pancake không nhận Page ID hoặc Page access token này")
+		return creds, nil, false
+	} else if err != nil {
+		refuse(http.StatusBadGateway, "pancake_unavailable", "Chưa hỏi được Pancake, vui lòng thử lại")
 		return creds, nil, false
 	}
 	stored, _ := json.Marshal(creds)

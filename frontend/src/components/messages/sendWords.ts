@@ -3,8 +3,9 @@ import { messageFiles, isImageFile, isVideoFile } from './messageFiles'
 import { archivedMediaCaption, isRecalledMessage, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload } from '../../utils/message-render'
 import type { LastMessage, Message } from '../../stores/conversations'
 
-/** Why a message did not go out. */
-export const sendError = (code: string, { t, te }: Translator): string => t(te(`msg_send_err_${code}`) ? `msg_send_err_${code}` : 'msg_send_err_rejected')
+/** Why a message did not go out, in the words of its channel where that has its own. */
+export const sendError = (code: string, channelType: string, { t, te }: Translator): string =>
+  t([`msg_send_err_${code}_${channelType}`, `msg_send_err_${code}`].find(key => te(key)) ?? 'msg_send_err_rejected')
 
 /** The words of a message, or what stands for them. */
 export function messageWords(message: Pick<Message, 'content' | 'content_type' | 'attachments'>, t: Translator['t']): string {
