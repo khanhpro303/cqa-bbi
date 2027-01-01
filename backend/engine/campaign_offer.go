@@ -274,7 +274,7 @@ func matchedOfferCategories(match offerdata.SalesOfferCustomer) []string {
 }
 
 func renderCampaignOffer(greeting, name, body, link string) (string, error) {
-	body = strings.TrimSpace(body)
+	body = strings.TrimSpace(channels.ZaloPlainText(body))
 	if body == "" || utf8.RuneCountInString(body) > 900 || strings.Contains(body, "{{") ||
 		strings.Contains(body, "[@") || strings.Contains(body, "{tag}") || strings.HasPrefix(body, "{") {
 		return "", errors.New("offer_ai_invalid_draft")

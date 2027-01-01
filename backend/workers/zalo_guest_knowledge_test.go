@@ -241,7 +241,8 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				t.Error("guest specialist prompt missing")
 			}
 			assertGuestPromptOrder(t, prompt, strings.Contains(channel.Metadata, `"unanswered_handover_enabled":true`))
-			answerText := flowAnswer
+			// Zalo draws no Markdown.
+			answerText := strings.Replace(flowAnswer, "LS2 Goby Man", "**LS2 Goby Man**", 1)
 			if erpQuestion { // The guest prompt asks for the verification marker.
 				answerText = engine.GuestVerificationMarker
 			}

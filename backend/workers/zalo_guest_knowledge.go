@@ -290,6 +290,7 @@ func handleZaloOAGuestKnowledge(
 	if engine.IsZaloQuietReply(reply) {
 		return nil
 	}
+	reply = channels.ZaloPlainText(reply)
 	if reply == "" {
 		reply = botEmptyAnswerMessage
 		imageIDs = nil

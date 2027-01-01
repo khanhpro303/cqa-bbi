@@ -1,5 +1,10 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Tin bot gửi qua Zalo không còn dấu `**`
+
+- **Tin AI viết gửi qua Zalo OA và Zalo cá nhân** (trả lời khách và nhân viên, chào hàng, đối soát, báo việc) nay là chữ thường: bỏ dấu in đậm, in nghiêng, tiêu đề, bảng và khung code mà Zalo không hiển thị được. Nội dung, giá, mã hàng và đường dẫn giữ nguyên.
+- Chat trong app, Telegram và các kênh khác không đổi. Tóm tắt đơn, thư nháp và ghi chú nháp chờ duyệt vẫn giữ đúng từng chữ.
+
 ## 01/01/2027 · Đối chiếu việc trùng ngay trên thẻ, module Quản trị
 
 - **[Mã việc có thể trùng](/usage/internal-work)** nay bấm được. Rê chuột để xem nhanh việc kia, bấm để mở. Trên điện thoại thì chạm vào mã rồi bấm **Mở việc này**. Có ở cả thẻ trên bảng Kanban và trong chi tiết việc.

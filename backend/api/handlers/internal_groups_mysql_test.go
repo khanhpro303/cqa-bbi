@@ -297,7 +297,7 @@ func TestInternalGroupNoticeOAMySQL(t *testing.T) {
 
 	// Ask, agree, sent once.
 	first := next()
-	notice := draft(first, "BBI Sales", holidayNotice+" [@all:-1]")
+	notice := draft(first, "BBI Sales", strings.Replace(holidayNotice, "Lễ 1/1/2027", "**Lễ 1/1/2027**", 1)+" [@all:-1]")
 	text := "Thông báo từ Quản lý fixture: " + holidayNotice + " (@all:-1]"
 	if notice["ready"] != true || notice["text"] != text || notice["group"] != "BBI Sales" || notice["channel"] != f.channel.Name ||
 		notice["employees_in_crm"] != float64(2) || notice["recent_notice_to_this_group"] != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -504,6 +505,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
 		result.reply, recentArrivalImagesRequested = workers.ParseRecentArrivalImageRequest(result.reply)
+		result.reply = channels.ZaloPlainText(result.reply)
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			note := strings.TrimSpace(strings.Join([]string{updateNotes, work.Text}, "\n"))
 			if note == "" {
@@ -695,7 +697,7 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 	// limit, shared when the frame repeats it.
 	vars := map[string]string{
 		"nhom": source, "khach": sender, "gio": req.SentAt.In(location).Format("15:04"),
-		"tin_nhan": customerMessage, "viec_can_lam": staffAction,
+		"tin_nhan": customerMessage, "viec_can_lam": channels.ZaloPlainText(staffAction),
 	}
 	show := map[string]bool{"neu_can_nhan_vien": handover}
 	if simulated == "" {

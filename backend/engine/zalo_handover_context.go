@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vietbui/chat-quality-agent/channels"
 )
 
 const PromptZaloHandoverContext = "zalo_live_handover_context"
@@ -139,7 +141,7 @@ func ValidateConversationWorkMatch(m ConversationWorkMatch, text string, items [
 	}
 	m.PriorBrief = item.Brief
 	m.Brief = zaloHandoverPhrase(m.Brief, 600)
-	m.CustomerReply = zaloHandoverPhrase(m.CustomerReply, 500)
+	m.CustomerReply = zaloHandoverPhrase(channels.ZaloPlainText(m.CustomerReply), 500)
 	if IsZaloQuietReply(m.CustomerReply) || strings.Contains(m.CustomerReply, item.Ref) || !slices.Contains(item.Senders, sender) {
 		m.CustomerReply = ""
 	}
@@ -153,7 +155,7 @@ func parseZaloHandoverAssessment(raw string) zaloHandoverAssessment {
 	if json.Unmarshal([]byte(raw), &result) != nil {
 		return zaloHandoverAssessment{}
 	}
-	result.Topic = strings.TrimRight(zaloHandoverPhrase(result.Topic, 100), ".?!;:")
+	result.Topic = strings.TrimRight(zaloHandoverPhrase(channels.ZaloPlainText(result.Topic), 100), ".?!;:")
 	result.StaffAction = zaloHandoverPhrase(result.StaffAction, 240)
 	result.Ref = strings.TrimSpace(result.Ref)
 	result.Evidence = zaloHandoverPhrase(result.Evidence, 250)

@@ -47,7 +47,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const stockERPToken = "fixture-internbot-public-erp"
 	const photoQuestion = "bên mình còn cái nón bảo hiểm nhỏ cho mèo nào như dzị ko?"
 	const photoCustomerReply = "Dạ, em sẽ nhờ nhân viên kiểm tra mẫu đó giúp chị ạ."
-	const photoStaffAction = "Kiểm tra BBI có nón nhỏ dành cho mèo giống ảnh và còn hàng không."
+	const photoStaffAction = "Kiểm tra BBI có **nón nhỏ** dành cho mèo giống ảnh và còn hàng không."
 	t.Setenv("JWT_SECRET", gatewaySecret)
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
@@ -436,7 +436,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				strings.Contains(prompt+requestBody.Input, "123456") {
 				t.Error("staff 1:1 turn did not run the Internbot draft on the internal flow")
 			}
-			_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, staffDirectReply)
+			_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, "Dạ, mẫu mũ **đang còn hàng** ở kho chính ạ.") // Zalo draws no Markdown
 			return
 		}
 		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") ||
@@ -492,7 +492,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		case "Kho nhận hàng trả lại chưa ạ?":
 			reply = "Cần hỗ trợ\n" + engine.HumanReviewMarker + "\nDòng ngoài định dạng."
 		case "Cho em xin mã vận đơn của đơn DH01 ạ":
-			reply = "Dạ, mã vận đơn của đơn DH01 là GHN123456 ạ."
+			reply = "Dạ, mã vận đơn của đơn DH01 là **GHN123456** ạ."
 		case "Mẫu này có đổi được không ạ?":
 			reply = "Dạ, anh/chị đang hỏi đổi mẫu nào ạ?"
 		case "Dạ em hiểu ý chị rồi":
@@ -870,7 +870,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			return casework.Result{}, nil
 		}
 		delivery := decode(post("", request, "", http.StatusOK))
-		for _, want := range []string{"[Ảnh đính kèm]", "Cần nhân viên xử lý", photoCustomerReply, photoStaffAction} {
+		for _, want := range []string{"[Ảnh đính kèm]", "Cần nhân viên xử lý", photoCustomerReply, strings.ReplaceAll(photoStaffAction, "**", "")} {
 			if !strings.Contains(delivery.Text, want) {
 				t.Errorf("S084 handover missing %q: %s", want, delivery.Text)
 			}

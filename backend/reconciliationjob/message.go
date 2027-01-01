@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -156,6 +157,7 @@ func (rn *Runner) compose(ctx context.Context, mode, extra string, l letter) Com
 	case MessageAI:
 		text, err := rn.aiText(ctx, engine.PromptReconSendZaloAI, extra, l, 900)
 		if err == nil {
+			text = channels.ZaloPlainText(text)
 			if l.Summary != "" {
 				text += "\nSố liệu chính:\n" + l.Summary
 			}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -152,6 +153,9 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(customercases.StripRefs(personalZaloStripHandoverMarker(reply))))
 	reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
+	if result.orderSummary == "" { // an order is confirmed as it was staged
+		reply = channels.ZaloPlainText(reply)
+	}
 	if simulated != "" {
 		reply = strings.TrimSpace(reply + "\n\n" + simulated)
 	}

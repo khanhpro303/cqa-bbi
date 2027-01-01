@@ -79,6 +79,9 @@ func TestParseCasualReply(t *testing.T) {
 	if text, out := parseCasualReply("  Dạ không có gì ạ 😊 \n"); out != casualSend || text != "Dạ không có gì ạ 😊" {
 		t.Fatalf("plain reply: %q %v", text, out)
 	}
+	if text, out := parseCasualReply("Dạ **cảm ơn** anh/chị ạ"); out != casualSend || text != "Dạ cảm ơn anh/chị ạ" {
+		t.Fatalf("Zalo draws no Markdown: %q %v", text, out)
+	}
 	for _, in := range []string{engine.CasualReplyHandoff, "Dạ " + engine.CasualReplyHandoff} {
 		if text, out := parseCasualReply(in); out != casualHandoff || text != "" {
 			t.Fatalf("%q should hand off, got %q %v", in, text, out)
