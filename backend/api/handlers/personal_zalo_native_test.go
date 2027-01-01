@@ -9,6 +9,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/agents/native"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -18,10 +19,13 @@ import (
 
 type answerModel struct {
 	requests []ai.ToolChatRequest
+	// asked is what the last run is listed by on the sessions page.
+	asked string
 }
 
-func (m *answerModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+func (m *answerModel) ChatWithTools(ctx context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
 	m.requests = append(m.requests, req)
+	m.asked, _ = agentsession.AskFrom(ctx)
 	return ai.ToolChatResponse{AIResponse: ai.AIResponse{Content: "Dạ em kiểm tra giúp anh/chị ạ.", InputTokens: 100, OutputTokens: 9}}, nil
 }
 
@@ -103,6 +107,9 @@ func TestPersonalZaloNativeAgentAnswersGroup(t *testing.T) {
 	last := sent.Messages[len(sent.Messages)-1]
 	if last.Role != ai.RoleUser || !strings.Contains(last.Text, req.Text) {
 		t.Fatalf("user message = %+v", last)
+	}
+	if model.asked != req.Text {
+		t.Fatalf("the run is listed by %q, want the sender's words", model.asked)
 	}
 
 	// An agent without documents gets no tool at all in the group.

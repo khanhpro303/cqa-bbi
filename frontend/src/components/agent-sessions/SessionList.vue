@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import SessionRow from './SessionRow.vue'
 import type { AgentSession, SessionFaces } from './types'
 import { dayOfSession, type SessionDay, type Translator } from './sessionFormat'
@@ -75,10 +75,15 @@ watch(() => [items.value, props.openId, props.picking], () => {
   place()
   requestAnimationFrame(() => { gliding.value = true })
 }, { flush: 'post' })
+/** Names wrap, so rows change height with the width of the list. */
+const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
 onMounted(() => {
   void nextTick(place)
   requestAnimationFrame(() => { gliding.value = true })
+  const rows = scroller.value?.querySelector('.sl-rows')
+  if (rows) sizes?.observe(rows)
 })
+onBeforeUnmount(() => sizes?.disconnect())
 
 /** The arrows go from row to row. */
 function step(by: number) {

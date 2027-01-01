@@ -29,6 +29,10 @@ type AgentSession struct {
 	Status string `gorm:"type:varchar(16);not null;default:''"`
 	Title  string `gorm:"type:varchar(255);not null;default:''"`
 	Brief  string `gorm:"type:text"`
+	// Ask is what the person wrote, which the page's search reads: Brief may
+	// be composed around it. Empty on runs recorded before it was kept, which
+	// are listed by the start of their request.
+	Ask    string `gorm:"type:text"`
 	Answer string `gorm:"type:text"`
 	Error  string `gorm:"type:varchar(255);not null;default:''"`
 	// Where the request came from and who asked.

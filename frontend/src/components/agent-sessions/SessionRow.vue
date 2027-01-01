@@ -13,7 +13,7 @@
     <v-icon v-if="picking" size="20" class="sr-check" :color="picked ? 'primary' : undefined">{{ checkIcon }}</v-icon>
     <SessionFace :session="session" :photo="photo" :group-photo="groupPhoto" :tr="tr" :size="40" />
     <span class="sr-body">
-      <span class="sr-line">
+      <span class="sr-line sr-head">
         <span class="sr-title">{{ session.title || sourceMeta(session.source, tr).label }}</span>
         <time class="sr-time" :datetime="session.updated_at">{{ relativeTime(session.updated_at, locale, now) }}</time>
       </span>
@@ -98,7 +98,9 @@ const checkIcon = computed(() => {
 .sr.is-locked { opacity: 0.5; cursor: not-allowed; }
 .sr-body { display: grid; gap: 3px; min-inline-size: 0; }
 .sr-line { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
-.sr-title { flex: 1; min-inline-size: 0; overflow: hidden; font-size: 0.875rem; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.sr-head { align-items: baseline; }
+/* A name is short: two lines hold all of it, also on a phone. */
+.sr-title { display: -webkit-box; flex: 1; min-inline-size: 0; overflow: hidden; font-size: 0.875rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .sr-time { flex: none; color: var(--cqa-muted); font-size: 0.75rem; }
 .sr-who { font-size: 0.8125rem; line-height: 1.4; }
 .sr-name { flex: 0 1 auto; min-inline-size: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -15,6 +15,9 @@ import (
 // shown to managers and decide nothing.
 func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession.Meta) agentsession.Meta {
 	fill(&meta.Source, agentsession.SourceFrom(ctx))
+	ask, title := agentsession.AskFrom(ctx)
+	fill(&meta.Ask, ask)
+	fill(&meta.Title, title)
 	signed := peekPermissionToken(permissionToken)
 	if signed != nil {
 		meta = PermissionRunMeta(signed, meta)
