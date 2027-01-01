@@ -6,7 +6,7 @@
 - Tin gốc dài quá một tin Zalo thì phần duyệt hiện đoạn đầu, đoạn cuối và số ký tự; khi gửi vẫn đủ. Cùng một tin gửi cho vài người thì duyệt được trong một lượt. Đổi giờ và hủy tin hẹn dài cũng làm được trong Zalo.
 - **[Hỏi CQA](/admin/app-chat#hen-gio-gui-khach) và Telegram cũng vậy**: “gửi câu trên cho anh Huy”, hoặc trả lời, chuyển tiếp một tin trên Telegram rồi nhờ gửi.
 - **Bot đọc đủ tin nhân viên trích dẫn** trong chat riêng, nên nhờ soạn mail, báo nhóm, giao việc hay ghi chú theo “tin này” không còn thiếu phần sau. Telegram đọc đủ tin được trả lời, trước đây 600 ký tự.
-- Không gửi tiếp được ảnh, file, tin đã thu hồi, tin có mã hay mật khẩu: bot nói rõ lý do. Tin trong Zalo OA nay được lưu đúng xuống dòng như lúc gửi. Cách bot trả lời khách và nhóm không đổi, không có quyền mới.
+- Không gửi tiếp được ảnh, file, tin đã thu hồi, tin có mã hay mật khẩu: bot nói rõ lý do. Tin Zalo OA gửi đi nay được lưu đúng xuống dòng như lúc gửi. Cách bot trả lời khách và nhóm không đổi, không có quyền mới.
 
 ## 01/01/2027 · Nhờ bot Zalo làm việc trong ứng dụng như Hỏi CQA
 

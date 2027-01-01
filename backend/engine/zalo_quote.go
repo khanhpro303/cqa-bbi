@@ -138,9 +138,10 @@ func ZaloReplyContextLine(reply ZaloReply) string {
 		line += " của " + name
 	}
 	if reply.Whole {
-		// Its own lines, each marked: none reads as a line of the prompt.
+		// Its own lines, each marked: none reads as a line of the prompt. A
+		// secret may stand on the line after its name.
 		var lines []string
-		for part := range strings.SplitSeq(reply.Text, "\n") {
+		for part := range strings.SplitSeq(RedactPersonalZaloSecrets(reply.Text), "\n") {
 			if part = zaloQuotePromptText(part, zaloWholeQuoteRunes); part != "" {
 				lines = append(lines, part)
 			}

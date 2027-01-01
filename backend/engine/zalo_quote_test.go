@@ -51,6 +51,10 @@ func TestFormatZaloReplyContextKeepsWholeQuotes(t *testing.T) {
 	if !strings.Contains(got, "\"a\":\n| Giá:\n| ") || !strings.Contains(got, "\n| Tin \"x\" trả lời\n") || strings.Count(got, "</tin_duoc_tra_loi>") != 1 {
 		t.Errorf("its lines = %s", got)
 	}
+	got = FormatZaloReplyContext(ZaloReply{MessageID: "a", ReplyMessageID: "b", Text: "Mật khẩu:\nkho@2027\nHết", Whole: true})
+	if strings.Contains(got, "kho@2027") || !strings.Contains(got, PersonalZaloSecretHidden) || !strings.Contains(got, "\n| Hết") {
+		t.Errorf("a secret over two lines = %s", got)
+	}
 }
 
 func TestZaloReplyReferenceOnImportAndReplay(t *testing.T) {

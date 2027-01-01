@@ -20,10 +20,11 @@ func TestWithOriginal(t *testing.T) {
 		"  ":                     original,
 		"Em gửi anh xem trước ạ": "Em gửi anh xem trước ạ\n\n" + original,
 		original:                 original,
-		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va…":                     original,
-		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06.":                            "",
-		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va đập, còn nữa ạ":       "",
-		"Gửi anh: Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06.\n1. Va đập mạnh ạ": "",
+		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va…":                              original,
+		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va đập ở nhiều tốc độ":            "",
+		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va đập ở nhiều tốc độ, còn nữa ạ": "",
+		"Gửi anh: Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06.\n1. Va đập ở nhiều nơi ạ":   "",
+		"Anh xem tiêu chuẩn mũ bảo hiểm ECE 22.06 nhé":                                        "Anh xem tiêu chuẩn mũ bảo hiểm ECE 22.06 nhé\n\n" + original,
 	} {
 		if got, why := withOriginal(more, original); got != want || (why == "") != (want != "") {
 			t.Errorf("%q = %q, %q", more, got, why)
@@ -108,6 +109,11 @@ func TestTelegramQuotes(t *testing.T) {
 		if _, why := telegramQuotes(text)[0].source(); why != want {
 			t.Errorf("%q is sent on: %q", text, why)
 		}
+	}
+
+	video := telegrambot.Message{Text: "gửi cái này", ReplyTo: &telegrambot.Message{Caption: "Xem mũ", Video: &telegrambot.File{ID: "v"}}}
+	if _, why := telegramQuotes(telegramWords(video))[0].source(); why != messageSourceNoun {
+		t.Errorf("a video is sent on by its caption: %q", why)
 	}
 
 	// A part the member picked is what they mean; one Telegram adds is not.

@@ -469,7 +469,7 @@ func (c internalNoticeCaller) shownBeside(tx *gorm.DB, readBack string) (bool, e
 
 // roomBeside is the room left in that message, and what else is shown in it.
 func (c internalNoticeCaller) roomBeside(tx *gorm.DB) (room int, beside []models.CustomerEmail, err error) {
-	err = c.drafts(tx).Select("id", "tenant_id", "kind", "customer_name", "body", "read_back", "shown_at").
+	err = c.drafts(tx).Select("id", "tenant_id", "kind", "customer_name", "body", "read_back", "shown_at", "expires_at").
 		Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).
 		Order("created_at, id").Find(&beside).Error
 	room = workers.CustomerEmailTextLimit
@@ -479,10 +479,10 @@ func (c internalNoticeCaller) roomBeside(tx *gorm.DB) (room int, beside []models
 	return room, beside, err
 }
 
-// draftShortener words a draft in less room than all of it takes, "" when it
-// cannot; beside is what the same answer shows too, shorter what of that gives
-// way, with its new read back.
-type draftShortener func(room int, beside []models.CustomerEmail) (readBack string, shorter []models.CustomerEmail)
+// draftShortener gives a draft a read back that takes no more than room, and
+// reports whether it could; beside is what the same answer shows too, shorter
+// what of that gives way, with its new read back.
+type draftShortener func(row *models.CustomerEmail, room int, beside []models.CustomerEmail) (shorter []models.CustomerEmail, ok bool)
 
 // agreedDraft is the draft a yes names, and what else the chat holds.
 type agreedDraft struct {
@@ -597,17 +597,15 @@ func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.Customer
 			return err
 		}
 		kept := row // the transaction may run again
-		size := personalZaloUTF16Len(row.ReadBack)
-		if size > room || shorten != nil && len(beside) > 0 && size > room-customerMessageSaid {
-			kept.ReadBack = ""
+		if personalZaloUTF16Len(row.ReadBack) > room {
 			var shorter []models.CustomerEmail
+			ok := false
 			if shorten != nil {
-				kept.ReadBack, shorter = shorten(room-customerMessageSaid, beside)
+				if shorter, ok = shorten(&kept, room-customerMessageSaid, beside); !ok {
+					shorter, ok = shorten(&kept, room, beside)
+				}
 			}
-			if kept.ReadBack == "" && size <= room {
-				kept.ReadBack, shorter = row.ReadBack, nil
-			}
-			if kept.ReadBack == "" {
+			if !ok {
 				return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. %s", full)
 			}
 			for _, other := range shorter {

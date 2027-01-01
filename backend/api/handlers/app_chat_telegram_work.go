@@ -723,7 +723,7 @@ const (
 )
 
 func telegramHasFile(message telegrambot.Message) bool {
-	return len(message.Photo) > 0 || message.Document != nil
+	return len(message.Photo) > 0 || message.Document != nil || message.Video != nil || message.Audio != nil
 }
 
 // telegramReplying puts the message replied to over the reply, whole unless

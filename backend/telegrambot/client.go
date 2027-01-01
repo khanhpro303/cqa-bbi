@@ -178,6 +178,8 @@ type Message struct {
 	Caption  string     `json:"caption"`
 	Photo    []File     `json:"photo"`
 	Document *File      `json:"document"`
+	Video    *File      `json:"video"`
+	Audio    *File      `json:"audio"`
 	Voice    *Voice     `json:"voice"`
 	Contact  *Contact   `json:"contact"`
 	Origin   *Origin    `json:"forward_origin"`

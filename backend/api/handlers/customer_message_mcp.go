@@ -344,8 +344,8 @@ const (
 	// customerMessageAdded is always within the start that shows
 	// (engine.CustomerMessageLongText).
 	customerMessageAdded = 150
-	// customerMessageSaid is left in such an answer for what the bot says: who
-	// else the message was not written for.
+	// customerMessageSaid is left in such an answer, when it can be, for what the
+	// bot says itself.
 	customerMessageSaid = 300
 )
 
@@ -367,48 +367,59 @@ func shownCustomerMessage(row models.CustomerEmail) string {
 // the answer has no room for all of it: as the same one that is shown beside
 // it, or by its start and end. Others shown by theirs make room for it.
 func shortenCustomerMessage(tenantID string, message engine.CustomerMessage) draftShortener {
-	return func(room int, beside []models.CustomerEmail) (string, []models.CustomerEmail) {
+	return func(row *models.CustomerEmail, room int, beside []models.CustomerEmail) ([]models.CustomerEmail, bool) {
 		var words []string
-		if same := slices.IndexFunc(beside, func(row models.CustomerEmail) bool {
-			return row.Body == message.Text && shownCustomerMessage(row) != ""
-		}); same >= 0 {
+		same := slices.IndexFunc(beside, func(other models.CustomerEmail) bool {
+			return other.Body == message.Text && shownCustomerMessage(other) != ""
+		})
+		if same >= 0 {
 			words = []string{engine.CustomerMessageSameText(tenantID, beside[same].CustomerName, message.Text)}
 		} else if customerMessageLong {
 			words = []string{engine.CustomerMessageLongText(tenantID, message.Text, customerMessageStartEnd), engine.CustomerMessageLongText(tenantID, message.Text, customerMessageStartEndLess)}
 		}
-		fits := func() string {
+		fits := func() bool {
 			for _, text := range words {
 				shown := message
 				shown.Text = text
-				if readBack := engine.CustomerMessageReadBack(tenantID, shown); text != "" && personalZaloUTF16Len(readBack) <= room {
-					return readBack
+				readBack := engine.CustomerMessageReadBack(tenantID, shown)
+				if text == "" || personalZaloUTF16Len(readBack) > room {
+					continue
 				}
+				row.ReadBack = readBack
+				// It is not shown once the one it points at no longer is.
+				if same >= 0 && beside[same].ExpiresAt.Before(row.ExpiresAt) {
+					row.ExpiresAt = beside[same].ExpiresAt
+				}
+				return true
 			}
-			return ""
+			return false
 		}
-		if readBack := fits(); readBack != "" || !customerMessageLong {
-			return readBack, nil
+		if fits() {
+			return nil, true
+		}
+		if !customerMessageLong {
+			return nil, false
 		}
 		var shorter []models.CustomerEmail
-		for _, row := range beside {
-			was, less := shownCustomerMessage(row), engine.CustomerMessageLongText(tenantID, row.Body, customerMessageStartEndLess)
+		for _, other := range beside {
+			was, less := shownCustomerMessage(other), engine.CustomerMessageLongText(tenantID, other.Body, customerMessageStartEndLess)
 			// What shows whole may be the agent's own words, unless this one
 			// has the same from where they are kept.
-			if row.ShownAt != nil || was == "" || less == "" || was == row.Body && row.Body != message.Text || personalZaloUTF16Len(less) >= personalZaloUTF16Len(was) {
+			if other.ShownAt != nil || was == "" || less == "" || was == other.Body && other.Body != message.Text || personalZaloUTF16Len(less) >= personalZaloUTF16Len(was) {
 				continue
 			}
-			row.ReadBack = strings.Replace(row.ReadBack, was, less, 1)
+			other.ReadBack = strings.Replace(other.ReadBack, was, less, 1)
 			room += personalZaloUTF16Len(was) - personalZaloUTF16Len(less)
-			shorter = append(shorter, row)
+			shorter = append(shorter, other)
 		}
-		return fits(), shorter
+		return shorter, fits()
 	}
 }
 
 // pointingAt finds the drafts not shown yet whose words show under before,
 // which is taken away: nobody would read what they say.
 func (c internalNoticeCaller) pointingAt(tx *gorm.DB, before models.CustomerEmail) ([]models.CustomerEmail, error) {
-	if before.Kind != models.CustomerChatMessage || before.ShownAt != nil {
+	if before.ShownAt != nil || shownCustomerMessage(before) == "" {
 		return nil, nil
 	}
 	var rows []models.CustomerEmail

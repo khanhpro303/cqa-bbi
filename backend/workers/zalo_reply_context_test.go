@@ -232,6 +232,18 @@ func TestZaloOAStaffQuoteIsReadWhole(t *testing.T) {
 	}
 }
 
+// What the company or its staff wrote is stored as it was, to be sent on.
+func TestZaloOAArchivedInboundKeepsOurLines(t *testing.T) {
+	var payload ZaloWebhookPayload
+	payload.Message.Text = " Giá:\n- FF901 <mới>\nMật khẩu: abc123 "
+	if got := zaloOAArchivedInbound(payload, "1", time.Now(), true).Text; got != "Giá:\n- FF901 <mới>\n"+engine.PersonalZaloSecretHidden {
+		t.Errorf("ours = %q", got)
+	}
+	if got := zaloOAArchivedInbound(payload, "1", time.Now(), false).Text; strings.ContainsAny(got, "\n<>") || strings.Contains(got, "abc123") {
+		t.Errorf("a customer's = %q", got)
+	}
+}
+
 func TestZaloOAArchivedReplyMediaReadsWebhookAttachmentShape(t *testing.T) {
 	media := zaloOAArchivedReplyMedia(models.Message{
 		ExternalMessageID: "media", ConversationID: "conversation",

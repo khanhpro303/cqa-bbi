@@ -65,7 +65,7 @@ func newMessageSource(tenantID, id, by, text string, at time.Time, quoted bool) 
 
 // messageSourceSame is how many runes in a row two different messages do not
 // share.
-const messageSourceSame = 40
+const messageSourceSame = 60
 
 // withOriginal is what goes out: the original as it is, after what else the
 // person wants to say. why refuses words that are the original's: written again
@@ -198,9 +198,18 @@ func (c internalNoticeCaller) ownMessages(ctx context.Context, ids []string) (ma
 }
 
 // asks reports whether a message is one of this turn and short: then it is the
-// request, not what is to be sent.
+// request, not what is to be sent, unless another one quotes it.
 func (c internalNoticeCaller) asks(row models.Message) bool {
 	return row.SentAt.UnixMilli() >= c.turnAt && utf8.RuneCountInString(row.Content) < messageSourceOwn
+}
+
+// quotedNow reports whether a message of this turn quotes the one named id.
+func (c internalNoticeCaller) quotedNow(ctx context.Context, id string) (bool, error) {
+	var rows []models.Message
+	err := c.ownChat(ctx).Where("messages.sent_at >= ?", time.UnixMilli(c.turnAt).UTC().Add(-time.Second)).Order("messages.sent_at DESC").Limit(messageSourceRows).Find(&rows).Error
+	return slices.ContainsFunc(rows, func(row models.Message) bool {
+		return row.SenderType == "customer" && engine.ZaloReplyFromRaw(row.RawData) == id
+	}), err
 }
 
 // messageSourceText is the message of this chat the agent names, whole.
@@ -219,8 +228,12 @@ func (c internalNoticeCaller) messageSourceText(ctx context.Context, id string) 
 		return "", source, err
 	}
 	text, why := shown.sourceText(row)
-	if c.asks(row) {
-		why = messageSourceAsks
+	if why == "" && c.asks(row) {
+		if quoted, err := c.quotedNow(ctx, id); err != nil {
+			return "", source, err
+		} else if !quoted {
+			why = messageSourceAsks
+		}
 	}
 	if why != "" {
 		return "", source, notDone("%s", why)
@@ -335,8 +348,8 @@ func appChatAnchor(ctx context.Context, person workspacePerson, chatID string) (
 	}
 	// Personal Zalo keeps the taking back as a message of its own.
 	var taken int64
-	err = conn.Model(&models.Message{}).Where("conversation_id = ? AND content_type = ? AND external_message_id LIKE 'recall:%' AND RIGHT(external_message_id, ?) = ?",
-		chat.ConversationID, "recall", utf8.RuneCountInString(anchor.ExternalMessageID)+1, ":"+anchor.ExternalMessageID).Count(&taken).Error
+	err = conn.Model(&models.Message{}).Where("conversation_id = ? AND external_message_id LIKE 'recall:%' AND RIGHT(external_message_id, ?) = ?",
+		chat.ConversationID, utf8.RuneCountInString(anchor.ExternalMessageID)+1, ":"+anchor.ExternalMessageID).Count(&taken).Error
 	if taken > 0 {
 		anchor.ContentType = "recall"
 	}

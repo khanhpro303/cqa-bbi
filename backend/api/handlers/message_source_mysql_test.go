@@ -114,6 +114,13 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 	}
 	refused(draft(anh, "7001", map[string]any{"text": "Gửi anh: " + messageSourceLong[:200]}), "chứa lại lời của tin gốc")
 
+	// The request itself is never what to send, a message it quotes is, however
+	// lately they wrote it.
+	says(mine, "7008", "customer", "text", "FF902 1.750.000", "{}", -2*time.Second)
+	refused(draft(anh, "7008", nil), "chính tin đang nhờ gửi")
+	says(mine, "7009", "customer", "text", "gửi tin này cho anh Tuấn Anh", `{"zalo_reply":{"message_id":"7008"}}`, -3*time.Second)
+	must(map[string]any{"action": "discard", "draft_id": must(draft(anh, "7008", nil))["draft_id"]})
+
 	// A short one shows whole, with what they want said before it.
 	id := must(draft(anh, "7003", map[string]any{"text": "Em gửi anh ạ"}))["draft_id"]
 	if text := readBack(id); !strings.Contains(text, "\n\nEm gửi anh ạ\n\nBảng giá tháng 1: FF901 1.650.000\n\n") {
@@ -214,7 +221,7 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 		return
 	}
 	// Taken back on personal Zalo after it was quoted.
-	says(mine, "recall:"+dongNghiepFixtureManager+":7003", "system", "recall", "", "{}", time.Minute)
+	says(mine, "recall:"+dongNghiepFixtureManager+":7003", "system", "rich", `{"globalMsgId":7003}`, "{}", time.Minute) // as the gateway stores it
 	refused(draft(anh, "7003", nil), "đã bị thu hồi hoặc xóa")
 	if text := fmt.Sprint(must(map[string]any{"action": "find", "query": "Tuấn Anh"})["sources"]); strings.Contains(text, "7003") {
 		t.Errorf("sources after the recall = %s", text)
@@ -265,6 +272,16 @@ func TestAppChatSendsAMessageOnMySQL(t *testing.T) {
 		gin.H{"action": "message_send", "id": f.huy, "fields": fmt.Sprintf(`{"source_id":%q}`, anchor)}))
 	if len(cards) != 1 || cardField(cards[0], "text") != long {
 		t.Errorf("cards = %v, the tool said %s", cards, got)
+	}
+	// The customer took it back since, which personal Zalo keeps beside it.
+	if err := db.DB.Create(&models.Message{ID: pkg.NewUUID(), TenantID: f.tenant, ConversationID: f.nhom, ExternalMessageID: "recall:84:x-" + anchor, SenderType: "customer", Content: "{}",
+		ContentType: "rich", Attachments: "[]", RawData: "{}", SentAt: time.Now(), CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, _, cards = lan.ask(gin.H{"text": "gửi tin này cho anh Huy", "conversation_id": f.nhom, "anchor_message_id": anchor}, toolOnce(&got, agents.ToolAppDo,
+		gin.H{"action": "message_send", "id": f.huy, "fields": fmt.Sprintf(`{"source_id":%q}`, anchor)}))
+	if len(cards) != 0 || !strings.Contains(got, "đã bị thu hồi hoặc xóa") {
+		t.Errorf("after the recall: cards = %v, the tool said %s", cards, got)
 	}
 }
 
