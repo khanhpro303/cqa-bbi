@@ -120,6 +120,17 @@ func (s *Scheduler) Start() {
 	if err != nil {
 		log.Printf("[scheduler] failed to create Đồng nghiệp reminder dispatcher: %v", err)
 	}
+	// Reminders of work the bot recorded: same claims, own job, so that neither
+	// kind waits for the other's messages.
+	_, err = s.scheduler.NewJob(
+		gocron.DurationJob(time.Minute),
+		gocron.NewTask(s.dispatchInternalWorkDeadlines),
+		gocron.WithName("dispatch-internal-work-deadlines"),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
+	)
+	if err != nil {
+		log.Printf("[scheduler] failed to create internal work deadline dispatcher: %v", err)
+	}
 
 	// Check channels for sync every 5 minutes (per-channel interval in metadata)
 	_, err = s.scheduler.NewJob(

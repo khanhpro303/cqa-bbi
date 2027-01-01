@@ -325,6 +325,7 @@ export default {
   al_ev_service_quality_resolved: 'Đánh dấu đã xử lý hội thoại',
   al_ev_settings_delivery_geography_saved: 'Lưu cài đặt vùng giao hàng',
   al_ev_settings_work_calendar_saved: 'Lưu lịch làm việc',
+  al_ev_settings_work_deadlines_saved: 'Lưu thời hạn việc nội bộ theo mức',
   al_ev_user_login: 'Đăng nhập',
   al_ev_user_login_google: 'Đăng nhập bằng Google',
   al_ev_user_login_facebook: 'Đăng nhập bằng Facebook',

@@ -12,6 +12,16 @@
       color="primary"
       data-testid="iw-alert-enabled"
     />
+    <v-switch
+      v-model="settings.auto_deadline"
+      :label="$t('iw_auto_deadline')"
+      :hint="$t('iw_auto_deadline_hint')"
+      persistent-hint
+      density="compact"
+      color="primary"
+      class="mt-2"
+      data-testid="iw-auto-deadline"
+    />
     <template v-if="settings.enabled">
       <v-switch
         v-model="settings.notify_assignee"

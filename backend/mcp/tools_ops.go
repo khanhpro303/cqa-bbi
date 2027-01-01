@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/opsreport"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 	"gorm.io/gorm"
 )
 
@@ -121,6 +122,7 @@ func listInternalWork(ctx context.Context, by caller, args arguments) (any, erro
 		Detail       string     `json:"detail"`
 		AssigneeName string     `json:"assignee_name"`
 		DueAt        *time.Time `json:"due_at"`
+		DueByAI      bool       `json:"due_suggested_by_ai,omitempty"`
 		ETA          *time.Time `json:"eta,omitempty"`
 		Overdue      bool       `json:"overdue"`
 		CreatedAt    time.Time  `json:"created_at"`
@@ -134,7 +136,7 @@ func listInternalWork(ctx context.Context, by caller, args arguments) (any, erro
 			continue
 		}
 		row := work{item.ID, item.DisplayRef(), item.Status, quote(item.Title, 255), quote(item.Detail, 1000), item.AssigneeName,
-			item.DueAt, item.ETA, overdue, item.CreatedAt, item.UpdatedAt}
+			item.DueAt, item.DueAt != nil && item.DueSource == workdeadline.SourceAI, item.ETA, overdue, item.CreatedAt, item.UpdatedAt}
 		inVN(row.DueAt, row.ETA, &row.CreatedAt, &row.UpdatedAt)
 		matching = append(matching, row)
 	}

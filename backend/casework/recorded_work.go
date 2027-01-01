@@ -9,8 +9,9 @@ import (
 )
 
 // Recorded reports whether a bot noted this work in a chat, rather than a
-// person assigning it. Such work has a status and notes, and no assigner,
-// deadline, expected time or reminders.
+// person assigning it. Such work has a status, notes and possibly a due time
+// (models.InternalWorkDeadline) whose reminders follow from it. It has no
+// assigner, no expected time and no reminder schedule that people set.
 func (v ManagedWorkView) Recorded() bool { return v.WorkSource != ManagedWorkSource }
 
 // Revision is what an update of the work names as the version it saw.

@@ -173,6 +173,10 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 			}
 		case agents.ToolInternalWorkPlan:
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
+			if engine.AutoDeadlineOn(ctx, tenantID, "") {
+				out[i].Description += " " + engine.WorkDueProposalRules
+				out[i].Parameters = withDueLevel(out[i].Parameters)
+			}
 		case agents.ToolMyAssistantWork:
 			describeProperty(spec.Parameters, "files", "give: file_id trong <file_trong_chat> của các file mà việc này cần. Trợ lý chỉ thấy file được truyền ở đây.")
 			describeWorkConversation(spec.Parameters)

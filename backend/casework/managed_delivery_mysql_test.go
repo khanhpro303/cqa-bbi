@@ -18,7 +18,7 @@ func TestManagedWorkRoutesAndReminderOverrideMySQL(t *testing.T) {
 		&models.User{}, &models.Tenant{}, &models.UserTenant{}, &models.Channel{}, &models.ZaloWhitelist{},
 		&models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{},
 		&models.InternalWorkStaffProfile{}, &models.InternalWorkAssignmentGrant{},
-		&models.InternalWorkBatch{}, &models.ManagedInternalWork{}, &models.InternalWorkAttachment{},
+		&models.InternalWorkBatch{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{}, &models.InternalWorkAttachment{},
 		&models.InternalWorkReminderSchedule{}, &models.InternalWorkReminderDelivery{}, &models.InternalWorkManagerReport{},
 	); err != nil {
 		t.Fatal(err)

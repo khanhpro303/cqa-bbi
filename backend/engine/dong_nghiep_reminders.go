@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 )
 
 const (
@@ -55,6 +56,7 @@ func (s *Scheduler) dispatchDongNghiepReminders() {
 	if err := db.DB.WithContext(ctx).
 		Where("is_active = ? AND next_run_at IS NOT NULL AND next_run_at <= ?", true, now).
 		Where("claimed_until IS NULL OR claimed_until < ?", now).
+		Where("kind <> ?", casework.ScheduleDeadline). // see dispatchInternalWorkDeadlines
 		Order("next_run_at ASC, id ASC").Limit(dongNghiepReminderBatch).
 		Find(&schedules).Error; err != nil {
 		log.Printf("[dong-nghiep-reminder] query due schedules: %v", err)
@@ -310,6 +312,9 @@ func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkRem
 	if managed.DueAt != nil {
 		location, _ := dongNghiepLocation(work.TenantID)
 		vars["han"], show["neu_han"] = managed.DueAt.In(location).Format("15:04 02/01/2006"), true
+		if managed.DueSource == workdeadline.SourceAI {
+			vars["han"] += " (AI đề xuất, người giao đổi được)"
+		}
 	}
 	vars["nguoi_giao"] = dongNghiepUserName(ctx, managed.CreatorUserID)
 	show["neu_nguoi_giao"] = vars["nguoi_giao"] != ""

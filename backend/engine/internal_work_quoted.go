@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 )
 
 // QuotedWork is the work that a message replies to, by quoting what the bot
@@ -208,7 +209,11 @@ func (q QuotedWork) line(tenantID string) string {
 	}
 	if work.DueAt != nil {
 		location, _ := dongNghiepLocation(tenantID)
-		parts = append(parts, "hạn: "+work.DueAt.In(location).Format("15:04 02/01/2006"))
+		due := "hạn: " + work.DueAt.In(location).Format("15:04 02/01/2006")
+		if work.DueSource == workdeadline.SourceAI {
+			due += " (AI đề xuất)"
+		}
+		parts = append(parts, due)
 	}
 	if work.Recorded() {
 		parts = append(parts, "bot tự ghi từ chat")

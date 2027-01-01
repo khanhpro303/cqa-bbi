@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -44,7 +46,9 @@ type ManagedCreateInput struct {
 	ArchivedFiles                                                           []ManagedArchivedFile
 	At                                                                      time.Time
 	DueAt, RemindAt                                                         *time.Time
-	ReminderEveryMinutes                                                    int
+	// DueSource, DueLevel and DueReason say where DueAt comes from.
+	DueSource, DueLevel, DueReason string
+	ReminderEveryMinutes           int
 	// BoardListID, when set, pins the new cards to the end of that open
 	// board list in the same transaction.
 	BoardListID string
@@ -67,6 +71,9 @@ type ManagedWorkView struct {
 	AssignmentChannelID string     `json:"assignment_channel_id,omitempty"`
 	ReminderChannelID   string     `json:"reminder_channel_id,omitempty"`
 	DueAt               *time.Time `json:"due_at,omitempty"`
+	DueSource           string     `json:"due_source,omitempty"`
+	DueLevel            string     `json:"due_level,omitempty"`
+	DueReason           string     `json:"due_reason,omitempty"`
 	ETA                 *time.Time `json:"eta,omitempty"`
 	Position            int64      `json:"position"`
 	Version             uint64     `json:"version"`
@@ -207,7 +214,27 @@ func validateManagedCreation(input ManagedCreateInput) error {
 		len(NormalizeAttachments(input.Attachments)) != len(input.Attachments) {
 		return ErrManagedInvalid
 	}
+	if !validDueOrigin(input) {
+		return ErrManagedInvalid
+	}
 	return validateManagedSchedule(input.At, input.DueAt, input.RemindAt, input.ReminderEveryMinutes)
+}
+
+// validDueOrigin checks what the work says about its due time. A level alone,
+// without a due time, records that the work needs none.
+func validDueOrigin(input ManagedCreateInput) bool {
+	if utf8.RuneCountInString(input.DueReason) > workdeadline.MaxReason {
+		return false
+	}
+	switch input.DueSource {
+	case "":
+		return input.DueLevel == "" && input.DueReason == ""
+	case workdeadline.SourceStated, workdeadline.SourceStaff:
+		return input.DueAt != nil && input.DueLevel == ""
+	case workdeadline.SourceAI:
+		return slices.Contains(workdeadline.Levels, input.DueLevel) && (input.DueAt == nil) == (input.DueLevel == workdeadline.LevelNone)
+	}
+	return false
 }
 
 func validateManagedSchedule(now time.Time, due, at *time.Time, interval int) error {
@@ -379,6 +406,7 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 	}
 	managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: work.TenantID, BatchID: batch.ID, DeliveryGroupID: input.DeliveryGroupID,
 		CreatorUserID: actor.ID, DueAt: batch.DueAt, Version: 1, Position: input.At.UnixMilli(),
+		DueSource: input.DueSource, DueLevel: input.DueLevel, DueReason: input.DueReason,
 		AssignmentTarget: targets.AssignmentTarget, ReminderTarget: targets.ReminderTarget,
 		CreatedAt: input.At, UpdatedAt: input.At}
 	if input.DeliveryGroupID != "" {
@@ -411,6 +439,7 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 		}
 	}
 	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt, DeliveryGroupID: input.DeliveryGroupID,
+		DueSource: managed.DueSource, DueLevel: managed.DueLevel, DueReason: managed.DueReason,
 		Version: 1, Position: managed.Position, NextReminderAt: managedUTC(input.RemindAt), CanManage: true, CanProgress: true,
 		AssignmentChannelID: managedTargetChannelID(managed.AssignmentTarget, managed.DeliveryGroupOAID),
 		ReminderChannelID:   managedTargetChannelID(managed.ReminderTarget, ""),
@@ -482,13 +511,16 @@ func ManagedBatchOfMessage(ctx context.Context, tenantID, creatorID, channelID, 
 
 func managedBoardRows(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CustomerCase{}).
-		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.due_at, m.eta,
+		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.eta,
+			COALESCE(m.due_at, d.due_at) AS due_at, COALESCE(m.due_source, d.source, '') AS due_source,
+			COALESCE(m.due_level, d.level, '') AS due_level, COALESCE(m.due_reason, d.reason, '') AS due_reason,
 			COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.assignment_target, '$.channel_id')), m.delivery_group_oa_id, '') AS assignment_channel_id,
 			COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.reminder_target, '$.channel_id')), '') AS reminder_channel_id,
 			COALESCE(m.position, 0) AS position, COALESCE(m.version, 0) AS version,
 			(SELECT MIN(s.next_run_at) FROM internal_work_reminder_schedules s WHERE s.tenant_id = customer_cases.tenant_id AND s.case_id = customer_cases.id AND s.kind <> 'assigned' AND s.is_active = 1) AS next_reminder_at,
 			(SELECT COUNT(*) FROM internal_work_attachments a WHERE a.tenant_id = customer_cases.tenant_id AND a.case_id = customer_cases.id) AS attachment_count`).
 		Joins("LEFT JOIN managed_internal_works m ON m.tenant_id = customer_cases.tenant_id AND m.case_id = customer_cases.id").
+		Joins("LEFT JOIN internal_work_deadlines d ON d.tenant_id = customer_cases.tenant_id AND d.case_id = customer_cases.id").
 		Where("customer_cases.tenant_id = ? AND customer_cases.case_kind = ?", tenantID, Kind)
 }
 

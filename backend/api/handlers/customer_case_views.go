@@ -34,6 +34,9 @@ type customerCaseView struct {
 	ConversationID  string     `json:"conversation_id,omitempty"`
 	AssigneeAvatar  string     `json:"assignee_avatar,omitempty"`
 	DueAt           *time.Time `json:"due_at,omitempty"`
+	DueSource       string     `json:"due_source,omitempty"`
+	DueLevel        string     `json:"due_level,omitempty"`
+	DueReason       string     `json:"due_reason,omitempty"`
 }
 
 func listComplaintChannels(conn *gorm.DB, tenantID string) ([]complaintChannel, error) {

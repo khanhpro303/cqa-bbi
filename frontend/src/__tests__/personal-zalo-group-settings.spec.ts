@@ -33,7 +33,7 @@ describe('personal Zalo group settings', () => {
       complaint_fallback_personal_zalo_group_id: '',
       complaint_streams: [],
       internal_work_alerts: {
-        enabled: false, notify_assignee: true, also_group: false, include_handover: false,
+        enabled: false, auto_deadline: false, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: '', streams: [],
       },
     })
@@ -85,7 +85,7 @@ describe('personal Zalo group settings', () => {
       chat_memory_issue_alerts: false,
       chat_memory_issue_zalo_recipient: { kind: 'none' },
       internal_work_alerts: {
-        enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+        enabled: true, auto_deadline: false, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '900', default_staff_id: '',
         streams: [{ key: 'kho', name: 'Kho', description: 'Soạn hàng', group_id: '', personal_zalo_group_id: '901', staff_id: 'staff-kho' }],
       },

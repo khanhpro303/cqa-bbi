@@ -51,9 +51,17 @@
               </span>
             </div>
 
-            <v-sheet v-if="internalWork && managed.version" class="case-info-card pa-3 mb-3 rounded-lg" data-testid="managed-work-schedule">
-              <div class="d-flex flex-wrap ga-x-5 ga-y-2 text-body-2">
-                <span><v-icon size="15">mdi-calendar-clock</v-icon> Hạn: {{ managed.due_at ? formatDateTime(managed.due_at) : 'Chưa có hạn' }}</span>
+            <v-sheet v-if="internalWork" class="case-info-card pa-3 mb-3 rounded-lg" data-testid="managed-work-schedule">
+              <div class="case-due" data-testid="work-due">
+                <span class="text-body-2" :class="{ 'text-error font-weight-medium': dueOverdue }"><v-icon size="15">mdi-calendar-clock</v-icon> {{ $t('iw_due') }}: {{ workDue.due_at ? formatDateTime(workDue.due_at) : $t('iw_due_none') }}</span>
+                <v-chip v-if="dueSuggested" size="x-small" color="primary" variant="tonal" prepend-icon="mdi-creation-outline" data-testid="work-due-ai">{{ $t('iw_due_ai') }}</v-chip>
+                <v-btn v-if="canChangeDue && !editingDue" size="x-small" variant="text" color="primary" prepend-icon="mdi-pencil-outline" :disabled="saving"
+                  data-testid="work-due-edit" @click="editingDue = true">{{ $t(workDue.due_at ? 'iw_due_change' : 'iw_due_set') }}</v-btn>
+              </div>
+              <p v-if="dueSuggested && workDue.due_reason && !editingDue" class="case-due-reason" data-testid="work-due-reason">{{ $t('iw_due_ai_reason', { reason: workDue.due_reason }) }}</p>
+              <WorkDueEditor v-if="editingDue" ref="dueEditor" class="mt-3" :tenant-id="tenantId" :work-id="item.id" :version="managed.version" :due-at="workDue.due_at"
+                :due-source="workDue.due_source" :reason="workDue.due_reason" :editable="canChangeDue" @saved="dueSaved" @cancel="editingDue = false" />
+              <div v-if="managed.version" class="d-flex flex-wrap ga-x-5 ga-y-2 text-body-2 mt-2">
                 <span><v-icon size="15">mdi-timer-outline</v-icon> Dự kiến: {{ managed.eta ? formatDateTime(managed.eta) : 'Chưa cập nhật' }}</span>
                 <span><v-icon size="15">mdi-bell-outline</v-icon> Nhắc tiếp: {{ managed.next_reminder_at ? formatDateTime(managed.next_reminder_at) : 'Không có lịch' }}</span>
                 <span><v-icon size="15">mdi-send-outline</v-icon> Gửi qua: {{ assignmentDeliveryLabel }}</span>
@@ -444,10 +452,11 @@ import UserListItem, { type UserOption } from '../users/UserListItem.vue'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
   formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
-  buildSystemUserOptions, inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
+  buildSystemUserOptions, dateTimeInputValue, isCaseOverdue, inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 import RelatedWorkLink from './RelatedWorkLink.vue'
+import WorkDueEditor from './WorkDueEditor.vue'
 import { splitRelatedWork } from './related-work'
 import type { MessageMention } from '../../utils/mentions'
 
@@ -508,6 +517,8 @@ type ManagedWorkDetail = {
   can_manage?: boolean
   can_progress?: boolean
   due_at?: string | null
+  due_source?: CustomerCase['due_source']
+  due_reason?: string
   eta?: string | null
   next_reminder_at?: string | null
   delivery_group_id?: string
@@ -525,6 +536,15 @@ const managedReminderChannelId = ref('')
 const reminderChannels = ref<ManagedReminderChannel[] | null>(null)
 const reminderChannelLoadFailed = ref(false)
 const canManageReminder = computed(() => !!managed.value.can_manage && (item.value?.status === 'open' || item.value?.status === 'in_progress'))
+// Assigned work carries its due time in managed, work a bot recorded in the case.
+const workDue = computed<Pick<CustomerCase, 'due_at' | 'due_source' | 'due_reason'>>(() => managed.value.version ? managed.value : item.value || {})
+const workOpen = computed(() => item.value?.status === 'open' || item.value?.status === 'in_progress')
+const dueOverdue = computed(() => Boolean(item.value) && isCaseOverdue({ status: item.value!.status, due_at: workDue.value.due_at }, true))
+const dueSuggested = computed(() => Boolean(workDue.value.due_at) && workDue.value.due_source === 'ai')
+// Whoever may open recorded work may change it: its assignee, the owner, admins.
+const canChangeDue = computed(() => internalWork.value && workOpen.value && (!managed.value.version || !!managed.value.can_manage))
+const editingDue = ref(false)
+const dueEditor = ref<InstanceType<typeof WorkDueEditor>>()
 const assignmentChannel = computed(() => reminderChannels.value?.find(channel => channel.id === managed.value.assignment_channel_id))
 const assignmentDeliveryLabel = computed(() => {
   if (managed.value.delivery_group_id) return managed.value.delivery_group_name || 'Nhóm nội bộ có tag'
@@ -726,20 +746,13 @@ function syncWhitelistAssigneeSelection(c: CustomerCase) {
   form.whitelistAssignee = null
 }
 
-function deadlineInputValue(value?: string | null): string {
-  if (!value) return ''
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) return ''
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-}
-
 function fill(c: CustomerCase) {
   item.value = c
   form.status = c.status
   form.severity = c.severity
   form.type = c.type
   form.stream = c.stream || ''
-  form.complaintDueAt = deadlineInputValue(c.complaint_due_at)
+  form.complaintDueAt = dateTimeInputValue(c.complaint_due_at)
   form.assignee = c.assignee_name ? { title: c.assignee_name, name: c.assignee_name, value: c.assignee_id } : null
   syncWhitelistAssigneeSelection(c)
   form.customer_update = c.customer_update || ''
@@ -900,6 +913,7 @@ async function load(refreshSessionEvidence = false) {
   alerts.value = []
   alertsUnavailable.value = false
   managed.value = { version: props.managedVersion || 0 }
+  editingDue.value = false
   reminders.value = []
   managedReminderChannelId.value = ''
   reminderChannels.value = null
@@ -1002,7 +1016,7 @@ function changedFields(c: CustomerCase) {
   if (form.type !== c.type) body.type = form.type
   if (form.stream !== (c.stream || '')) body.stream = form.stream
   const deadline = form.complaintDueAt || ''
-  if (!internalWork.value && deadline !== deadlineInputValue(c.complaint_due_at)) {
+  if (!internalWork.value && deadline !== dateTimeInputValue(c.complaint_due_at)) {
     body.complaint_due_at = deadline ? new Date(deadline).toISOString() : ''
   }
   if ((!internalWork.value || props.canManageAssignees) && assigneeChanged(c)) Object.assign(body, assigneeFields())
@@ -1014,7 +1028,7 @@ function changedFields(c: CustomerCase) {
 
 function openRelated(work: CustomerCase) {
   // The dialog turns to the other work, which would drop what is typed here.
-  if (managedEta.value || managedReminderAt.value || reminderChannelChanged.value || (item.value && Object.keys(changedFields(item.value)).length)) {
+  if (dueEditor.value?.dirty || managedEta.value || managedReminderAt.value || reminderChannelChanged.value || (item.value && Object.keys(changedFields(item.value)).length)) {
     notify(t('iw_related_unsaved'), 'warning')
     return
   }
@@ -1024,6 +1038,11 @@ function openRelated(work: CustomerCase) {
 async function save() {
   if (!item.value) return
   if (complaintDueAtField.value?.querySelector('input')?.reportValidity() === false) return
+  if (dueEditor.value?.dirty) {
+    // Saving the rest closes the dialog and would drop the typed due time.
+    notify(t('iw_due_unsaved'), 'warning')
+    return
+  }
   saving.value = true
   try {
     if (internalWork.value && (managed.value.version || props.managedVersion)) {
@@ -1076,6 +1095,22 @@ async function saveManagedReminder(action: 'channel' | 'schedule' | 'now' | 'pau
   } finally {
     saving.value = false
   }
+}
+
+async function dueSaved(work: CustomerCase) {
+  if (!item.value || work.id !== item.value.id) return
+  const seq = loadSeq
+  const { due_at, due_source, due_level, due_reason } = work
+  if (managed.value.version) managed.value = work as unknown as ManagedWorkDetail
+  else item.value = { ...item.value, due_at, due_source, due_level, due_reason }
+  editingDue.value = false
+  notify(t('cc_saved'))
+  emit('saved', work)
+  try {
+    // Only the history: the rest of the form may hold a draft.
+    const { data } = await api.get<{ events?: CaseEvent[] }>(`${caseEndpoint.value}/${work.id}`)
+    if (seq === loadSeq) events.value = data.events || []
+  } catch { /* The due time is saved; the history shows it when opened again. */ }
 }
 
 function notify(text: string, color = 'success') {
@@ -1178,6 +1213,8 @@ defineExpose({ form, save, item, images, streams, alerts, internalWork, workAtta
 
 <style scoped>
 .pre-wrap { white-space: pre-wrap; }
+.case-due { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.case-due-reason { margin: 4px 0 0; font-size: 0.75rem; line-height: 1.4; color: rgba(var(--v-theme-on-surface), 0.66); overflow-wrap: anywhere; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .case-dialog-header { line-height: 1.35; }
 .case-dialog-title {

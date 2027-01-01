@@ -92,7 +92,7 @@ func deleteInternalWorkData(tx *gorm.DB, tenantID, caseID string) error {
 		return err
 	}
 	for _, model := range []any{&models.InternalWorkReminderDelivery{}, &models.InternalWorkReminderSchedule{},
-		&models.InternalWorkAttachment{}, &models.ManagedInternalWork{}} {
+		&models.InternalWorkAttachment{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{}} {
 		if err := tx.Where("tenant_id = ? AND case_id = ?", tenantID, caseID).Delete(model).Error; err != nil {
 			return err
 		}

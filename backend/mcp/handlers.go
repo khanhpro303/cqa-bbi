@@ -116,7 +116,8 @@ var tools = []tool{
 	{
 		name: "cqa_list_internal_work", title: "Việc nội bộ",
 		description: "List internal work not yet done that this person can see: all of it for managers, otherwise what they own, created or supervise. " +
-			"Latest changed first. If incomplete is true, the board has more than the 500 latest changed items read here, so older work may be missing.",
+			"Latest changed first. If incomplete is true, the board has more than the 500 latest changed items read here, so older work may be missing. " +
+			"due_suggested_by_ai=true means AI proposed that due time and no person set or stated it.",
 		params: []param{{"assignee", "string", "Part of the assignee's name"}, {"query", "string", "Part of the title or detail"},
 			{"overdue_only", "boolean", "Only work past its due time"}, pageParam, limitParam("20", "100")},
 		run: listInternalWork,

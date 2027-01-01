@@ -23,9 +23,24 @@
       @open="$emit('open-related', $event)" @failed="$emit('related-failed', $event)" />
     <p v-if="words.rest" class="work-card-detail" :title="words.rest">{{ words.rest }}</p>
     <div v-if="showDueDate || item.eta || showReminder || item.attachment_count" class="work-card-badges">
-      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && dueAt }" :title="dueAt ? `Hạn hoàn thành: ${fullDate(dueAt)}` : 'Chưa có hạn'">
-        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ dueAt ? shortDate(dueAt) : 'Chưa có hạn' }}
-      </span>
+      <template v-if="showDueDate">
+        <v-menu v-if="canChangeDue || dueSuggested" v-model="dueMenu" :close-on-content-click="false" location="bottom start" max-width="320">
+          <template #activator="{ props: dueProps }">
+            <button v-bind="dueProps" type="button" class="work-badge work-badge--button" :class="dueBadgeClass" :title="dueTitle"
+              :aria-label="`${dueTitle}. ${t(canChangeDue ? 'iw_due_change' : 'iw_due_ai_why')}`" data-testid="work-card-due" @click.stop @keydown.stop>
+              <v-icon size="14">{{ dueIcon }}</v-icon>{{ dueAt ? shortDate(dueAt) : t('iw_due_none') }}
+              <span v-if="dueSuggested" class="work-badge-ai" data-testid="work-card-due-ai">{{ t('iw_due_ai') }}</span>
+            </button>
+          </template>
+          <v-sheet class="pa-3" rounded="lg" width="300" @click.stop>
+            <WorkDueEditor v-if="dueMenu" :tenant-id="tenantId!" :work-id="item.id" :version="item.version || 0" :due-at="item.due_at" :due-source="item.due_source"
+              :reason="item.due_reason" :editable="canChangeDue" @saved="dueMenu = false; $emit('due-saved', $event)" @cancel="dueMenu = false" />
+          </v-sheet>
+        </v-menu>
+        <span v-else class="work-badge" :class="dueBadgeClass" :title="dueTitle">
+          <v-icon size="14">{{ dueIcon }}</v-icon>{{ dueAt ? shortDate(dueAt) : t('iw_due_none') }}
+        </span>
+      </template>
       <span v-if="item.eta" class="work-badge" :title="`Dự kiến xong: ${fullDate(item.eta)}`">
         <v-icon size="14">mdi-flag-checkered</v-icon>{{ shortDate(item.eta) }}
       </span>
@@ -66,10 +81,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { boardColorHex, type BoardList } from './internal-work-board'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import RelatedWorkLink from './RelatedWorkLink.vue'
+import WorkDueEditor from './WorkDueEditor.vue'
 import { splitRelatedWork } from './related-work'
 import type { CustomerCase } from './labels'
 
@@ -77,6 +94,7 @@ export interface BoardCardItem {
   id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
   assignee_name?: string; assignee_avatar?: string; due_at?: string | null; eta?: string | null
   next_reminder_at?: string | null; attachment_count?: number; complaint_due_at?: string | null
+  version?: number; due_source?: CustomerCase['due_source']; due_reason?: string; can_manage?: boolean; can_progress?: boolean
 }
 
 const props = withDefaults(defineProps<{
@@ -98,6 +116,7 @@ defineEmits<{
   open: []
   'open-related': [work: CustomerCase]
   'related-failed': [message: string]
+  'due-saved': [work: CustomerCase]
   'move-to': [listId: string]
   'move-up': []
   'move-down': []
@@ -105,9 +124,18 @@ defineEmits<{
   dragend: [event: DragEvent]
 }>()
 
+const { t } = useI18n()
 const words = computed(() => props.tenantId ? splitRelatedWork(props.item.detail) : { related: null, rest: props.item.detail || '' })
 const done = computed(() => props.item.status === 'resolved' || props.item.status === 'cancelled')
 const dueAt = computed(() => props.item.complaint_due_at || props.item.due_at)
+// Only internal work has a tenantId here; complaints keep their own due time.
+// Assigned work: its assigner and managers. Recorded work: whoever may update it.
+const canChangeDue = computed(() => Boolean(props.tenantId) && !done.value && Boolean(props.item.version ? props.item.can_manage : props.item.can_progress))
+const dueSuggested = computed(() => Boolean(props.tenantId && props.item.due_at) && props.item.due_source === 'ai')
+const dueMenu = ref(false)
+const dueIcon = computed(() => done.value ? 'mdi-check-circle-outline' : 'mdi-clock-outline')
+const dueBadgeClass = computed(() => ({ 'work-badge--overdue': props.overdue, 'work-badge--done': done.value && Boolean(dueAt.value) }))
+const dueTitle = computed(() => dueAt.value ? `${t('iw_due')}: ${fullDate(dueAt.value)}` : t('iw_due_none'))
 const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
 const reference = computed(() => props.item.receipt_code || props.item.work_ref || props.item.id.slice(0, 8))
 
@@ -227,6 +255,19 @@ function fullDate(value?: string | null) {
   color: rgba(var(--v-theme-on-surface), 0.66);
   white-space: nowrap;
 }
+.work-badge--button { border: 0; padding-block: 0; background: none; font-family: inherit; text-align: start; cursor: pointer; border-radius: 6px; }
+.work-badge--button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.work-badge--button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
+.work-badge-ai {
+  padding-inline: 6px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.1);
+}
+.work-badge--overdue .work-badge-ai { color: inherit; background: rgba(255, 255, 255, 0.22); }
+@media (hover: none) { .work-badge--button { min-block-size: 32px; } }
 .work-badge--overdue {
   padding-inline: 6px;
   border-radius: 6px;

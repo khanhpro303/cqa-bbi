@@ -202,6 +202,9 @@ type ManagedReminderInput struct {
 	ReminderChannelID *string
 }
 
+// managedReminderStopped is the history line of a person stopping reminders.
+const managedReminderStopped = "Đã dừng lịch nhắc"
+
 func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (ManagedWorkView, error) {
 	if input.At.IsZero() {
 		input.At = time.Now()
@@ -224,7 +227,7 @@ func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (Man
 		if err := validateManagedSchedule(now, managed.DueAt, input.RemindAt, input.EveryMinutes); err != nil {
 			return err
 		}
-		note := "Đã dừng lịch nhắc"
+		note := managedReminderStopped
 		if input.ReminderChannelID != nil {
 			if err := updateManagedReminderChannel(tx, work, managed, *input.ReminderChannelID, now); err != nil {
 				return err

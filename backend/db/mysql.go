@@ -172,6 +172,7 @@ func AutoMigrate() error {
 		&models.ChatOrderNumber{},
 		&models.CustomerCase{},
 		&models.ManagedInternalWork{},
+		&models.InternalWorkDeadline{},
 		&models.InternalWorkBoardList{},
 		&models.InternalWorkBoardRank{},
 		&models.InternalWorkBatch{},

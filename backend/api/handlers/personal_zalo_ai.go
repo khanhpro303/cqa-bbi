@@ -429,6 +429,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			case served:
 				grant.replyGuide = appendGuide(grant.replyGuide, req.TenantID,
 					dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
+				if !options.draft { // An Internbot assigns nothing.
+					grant.replyGuide = engine.AppendProposedDueGuide(ctx, grant.replyGuide, req.TenantID, channel.ID)
+				}
 			case !linked:
 				grant.replyGuide = engine.AppendInternalWorkUnlinked(grant.replyGuide, req.TenantID)
 			}

@@ -59,11 +59,41 @@ type ManagedInternalWork struct {
 	AssignmentTarget     *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
 	ReminderTarget       *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
 	DueAt                *time.Time                 `gorm:"index" json:"due_at,omitempty"`
-	ETA                  *time.Time                 `json:"eta,omitempty"`
-	Position             int64                      `gorm:"not null;default:0" json:"position"`
-	Version              uint64                     `gorm:"not null;default:1" json:"version"`
-	CreatedAt            time.Time                  `gorm:"not null" json:"created_at"`
-	UpdatedAt            time.Time                  `gorm:"not null" json:"updated_at"`
+	// DueSource says where DueAt comes from (workdeadline.Source...); empty
+	// for work without a due time and for work from before it was kept.
+	DueSource string     `gorm:"type:varchar(10);not null;default:''" json:"due_source,omitempty"`
+	DueLevel  string     `gorm:"type:varchar(12);not null;default:''" json:"due_level,omitempty"`
+	DueReason string     `gorm:"type:varchar(300);not null;default:''" json:"due_reason,omitempty"`
+	ETA       *time.Time `json:"eta,omitempty"`
+	Position  int64      `gorm:"not null;default:0" json:"position"`
+	Version   uint64     `gorm:"not null;default:1" json:"version"`
+	CreatedAt time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt time.Time  `gorm:"not null" json:"updated_at"`
+}
+
+// InternalWorkDeadline is the due time of work a bot recorded from a chat.
+// Such work has no ManagedInternalWork row, and must not get one: the board,
+// its versions and the permissions tell the two kinds apart by that row. A row
+// without DueAt says that the work was looked at and has no due time.
+type InternalWorkDeadline struct {
+	CaseID   string     `gorm:"type:char(36);primaryKey" json:"case_id"`
+	TenantID string     `gorm:"type:char(36);not null;index" json:"tenant_id"`
+	DueAt    *time.Time `gorm:"index" json:"due_at,omitempty"`
+	Source   string     `gorm:"type:varchar(10);not null;default:''" json:"source"`
+	Level    string     `gorm:"type:varchar(12);not null;default:''" json:"level"`
+	Reason   string     `gorm:"type:varchar(300);not null;default:''" json:"reason"`
+	// ByStaff marks a time stated by verified staff; a customer cannot move it.
+	ByStaff bool `gorm:"not null;default:false" json:"by_staff"`
+	// Remind is off for work whose channel does not announce it to staff.
+	Remind bool `gorm:"not null;default:false" json:"remind"`
+	// Handover marks work from a handover to staff, which has its own switch.
+	Handover bool `gorm:"not null;default:false" json:"-"`
+	// AlertStream is the stream picked once for this work's alerts, among the
+	// streams of AlertChannelID. An empty channel means none was picked yet.
+	AlertStream    string    `gorm:"type:varchar(40);not null;default:''" json:"-"`
+	AlertChannelID string    `gorm:"type:varchar(36);not null;default:''" json:"-"`
+	CreatedAt      time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt      time.Time `gorm:"not null" json:"updated_at"`
 }
 
 type InternalWorkReminderSchedule struct {

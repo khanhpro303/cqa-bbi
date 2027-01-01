@@ -194,8 +194,12 @@ func readAppInternalWork(ctx context.Context, in appReadInput) (gin.H, error) {
 		}
 		if (status == "active" && active) || (status == "overdue" && overdue) || status == item.Status {
 			if len(list) < in.limit {
-				list = append(list, gin.H{"ref": item.DisplayRef(), "title": item.Title, "assignee": item.AssigneeName, "status": workStatusName(item.Status),
-					"due": localTime(item.DueAt, loc), "overdue": overdue})
+				row := gin.H{"ref": item.DisplayRef(), "title": item.Title, "assignee": item.AssigneeName, "status": workStatusName(item.Status),
+					"due": localTime(item.DueAt, loc), "overdue": overdue}
+				if dueSuggestedByAI(item) {
+					row["due_suggested_by_ai"] = true
+				}
+				list = append(list, row)
 			}
 		}
 	}

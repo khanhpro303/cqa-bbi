@@ -16,14 +16,16 @@ Vào **Công ty → Chung**. Muốn lưu thay đổi cần quyền **Sửa** c�
 
 Bấm **Lưu cài đặt**. Khi mở lại trang, kiểm tra giá trị đã lưu. Nếu một liên kết nhận được mở sai công ty, kiểm tra cả tên miền và phần địa chỉ công ty trong liên kết đó.
 
-## Lịch làm việc
+## Lịch làm việc {#lich-lam-viec}
 
-Lịch này dùng khi tính ngày giao dự kiến cho đơn Cloudify đã duyệt. Lịch chạy [Tác vụ AI](/usage/jobs) được đặt trong từng tác vụ.
+Lịch này dùng khi tính ngày giao dự kiến cho đơn Cloudify đã duyệt và [hạn AI đề xuất cho việc nội bộ](/usage/internal-work#han-ai-de-xuat). Lịch chạy [Tác vụ AI](/usage/jobs) được đặt trong từng tác vụ.
 
 1. Trong **Công ty → Lịch làm việc**, chọn ít nhất một ngày làm việc trong tuần.
 2. Điền ngày nghỉ cụ thể, mỗi dòng một ngày theo `DD/MM/YYYY` hoặc `YYYY-MM-DD`. Nếu dùng Google Sheets, chọn đúng trang tính có cột **Ngày nghỉ** hoặc **date** và dùng liên kết xuất bản mà app đọc được không cần đăng nhập. Chỉ đưa dữ liệu lịch nghỉ vào trang tính đó.
 3. Để tính thời gian xử lý giao hàng, nhập đủ giờ xuất xe, giờ bắt đầu, giờ tan ca và số giờ chuẩn bị. Các mốc giờ dùng giờ Việt Nam, dạng `HH:mm`. Nếu chưa sử dụng, để trống cả bốn ô.
 4. Lưu và kiểm tra một đơn có ngày duyệt sát cuối tuần hoặc ngày nghỉ.
+
+Ngay bên dưới là **Thời hạn việc nội bộ theo mức**: số giờ, số ngày làm việc và mốc giờ cho từng mức gấp mà AI chọn. Giờ bắt đầu hoặc giờ tan ca để trống thì hạn tính theo 08:00-17:00. Thay đổi chỉ áp dụng cho việc mới.
 
 ## Địa lý giao hàng
 

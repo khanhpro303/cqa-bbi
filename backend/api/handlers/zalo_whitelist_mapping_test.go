@@ -212,7 +212,7 @@ func TestUpdateCustomerCaseRejectsMemberAndUnmappedWhitelist(t *testing.T) {
 func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(
-		&models.ZaloWhitelist{}, &models.ManagedInternalWork{},
+		&models.ZaloWhitelist{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{},
 		&models.PersonalZaloIdentityLink{}, &models.CustomerCase{}, &models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{}, &models.CRMGroup{}, &models.Conversation{}, &models.ActivityLog{},
 	); err != nil {
@@ -419,7 +419,7 @@ func TestWhitelistHandoverAsksAboutMemoriesMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.UserTenant{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.AgentMemory{}, &models.ManagedInternalWork{},
+	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.AgentMemory{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{},
 		&models.PersonalZaloIdentityLink{}, &models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}

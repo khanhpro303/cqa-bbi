@@ -69,7 +69,8 @@ var appPageNotHere = []struct {
 	{"the settings of the whole company", []string{
 		"PUT /agent-tasks/limits", "PUT /cloudify-orders", "PUT /cloudify-orders/debt-hold", "PUT /crm/promotions/config", "PUT /dropship/accounting", "PUT /erp/*/exclusions",
 		"* /recommendations/job", "* /recommendations/s*", "PUT /service-quality/policy", "* /settings/ai-agents*", "* /settings/ai-prompt*", "PUT /settings/analysis",
-		"PUT /settings/delivery-geography", "PUT /settings/general", "PUT /settings/work-calendar"}},
+		"PUT /settings/delivery-geography", "PUT /settings/general", "PUT /settings/work-calendar",
+		"PUT /settings/work-deadlines"}},
 	{"how far the member has read is theirs to say", []string{"POST /conversations/:conversationId/read"}},
 	{"where a card or a list stands on a board", []string{"* /customer-cases/board/*", "* /internal-work-board/*"}},
 }
