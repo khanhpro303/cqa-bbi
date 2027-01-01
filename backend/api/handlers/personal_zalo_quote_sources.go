@@ -40,6 +40,17 @@ func resolvePersonalZaloQuoteSources(ctx context.Context, req *personalZaloChatb
 	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	lookup := personalZaloQuoteArchive(readCtx, *req)
+	if stored := lookup; req.staffSender {
+		// What staff quote may be a message with formatting: its words are in
+		// there too.
+		lookup = func(id string) (models.Message, bool) {
+			row, ok := stored(id)
+			if text, _ := zaloObjectText(row.Content); ok && row.ContentType == "rich" && text != "" {
+				row.ContentType, row.Content = "text", text
+			}
+			return row, ok
+		}
+	}
 	req.ResolvedQuoteSources = personalZaloQuoteSources(*req, lookup)
 }
 
@@ -198,8 +209,6 @@ func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.Per
 	switch row.ContentType {
 	case "", "text", "link":
 		text = row.Content
-	case "rich":
-		text, _ = zaloObjectText(row.Content)
 	case "image":
 		var media struct {
 			Title       string `json:"title"`

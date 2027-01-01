@@ -52,8 +52,10 @@ const (
 	messageSourceCut   = "tin trích dẫn này chỉ còn đoạn đầu nên không gửi tiếp nguyên văn được. Mời họ chuyển tiếp hoặc dán lại cả tin."
 	messageSourceNoun  = "tin gốc là ảnh, file hay loại tin không có chữ. Ở đây chỉ gửi tiếp được chữ, chưa gửi được file hay ảnh: nói rõ như vậy và mời họ gửi ở trang Tin nhắn."
 	messageSourceTaken = "tin gốc đã bị thu hồi hoặc xóa nên không lấy lại nội dung được."
-	messageSourceKept  = "tin gốc có số liệu riêng hoặc mã, mật khẩu đã được ẩn nên bot không gửi tiếp. Mời họ tự gửi ở trang Tin nhắn."
-	messageSourceTwice = "text đang chép lại tin gốc. source_id đã mang đủ nguyên văn: text chỉ để lời nhắn thêm đặt trước tin đó, không có gì thêm thì bỏ trống."
+	messageSourceKept  = "tin gốc có số liệu riêng đã được ẩn, hoặc có mã hay mật khẩu, nên bot không gửi tiếp. Mời họ tự gửi ở trang Tin nhắn."
+	messageSourceTwice = "text đang chứa lại lời của tin gốc mà source_id đã mang đủ. Gửi đúng nguyên văn thì bỏ trống text. Muốn sửa lời hoặc chỉ gửi một phần thì bỏ source_id và viết đủ nội dung vào text."
+	messageSourceFrame = "tin này là bản chờ duyệt do ứng dụng hiện ra, không phải nội dung để gửi. Lấy source_id của tin gốc, hoặc viết đủ nội dung vào text."
+	messageSourceAsks  = "mã này là của chính tin đang nhờ gửi, không phải tin cần gửi. Lấy mã của tin gốc được trả lời, hoặc xem sources."
 )
 
 func newMessageSource(tenantID, id, by, text string, at time.Time, quoted bool) messageSource {
@@ -61,19 +63,38 @@ func newMessageSource(tenantID, id, by, text string, at time.Time, quoted bool) 
 		Opening: dongNghiepShort(engine.UntrustedText(text), 120), Quoted: quoted}
 }
 
+// messageSourceSame is how many runes in a row two different messages do not
+// share.
+const messageSourceSame = 40
+
 // withOriginal is what goes out: the original as it is, after what else the
-// person wants to say. why refuses words that are the original written again.
+// person wants to say. why refuses words that are the original's: written again
+// they would go twice, and a part or a correction is not "as it is".
 func withOriginal(more, original string) (text, why string) {
-	const same = 40 // runes that two different messages do not share
 	more = strings.TrimSpace(more)
 	said, whole := strings.Join(strings.Fields(more), " "), strings.Join(strings.Fields(original), " ")
+	start, cut := strings.CutSuffix(said, "…")
 	switch {
-	case said == "", said == whole, utf8.RuneCountInString(said) >= same && strings.Contains(whole, said):
-		return original, ""
-	case utf8.RuneCountInString(whole) >= same && strings.Contains(said, truncateRunes(whole, same)):
+	case said == "", said == whole, cut && strings.HasPrefix(whole, strings.TrimSpace(start)):
+		return original, "" // the agent copied it, perhaps only as far as it read
+	case sharesWords(said, whole):
 		return "", messageSourceTwice
 	}
 	return more + "\n\n" + original, ""
+}
+
+// sharesWords reports whether a holds a stretch of b, or a short b whole.
+func sharesWords(a, b string) bool {
+	if size := utf8.RuneCountInString(b); size < messageSourceSame {
+		return size >= 12 && strings.Contains(a, b)
+	}
+	runes := []rune(a)
+	for at := 0; at+messageSourceSame <= len(runes); at++ {
+		if (at == 0 || runes[at-1] == ' ') && strings.Contains(b, string(runes[at:at+messageSourceSame])) {
+			return true
+		}
+	}
+	return false
 }
 
 // zaloObjectText reads a message that Zalo keeps as an object: one with
@@ -114,11 +135,18 @@ func zaloSourceText(row models.Message) (text, why string) {
 			text = title + "\n" + link
 		}
 	}
+	return sourceWords(text)
+}
+
+// sourceWords is text to be sent on, unless something in it was hidden or has
+// to be.
+func sourceWords(text string) (_, why string) {
 	text = strings.TrimSpace(text)
 	switch {
 	case text == "":
 		return "", messageSourceNoun
-	case text == zaloDebtSummary, redactPersonalZaloPairingCodes(engine.RedactPersonalZaloSecrets(text)) != text:
+	case text == zaloDebtSummary, redactPersonalZaloPairingCodes(engine.RedactPersonalZaloSecrets(text)) != text,
+		strings.Contains(text, engine.PersonalZaloSecretHidden), strings.Contains(text, personalZaloPairingHidden):
 		return "", messageSourceKept
 	}
 	return text, ""
@@ -169,21 +197,80 @@ func (c internalNoticeCaller) ownMessages(ctx context.Context, ids []string) (ma
 	return found, nil
 }
 
+// asks reports whether a message is one of this turn and short: then it is the
+// request, not what is to be sent.
+func (c internalNoticeCaller) asks(row models.Message) bool {
+	return row.SentAt.UnixMilli() >= c.turnAt && utf8.RuneCountInString(row.Content) < messageSourceOwn
+}
+
 // messageSourceText is the message of this chat the agent names, whole.
-func (c internalNoticeCaller) messageSourceText(ctx context.Context, id string) (string, error) {
+func (c internalNoticeCaller) messageSourceText(ctx context.Context, id string) (string, messageSource, error) {
+	var source messageSource
 	rows, err := c.ownMessages(ctx, []string{id})
 	if err != nil {
-		return "", err
+		return "", source, err
 	}
 	row, ok := rows[id]
 	if !ok {
-		return "", notDone(messageSourceGone)
+		return "", source, notDone(messageSourceGone)
 	}
-	text, why := zaloSourceText(row)
+	shown, err := c.shownDrafts(ctx)
+	if err != nil {
+		return "", source, err
+	}
+	text, why := shown.sourceText(row)
+	if c.asks(row) {
+		why = messageSourceAsks
+	}
 	if why != "" {
-		return "", notDone("%s", why)
+		return "", source, notDone("%s", why)
 	}
-	return text, nil
+	return text, c.messageSource(row, text, false), nil
+}
+
+func (c internalNoticeCaller) messageSource(row models.Message, text string, quoted bool) messageSource {
+	by := "bot"
+	if row.SenderType == "customer" {
+		by = "nhân viên đang nhắn"
+	}
+	return newMessageSource(c.scope.channel.TenantID, row.ExternalMessageID, by, text, row.SentAt, quoted)
+}
+
+// shownDrafts are the drafts shown in this chat lately: a message of the bot
+// that shows one is not what anybody else should read.
+type shownDrafts struct {
+	rows  []models.CustomerEmail
+	heads []string // how the app opens one
+}
+
+func (c internalNoticeCaller) shownDrafts(ctx context.Context) (shownDrafts, error) {
+	shown := shownDrafts{heads: engine.ReadBackHeads(c.scope.channel.TenantID)}
+	err := c.drafts(db.DB.WithContext(ctx)).Select("kind", "body", "read_back").Where("created_at >= ?", dongNghiepClock().UTC().Add(-messageSourcesSince)).
+		Order("created_at DESC, id").Limit(50).Find(&shown.rows).Error
+	return shown, err
+}
+
+// sourceText is zaloSourceText, but for a message that shows one draft of a
+// message: "gửi tin này" said of it means what the draft sends.
+func (s shownDrafts) sourceText(row models.Message) (text, why string) {
+	if text, why = zaloSourceText(row); why != "" || !slices.ContainsFunc(s.heads, func(head string) bool { return strings.Contains(text, head) }) {
+		return text, why
+	}
+	flat := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	whole, body := flat(text), ""
+	for _, draft := range s.rows {
+		if draft.ReadBack == "" || !strings.Contains(whole, flat(draft.ReadBack)) {
+			continue
+		}
+		if draft.Kind != models.CustomerChatMessage || body != "" && body != draft.Body {
+			return "", messageSourceFrame
+		}
+		body = draft.Body
+	}
+	if body == "" {
+		return "", messageSourceFrame
+	}
+	return sourceWords(body)
 }
 
 // messageSources lists what can be sent on from this chat. What they quoted
@@ -203,8 +290,7 @@ func (c internalNoticeCaller) messageSources(ctx context.Context) ([]messageSour
 	}
 	ids = slices.Clone(quoted)
 	for _, row := range recent {
-		own := row.SentAt.UnixMilli() >= c.turnAt && utf8.RuneCountInString(row.Content) < messageSourceOwn
-		if !own && !strings.HasPrefix(row.ExternalMessageID, "recall:") && !slices.Contains(ids, row.ExternalMessageID) {
+		if !c.asks(row) && !strings.HasPrefix(row.ExternalMessageID, "recall:") && !slices.Contains(ids, row.ExternalMessageID) {
 			ids = append(ids, row.ExternalMessageID)
 		}
 	}
@@ -212,18 +298,18 @@ func (c internalNoticeCaller) messageSources(ctx context.Context) ([]messageSour
 	if err != nil {
 		return nil, err
 	}
+	shown, err := c.shownDrafts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var sources []messageSource
 	for i, id := range ids {
 		row, ok := rows[id]
-		text, why := zaloSourceText(row)
+		text, why := shown.sourceText(row)
 		if !ok || why != "" {
 			continue
 		}
-		by := "bot"
-		if row.SenderType == "customer" {
-			by = "nhân viên đang nhắn"
-		}
-		sources = append(sources, newMessageSource(c.scope.channel.TenantID, id, by, text, row.SentAt, i < len(quoted)))
+		sources = append(sources, c.messageSource(row, text, i < len(quoted)))
 		if len(sources) == messageSourcesShown {
 			break
 		}
@@ -244,7 +330,17 @@ func appChatAnchor(ctx context.Context, person workspacePerson, chatID string) (
 		return anchor, false, err
 	}
 	err = conn.Where("id = ? AND tenant_id = ? AND conversation_id = ?", chat.AnchorMessageID, person.tenantID, chat.ConversationID).Limit(1).Find(&anchor).Error
-	return anchor, anchor.ID != "", err
+	if err != nil || anchor.ID == "" {
+		return anchor, false, err
+	}
+	// Personal Zalo keeps the taking back as a message of its own.
+	var taken int64
+	err = conn.Model(&models.Message{}).Where("conversation_id = ? AND content_type = ? AND external_message_id LIKE 'recall:%' AND RIGHT(external_message_id, ?) = ?",
+		chat.ConversationID, "recall", utf8.RuneCountInString(anchor.ExternalMessageID)+1, ":"+anchor.ExternalMessageID).Count(&taken).Error
+	if taken > 0 {
+		anchor.ContentType = "recall"
+	}
+	return anchor, true, err
 }
 
 // appChatSourceText is the message of the in-app chat the model names: an
@@ -275,7 +371,8 @@ func appChatSourceText(ctx context.Context, person workspacePerson, chatID, id s
 	if text = appChatOwnWords(message); text == "" {
 		return "", messageSourceGone, nil
 	}
-	return text, "", nil
+	text, why = sourceWords(text)
+	return text, why, nil
 }
 
 // appChatOwnWords are the words of a message as a customer would read them.
@@ -317,7 +414,7 @@ func appChatSources(ctx context.Context, person workspacePerson, chatID string) 
 			}
 		}
 		by := map[string]string{appchat.RoleUser: "người dùng", appchat.RoleAssistant: "trợ lý", appchat.RoleReport: "agent báo lại"}[message.Role]
-		if text := appChatOwnWords(message); text != "" && !(asked && now) {
+		if text, why := sourceWords(appChatOwnWords(message)); why == "" && !(asked && now) {
 			others = append(others, newMessageSource(person.tenantID, message.ID, by, text, message.CreatedAt, false))
 		}
 		now = now && !asked

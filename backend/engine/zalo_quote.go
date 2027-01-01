@@ -22,6 +22,8 @@ const (
 	// The quotes of one turn together, in bytes.
 	zaloQuotesBytes      = 6000
 	zaloWholeQuotesBytes = 12_000
+	// zaloQuoteBytes is what a quote of zaloQuoteRunes takes.
+	zaloQuoteBytes = 800
 )
 
 // ZaloReply describes the original message referenced by a native Zalo reply.
@@ -99,7 +101,8 @@ func FormatZaloReplyContext(replies ...ZaloReply) string {
 		if line == "" {
 			continue
 		}
-		if reply.Whole && len(line)+1 > remaining {
+		// None is whole at the cost of the start of another.
+		if reply.Whole && len(line)+1 > remaining-i*zaloQuoteBytes {
 			reply.Whole = false
 			line = ZaloReplyContextLine(reply)
 		}
@@ -134,11 +137,23 @@ func ZaloReplyContextLine(reply ZaloReply) string {
 	if name := zaloQuotePromptText(reply.SenderName, 100); name != "" {
 		line += " của " + name
 	}
-	limit := zaloQuoteRunes
 	if reply.Whole {
-		limit = zaloWholeQuoteRunes
+		// Its own lines, each marked: none reads as a line of the prompt.
+		var lines []string
+		for part := range strings.SplitSeq(reply.Text, "\n") {
+			if part = zaloQuotePromptText(part, zaloWholeQuoteRunes); part != "" {
+				lines = append(lines, part)
+			}
+		}
+		content := []rune(strings.Join(lines, "\n| "))
+		if len(content) > zaloWholeQuoteRunes {
+			content = append(content[:zaloWholeQuoteRunes], '…')
+		}
+		if len(content) > 0 {
+			return line + ":\n| " + string(content)
+		}
 	}
-	if content := zaloQuotePromptText(reply.Text, limit); content != "" {
+	if content := zaloQuotePromptText(reply.Text, zaloQuoteRunes); content != "" {
 		return line + ": " + content
 	}
 	return line + " (chưa có nội dung tin gốc)"

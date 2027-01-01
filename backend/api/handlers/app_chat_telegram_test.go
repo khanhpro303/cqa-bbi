@@ -48,7 +48,7 @@ func TestTelegramOwnText(t *testing.T) {
 	if own := telegramOwnText(text); strings.TrimSpace(own) != "xem link này" {
 		t.Errorf("own words = %q of %q", own, text)
 	}
-	if text := telegramWords(telegrambot.Message{Text: "a", ReplyTo: &telegrambot.Message{Text: "dài"}, Quote: &telegrambot.TextQuote{Text: "phần"}}); text != "> Trả lời tin:\n> phần\n\na" {
+	if text := telegramWords(telegrambot.Message{Text: "a", ReplyTo: &telegrambot.Message{Text: "dài"}, Quote: &telegrambot.TextQuote{Text: "phần", Manual: true}}); text != "> Trả lời tin:\n> phần\n\na" {
 		t.Errorf("a quote = %q", text)
 	}
 }

@@ -173,8 +173,10 @@ func personalZaloVerificationCommand(text string) (code string, isCommand bool) 
 // A 32-byte base64url payload uses 43 characters. Its last character has two zero padding bits.
 var personalZaloPairingCodePattern = regexp.MustCompile(personalZaloPairingPrefix + `[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]`)
 
+const personalZaloPairingHidden = "[Mã xác thực Zalo đã được ẩn]"
+
 func redactPersonalZaloPairingCodes(text string) string {
-	return personalZaloPairingCodePattern.ReplaceAllString(text, "[Mã xác thực Zalo đã được ẩn]")
+	return personalZaloPairingCodePattern.ReplaceAllString(text, personalZaloPairingHidden)
 }
 
 var personalZaloPairingRateLimit = redis.NewScript(`

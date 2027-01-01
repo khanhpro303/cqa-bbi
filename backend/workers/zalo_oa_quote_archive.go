@@ -114,7 +114,9 @@ func zaloOAArchivedInbound(payload ZaloWebhookPayload, id string, at time.Time) 
 	}
 	line := chatmemory.Inbound{
 		MessageID: id, ReplyMessageID: strings.TrimSpace(payload.Message.QuoteMsgID), SentAt: at, ContentType: "text",
-		Text: engine.UntrustedText(engine.RedactPersonalZaloSecrets(payload.Message.Text)),
+		// As it was written, lines and all: staff have such a message sent on,
+		// and whoever puts it in a prompt cleans it there.
+		Text: strings.TrimSpace(engine.RedactPersonalZaloSecrets(payload.Message.Text)),
 	}
 	if len(media) > 0 {
 		line.ContentType, line.Attachments = media[0].Type, media

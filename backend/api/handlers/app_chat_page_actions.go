@@ -785,7 +785,7 @@ var appPageActions = []appPageAction{
 			"Zalo công ty (bot Zalo và Zalo OA, cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. " +
 			"Gửi ngay khi người dùng xác nhận, hoặc đúng giờ họ hẹn: họ nêu giờ gửi thì bắt buộc truyền send_at, không được bỏ qua; giờ chưa rõ (\"lát nữa\", \"chiều mai\") thì hỏi lại trước khi soạn. " +
 			"Đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai duyệt nữa, kể cả khi khách đã nhắn thêm. " +
-			"Họ nhờ gửi một tin đã có trong cuộc chat này (\"gửi tin này\", \"gửi câu trên\": câu trả lời của bạn, tin họ trích dẫn hay chuyển tiếp, tin mở luồng) thì truyền source_id, không chép lại: ứng dụng tự lấy đủ nguyên văn. Họ muốn sửa lời thì mới viết text. Nhắc đồng nghiệp làm việc thì không phải thao tác này mà là việc nội bộ. " +
+			"Họ nhờ gửi một tin đã có trong cuộc chat này (\"gửi tin này\", \"gửi câu trên\": câu trả lời của bạn, tin họ trích dẫn hay chuyển tiếp, tin mở luồng) thì truyền source_id, không chép lại: ứng dụng tự lấy đủ nguyên văn. Họ trích dẫn đúng tin đó thì gửi nguyên như vậy. Họ không trích dẫn mà câu trả lời của bạn có câu mở đầu hay câu hỏi dành cho chính họ thì bỏ source_id, chỉ viết phần cần gửi vào text; muốn sửa lời hay gửi một phần cũng vậy. Nhắc đồng nghiệp làm việc thì không phải thao tác này mà là việc nội bộ. " +
 			"Không lặp lại được: việc tự làm mỗi ngày, mỗi tuần thì người dùng đặt lịch ở trang Trợ lý của tôi, gửi khách định kỳ thì là chiến dịch. " +
 			"Đổi giờ hoặc nội dung tin đã hẹn: tìm nó ở module=scheduled_messages rồi truyền replaces cùng đúng phần cần đổi, phần không truyền giữ nguyên như tin cũ. Tin đã gửi không thu hồi được.",
 		Fields: []appPageField{

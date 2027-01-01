@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/workers"
@@ -33,7 +34,7 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 	call := f.internalGroupCalls(t)
 	later := showCustomerEmails(t, f.tenant)
 	outgoing := useMessagesPage(t, &config.Config{EncryptionKey: dongNghiepFixtureKey}, f.tenant)
-	anh, lan := messagesPageChat(t, f.tenant, f.channel.ID, "Lê Tuấn Anh"), messagesPageChat(t, f.tenant, f.channel.ID, "Chị Lan")
+	anh, lan, huy := messagesPageChat(t, f.tenant, f.channel.ID, "Lê Tuấn Anh"), messagesPageChat(t, f.tenant, f.channel.ID, "Chị Lan"), messagesPageChat(t, f.tenant, f.channel.ID, "Anh Huy")
 	prefix := ""
 	if channel == "personal_zalo_import" {
 		prefix = "user:"
@@ -111,7 +112,7 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 	for source, reason := range map[string]string{"7002": "chưa gửi được file hay ảnh", "7005": "đã bị thu hồi hoặc xóa", "8001": "không thấy tin nào", "9999": "không thấy tin nào"} {
 		refused(draft(anh, source, nil), reason)
 	}
-	refused(draft(anh, "7001", map[string]any{"text": "Gửi anh: " + messageSourceLong[:200]}), "chép lại tin gốc")
+	refused(draft(anh, "7001", map[string]any{"text": "Gửi anh: " + messageSourceLong[:200]}), "chứa lại lời của tin gốc")
 
 	// A short one shows whole, with what they want said before it.
 	id := must(draft(anh, "7003", map[string]any{"text": "Em gửi anh ạ"}))["draft_id"]
@@ -123,7 +124,11 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 	// A long one is agreed to by its start, its end and its length, at the time
 	// asked; the recipient gets every word of it.
 	when := time.Now().Add(3 * time.Hour).In(tenantLocation(f.tenant))
-	id = must(draft(anh, "7001", map[string]any{"send_at": when.Format("2006-01-02 15:04")}))["draft_id"]
+	body := must(draft(anh, "7001", map[string]any{"send_at": when.Format("2006-01-02 15:04")}))
+	id = body["draft_id"]
+	if from, _ := body["source"].(map[string]any); from["by"] != "bot" || from["length"] != float64(len([]rune(messageSourceLong))) {
+		t.Errorf("the bot may say which one it is: %v", body)
+	}
 	for _, want := range []string{"Tới: Lê Tuấn Anh", "Giờ gửi: " + when.Format("15:04 02/01/2006"), fmt.Sprintf("Tin dài %d ký tự", len([]rune(messageSourceLong))), "Dạ em gửi tiêu chuẩn mũ bảo hiểm ạ:", "[… lược ", "Anh cần thêm gì cứ nhắn em nhé!", "đồng ý gửi tin này không?"} {
 		if text := readBack(id); !strings.Contains(text, want) {
 			t.Errorf("the person does not read %q:\n%s", want, text)
@@ -138,26 +143,60 @@ func testCustomerMessageSources(t *testing.T, channel string) {
 		t.Fatalf("scheduled = %+v", rows)
 	}
 
-	// The same one to two people: its words show once, and both may be agreed to.
-	turn := f.chat(dongNghiepFixtureManager)
-	both := make([]any, 2)
-	for i, conversation := range []string{anh, lan} {
-		body, failed := call(turn, agents.ToolMessageCustomer, draft(conversation, "7001", nil))
-		if failed {
-			t.Fatalf("to the two of them = %v", body)
-		}
-		both[i] = body["draft_id"]
+	// Quoting what the app showed for a yes means what it would send; a card of
+	// something else is not for others.
+	says(mine, "7006", "agent", "text", "Em soạn rồi ạ.\n\n"+readBack(id), "{}", time.Minute)
+	says(mine, "7007", "agent", "text", "🗑 HỦY TIN ĐÃ HẸN, CHƯA HỦY\nTới: Anh Huy", "{}", time.Minute)
+	refused(draft(lan, "7007", nil), "bản chờ duyệt")
+	id = must(draft(lan, "7006", nil))["draft_id"]
+	var shown models.CustomerEmail
+	if err := db.DB.Take(&shown, "id = ?", id).Error; err != nil || shown.Body != messageSourceLong {
+		t.Errorf("what it would send = %q, %v", shown.Body, err)
 	}
-	if text := readBack(both[1]); !strings.Contains(text, "Tới: Chị Lan") || !strings.Contains(text, "giống hệt tin tới Lê Tuấn Anh") {
-		t.Errorf("the second one:\n%s", text)
+	must(map[string]any{"action": "discard", "draft_id": id})
+
+	// The same one to several people: its words show once, and each may be agreed
+	// to.
+	to := func(people ...string) (turn *engine.GroupPermissionContext, ids []any) {
+		t.Helper()
+		turn = f.chat(dongNghiepFixtureManager)
+		for _, conversation := range people {
+			body, failed := call(turn, agents.ToolMessageCustomer, draft(conversation, "7001", nil))
+			if failed {
+				t.Fatalf("to several of them = %v", body)
+			}
+			ids = append(ids, body["draft_id"])
+		}
+		return turn, ids
+	}
+	// Without the one that shows the words nobody reads what the others say.
+	turn, _ := to(anh, lan)
+	if body, failed := call(turn, agents.ToolMessageCustomer, map[string]any{"action": "draft", "conversation_id": anh, "text": "Em gọi anh sau ạ"}); failed || !strings.Contains(fmt.Sprint(body["dropped_not_sent"]), "Chị Lan") {
+		t.Errorf("other words for the first = %v", body)
+	}
+	_, several := to(anh, lan)
+	if body := must(map[string]any{"action": "discard", "draft_id": several[0]}); !strings.Contains(fmt.Sprint(body["dropped_not_sent"]), "Chị Lan") {
+		t.Errorf("discard = %v", body)
+	}
+	_, several = to(anh, lan, huy)
+	total := 0
+	for i, want := range []string{"Dạ em gửi tiêu chuẩn mũ bảo hiểm ạ:", "giống hệt tin tới Lê Tuấn Anh", "giống hệt tin tới Lê Tuấn Anh"} {
+		text := readBack(several[i])
+		total += personalZaloUTF16Len(workers.CustomerEmailGap + text)
+		if !strings.Contains(text, want) {
+			t.Errorf("number %d:\n%s", i, text)
+		}
+	}
+	if total > workers.CustomerEmailTextLimit {
+		t.Errorf("one answer cannot show all three: %d", total)
 	}
 	later(time.Minute)
-	for _, id := range both {
+	for _, id := range several {
 		if body := must(map[string]any{"action": "send", "draft_id": id}); body["status"] != models.WorkNoticeSent {
 			t.Errorf("send = %v", body)
 		}
 	}
-	if rows = outgoing(); len(rows) != 3 || rows[1].Text != messageSourceLong || rows[2].Text != messageSourceLong {
+	if rows = outgoing(); len(rows) != 4 || rows[1].Text != messageSourceLong || rows[3].Text != messageSourceLong {
 		t.Fatalf("outgoing = %+v", rows)
 	}
 

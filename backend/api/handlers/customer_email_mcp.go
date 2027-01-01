@@ -469,8 +469,9 @@ func (c internalNoticeCaller) shownBeside(tx *gorm.DB, readBack string) (bool, e
 
 // roomBeside is the room left in that message, and what else is shown in it.
 func (c internalNoticeCaller) roomBeside(tx *gorm.DB) (room int, beside []models.CustomerEmail, err error) {
-	err = c.drafts(tx).Select("kind", "customer_name", "body", "read_back").
-		Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).Find(&beside).Error
+	err = c.drafts(tx).Select("id", "tenant_id", "kind", "customer_name", "body", "read_back", "shown_at").
+		Where("status = ? AND expires_at > ? AND (draft_turn_id = ? OR shown_at IS NULL)", models.WorkNoticeDraft, dongNghiepClock().UTC(), c.turnID).
+		Order("created_at, id").Find(&beside).Error
 	room = workers.CustomerEmailTextLimit
 	for _, other := range beside {
 		room -= personalZaloUTF16Len(workers.CustomerEmailGap + other.ReadBack)
@@ -479,8 +480,9 @@ func (c internalNoticeCaller) roomBeside(tx *gorm.DB) (room int, beside []models
 }
 
 // draftShortener words a draft in less room than all of it takes, "" when it
-// cannot; beside is what the same answer shows too.
-type draftShortener func(room int, beside []models.CustomerEmail) string
+// cannot; beside is what the same answer shows too, shorter what of that gives
+// way, with its new read back.
+type draftShortener func(room int, beside []models.CustomerEmail) (readBack string, shorter []models.CustomerEmail)
 
 // agreedDraft is the draft a yes names, and what else the chat holds.
 type agreedDraft struct {
@@ -576,23 +578,45 @@ func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.Customer
 			if gone.RowsAffected == 1 && before.Args != row.Args && row.CreatedAt.Before(before.ExpiresAt) {
 				dropped = append(dropped, before)
 			}
+			if gone.RowsAffected == 1 && before.Body != row.Body {
+				lost, err := c.pointingAt(tx, before)
+				if err != nil {
+					return err
+				}
+				for _, other := range lost {
+					if err := rows(tx).Where("id = ?", other.ID).Delete(&models.CustomerEmail{}).Error; err != nil {
+						return err
+					}
+					dropped = append(dropped, other)
+				}
+			}
 		}
 		// All that one message of the person asks for is shown in one answer.
 		room, beside, err := c.roomBeside(tx)
 		if err != nil {
 			return err
 		}
-		if personalZaloUTF16Len(row.ReadBack) > room {
-			shorter := ""
+		kept := row // the transaction may run again
+		size := personalZaloUTF16Len(row.ReadBack)
+		if size > room || shorten != nil && len(beside) > 0 && size > room-customerMessageSaid {
+			kept.ReadBack = ""
+			var shorter []models.CustomerEmail
 			if shorten != nil {
-				shorter = shorten(room, beside)
+				kept.ReadBack, shorter = shorten(room-customerMessageSaid, beside)
 			}
-			if shorter == "" {
+			if kept.ReadBack == "" && size <= room {
+				kept.ReadBack, shorter = row.ReadBack, nil
+			}
+			if kept.ReadBack == "" {
 				return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. %s", full)
 			}
-			row.ReadBack = shorter
+			for _, other := range shorter {
+				if err := c.drafts(tx).Where("id = ?", other.ID).Update("read_back", other.ReadBack).Error; err != nil {
+					return err
+				}
+			}
 		}
-		return tx.Create(&row).Error
+		return tx.Create(&kept).Error
 	})
 	return nil, dropped, err
 }

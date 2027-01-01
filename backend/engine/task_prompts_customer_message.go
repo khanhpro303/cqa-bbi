@@ -34,7 +34,7 @@ var customerMessageTaskPrompts = []TaskPrompt{
 		Group:       "crm",
 		Kind:        TaskKindMessage,
 		Title:       "Tin nhờ bot gửi: hỏi nhân viên duyệt trong chat",
-		Description: "App tự gắn đoạn này dưới câu trả lời của bot khi nhân viên nhờ bot Zalo gửi hoặc hẹn giờ gửi một tin nhắn, để không tin nào được gửi mà nhân viên chưa thấy nguyên văn. Đây là chữ nhân viên nhận được, không phải prompt cho AI.",
+		Description: "App tự gắn đoạn này dưới câu trả lời của bot khi nhân viên nhờ bot Zalo gửi hoặc hẹn giờ gửi một tin nhắn, để không tin nào được gửi mà nhân viên chưa thấy. Tin bot soạn hiện đủ nguyên văn; tin gốc có sẵn mà quá dài thì hiện theo mẫu Tin chờ duyệt quá dài. Đây là chữ nhân viên nhận được, không phải prompt cho AI.",
 		Instructions: `💬 TIN CHỜ DUYỆT, CHƯA GỬI
 Tới: {nguoi_nhan}
 Gửi từ: {kenh}
@@ -88,9 +88,9 @@ Anh/chị đồng ý hủy tin này không?`,
 {doan_cuoi}`,
 		Required: []string{"{so_ky_tu}", "{doan_dau}", "{so_luoc}", "{doan_cuoi}"},
 		Placeholders: []TaskPlaceholder{
-			{Name: "so_ky_tu", Description: "Độ dài của cả tin", Example: "2043"},
+			{Name: "so_ky_tu", Description: "Độ dài của cả tin", Example: "1843"},
 			{Name: "doan_dau", Description: "Đoạn đầu của tin", Example: "Dạ em gửi anh tiêu chuẩn mũ bảo hiểm"},
-			{Name: "so_luoc", Description: "Số ký tự không hiện ở đây", Example: "743"},
+			{Name: "so_luoc", Description: "Số ký tự không hiện ở đây", Example: "543"},
 			{Name: "doan_cuoi", Description: "Đoạn cuối của tin", Example: "Anh cần thêm gì cứ nhắn em ạ."},
 		},
 	},
@@ -104,7 +104,7 @@ Anh/chị đồng ý hủy tin này không?`,
 		Required:     []string{"{tin_kia}", "{so_ky_tu}"},
 		Placeholders: []TaskPlaceholder{
 			{Name: "tin_kia", Description: "Nơi nhận của tin đã hiện nội dung", Example: "Lê Tuấn Anh"},
-			{Name: "so_ky_tu", Description: "Độ dài của cả tin", Example: "2043"},
+			{Name: "so_ky_tu", Description: "Độ dài của cả tin", Example: "1843"},
 		},
 	},
 }
@@ -118,6 +118,18 @@ type CustomerMessage struct {
 	// MayBeRefused: the channel does not let the company write to a customer
 	// who has long been silent.
 	MayBeRefused, Cancels bool
+}
+
+// ReadBackHeads are the first lines of what the app itself shows for a yes: a
+// chat message with one of them is not meant for anybody else.
+func ReadBackHeads(tenantID string) (heads []string) {
+	for _, key := range []string{PromptCustomerMessageReadBack, PromptCustomerMessageCancelReadBack, PromptCustomerEmailReadBack, PromptStaffActionReadBack} {
+		head, _, _ := strings.Cut(strings.TrimSpace(TaskPromptText(tenantID, key)), "\n")
+		if head = strings.TrimSpace(head); len(head) >= 12 && !strings.Contains(head, "{") {
+			heads = append(heads, head)
+		}
+	}
+	return heads
 }
 
 // customerMessageLeast is how much of a long message must show, in UTF-16
@@ -156,6 +168,9 @@ func CustomerMessageLongText(tenantID, text string, room int) string {
 			end = i
 			break
 		}
+	}
+	if start >= end {
+		return "" // all of it fits
 	}
 	return fill(strings.TrimSpace(string(runes[:start])), strings.TrimSpace(string(runes[end:])), end-start)
 }

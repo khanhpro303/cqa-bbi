@@ -20,13 +20,17 @@ func TestWithOriginal(t *testing.T) {
 		"  ":                     original,
 		"Em gửi anh xem trước ạ": "Em gửi anh xem trước ạ\n\n" + original,
 		original:                 original,
-		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va đập":                  original,
+		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va…":                     original,
+		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06.":                            "",
 		"Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06. 1. Va đập, còn nữa ạ":       "",
 		"Gửi anh: Dạ em gửi anh tiêu chuẩn mũ bảo hiểm ECE 22.06.\n1. Va đập mạnh ạ": "",
 	} {
 		if got, why := withOriginal(more, original); got != want || (why == "") != (want != "") {
 			t.Errorf("%q = %q, %q", more, got, why)
 		}
+	}
+	if got, why := withOriginal("Anh ơi: 1.650.000 đồng nhé", "1.650.000 đồng"); got != "" || why == "" {
+		t.Errorf("a short one twice: %q, %q", got, why)
 	}
 	if got, why := withOriginal("Ok anh", "Ok"); got != "Ok anh\n\nOk" || why != "" {
 		t.Errorf("short ones share words: %q, %q", got, why)
@@ -47,6 +51,7 @@ func TestZaloSourceText(t *testing.T) {
 		"deleted":   {models.Message{ContentType: "text", Content: "a", RawData: `{"deleted":true}`}, "", messageSourceTaken},
 		"figures":   {models.Message{ContentType: "text", Content: zaloDebtSummary}, "", messageSourceKept},
 		"a secret":  {models.Message{ContentType: "text", Content: "Mật khẩu: abc123"}, "", messageSourceKept},
+		"a hidden":  {models.Message{ContentType: "text", Content: "Mật khẩu: " + engine.PersonalZaloSecretHidden}, "", messageSourceKept},
 	} {
 		if text, why := zaloSourceText(c.row); text != c.text || why != c.why {
 			t.Errorf("%s = %q, %q", name, text, why)
@@ -90,6 +95,18 @@ func TestTelegramQuotes(t *testing.T) {
 			t.Errorf("%s = %q", want, text)
 		} else if _, why := blocks[0].source(); why != messageSourceNoun {
 			t.Errorf("%s is sent on: %q", want, why)
+		}
+	}
+
+	// What comes with a photo or a file is not all there without it, and a card of
+	// the app is not for others.
+	for want, text := range map[string]string{
+		messageSourceNoun:  telegramWords(telegrambot.Message{Text: "gửi cái này", ReplyTo: &telegrambot.Message{Caption: "Giá mới", Photo: []telegrambot.File{{ID: "p"}}}}),
+		messageSourceFrame: telegramWords(telegrambot.Message{Text: "gửi cái này", ReplyTo: &telegrambot.Message{Text: "Gửi tin · " + appChatWord("apc_act_"+appchat.Pending) + "\nHuy"}}),
+		messageSourceKept:  telegramWords(telegrambot.Message{Text: "Mật khẩu: abc123", Origin: &telegrambot.Origin{Hidden: "Lan"}}),
+	} {
+		if _, why := telegramQuotes(text)[0].source(); why != want {
+			t.Errorf("%q is sent on: %q", text, why)
 		}
 	}
 
