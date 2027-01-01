@@ -34,6 +34,7 @@ const (
 	opEvent
 	opFinish
 	opLink
+	opName
 )
 
 type op struct {
@@ -44,7 +45,9 @@ type op struct {
 	event     models.AgentSessionEvent
 	outcome   Outcome
 	link      models.AgentSessionLink
-	at        time.Time
+	// title is the run's name, first the line it replaces (opName).
+	title, first string
+	at           time.Time
 }
 
 type writer struct {
@@ -150,7 +153,9 @@ func (w *writer) apply(o op) {
 	var err error
 	switch o.kind {
 	case opStart:
-		err = startSession(db, o)
+		if err = startSession(db, o); err == nil {
+			w.nameRun(o)
+		}
 	case opAttach:
 		err = upsertSession(db, o, false, "")
 	case opEvent:
@@ -160,6 +165,8 @@ func (w *writer) apply(o op) {
 	case opLink:
 		o.link.CreatedAt = o.at
 		err = db.Clauses(clause.OnConflict{DoNothing: true}).Create(&o.link).Error
+	case opName:
+		err = nameSession(db, o)
 	}
 	if err != nil {
 		log.Printf("[agentsession] write %d for session %s: %v", o.kind, o.sessionID, err)
@@ -185,7 +192,7 @@ func upsertSession(db *gorm.DB, o op, start bool, setupID string) error {
 		ID: o.sessionID, TenantID: o.tenantID, Source: clipRunes(m.Source, 24), Runtime: clipRunes(m.Runtime, 24),
 		AgentID: clipRunes(m.AgentID, 36), AgentKey: clipRunes(m.AgentKey, 64), Tier: clipRunes(m.Tier, 16),
 		Model: clipRunes(m.Model, 160), FlowID: clipRunes(m.FlowID, 64), Status: StatusRunning,
-		Title: TitleOf(m.Brief), Brief: clipRunes(strings.TrimSpace(m.Brief), maxBrief),
+		Title: m.firstTitle(), Brief: clipRunes(strings.TrimSpace(m.Brief), maxBrief),
 		ChannelID: clipRunes(m.ChannelID, 36), ConversationKey: clipRunes(m.ConversationKey, 191), TurnID: clipRunes(m.TurnID, 64),
 		RequesterID: clipRunes(m.RequesterID, 128), RequesterName: clipRunes(m.RequesterName, 255),
 		CustomerCode: clipRunes(m.CustomerCode, 64), GroupID: clipRunes(m.GroupID, 64), GroupName: clipRunes(m.GroupName, 255),

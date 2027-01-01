@@ -11,6 +11,7 @@ Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận c�
 
 ## Màn hình
 
+- **Tên phiên** là tên ngắn theo chủ đề do AI đặt, xem [Tên phiên](#ten-phien). Nguyên văn yêu cầu nằm trong nội dung phiên.
 - **Danh sách** xếp theo ngày, phiên mới nhất ở trên. Kéo gần hết thì tự tải tiếp. Phiên trong nhóm hiện ảnh nhóm, phiên
   nhắn riêng hiện ảnh người yêu cầu, kèm logo kênh.
 - **Ảnh** của người giao việc trên app là ảnh hồ sơ tài khoản. Người nhắn trên Zalo là ảnh nhân viên CQA đang giữ hoặc ảnh
@@ -23,6 +24,20 @@ Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận c�
 - Nút **…** cạnh ô tìm có **Làm mới**, **Cấu hình agent**, **Chọn phiên để xóa**, **Xóa theo bộ lọc** và **Thời gian lưu**.
 
 Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái công cụ. Thiếu nội dung kết quả trên màn hình chưa đủ để kết luận công cụ trả về rỗng.
+
+## Tên phiên
+
+Mỗi phiên hiện tên ngắn theo chủ đề, ví dụ “Chào em, cho chị hỏi FF800 size L còn hàng không” thành **Tồn kho FF800 size L**.
+
+- **Ai đặt**: model của tác vụ **Đặt tên** ([Cấu hình AI](/usage/ai-settings#_2-chon-model-cho-tung-viec)), cùng model đang đặt tên cuộc chat, việc nội bộ và khiếu nại. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên phiên agent**.
+- **Áp dụng cho mọi nguồn**: Zalo OA, Zalo cá nhân, Internbot, console thử, việc giao và việc trình duyệt. Việc giao đã có tên thì dùng đúng tên đó, không gọi AI; việc chưa có tên được đặt một lần cho mọi lượt chạy.
+- **Tin nối tiếp** như “còn màu đen không” được đặt tên theo phiên liền trước trong cùng cuộc chat (trong 30 phút), khi hai agent cùng loại. Phiên của Sales agent không được dùng để đặt tên cho phiên của agent khác.
+- **Đặt tên chạy song song**, không làm chậm và không đổi câu trả lời. Lúc mới bắt đầu, hoặc khi AI lỗi, phiên hiện dòng đầu của yêu cầu. Phiên không có yêu cầu thì hiện tên nguồn.
+- **Chi phí**: mỗi phiên thêm một lần gọi model ngắn, nên chọn model nhẹ cho tác vụ **Đặt tên**. Chi phí ghi theo tác vụ `agent_session_title`. Chỉ dùng API key AI của công ty.
+- AI chỉ đọc lời yêu cầu và tên phiên liền trước, không đọc câu trả lời hay kết quả công cụ. Ai không xem được phiên thì cũng không thấy tên.
+- Phiên có từ trước khi có tính năng này giữ tên cũ. Ô tìm kiếm vẫn tìm được theo nguyên văn yêu cầu.
+
+Cuộc chat ở **Hỏi CQA** (trong app và Telegram) không vào trang này, tên của chúng nằm trong Lịch sử trò chuyện. [MCP ngoài](./mcp.md) chỉ đọc dữ liệu nên không có phiên.
 
 ## Nguồn phiên
 

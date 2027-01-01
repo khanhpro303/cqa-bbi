@@ -46,6 +46,12 @@ func (s Store) Get(ctx context.Context, tenant, id string) (models.BrowserTask, 
 	return task, err
 }
 
+// Name gives a task its short name, once. The task keeps its place in the list.
+func (s Store) Name(ctx context.Context, tenant, id, title string) error {
+	task := models.BrowserTask{TenantID: tenant, ID: id}
+	return taskQuery(s.DB.WithContext(ctx), &task).Where("title = ''").UpdateColumn("title", title).Error
+}
+
 func taskQuery(db *gorm.DB, task *models.BrowserTask) *gorm.DB {
 	return db.Model(&models.BrowserTask{}).Where("tenant_id = ? AND id = ?", task.TenantID, task.ID)
 }

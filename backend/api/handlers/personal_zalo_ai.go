@@ -11,6 +11,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -302,6 +303,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 	}
 	turnGuide = joinPersonalZaloPrompt(turnGuide, personalZaloChatFiles(flowCtx, ai.cfg, req))
+	flowCtx = agentsession.WithAsk(flowCtx, req.Text, "")
 
 	switch {
 	case options.guest:
@@ -461,6 +463,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			result.caseText = target.pending.Text
 			grant.complaintGuide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffConfirmed)
 			req.Text = target.pending.Text + "\n\nMã khách đã xác nhận: " + target.code
+			flowCtx = agentsession.WithAsk(flowCtx, req.Text, "")
 		}
 		result.grant = grant
 		result.reply, result.images, err = grant.run(flowCtx, runner, channel, req)

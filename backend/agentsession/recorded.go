@@ -146,8 +146,9 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 	}
 	if text := strings.TrimSpace(q.Text); text != "" {
 		like := "%" + escapeLike(text) + "%"
-		db = db.Where("title LIKE ? OR requester_name LIKE ? OR group_name LIKE ? OR customer_code LIKE ? OR agent_key LIKE ?",
-			like, like, like, like, like)
+		// The title is a name: the words of the request are in the brief.
+		db = db.Where("title LIKE ? OR brief LIKE ? OR requester_name LIKE ? OR group_name LIKE ? OR customer_code LIKE ? OR agent_key LIKE ?",
+			like, like, like, like, like, like)
 	}
 	db = q.Before.After(db, r.Name())
 	var rows []models.AgentSession

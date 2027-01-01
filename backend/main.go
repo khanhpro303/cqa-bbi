@@ -115,6 +115,8 @@ func main() {
 	agentsession.RegisterPruner("browser", browseragent.Store{DB: db.DB})
 	// Agent task trees (the "Điều phối" page) follow the same retention.
 	agentsession.RegisterPruner("task", handlers.AgentTaskStore())
+	// Each run is named after its topic by the model that names chats and work.
+	agentsession.EnableNaming(engine.NameAgentSession)
 	agentsession.Enable(agentSessionCtx, db.DB)
 
 	// Chat memory: record every Zalo OA chatbot turn in MySQL, then summarize

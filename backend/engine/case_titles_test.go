@@ -128,6 +128,21 @@ func TestNamingUsesEditablePromptsOnTheNamingModel(t *testing.T) {
 		}
 	}
 
+	// It also names an agent run, a follow-up with the run before it.
+	answer = "Tên phiên: Tồn kho FF800 màu đen."
+	if title := NameAgentSession(context.Background(), agentsession.NameRequest{TenantID: "tenant-1", Ask: "còn màu <đen> không em\nmật khẩu: abc12345", Before: "Tồn kho FF800 size L"}); title != "Tồn kho FF800 màu đen" {
+		t.Fatalf("run title = %q", title)
+	}
+	runPrompt, _ := LookupTaskPrompt(PromptAgentSessionTitle)
+	if !strings.Contains(seenModel, "gemini-2.5-flash") || !strings.Contains(seenSystem, strings.SplitN(runPrompt.Instructions, "\n", 2)[0]) ||
+		!strings.HasPrefix(seenInput, "Yêu cầu: còn màu đen không em ") || !strings.HasSuffix(seenInput, "\nPhiên ngay trước: Tồn kho FF800 size L\n") || strings.Contains(seenInput, "abc12345") {
+		t.Fatalf("model %q got %q / %q", seenModel, seenSystem, seenInput)
+	}
+	seenInput = ""
+	if title := NameAgentSession(context.Background(), agentsession.NameRequest{TenantID: "tenant-1", Ask: " \n"}); title != "" || seenInput != "" {
+		t.Fatalf("a run without a request was named %q after %q", title, seenInput)
+	}
+
 	// An answer that is still the customer's words is not a name.
 	answer = raw
 	if title := NameComplaintTitle(context.Background(), ComplaintTitleInput{TenantID: "tenant-1", Title: raw, Detail: raw}); title != "" {

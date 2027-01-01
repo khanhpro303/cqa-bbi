@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/artifactview"
@@ -83,6 +84,10 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
 	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 		credential, permission = in.AgentToken, in.PermissionToken
+		// The run is named after the goal, as nobody named the task.
+		if ask, title := agentsession.AskFrom(ctx); ask != "Lập file đối soát công nợ tháng 11" || title != "" {
+			t.Errorf("the run is listed by %q, named %q", ask, title)
+		}
 		if in.AgentToken != agentTaskERPCredential(in.PermissionToken) || in.Tier != agents.TierPrivate {
 			t.Fatal("the run did not get a credential tied to its grant")
 		}

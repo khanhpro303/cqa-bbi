@@ -221,6 +221,7 @@ var standalonePrompts = []string{
 	engine.PromptComplaintPhotos,
 	engine.PromptComplaintTitle,
 	engine.PromptAppChatTitle,
+	engine.PromptAgentSessionTitle,
 	engine.PromptProductCodeMatch,
 	engine.PromptAttributeMatch,
 	engine.PromptOrderApproval,

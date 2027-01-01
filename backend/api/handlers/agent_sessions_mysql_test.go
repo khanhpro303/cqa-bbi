@@ -215,6 +215,19 @@ func TestBrowserTasksReadAsAgentSessionsMySQL(t *testing.T) {
 		s.Requester == nil || s.Requester.Name != "Quản lý A" || s.ToolCalls != 0 || s.Target == nil || s.Target.URL != task.EntryURL {
 		t.Fatalf("session = %+v", s)
 	}
+	// The AI's name stands in the list; words of the goal still find the task.
+	for range 2 { // a task is named once
+		if err := store.Name(ctx, tenant, task.ID, "Duyệt phiếu CRM"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Name(ctx, tenant, task.ID, "Tên khác"); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := hub.List(ctx, manager, agentsession.Query{Source: SourceBrowser, Text: "chi tiết"}); err != nil || len(page.Sessions) != 1 ||
+		page.Sessions[0].Title != "Duyệt phiếu CRM" || !page.Sessions[0].UpdatedAt.Equal(s.UpdatedAt) {
+		t.Fatalf("named task = %+v, %v", page.Sessions, err)
+	}
 	if !hasSource(page.Sources, SourceBrowser, true) {
 		t.Fatalf("sources = %+v", page.Sources)
 	}

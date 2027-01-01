@@ -14,9 +14,9 @@ import (
 // question.
 const PromptAppChatTitle = "app_chat_title"
 
-// appChatTitleMaxRunes is the longest answer taken as a name; a longer one is
-// not a name (the model answered the question instead).
-const appChatTitleMaxRunes = 80
+// topicMaxRunes is the longest answer taken as a name; a longer one is not a
+// name (the model answered the question instead).
+const topicMaxRunes = 80
 
 // appChatTitleLabel is a heading some models put before the name.
 const appChatTitleLabel = "Tên cuộc chat:"
@@ -37,11 +37,21 @@ Chỉ trả về DUY NHẤT tên cuộc chat, không thêm dấu ngoặc kép, d
 }}
 
 // NameAppChat asks the AITaskNaming model for a short name of an in-app chat
-// that starts with question. Like the chat itself it uses only keys of the
-// tenant. It returns "" when no usable name came back.
+// that starts with question. It returns "" when no usable name came back.
 func NameAppChat(ctx context.Context, tenantID, question string) string {
 	question = UntrustedText(RedactPersonalZaloSecrets(question))
-	if tenantID == "" || question == "" || ctx.Err() != nil {
+	if question == "" {
+		return ""
+	}
+	return nameTopic(ctx, tenantID, PromptAppChatTitle, appChatTitleLabel, fmt.Sprintf("Câu hỏi: %s\n", clipInternalWorkRunes(question, 1500)))
+}
+
+// nameTopic asks the AITaskNaming model, with the tenant's prompt, for the
+// short name of what someone asked. Like the in-app chat itself it uses only
+// keys of the tenant. label is the heading some models put before the name. It
+// returns "" when no usable name came back.
+func nameTopic(ctx context.Context, tenantID, prompt, label, input string) string {
+	if tenantID == "" || ctx.Err() != nil {
 		return ""
 	}
 	cfg, err := config.Load()
@@ -52,20 +62,19 @@ func NameAppChat(ctx context.Context, tenantID, question string) string {
 	if err != nil || provider.Client == nil {
 		return ""
 	}
-	input := fmt.Sprintf("Câu hỏi: %s\n", clipInternalWorkRunes(question, 1500))
 	modelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(tenantID, PromptAppChatTitle), input)
-	RecordAITask(ctx, tenantID, PromptAppChatTitle, provider, response, err)
+	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(tenantID, prompt), input)
+	RecordAITask(ctx, tenantID, prompt, provider, response, err)
 	if err != nil {
 		return ""
 	}
 	// Light models like to dress it as a heading or in bold.
 	bare := strings.TrimSpace(strings.TrimLeft(strings.ReplaceAll(response.Content, "**", ""), "#-* \n"))
-	if n := len(appChatTitleLabel); len(bare) >= n && strings.EqualFold(bare[:n], appChatTitleLabel) {
+	if n := len(label); len(bare) >= n && strings.EqualFold(bare[:n], label) {
 		bare = strings.TrimSpace(bare[n:])
 	}
-	if utf8.RuneCountInString(bare) > appChatTitleMaxRunes {
+	if utf8.RuneCountInString(bare) > topicMaxRunes {
 		return ""
 	}
 	return strings.TrimSuffix(sanitizeInternalWorkTitle(bare), ".")

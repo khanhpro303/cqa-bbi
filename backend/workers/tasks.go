@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -3733,7 +3734,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
 		// as zaloUserID, customerCode, and permissionToken).
 		var lfRes engine.LangflowResult
-		agentCtx := agents.WithSetup(ctx, setup)
+		agentCtx := agentsession.WithAsk(agents.WithSetup(ctx, setup), userText, "")
 		if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
 			agentCtx = withSePayCollectedOAInbox(agentCtx, payload, *matchedChannel, zaloCreds, activeSessionID)
 		}
