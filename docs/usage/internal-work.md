@@ -51,6 +51,10 @@ Khi việc chuyển sang **Đã xong** hoặc **Đã hủy**, các lịch nhắc
 
 Bấm vào hạn trên thẻ Kanban, hoặc **Đổi hạn** trong chi tiết việc, để đặt, đổi hoặc bỏ hạn ngay tại chỗ. Trên điện thoại cũng vậy. Lịch nhắc và tin báo tới hạn dời theo hạn mới.
 
+![Đổi hạn ngay trên thẻ](/screenshots/internal-work-due-card.jpg)
+
+![Trên điện thoại: danh sách, thẻ, chi tiết và form Tạo việc](/screenshots/internal-work-due-mobile.jpg)
+
 | Loại việc | Ai đổi được hạn |
 |---|---|
 | Việc được giao | Người giao, quản lý trực tiếp của người phụ trách, chủ workspace, quản trị viên |

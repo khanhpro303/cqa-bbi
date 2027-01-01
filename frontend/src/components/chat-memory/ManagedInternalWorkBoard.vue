@@ -209,10 +209,10 @@
             :items="assignmentChannelOptions" label="Kênh giao việc" data-testid="managed-work-create-assignment-channel" />
           <ChannelSelect v-if="reminderChannelOptions.length > 1" v-model="draft.reminderChannelId" :items="reminderChannelOptions"
             label="Nhắc nhân viên qua" hint="Chọn một tài khoản để nhắc riêng từng người." persistent-hint data-testid="managed-work-create-reminder-channel" />
-          <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" hide-details="auto" data-testid="managed-work-create-due" />
-            <v-btn v-if="options.can_suggest_due && !draft.dueAt" variant="tonal" size="small" color="primary" prepend-icon="mdi-creation-outline" class="mt-2" :loading="suggestingDue"
+          <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" :hide-details="options.can_suggest_due ? 'auto' : false" data-testid="managed-work-create-due" />
+            <v-btn v-if="options.can_suggest_due && !draft.dueAt" variant="tonal" size="small" color="primary" prepend-icon="mdi-creation-outline" class="mt-2 mb-4" :loading="suggestingDue"
               :disabled="!draft.title.trim()" data-testid="managed-work-suggest-due" @click="suggestDue">{{ $t('iw_due_suggest') }}</v-btn>
-            <p v-if="suggestionText" class="text-caption text-medium-emphasis mt-1 mb-0" role="status" data-testid="managed-work-suggestion">{{ suggestionText }}</p>
+            <p v-if="suggestionText" class="text-caption text-medium-emphasis mt-1 mb-4" role="status" data-testid="managed-work-suggestion">{{ suggestionText }}</p>
           </v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
           <v-select v-model="draft.reminderEveryMinutes" :items="recurrenceOptions" label="Lặp lại tới khi hoàn thành" :disabled="!draft.reminderAt" />
           <v-file-input v-model="draft.attachments" label="PDF hoặc ảnh JPG/PNG (tối đa 3 tệp, 5 MB mỗi tệp)" accept="application/pdf,image/jpeg,image/png" multiple show-size :rules="attachmentRules"

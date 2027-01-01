@@ -255,7 +255,7 @@ function fullDate(value?: string | null) {
   color: rgba(var(--v-theme-on-surface), 0.66);
   white-space: nowrap;
 }
-.work-badge--button { font-family: inherit; text-align: start; cursor: pointer; border-radius: 6px; }
+.work-badge--button { border: 0; padding-block: 0; background: none; font-family: inherit; text-align: start; cursor: pointer; border-radius: 6px; }
 .work-badge--button:hover { text-decoration: underline; text-underline-offset: 2px; }
 .work-badge--button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
 .work-badge-ai {
