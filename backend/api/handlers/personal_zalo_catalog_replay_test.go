@@ -106,6 +106,12 @@ func (cache *catalogReplayRedis) ProcessHook(next redis.ProcessHook) redis.Proce
 			}
 			c.SetVal(true)
 			return nil
+		case *redis.Cmd:
+			// engine.HoldChatSession and what ends it: sessions do not expire here.
+			if c.Name() == "evalsha" && len(args) > 4 && strings.HasSuffix(fmt.Sprint(args[4]), ":holds") {
+				c.SetVal([]any{cache.values[fmt.Sprint(args[3])], time.Minute.Milliseconds()})
+				return nil
+			}
 		case *redis.IntCmd:
 			if c.Name() == "exists" {
 				if _, found := cache.values[fmt.Sprint(args[1])]; found {

@@ -81,6 +81,7 @@ var sessionStateSuffixes = []string{
 	PromptDeliveredSuffix,
 	PromptUndeliveredSuffix,
 	CasualStreakSuffix,
+	chatSessionHoldsSuffix,
 }
 
 // ClearSessionState deletes the base session key AND every sidecar flow-state

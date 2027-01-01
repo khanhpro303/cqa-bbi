@@ -167,11 +167,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin.HandlerFunc {
 	ai := newPersonalZaloAI(cfg)
 	activationKeys := append([]string{agentswitch.SettingKey}, erpActivationKeys...)
-	// Schedules the idle-timeout message (personal_zalo_session_timeout.go).
-	var timeoutQueue *asynq.Client
 	if cfg.RedisURL != "" {
 		if opt, err := asynq.ParseRedisURI(cfg.RedisURL); err == nil {
-			timeoutQueue = asynq.NewClient(opt)
+			ai.queue = asynq.NewClient(opt)
 		}
 	}
 
@@ -390,6 +388,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
+		// Before anything can keep this message waiting: the sender is not
+		// silent while it is collected and answered.
+		sessionHold := ai.holdPersonalZaloSession(ctx, sessionConfig, req, personalZaloTurnHolder, groupAccess.Staff)
+		defer sessionHold.release(ctx)
 		verificationReply, handled, err := handlePersonalZaloIdentityVerification(ctx, channel, req)
 		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
@@ -499,7 +501,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
-		if timeoutQueue != nil && groupStaff && !req.BotMentioned {
+		if ai.queue != nil && groupStaff && !req.BotMentioned {
 			if err := notePersonalZaloScopeWaitStaff(ctx, req); err != nil {
 				log.Printf("[personal-zalo] could not record group staff activity for channel %s: %v", channel.ID, err)
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_staff_activity_unavailable"})
@@ -675,6 +677,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				}
 				wait = conversationturn.Wait(req.Text, continues)
 			}
+			sessionHold.collecting = true
 			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
 				"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
@@ -784,9 +787,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 				return
 			}
-			if personalZaloTimeoutNoticeWanted(sessionConfig, req, turn, groupTurn.Staff) {
-				schedulePersonalZaloSessionTimeout(timeoutQueue, sessionConfig, req, turn)
-			}
+			sessionHold.use(ctx, turn)
 		}
 		if directSessionRequired && !turn.RunFlow && !existingWork.Matched {
 			if turn.Reply == "" {
@@ -949,7 +950,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			var markerScopeWait bool
 			generation.reply, markerScopeWait = takePersonalZaloScopeWaitReply(generation.reply,
 				scopeWaitEligible, generation.complaint, generation.handover)
-			scopeWaitRequested = markerScopeWait || (timeoutQueue != nil && guest && !canRouteGuest && !generation.complaint &&
+			scopeWaitRequested = markerScopeWait || (ai.queue != nil && guest && !canRouteGuest && !generation.complaint &&
 				generation.reply == engine.GuestKnowledgeUnavailableReply &&
 				workers.GuestScopeWaitNeedsStaff(flowCtx, req.TenantID, req.Text, personalZaloQuotedContext(req)))
 			if staffScopeRefusal {
@@ -1215,7 +1216,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		if permissionFollowUp && !staffWork {
-			if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
+			if err := schedulePersonalZaloScopeWait(ai.queue, req, latestChannel); err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
 				return
 			}
@@ -1223,7 +1224,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if scopeWaitRequested {
-			if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
+			if err := schedulePersonalZaloScopeWait(ai.queue, req, latestChannel); err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
 				return
 			}

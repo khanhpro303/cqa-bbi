@@ -19,14 +19,11 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
-
-// The idle-timeout task fires at the timeout; the session key lives one
-// minute longer. A key with more than this left was used again since.
-const personalZaloTimeoutGrace = 65 * time.Second
 
 // personalZaloGoodbyePendingTTL bounds how long a closed session's goodbye
 // may still be retried.
@@ -35,7 +32,7 @@ const personalZaloGoodbyePendingTTL = 30 * time.Minute
 // closeIdlePersonalZaloSession deletes the session key only when it still
 // holds this session and nobody has used it since the task was scheduled. In
 // the same step it marks the session's goodbye pending (KEYS[2], one marker
-// per chat session key, ARGV[4] = session ID and idle cutoff), so a retry of
+// per chat session key, ARGV[4] = personalZaloGoodbyePendingValue), so a retry of
 // a goodbye that could not be sent finds it, and a newer session (open, or
 // closed with its own goodbye) makes it obsolete.
 // 1 = closed now, 0 = already gone or replaced, -1 = still in use.
@@ -53,11 +50,13 @@ end
 return 1
 `)
 
-// clearPersonalZaloGoodbye removes the pending marker only while it is still
-// this session's: a newer session's goodbye keeps its own.
-var clearPersonalZaloGoodbye = redis.NewScript(`
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-	return redis.call('DEL', KEYS[1])
+// keepPersonalZaloGoodbye leaves the pending marker for ARGV[2] more
+// milliseconds (0 removes it), only while it is still this session's: a newer
+// session's goodbye keeps its own.
+var keepPersonalZaloGoodbye = redis.NewScript(`
+local pending = redis.call('GET', KEYS[1])
+if pending and string.match(pending, '^(%Z+)%z') == ARGV[1] then
+	return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 0
 `)
@@ -69,12 +68,16 @@ func personalZaloGoodbyePendingKey(payload workers.PersonalZaloSessionTimeoutPay
 	return "personal_zalo_goodbye_pending:" + hex.EncodeToString(digest[:])
 }
 
-// personalZaloGoodbyePendingValue names the closed session and the idle
-// cutoff fixed when it closed, so a retry later still treats a staff reply
-// written after that cutoff as an answer.
+// personalZaloGoodbyePendingValue names the closed session, the idle cutoff
+// fixed when it closed, so a retry later still treats a staff reply written
+// after that cutoff as an answer, and when it closed: what the person wrote
+// before that still belongs to it (reopenPersonalZaloSession).
 func personalZaloGoodbyePendingValue(payload workers.PersonalZaloSessionTimeoutPayload, closedAt time.Time) string {
-	idleSince := closedAt.Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
-	return payload.SessionID + "\x00" + strconv.FormatInt(idleSince.UnixMilli(), 10)
+	idleSince := payload.IdleSince
+	if idleSince == 0 {
+		idleSince = closedAt.Add(-time.Duration(payload.TimeoutMinutes) * time.Minute).UnixMilli()
+	}
+	return strings.Join([]string{payload.SessionID, strconv.FormatInt(idleSince, 10), strconv.FormatInt(closedAt.UnixMilli(), 10)}, "\x00")
 }
 
 // personalZaloGoodbyePending returns the idle cutoff of this session's
@@ -91,7 +94,8 @@ func personalZaloGoodbyePending(ctx context.Context, payload workers.PersonalZal
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	sessionID, cutoff, found := strings.Cut(pending, "\x00")
+	sessionID, rest, found := strings.Cut(pending, "\x00")
+	cutoff, _, _ := strings.Cut(rest, "\x00")
 	millis, parseErr := strconv.ParseInt(cutoff, 10, 64)
 	if !found || parseErr != nil || sessionID != payload.SessionID {
 		return time.Time{}, false, nil
@@ -125,7 +129,10 @@ func personalZaloTimeoutNoticeWanted(session personalZaloSessionConfig, req pers
 	return req.ThreadType == personalZaloThreadUser
 }
 
-func schedulePersonalZaloSessionTimeout(client *asynq.Client, session personalZaloSessionConfig, req personalZaloChatbotRequest, turn personalZaloTurn) {
+// schedulePersonalZaloSessionTimeout looks after wait whether the session has
+// been silent since idleSince.
+func schedulePersonalZaloSessionTimeout(ctx context.Context, client *asynq.Client, session personalZaloSessionConfig, req personalZaloChatbotRequest,
+	turn personalZaloTurn, idleSince time.Time, wait time.Duration) {
 	if client == nil {
 		return
 	}
@@ -133,11 +140,12 @@ func schedulePersonalZaloSessionTimeout(client *asynq.Client, session personalZa
 		TenantID: req.TenantID, ChannelID: req.ChannelID, AccountExternalID: req.AccountExternalID,
 		ThreadType: req.ThreadType, ThreadID: req.ThreadID, SenderID: req.SenderID,
 		SessionKey: turn.SessionKey, SessionID: turn.SessionID, TimeoutMinutes: session.SessionTimeoutMinutes,
+		IdleSince: idleSince.UnixMilli(),
 	})
 	if err != nil {
 		return
 	}
-	if _, err := client.Enqueue(task, asynq.ProcessIn(time.Duration(session.SessionTimeoutMinutes)*time.Minute)); err != nil {
+	if _, err := client.EnqueueContext(ctx, task, asynq.ProcessIn(wait)); err != nil {
 		log.Printf("[personal-zalo] channel %s: cannot schedule session timeout: %v", req.ChannelID, err)
 	}
 }
@@ -157,7 +165,7 @@ func HandlePersonalZaloSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc 
 		}
 		pendingKey := personalZaloGoodbyePendingKey(payload)
 		_, err := closeIdlePersonalZaloSession.Run(ctx, db.RedisClient, []string{payload.SessionKey, pendingKey},
-			payload.SessionID, personalZaloTimeoutGrace.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
+			payload.SessionID, engine.ChatSessionIdleWindow.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
 			personalZaloGoodbyePendingValue(payload, time.Now())).Int()
 		if err != nil {
 			return fmt.Errorf("close idle personal Zalo session: %w", err)
@@ -172,10 +180,10 @@ func HandlePersonalZaloSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc 
 		if !pending {
 			return nil
 		}
-		marker := payload.SessionID + "\x00" + strconv.FormatInt(idleSince.UnixMilli(), 10)
-		done := func() {
-			_ = clearPersonalZaloGoodbye.Run(context.WithoutCancel(ctx), db.RedisClient, []string{pendingKey}, marker).Err()
+		keep := func(left time.Duration) {
+			_ = keepPersonalZaloGoodbye.Run(context.WithoutCancel(ctx), db.RedisClient, []string{pendingKey}, payload.SessionID, left.Milliseconds()).Err()
 		}
+		done := func() { keep(0) }
 		text, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
 		if err != nil {
 			return fmt.Errorf("personal Zalo session goodbye: %w", err)
@@ -201,7 +209,20 @@ func HandlePersonalZaloSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc 
 			// The goodbye stays pending: the task retries it.
 			return fmt.Errorf("personal Zalo session goodbye not sent: %w", err)
 		}
-		done()
+		if payload.ThreadType == personalZaloThreadGroup && status != "sent" {
+			// Nobody was told: the next member's session may say it.
+			if err := releasePersonalZaloGroupTimeoutNotice(ctx, payload); err != nil {
+				log.Printf("[personal-zalo] channel %s: give back the group goodbye: %v", payload.ChannelID, err)
+			}
+		}
+		if status == "skipped_busy" {
+			// Someone is writing. If it is this person, their turn, which the
+			// gateway sends for no longer than this, reopens the session
+			// (reopenPersonalZaloSession).
+			keep(conversationturn.MaxAge)
+		} else {
+			done()
+		}
 		log.Printf("[personal-zalo] channel %s: closed idle session, timeout message %s", payload.ChannelID, status)
 		return nil
 	}
@@ -263,15 +284,47 @@ redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
 return 1
 `)
 
-func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) (bool, error) {
+// releasePersonalZaloGroupGoodbye gives the claim back, only while it is still
+// this session's.
+var releasePersonalZaloGroupGoodbye = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+func personalZaloGroupTimeoutNoticeKey(payload workers.PersonalZaloSessionTimeoutPayload) string {
 	digest := sha256.Sum256([]byte(strings.Join([]string{payload.TenantID, payload.ChannelID, payload.AccountExternalID, payload.ThreadID}, "\x00")))
+	return "personal_zalo_timeout_notice:" + hex.EncodeToString(digest[:])
+}
+
+func releasePersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) error {
+	return releasePersonalZaloGroupGoodbye.Run(ctx, db.RedisClient, []string{personalZaloGroupTimeoutNoticeKey(payload)}, payload.SessionID).Err()
+}
+
+func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) (bool, error) {
 	window := time.Duration(payload.TimeoutMinutes) * time.Minute
 	if window <= 0 {
 		window = 30 * time.Minute
 	}
 	claimed, err := claimPersonalZaloGroupGoodbye.Run(ctx, db.RedisClient,
-		[]string{"personal_zalo_timeout_notice:" + hex.EncodeToString(digest[:])}, payload.SessionID, window.Milliseconds()).Int()
+		[]string{personalZaloGroupTimeoutNoticeKey(payload)}, payload.SessionID, window.Milliseconds()).Int()
 	return claimed == 1, err
+}
+
+// personalZaloSessionNotice is the gateway's /chatbot/session-notice request.
+type personalZaloSessionNotice struct {
+	ThreadType string `json:"threadType"`
+	ThreadID   string `json:"threadId"`
+	// SenderID is whom the message is about: in a group, what the others are
+	// still writing does not keep it from going out.
+	SenderID     string `json:"senderId,omitempty"`
+	Text         string `json:"text"`
+	IdleSince    string `json:"idleSince"`
+	RecheckToken string `json:"recheckToken,omitempty"`
+	// WhileCollecting: the message is not a goodbye and may go out while the
+	// gateway collects what the person is writing.
+	WhileCollecting bool `json:"whileCollecting,omitempty"`
 }
 
 // sendPersonalZaloSessionNoticeAt posts a delayed message. check is the
@@ -312,12 +365,10 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 		Status string `json:"status"`
 	}
 	err = personalZaloGatewayJSONContext(ctx, cfg.PersonalZaloGatewayBaseURL, http.MethodPost,
-		"/api/v1/accounts/"+url.PathEscape(account.ID)+"/chatbot/session-notice", map[string]string{
-			"threadType":   payload.ThreadType,
-			"threadId":     payload.ThreadID,
-			"text":         text,
-			"idleSince":    idleSince.UTC().Format(time.RFC3339Nano),
-			"recheckToken": recheck,
+		"/api/v1/accounts/"+url.PathEscape(account.ID)+"/chatbot/session-notice", personalZaloSessionNotice{
+			ThreadType: payload.ThreadType, ThreadID: payload.ThreadID, SenderID: payload.SenderID, Text: text,
+			IdleSince: idleSince.UTC().Format(time.RFC3339Nano), RecheckToken: recheck,
+			WhileCollecting: check.Kind != personalZaloNoticeSessionTimeout,
 		}, &resp)
 	if personalZaloNoticeNotSent(resp.Status, err) {
 		// The gateway said it did not send it: the attempt's reservation,

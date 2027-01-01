@@ -820,11 +820,43 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		request.TurnCollectionMode = ""
 		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
 	})
+	// Whoever writes just before their session closes is answered in it, with
+	// all they wrote before.
+	sessionKeyOf := func(req personalZaloChatbotRequest) string {
+		if req.ThreadType == personalZaloThreadGroup {
+			access, err := engine.ResolveZaloGroupAccess(context.Background(), channel, req.ThreadID, req.SenderID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bindPersonalGroupHistory(&req, &access)
+		}
+		return internbotSessionKey(req, mode)
+	}
+	sessionNearlyOver := func(req personalZaloChatbotRequest) {
+		if redisAddr == "" {
+			return
+		}
+		key := sessionKeyOf(req)
+		if err := db.RedisClient.Set(context.Background(), key, "open", 10*time.Second).Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), key).Err() })
+	}
+	sessionStaysFor := func(t *testing.T, req personalZaloChatbotRequest, d time.Duration) {
+		t.Helper()
+		if redisAddr == "" {
+			return
+		}
+		if left := db.RedisClient.PTTL(context.Background(), sessionKeyOf(req)).Val(); left < d {
+			t.Errorf("the session closes in %v, before the turn is collected", left)
+		}
+	}
 	t.Run("linked staff 1:1 turn is collected, then answered directly", func(t *testing.T) {
 		staff = true
 		t.Cleanup(func() { staff = false })
 		first := direct
 		first.MessageID, first.Text, first.SupportsTurnCollection = "741", "Kiểm tra giúp em mẫu mũ FF399", true
+		sessionNearlyOver(first)
 		var deferred struct {
 			Defer struct {
 				Mode string `json:"mode"`
@@ -835,6 +867,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			deferred.Defer.Mode != "chatbot" || deferred.Defer.Idle < 1000 {
 			t.Fatalf("staff turn must be collected like a customer's, in the mode that allows a direct reply: %+v (%v)", deferred, err)
 		}
+		sessionStaysFor(t, first, conversationturn.MaxWait)
 		second := first
 		second.MessageID, second.Text, second.TurnCollectionMode = "742", "size L còn không ạ", "chatbot"
 		second.TurnMessages = []personalZaloRecentMessage{
@@ -895,7 +928,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				t.Fatalf("wanted an Internbot wait of %v, got %s", wait, res.Body)
 			}
 		}
+		sessionNearlyOver(first)
 		checkWait(first, conversationturn.ContinuationWait)
+		sessionStaysFor(t, first, conversationturn.MaxWait)
 		inContext := first
 		inContext.RecentMessages = []personalZaloRecentMessage{{
 			MessageID: "56009", SenderID: channel.ExternalID, FromAccount: true, Text: stockPhoto, SentAt: first.SentAt.Add(-time.Second),

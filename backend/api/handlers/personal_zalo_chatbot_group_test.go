@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -120,8 +121,33 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 	if lines := client.LRange(ctx, logKey, 0, -1).Val(); strings.Count(strings.Join(lines, "\n"), "Bot →") != 1 {
 		t.Fatalf("confirmed reply should be recorded exactly once: %q", lines)
 	}
-	if ttl := client.TTL(ctx, staffKey).Val(); ttl < time.Minute || ttl > personalZaloStaffFollowup {
+	if ttl := client.TTL(ctx, staffKey).Val(); ttl < time.Minute || ttl > personalZaloStaffFollowup+engine.ChatSessionHold {
 		t.Fatalf("expected a bounded staff window, got %s", ttl)
+	}
+	// What counts is when staff started writing, not when the bot had it all.
+	for _, tc := range []struct {
+		name  string
+		first time.Duration // since the bot answered
+		rest  []time.Duration
+		open  bool
+	}{
+		{"at once", 0, nil, true},
+		{"started in the window, collected after it", personalZaloStaffFollowup - time.Second, []time.Duration{3 * time.Minute, 7 * time.Minute}, true},
+		{"started after the window", personalZaloStaffFollowup + time.Second, nil, false},
+		{"collected after the window", personalZaloStaffFollowup + time.Second, []time.Duration{time.Minute}, false},
+	} {
+		late := req
+		late.SentAt = time.Now().Add(tc.first)
+		if len(tc.rest) > 0 {
+			late.TurnMessages = []personalZaloRecentMessage{{SentAt: late.SentAt}}
+			for _, after := range tc.rest {
+				late.SentAt = late.TurnMessages[0].SentAt.Add(after)
+				late.TurnMessages = append(late.TurnMessages, personalZaloRecentMessage{SentAt: late.SentAt})
+			}
+		}
+		if open := personalZaloStaffFollowupOpen(ctx, late); open != tc.open {
+			t.Errorf("%s: staff window open = %t", tc.name, open)
+		}
 	}
 	req.Text = "màu kia còn hàng?"
 	if turn := prepare(req, false); !turn.Inferred || len(classifierInputs) != 1 ||
