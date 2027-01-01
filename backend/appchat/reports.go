@@ -98,7 +98,8 @@ func (n News) messageID() string {
 	return uuid.NewSHA1(reportNamespace, fmt.Appendf(nil, "%s\x00%d\x00%s", n.TaskID, n.Runs, n.Status)).String()
 }
 
-// Follow has the chat hear of the work rootID, which is given right after.
+// Follow has the chat hear of the work rootID, which is given right after. No
+// chat ("") is for work given elsewhere: its first report opens one.
 func (s Store) Follow(ctx context.Context, owner Owner, chatID, rootID string) error {
 	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&models.AppChatTask{RootID: rootID, TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chatID, CreatedAt: time.Now().UTC()}).Error
@@ -348,7 +349,7 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 	}
 	err = db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		chat, err := reportsIn(tx, owner, news.ChatID, now)
+		chat, err := s.reportChat(tx, owner, news, report, now)
 		if err != nil {
 			return err
 		}
@@ -369,6 +370,30 @@ func (s Store) AddReport(ctx context.Context, news News, report Report, text str
 		return s.Unfollow(ctx, news.TenantID, news.RootID)
 	}
 	return err
+}
+
+// reportChat holds the chat news goes to, a new one for the first news of work
+// that was given in no chat of the app.
+func (s Store) reportChat(tx *gorm.DB, owner Owner, news News, report Report, now time.Time) (models.AppChat, error) {
+	if news.ChatID != "" {
+		return reportsIn(tx, owner, news.ChatID, now)
+	}
+	// The member's row is held, as reportsIn does: one report at a time.
+	if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&models.UserTenant{}).Error); err != nil {
+		return models.AppChat{}, err
+	}
+	var work models.AppChatTask
+	if err := found(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("root_id = ?", news.RootID).Take(&work).Error); err != nil {
+		return models.AppChat{}, err
+	}
+	if work.ChatID != "" { // another of its tasks was told of meanwhile
+		return reportsIn(tx, owner, work.ChatID, now)
+	}
+	chat := models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: TitleOf(report.Title), CreatedAt: now, UpdatedAt: now}
+	if err := tx.Create(&chat).Error; err != nil {
+		return chat, err
+	}
+	return chat, tx.Model(&models.AppChatTask{}).Where("root_id = ?", news.RootID).Update("chat_id", chat.ID).Error
 }
 
 // after is a time for the next message of a chat: now, or later when a message

@@ -175,6 +175,9 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 				} else if brain = p.SecondBrain; in.Agent.Key == "viet-mail" && (p.Simulate != simulated || p.Complaints != simulated) {
 					t.Errorf("simulate = %v, complaints = %v", p.Simulate, p.Complaints)
 				}
+				if guide := engine.TaskPromptText(f.tenant, engine.PromptStaffAppTurn); strings.HasPrefix(surface, "zalo_oa") == strings.Contains(in.SystemPrompt+in.Input, guide) {
+					t.Errorf("%s: the guide on the app's tools", surface)
+				}
 				text := script(func(args map[string]any) (map[string]any, bool) {
 					body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 					req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp/erp/"+f.tenant, bytes.NewReader(body))
@@ -458,6 +461,41 @@ func TestCustomerEmailApprovalOnEverySurfaceMySQL(t *testing.T) {
 			label, route = "CASUAL", ""
 			if reply = say("ok"); reply != "Em đã gửi tin ạ." || len(outgoing()) != 1 || outgoing()[0].Text != "Chào anh" || outgoing()[0].UserID != "user-2" {
 				t.Errorf("the yes did not send the message (%+v): %q", outgoing(), reply)
+			}
+
+			// So does a button of a page of the app.
+			group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel, ZaloGroupID: "g-app-do", Name: "Nhóm Huy"}
+			if err := db.DB.Create(&group).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.DB.Unscoped().Delete(&group) })
+			tool = agents.ToolAppDo
+			label, route = "IN_SCOPE", "tra-hang"
+			script = func(call func(map[string]any) (map[string]any, bool)) string {
+				body, failed := call(map[string]any{"action": "group_edit", "id": group.ID, "fields": `{"name":"Nhóm anh Huy"}`})
+				if failed {
+					t.Fatalf("app_do = %v", body)
+				}
+				id = body["draft_id"].(string)
+				return "Em soạn đổi tên nhóm rồi ạ."
+			}
+			if reply = say("đổi tên Nhóm Huy thành Nhóm anh Huy giúp"); !strings.HasPrefix(reply, "Em soạn đổi tên nhóm rồi ạ.\n\n⚙️ THAO TÁC CHỜ DUYỆT, CHƯA LÀM\n") || !strings.Contains(reply, "Nhóm Huy → Nhóm anh Huy") {
+				t.Errorf("the action is not shown:\n%s", reply)
+			}
+			time.Sleep(customerEmailReadTime + 200*time.Millisecond)
+			tool = agents.ToolAppCommit
+			script = func(call func(map[string]any) (map[string]any, bool)) string {
+				if body, failed := call(map[string]any{"draft_id": id}); failed || body["status"] != "done" {
+					t.Errorf("app_commit = %v", body)
+				}
+				return "Em đã đổi tên nhóm ạ."
+			}
+			label, route = "CASUAL", ""
+			if reply = say("ok"); reply != "Em đã đổi tên nhóm ạ." {
+				t.Errorf("the yes did not reach the action: %q", reply)
+			}
+			if err := db.DB.Take(&group, "id = ?", group.ID).Error; err != nil || group.Name != "Nhóm anh Huy" {
+				t.Errorf("the group is %q, %v", group.Name, err)
 			}
 		})
 	}

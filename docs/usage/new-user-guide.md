@@ -45,4 +45,6 @@ Nếu Owner đã cấp quyền, phần này có thêm bước [chat qua Telegram
 
 Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng, nội dung và giờ gửi trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
 
+Nhắn riêng bot Zalo của công ty cũng [nhờ tìm và thao tác trong ứng dụng được](/admin/dong-nghiep#nho-lam-tren-app), theo đúng quyền của bạn. Xóa và gửi hàng loạt thì làm trong ứng dụng.
+
 Khi cần tra cứu nhanh, mở [Tìm hướng dẫn theo công việc](/guide/introduction) hoặc [Câu hỏi thường gặp](/faq).

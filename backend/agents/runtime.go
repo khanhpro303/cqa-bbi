@@ -43,9 +43,10 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 		add([]string{ToolAppRead})
 	}
 	if p.AgentType == TierPrivate && ((p.InStaffInbox() && p.StaffUserID != "") || (p.StaffMessage != nil && p.StaffMessage.UserID != "")) {
-		// The Messages page's own button: their right to press it is checked at
-		// each call.
+		// The buttons of the app's pages, the Messages page's first, and work for
+		// the company's agents: their right to each is checked at each call.
 		add([]string{ToolMessageCustomer})
+		add(StaffAppTools)
 	}
 	if _, _, ok := p.MemoryOwner(); ok {
 		add(MemoryTools)
@@ -70,10 +71,11 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 // whether this turn has it (memory needs a verified staff member, their
 // assistants the right to have them, the vault the right to train it, the
 // internal groups their own inbox, the app's modules an app account that may
-// open their pages, messages to customers the right to answer them).
+// open their pages, messages to customers the right to answer them, the
+// buttons of its pages the rights those take).
 func (a Agent) ComesWithTurn(name, tier string) bool {
 	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && (IsMemoryTool(name) || IsAssistantTool(name) ||
-		IsSecondBrainTool(name) || name == ToolInternalGroups || name == ToolAppRead || name == ToolMessageCustomer || (slices.Contains(InternalNoticeTools, name) && a.HasTool(ToolInternalWorkCommit))))
+		IsSecondBrainTool(name) || name == ToolInternalGroups || name == ToolAppRead || name == ToolMessageCustomer || slices.Contains(StaffAppTools, name) || (slices.Contains(InternalNoticeTools, name) && a.HasTool(ToolInternalWorkCommit))))
 }
 
 // Runtime runs one agent turn. The Langflow runtime sends the composed

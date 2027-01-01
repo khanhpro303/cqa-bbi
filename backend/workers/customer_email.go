@@ -24,7 +24,9 @@ import (
 // while an email waits, and needs no opening keyword.
 //
 // A chat message the bot is asked to send for them (the message_customer tool,
-// api/handlers/customer_message_mcp.go) waits here the same way.
+// api/handlers/customer_message_mcp.go) waits here the same way, and so does
+// what they ask of a page of the app or of an agent (app_do and give_agent_work,
+// api/handlers/staff_app_mcp.go).
 
 // CustomerEmailTextLimit is one Zalo text message, in UTF-16 units, on every
 // kind of channel (the OA adapter splits at 1800 characters): an email is read

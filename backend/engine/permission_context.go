@@ -104,9 +104,10 @@ type GroupPermissionContext struct {
 	// them for in their own chat, for the tools that act in their name there:
 	// email_customer, which waits for a yes in a later message, and
 	// internal_work_find and internal_work_progress. What these do is real even
-	// when Simulate marks the rest of the draft. So is message_customer, which
-	// comes with a linked staff member, whatever the agent: it is signed for
-	// them, and for an agent with one of the other tools. Elsewhere the fields
+	// when Simulate marks the rest of the draft. So are message_customer and the
+	// pages of the app (agents.StaffAppTools), which come with a linked staff
+	// member, whatever the agent: it is signed for them, and for an agent with
+	// one of the other tools. Elsewhere the fields
 	// above and StaffUserID say the same.
 	StaffMessage *StaffMessage `json:"staff_message,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.

@@ -140,7 +140,7 @@ func inOwnStaffChat(agentType string, p *engine.GroupPermissionContext) bool {
 // have the right, and the company's agents work. The string is the ID of the
 // confirmed chat.
 func chatPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspacePerson, string, error) {
-	person := workspacePerson{tenantID: p.TenantID, userID: p.Assistants.UserID, from: "zalo"}
+	person := workspacePerson{tenantID: p.TenantID, userID: p.Assistants.UserID, from: fromZalo}
 	chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
 	if userID, err := assistantChatUser(ctx, chat.TenantID, chat.ChannelID, chat.SenderID); err != nil {
 		return person, "", err

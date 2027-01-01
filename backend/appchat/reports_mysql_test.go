@@ -318,3 +318,41 @@ func TestFilesRoomMySQL(t *testing.T) {
 		t.Errorf("%d pages of deleted files stay", left)
 	}
 }
+
+// Work given elsewhere is told in a chat of its own, which its first report
+// opens and the next ones use.
+func TestWorkGivenElsewhereOpensOneChatMySQL(t *testing.T) {
+	store, owner, _ := testStore(t)
+	task := work(t, owner, "", agenttask.WaitingHuman)
+	if err := store.Follow(t.Context(), owner, "", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	tell := func(status string) {
+		t.Helper()
+		if err := db.DB.Model(&task).Update("status", status).Error; err != nil {
+			t.Fatal(err)
+		}
+		due, err := store.Due(t.Context(), time.Now().UTC(), 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		due = slices.DeleteFunc(due, func(n News) bool { return n.RootID != task.ID })
+		if len(due) != 1 {
+			t.Fatalf("due = %+v", due)
+		}
+		for range 2 { // another server read the same news
+			if err := store.AddReport(t.Context(), due[0], Report{Kind: ReportDone, Title: "Xem tồn FF901"}, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tell(agenttask.WaitingHuman)
+	tell(agenttask.Succeeded)
+	var chats []models.AppChat
+	var told []models.AppChatMessage
+	db.DB.Where("tenant_id = ? AND user_id = ?", owner.TenantID, owner.UserID).Find(&chats)
+	db.DB.Where("tenant_id = ? AND task_root_id = ?", owner.TenantID, task.ID).Order("created_at").Find(&told)
+	if len(chats) != 1 || chats[0].Title != "Xem tồn FF901" || chats[0].NewsAt == nil || len(told) != 2 || told[0].ChatID != chats[0].ID || told[1].ChatID != chats[0].ID {
+		t.Errorf("chats = %+v, told = %+v", chats, told)
+	}
+}

@@ -187,6 +187,8 @@ var appChatRules = map[string]AppChatRule{
 	// (handlers.appPages): no permission is named here.
 	ToolAppFind: appRead(),
 	ToolAppDo:   appConfirm(),
+	// A Zalo chat has no cards.
+	ToolAppCommit: appNo("Người dùng bấm xác nhận trên thẻ của app_do và give_agent_work."),
 	// The files the member sent in this chat, no others.
 	ToolReadFile: appRead(),
 	// Only while the owner lets this chat use the web

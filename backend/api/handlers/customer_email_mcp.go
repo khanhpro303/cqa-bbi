@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -210,24 +212,46 @@ func (c customerEmailCaller) waitingNote(ctx context.Context) string {
 		}
 		note += fmt.Sprintf("\n- email_id %s, gửi %s, tiêu đề \"%s\"", row.ID, engine.UntrustedText(row.CustomerName), engine.UntrustedText(row.Subject))
 	}
-	return note + c.waitsBeside(ctx, "", shown)
+	return note + c.waitsBeside(ctx, draftedEmails, shown)
+}
+
+// draftKind is what the rows of a kind are to the person: an action of the app
+// and work for an agent are agreed to by the same tool.
+type draftKind struct {
+	kinds []string
+	// what names them in "sau mail này", waits in "họ còn mail chờ gửi".
+	what, waits string
+}
+
+var (
+	draftedEmails   = draftKind{[]string{""}, "mail", "mail chờ gửi"}
+	draftedMessages = draftKind{[]string{models.CustomerChatMessage}, "tin nhắn", "tin nhắn chờ gửi, đổi giờ hoặc hủy"}
+	draftedActions  = draftKind{[]string{agents.ToolAppDo, agents.ToolGiveAgentWork}, "thao tác", "thao tác trong ứng dụng chờ duyệt"}
+	draftKinds      = []draftKind{draftedEmails, draftedMessages, draftedActions}
+)
+
+func draftKindOf(kind string) draftKind {
+	at := slices.IndexFunc(draftKinds, func(k draftKind) bool { return slices.Contains(k.kinds, kind) })
+	return draftKinds[max(at, 0)]
 }
 
 // waitsBeside tells what else the next words of this person may be a yes to,
-// next to the emails (kind empty) or messages they were shown at that time.
-func (c internalNoticeCaller) waitsBeside(ctx context.Context, kind string, shown time.Time) string {
-	what, other := "mail", "tin nhắn chờ gửi, đổi giờ hoặc hủy"
-	if kind == models.CustomerChatMessage {
-		what, other = "tin nhắn", "mail chờ gửi"
-	}
+// next to the drafts of one kind they were shown at that time.
+func (c internalNoticeCaller) waitsBeside(ctx context.Context, of draftKind, shown time.Time) string {
+	what := of.what
 	before, after, err := salesmissions.Asked(ctx, c.scope.channel.TenantID, c.userID, shown)
-	var notes, others int64
+	var notes int64
+	var others []string
 	if err == nil {
 		err = db.DB.WithContext(ctx).Model(&models.DriveNoteDraft{}).Where("tenant_id = ? AND user_id = ? AND status = ? AND code <> ? AND created_at > ? AND expires_at > ?",
 			c.scope.channel.TenantID, c.userID, models.NoteDraft, "", shown, time.Now()).Count(&notes).Error
 	}
 	if err == nil {
-		err = c.drafts(db.DB.WithContext(ctx)).Where("kind <> ? AND status = ? AND expires_at > ?", kind, models.WorkNoticeDraft, dongNghiepClock()).Count(&others).Error
+		err = c.drafts(db.DB.WithContext(ctx)).Where("kind NOT IN ? AND status = ? AND expires_at > ?", of.kinds, models.WorkNoticeDraft, dongNghiepClock()).Distinct().Pluck("kind", &others).Error
+	}
+	var work []string
+	if err == nil {
+		work, err = c.waitingWork(ctx)
 	}
 	if err != nil {
 		log.Printf("[customer-email] channel %s: read what else waits: %v", c.scope.channel.ID, err)
@@ -244,10 +268,38 @@ func (c internalNoticeCaller) waitsBeside(ctx context.Context, kind string, show
 	if notes > 0 {
 		note += "\nHọ còn bản ghi second brain chờ lưu bằng LƯU kèm mã số hoặc bằng nút Lưu trên liên kết đã gửi, soạn sau " + what + " này. Tin chỉ nói đồng ý mà không nhắc tới " + what + " thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
-	if others > 0 {
-		note += "\nHọ còn " + other + " trong chat này. Tin chỉ nói đồng ý mà không rõ là " + what + " hay thứ kia, hay cả hai, thì chưa gửi: hỏi lại họ đồng ý điều nào."
+	if len(others) > 0 || len(work) > 0 {
+		waits := work
+		for _, kind := range draftKinds {
+			if slices.ContainsFunc(others, func(other string) bool { return slices.Contains(kind.kinds, other) }) {
+				waits = append(waits, kind.waits)
+			}
+		}
+		note += "\nHọ còn " + strings.Join(waits, ", ") + " trong chat này. Tin chỉ nói đồng ý mà không rõ là " + what + " hay thứ kia, hay cả hai, thì chưa gửi: hỏi lại họ đồng ý điều nào."
 	}
 	return note
+}
+
+// waitingWork names what the tools of internal work wait for a yes to in this
+// chat.
+func (c internalNoticeCaller) waitingWork(ctx context.Context) (waits []string, err error) {
+	now := dongNghiepClock()
+	session, err := c.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var plan dongNghiepPlan
+	if now.Before(session.ExpiresAt) && session.Draft != "" && json.Unmarshal([]byte(session.Draft), &plan) == nil && plan.ID != "" && !plan.Superseded {
+		waits = append(waits, "việc nội bộ chờ giao")
+	}
+	var notices int64
+	if err := c.notices(ctx).Where("status = ? AND expires_at > ?", models.WorkNoticeDraft, now).Count(&notices).Error; err != nil {
+		return nil, err
+	}
+	if notices > 0 {
+		waits = append(waits, "tin báo nhóm chờ gửi")
+	}
+	return waits, nil
 }
 
 func handleCustomerEmailTool(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext, raw map[string]json.RawMessage) gin.H {
@@ -478,6 +530,81 @@ func (c internalNoticeCaller) claimDraft(ctx context.Context, id string, now tim
 		return nil, notDone("bản nháp này đã được thay bằng bản mới hơn. Đọc lại bản mới cho nhân viên rồi hỏi lại.")
 	}
 	return &found[0], nil
+}
+
+// keepDraft keeps row, an action of the Messages or another page, for the yes of
+// a later message, in place of what earlier messages left waiting of its kind
+// and of the same wish (same) of this one. dropped are those that say something
+// else and were not carried out. done is the same row when this very message
+// agreed to it: it is processed again. full is what to do when the answer has no
+// room for it.
+func (c internalNoticeCaller) keepDraft(ctx context.Context, row models.CustomerEmail, same func(a, b models.CustomerEmail) bool, full string) (done *models.CustomerEmail, dropped []models.CustomerEmail, err error) {
+	rows := func(tx *gorm.DB) *gorm.DB { return c.drafts(tx).Where("kind IN ?", draftKindOf(row.Kind).kinds) }
+	var confirmed []models.CustomerEmail
+	if err := rows(db.DB.WithContext(ctx)).Where("confirm_turn_id = ? AND status NOT IN ?", c.turnID, []string{models.WorkNoticeDraft, models.WorkNoticeFailed}).
+		Find(&confirmed).Error; err != nil {
+		return nil, nil, err
+	}
+	for i, before := range confirmed {
+		if before.Kind == row.Kind && before.Args == row.Args {
+			return &confirmed[i], nil, nil
+		}
+	}
+	err = db.TransactionRetryingDeadlock(db.DB.WithContext(ctx), func(tx *gorm.DB) error {
+		dropped = nil
+		var earlier []models.CustomerEmail
+		if err := rows(tx).Where("status = ?", models.WorkNoticeDraft).Order("created_at, id").Find(&earlier).Error; err != nil {
+			return err
+		}
+		for _, before := range earlier {
+			if before.DraftTurnID == c.turnID && !same(before, row) {
+				continue
+			}
+			// Not when a yes took it meanwhile.
+			gone := rows(tx).Where("id = ? AND status = ?", before.ID, models.WorkNoticeDraft).Delete(&models.CustomerEmail{})
+			if gone.Error != nil {
+				return gone.Error
+			}
+			if gone.RowsAffected == 1 && before.Args != row.Args && row.CreatedAt.Before(before.ExpiresAt) {
+				dropped = append(dropped, before)
+			}
+		}
+		// All that one message of the person asks for is shown in one answer.
+		if beside, err := c.shownBeside(tx, row.ReadBack); err != nil {
+			return err
+		} else if !beside {
+			return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. %s", full)
+		}
+		return tx.Create(&row).Error
+	})
+	return nil, dropped, err
+}
+
+// closeDraft notes what became of row, which claimDraft took at that time.
+func (c internalNoticeCaller) closeDraft(ctx context.Context, row models.CustomerEmail, at time.Time, outcome appChatOutcome, words *strings.Replacer) models.CustomerEmail {
+	row.AttemptedAt = &at
+	update := map[string]any{"updated_at": dongNghiepClock().UTC()}
+	switch {
+	case outcome.Again:
+		// Nothing was done: the same yes may be carried out again.
+		row.Status, row.Reason, row.AttemptedAt = models.WorkNoticeDraft, "", nil
+		update["attempted_at"], update["confirm_turn_id"] = nil, ""
+	case outcome.Status == appchat.Succeeded:
+		row.Status = models.WorkNoticeSent
+	case outcome.Status == appchat.Refused:
+		row.Status = models.WorkNoticeFailed
+	default:
+		row.Status = models.WorkNoticeUnconfirmed
+	}
+	if !outcome.Again {
+		row.Reason = truncateRunes(words.Replace(outcome.Text), 1000)
+	}
+	update["status"], update["reason"] = row.Status, row.Reason
+	if err := c.drafts(db.DB.WithContext(context.WithoutCancel(ctx))).Where("id = ?", row.ID).Updates(update).Error; err != nil {
+		// The row stays "sending", so it is never carried out again.
+		log.Printf("[staff-app] %s is %s but was not saved: %v", row.ID, row.Status, err)
+	}
+	return row
 }
 
 // sendDraftedCustomerEmail sends the draft the person agreed to in a later

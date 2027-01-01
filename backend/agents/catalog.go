@@ -207,13 +207,18 @@ var toolCatalog = []ToolInfo{
 	// Draws in the answer of the in-app chat, which every member has: the
 	// server serves it to those turns alone, and it is never ticked.
 	{Name: ToolDrawChart, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesAppChat}},
-	// Gives one of the company's agents work from the in-app chat, which
-	// serves it itself: the "Giao việc" page does the same.
-	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesAppChat}},
+	// Gives one of the company's agents work, as the "Giao việc" page does: in
+	// the in-app chat, which serves it itself, and in a staff member's own Zalo
+	// chat, with their right to give it.
+	{Name: ToolGiveAgentWork, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
 	// The pages of the app, for the member of the in-app chat, which serves
-	// both itself: what is on a page, and its buttons.
-	{Name: ToolAppFind, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesAppChat}},
-	{Name: ToolAppDo, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesAppChat}},
+	// both itself, and for a staff member in their own Zalo chat: what is on a
+	// page, and its buttons.
+	{Name: ToolAppFind, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	{Name: ToolAppDo, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
+	// What the two above drafted in a Zalo chat, carried out after a yes: the
+	// in-app chat has a card for that.
+	{Name: ToolAppCommit, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -294,12 +299,19 @@ const (
 	ToolAppRead = "app_read"
 	// A chart in an answer of the in-app chat (appchat.Chart).
 	ToolDrawChart = "draw_chart"
-	// Work for an agent of the company, given in the in-app chat.
+	// Work for an agent of the company, given in a chat of a staff member.
 	ToolGiveAgentWork = "give_agent_work"
-	// ToolAppFind and ToolAppDo are the pages of the app in the in-app chat.
-	ToolAppFind = "app_find"
-	ToolAppDo   = "app_do"
+	// ToolAppFind and ToolAppDo are the pages of the app in a chat of a staff
+	// member. ToolAppCommit does what they agreed to, where there are no cards.
+	ToolAppFind   = "app_find"
+	ToolAppDo     = "app_do"
+	ToolAppCommit = "app_commit"
 )
+
+// StaffAppTools are the app's pages and agents in a staff member's own Zalo
+// chat. They come with their app account; what each may do is checked against
+// their rights at each call.
+var StaffAppTools = []string{ToolAppFind, ToolAppDo, ToolGiveAgentWork, ToolAppCommit}
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
 var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}

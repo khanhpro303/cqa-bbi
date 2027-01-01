@@ -91,6 +91,37 @@ func TestAgentsAreNotLessAbleThanTheAppChat(t *testing.T) {
 	}
 }
 
+// Tools the in-app chat has that a staff member's own Zalo chat with the bot
+// has not, on purpose. What is not here is ticked on the bot's agent or comes
+// by itself: nobody is told that the bot cannot do something, so what is missing
+// by accident ends up as some other tool's work.
+var notOnStaffZalo = map[string]string{
+	"draft_order_create":  "orders are taken through the cart (order_cart_checkout), which is ticked",
+	ToolReadAgentPlaybook: "it comes with the guides of the agent that answers",
+	ToolReadFile:          "it reads the files of a chat of the app; the bot is given those sent on Zalo",
+	ToolDrawChart:         "a Zalo message shows no chart",
+	ToolSearchWeb:         "a Zalo chat never ends, and the web is closed to a chat that read customers' data",
+}
+
+// What the in-app chat can do for a member, the bot can do for them in their
+// own Zalo chat, unless notOnStaffZalo says why not.
+func TestStaffZaloIsNotLessAbleThanTheAppChat(t *testing.T) {
+	for _, tool := range Catalog() {
+		why, off := notOnStaffZalo[tool.Name]
+		there := slices.Contains(tool.Comes, ComesStaffChat) ||
+			!tool.Hidden && !tool.TasksOnly && slices.Contains(tool.Tiers, TierPrivate)
+		if appChatRules[tool.Name].Mode == AppChatNo {
+			if off {
+				t.Errorf("%s is not in the in-app chat: take it off notOnStaffZalo (%s)", tool.Name, why)
+			}
+			continue
+		}
+		if there == off {
+			t.Errorf("%s: on staff Zalo = %t, notOnStaffZalo says %q", tool.Name, there, why)
+		}
+	}
+}
+
 // The company's agents may be given what the assistants of its staff may.
 func TestCompanyAgentsAndAssistantsArePickedFromOneList(t *testing.T) {
 	everything := func(string, string) bool { return true }

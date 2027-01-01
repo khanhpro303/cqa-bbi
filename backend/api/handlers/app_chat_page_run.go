@@ -188,6 +188,9 @@ func (p *appPages) prepareAppPageAction(ctx context.Context, person workspacePer
 	if err != nil {
 		return none, appPageRefusal(err)
 	}
+	if why := action.confirmedInApp(call); why != "" {
+		return none, appChatRefusal{"only_in_app", why}
+	}
 	if action.Fits != nil {
 		if why := action.Fits(call); why != "" {
 			return none, appChatRefusal{"not_possible", why}
@@ -388,6 +391,9 @@ func (p *appPages) runAppPageAction(ctx context.Context, person workspacePerson,
 	if len(does.Watch) > 0 && call.Row.digest(does.Watch) != stored.State {
 		return appChatRefused(appPageChanged)
 	}
+	if why := does.confirmedInApp(call); why != "" {
+		return appChatRefused(why)
+	}
 	if does.Fits != nil {
 		if why := does.Fits(call); why != "" {
 			return appChatRefused(why)
@@ -512,14 +518,28 @@ func (s *appChatTools) supersede(ctx context.Context, person workspacePerson, ac
 	}
 }
 
-func appPageFindTool(texts engine.ToolTexts, modules []appPageModule) ai.ToolSpec {
-	names, about := make([]string, len(modules)), make([]string, len(modules))
+// appPageFindWords are the modules, in the words of app_find, for a chat that
+// can read conversations or not.
+func appPageFindWords(modules []appPageModule, reads bool) map[string]string {
+	about := make([]string, len(modules))
 	for i, module := range modules {
-		names[i], about[i] = module.Name, module.Name+": "+module.What
+		more := module.Without
+		if reads {
+			more = module.With
+		}
+		about[i] = module.Name + ": " + module.What + more
+	}
+	return map[string]string{"phan_he": "Các phân hệ: " + strings.Join(about, "; ") + "."}
+}
+
+func appPageFindTool(texts engine.ToolTexts, modules []appPageModule) ai.ToolSpec {
+	names := make([]string, len(modules))
+	for i, module := range modules {
+		names[i] = module.Name
 	}
 	return ai.ToolSpec{
 		Name:        agents.ToolAppFind,
-		Description: texts.Text(engine.PromptToolAppFind, map[string]string{"phan_he": "Các phân hệ: " + strings.Join(about, "; ") + "."}),
+		Description: texts.Text(engine.PromptToolAppFind, appPageFindWords(modules, true)),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

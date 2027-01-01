@@ -17,7 +17,9 @@ type CustomerEmail struct {
 	ID          string `gorm:"type:char(36);primaryKey"`
 	TenantID    string `gorm:"type:char(36);not null;index:idx_customer_email_open,priority:1;index:idx_customer_email_customer,priority:1"`
 	ActorUserID string `gorm:"type:char(36);not null"`
-	// Kind is empty for an email, CustomerChatMessage for a message.
+	// Kind is empty for an email, CustomerChatMessage for a message, and the tool
+	// (app_do, give_agent_work) for what the app does for the person once they
+	// agree: CustomerName is then the item, Subject the action, Args the card.
 	Kind string `gorm:"type:varchar(20);not null;default:''"`
 	// The private chat the email was asked for in.
 	SourceChannelID string `gorm:"type:char(36);not null;index:idx_customer_email_open,priority:2"`

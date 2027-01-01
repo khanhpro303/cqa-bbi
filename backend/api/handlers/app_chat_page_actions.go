@@ -62,7 +62,43 @@ type appPageAction struct {
 	// Gone says what became of what it is about, once that is not there any
 	// more; "" or nil: appPageChanged.
 	Gone func(call appPageCall) string
+	// InApp keeps it, or some uses of it, out of a chat without cards.
+	InApp appPageInApp
 }
+
+// appPageInApp is what the company wants confirmed on a card of the app and
+// not with a word in a Zalo chat: deleting, and writing to many customers at
+// once. A test asks for it on every route that deletes. The zero value keeps
+// nothing out: what is new can be done in both chats.
+type appPageInApp struct {
+	Why string // for the member
+	// When says whether this use is meant, nil for every one; Uses names those
+	// uses for the model.
+	When func(call appPageCall) bool
+	Uses string
+}
+
+const (
+	appPageDeletes   = "Xóa và gỡ khỏi danh sách thì không làm qua Zalo: nhờ Hỏi CQA trong ứng dụng, hoặc làm ngay trên trang."
+	appPageSendsMany = "Gửi cho nhiều khách cùng lúc thì không làm qua Zalo: nhờ Hỏi CQA trong ứng dụng, hoặc làm ngay trên trang."
+)
+
+// keeps reports whether the use of call stays in the app.
+func (a appPageInApp) keeps(call appPageCall) bool {
+	return a.Why != "" && (a.When == nil || a.When(call))
+}
+
+// confirmedInApp is the refusal of an action that person asks for in a chat
+// without cards, "" when it can be done there.
+func (a appPageAction) confirmedInApp(call appPageCall) string {
+	if call.Person.from == fromZalo && a.InApp.keeps(call) {
+		return a.InApp.Why
+	}
+	return ""
+}
+
+// fromZalo is workspacePerson.from of a staff member in their own Zalo chat.
+const fromZalo = "zalo"
 
 // appPageField is a field of the form.
 type appPageField struct {
@@ -462,7 +498,11 @@ var appPageActions = []appPageAction{
 		Body: createAppPageCampaign,
 	},
 	{
-		Name: "campaign_edit", Module: "campaigns", Method: http.MethodPut, Path: "/crm/campaigns/:id", Some: true, Does: "Sửa chiến dịch.",
+		Name: "campaign_edit", Module: "campaigns", Method: http.MethodPut, Path: "/crm/campaigns/:id", Some: true, InApp: appPageInApp{Why: appPageSendsMany, Uses: "sửa nội dung, nhóm nhận hoặc lịch của chiến dịch đang chạy",
+			When: func(call appPageCall) bool {
+				return call.Row.text("status") == "active" && slices.ContainsFunc([]string{"text", "link", "group_ids", "run_at", "cron"}, call.has)
+			}},
+		Does: "Sửa chiến dịch.",
 		Fields: []appPageField{
 			{Name: "name", Kind: "text", Was: "name"}, {Name: "description", Kind: "text", Was: "description"}, {Name: "text", Kind: "long", Help: "toàn bộ nội dung tin mới"},
 			{Name: "link", Kind: "text", Was: "message.link"}, {Name: "group_ids", Kind: "list", Ref: "crm_groups", Help: "danh sách nhóm mới, thay cho danh sách cũ"},
@@ -475,13 +515,16 @@ var appPageActions = []appPageAction{
 		},
 	},
 	{
-		Name: "campaign_status", Module: "campaigns", Method: http.MethodPost, Path: "/crm/campaigns/:id/status", Does: "Cho chiến dịch chạy, tạm dừng hoặc kết thúc.",
+		Name: "campaign_status", Module: "campaigns", Method: http.MethodPost, Path: "/crm/campaigns/:id/status", InApp: appPageInApp{Why: appPageSendsMany, Uses: "cho chiến dịch chạy (status=active)",
+			When: func(call appPageCall) bool { return call.text("status") == "active" }},
+		Does:   "Cho chiến dịch chạy, tạm dừng hoặc kết thúc.",
 		Fields: []appPageField{{Name: "status", Kind: "enum", Need: true, Of: []string{"active", "paused", "done"}}},
 		Watch:  []string{"channelId", "status", "message", "segments", "offer", "debt", "followUp"}, Show: showAppPageCampaign,
 	},
 	{
 		Name: "campaign_send_now", Module: "campaigns", Method: http.MethodPost, Path: "/crm/campaigns/:id/send-now", Slow: true,
-		Does: "Gửi tin của chiến dịch ngay cho mọi nhóm trong đó, trừ khách AI giữ lại theo điều đã được dạy.",
+		InApp: appPageInApp{Why: appPageSendsMany},
+		Does:  "Gửi tin của chiến dịch ngay cho mọi nhóm trong đó, trừ khách AI giữ lại theo điều đã được dạy.",
 		Fits: func(call appPageCall) string {
 			if campaignRowKind(call.Row) == "follow_up" {
 				return "Chiến dịch chăm sóc sau đơn tự gửi theo đơn, không gửi ngay được."
@@ -501,7 +544,7 @@ var appPageActions = []appPageAction{
 			return done
 		},
 	},
-	{Name: "campaign_delete", Module: "campaigns", Method: http.MethodDelete, Path: "/crm/campaigns/:id", Does: "Xóa chiến dịch.", Watch: []string{"name", "status"},
+	{Name: "campaign_delete", Module: "campaigns", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/crm/campaigns/:id", Does: "Xóa chiến dịch.", Watch: []string{"name", "status"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.code("campaign_status", call.Row.text("status"))
 		}},
@@ -524,7 +567,10 @@ var appPageActions = []appPageAction{
 	{Name: "group_archive", Module: "crm_groups", Method: http.MethodPost, Path: "/crm/groups/:id/archive", Does: "Lưu trữ nhóm.", Watch: []string{"name"}},
 	{Name: "group_restore", Module: "crm_groups", Method: http.MethodPost, Path: "/crm/groups/:id/restore", Does: "Khôi phục nhóm đã lưu trữ.", Archived: true, Watch: []string{"name"}},
 	{
-		Name: "group_owners", Module: "crm_groups", Method: http.MethodPut, Path: "/crm/groups/:id/owners", Does: "Đặt chủ nhóm: người nhận riêng đơn có giá.",
+		Name: "group_owners", Module: "crm_groups", Method: http.MethodPut, Path: "/crm/groups/:id/owners", InApp: appPageInApp{Why: appPageDeletes, Uses: "bỏ bớt chủ nhóm đang có",
+			When: func(call appPageCall) bool {
+				return slices.ContainsFunc(call.Row.rows("owners"), func(owner appPageRow) bool { return !slices.Contains(call.list("customer_ids"), owner.text("id")) })
+			}}, Does: "Đặt chủ nhóm: người nhận riêng đơn có giá.",
 		Fields: []appPageField{{Name: "customer_ids", Kind: "list", Need: true, Ref: "customers", Help: "danh sách mới, thay cho danh sách cũ; rỗng là bỏ hết. Muốn thêm một người thì gửi cả những chủ nhóm đang có"}},
 		Load:   loadAppPageOwners, Watch: []string{"name", "customer_codes", "owners"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
@@ -537,7 +583,7 @@ var appPageActions = []appPageAction{
 	},
 	{Name: "group_add_members", Module: "crm_groups", Method: http.MethodPost, Path: "/crm/groups/:id/members", Does: "Thêm nhân viên hoặc khách vào nhóm.",
 		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name", "customer_codes"}, Show: showAppPageOnZalo},
-	{Name: "group_remove_members", Module: "crm_groups", Method: http.MethodDelete, Path: "/crm/groups/:id/members", Does: "Đưa nhân viên hoặc khách ra khỏi nhóm.",
+	{Name: "group_remove_members", Module: "crm_groups", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/crm/groups/:id/members", Does: "Đưa nhân viên hoặc khách ra khỏi nhóm.",
 		Fields: appPageMembers, Fits: needsAppPageMembers, Watch: []string{"name"}, Show: showAppPageOnZalo},
 
 	{
@@ -576,7 +622,7 @@ var appPageActions = []appPageAction{
 		},
 	},
 	{
-		Name: "customer_delete", Module: "customers", Method: http.MethodDelete, Path: "/crm/customers/:id", Does: "Xóa khách Zalo khỏi CRM và khỏi các nhóm.",
+		Name: "customer_delete", Module: "customers", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/crm/customers/:id", Does: "Xóa khách Zalo khỏi CRM và khỏi các nhóm.",
 		Watch: []string{"name", "phone_number", "status", "customer_codes"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.add("phone_number", call.Row.text("phone_number"))
@@ -651,7 +697,9 @@ var appPageActions = []appPageAction{
 	{Name: "job_run_debt", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/customer-debt/run", Does: "Chạy tác vụ báo cáo công nợ khách hàng.",
 		Fits: ofJobType("Đây không phải tác vụ báo cáo công nợ.", CustomerDebtJobType), Watch: []string{"name", "job_type"}},
 	{
-		Name: "job_run_reconciliation", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/run", Does: "Chạy tác vụ gửi đối soát.",
+		Name: "job_run_reconciliation", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/run", InApp: appPageInApp{Why: appPageSendsMany, Uses: "gửi đối soát cho khách (mode=now)",
+			When: func(call appPageCall) bool { return call.text("mode") == "now" }},
+		Does: "Chạy tác vụ gửi đối soát.",
 		Fields: []appPageField{
 			{Name: "mode", Kind: "enum", Need: true, Of: []string{"now", "check"}, Help: "now: gửi cho khách; check: chỉ kiểm tra. Gửi lại các khách lỗi thì làm ở trang của tác vụ"},
 			{Name: "codes", Kind: "list", Code: true, Help: "chỉ các mã khách này; bỏ trống là mọi khách của tác vụ"},
@@ -669,7 +717,9 @@ var appPageActions = []appPageAction{
 			}
 		},
 	},
-	{Name: "job_reconciliation_on", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/active", Does: "Bật hoặc tạm dừng lịch của tác vụ gửi đối soát.",
+	{Name: "job_reconciliation_on", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/reconciliation-send/active", InApp: appPageInApp{Why: appPageSendsMany, Uses: "bật lịch gửi đối soát (on=true)",
+		When: func(call appPageCall) bool { return call.In["on"] == true }},
+		Does:   "Bật hoặc tạm dừng lịch của tác vụ gửi đối soát.",
 		Fields: appPageOn, Body: appPageEnabled("active"), Fits: ofJobType("Đây không phải tác vụ gửi đối soát.", reconciliationjob.JobType), Watch: []string{"name", "is_active", "rules_config"}},
 	{Name: "job_sepay_on", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/sepay/active", Does: "Bật hoặc tạm dừng tác vụ báo tiền về SePay.",
 		Fields: appPageOn, Body: appPageEnabled("active"), Fits: ofJobType("Đây không phải tác vụ báo tiền về SePay.", sepay.JobType), Watch: []string{"name", "is_active"}},
@@ -700,7 +750,7 @@ var appPageActions = []appPageAction{
 		},
 		Watch: []string{"name", "description", "job_type", "schedule_type", "schedule_cron"},
 	},
-	{Name: "job_delete", Module: "jobs", Method: http.MethodDelete, Path: "/jobs/:jobId", Does: "Xóa tác vụ cùng kết quả của nó.", Watch: []string{"name", "job_type"}},
+	{Name: "job_delete", Module: "jobs", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/jobs/:jobId", Does: "Xóa tác vụ cùng kết quả của nó.", Watch: []string{"name", "job_type"}},
 
 	{
 		Name: "complaint_edit", Module: "complaints", Method: http.MethodPatch, Path: "/customer-cases/:caseId", Some: true, Does: "Cập nhật khiếu nại.",
@@ -724,7 +774,7 @@ var appPageActions = []appPageAction{
 			card.add("customer", strings.TrimSpace(call.Row.text("customer_name")+" "+call.Row.text("customer_code")))
 		},
 	},
-	{Name: "complaint_delete", Module: "complaints", Method: http.MethodDelete, Path: "/customer-cases/:caseId", Does: "Xóa khiếu nại.", Watch: []string{"title", "status"},
+	{Name: "complaint_delete", Module: "complaints", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/customer-cases/:caseId", Does: "Xóa khiếu nại.", Watch: []string{"title", "status"},
 		Show: func(_ context.Context, call appPageCall, card *appChatCard) {
 			card.add("customer", strings.TrimSpace(call.Row.text("customer_name")+" "+call.Row.text("customer_code")))
 		}},
@@ -873,7 +923,7 @@ var appPageActions = []appPageAction{
 	{Name: "notification_route_on", Module: "notification_routes", Method: http.MethodPatch, Path: "/settings/notification-routes/:routeId", Does: "Bật hoặc tắt một nơi nhận thông báo.",
 		Fields: appPageOn, Body: appPageEnabled("enabled"), Watch: []string{"name", "enabled"}},
 
-	{Name: "my_assistant_delete", Module: "my_assistants", Method: http.MethodDelete, Path: "/my-assistants/:assistantId", Does: "Xóa trợ lý riêng.", Watch: []string{"name"}},
+	{Name: "my_assistant_delete", Module: "my_assistants", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/my-assistants/:assistantId", Does: "Xóa trợ lý riêng.", Watch: []string{"name"}},
 	{
 		Name: "my_schedule_on", Module: "my_schedules", Method: http.MethodPut, Path: "/my-assistants/schedules/:scheduleId", Does: "Bật hoặc tạm dừng lịch chạy của trợ lý riêng.",
 		Fields: appPageOn,
@@ -887,7 +937,7 @@ var appPageActions = []appPageAction{
 		},
 		Watch: []string{"title", "goal", "expected", "when", "on", "assistant_id"},
 	},
-	{Name: "my_schedule_delete", Module: "my_schedules", Method: http.MethodDelete, Path: "/my-assistants/schedules/:scheduleId", Does: "Xóa lịch chạy của trợ lý riêng.", Watch: []string{"title"}},
+	{Name: "my_schedule_delete", Module: "my_schedules", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/my-assistants/schedules/:scheduleId", Does: "Xóa lịch chạy của trợ lý riêng.", Watch: []string{"title"}},
 
 	{Name: "recommendations_refresh", Module: "company", Method: http.MethodPost, Path: "/recommendations/refresh", New: true, Does: "Tính lại gợi ý sản phẩm cho khách."},
 	{Name: "orders_poll", Module: "company", Method: http.MethodPost, Path: "/cloudify-orders/poll", New: true, Slow: true, Does: "Kiểm tra đơn mới và thay đổi của đơn trên Cloudify ngay."},

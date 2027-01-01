@@ -42,7 +42,9 @@ type personalZaloDirectGrant struct {
 	complaintGuide string
 	draftGuide     string
 	handoverGuide  string
-	replyGuide     string
+	// appGuide goes with the tools of the app in a staff member's own chat.
+	appGuide   string
+	replyGuide string
 	// guidesOnDemand: the agent reads its ERP rules with read_agent_playbook.
 	guidesOnDemand bool
 	// memory is the chat's profile card and last session summary, added to
@@ -160,6 +162,9 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)
+		if permissions.ToolAllowed(agents.ToolAppFind) {
+			grant.appGuide = engine.TaskPromptText(req.TenantID, engine.PromptStaffAppTurn)
+		}
 		if hasERPGrant {
 			prefix := "personal-zalo-erp:"
 			if draft {
@@ -296,7 +301,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if handoverGuide != "" && g.complaintGuide != "" {
 		handoverGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZHandoverComplaintLead) + " " + handoverGuide
 	}
-	input, prompt = addPersonalZaloHandoverGuide(input, prompt, handoverGuide)
+	input, prompt = addPersonalZaloHandoverGuide(input, prompt, strings.TrimSpace(handoverGuide+"\n\n"+g.appGuide))
 	if g.complaintGuide != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + g.complaintGuide)
 	}

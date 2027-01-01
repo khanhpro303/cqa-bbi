@@ -129,6 +129,8 @@ var sharedRules = []string{
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
+	// What a staff member asks of the app, in their own chat alone.
+	engine.PromptStaffAppTurn,
 	engine.PromptPZInternbotDraft,
 	engine.PromptPZInternbotRecent,
 	engine.PromptPZInternbotStaffDraft,
@@ -158,6 +160,7 @@ var messageTemplates = []string{
 	engine.PromptCustomerEmailReadBack,
 	engine.PromptCustomerMessageReadBack,
 	engine.PromptCustomerMessageCancelReadBack,
+	engine.PromptStaffActionReadBack,
 	engine.PromptMyAssistantScheduled,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,

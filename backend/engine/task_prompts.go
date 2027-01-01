@@ -123,7 +123,7 @@ const CasualReplyQuiet = "[IM_LANG]"
 // taskPrompts is every prompt in display order. The chatbot turn rules and
 // the personal Zalo prompts live in task_prompts_bot.go, the knowledge base
 // prompts in task_prompts_knowledge.go.
-var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, internbotStaffTaskPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, shipmentTaskPrompts, alertTaskPrompts, paymentTaskPrompts, customerEmailTaskPrompts, customerMessageTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts, appChatTitleTaskPrompts, appChatAbilityTaskPrompts, appChatConversationTaskPrompts, agentMemoryTaskPrompts, secondBrainTaskPrompts, toolRulePrompts, turnRulePrompts, erpToolPrompts, workToolPrompts, dataToolPrompts)
+var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, internbotStaffTaskPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, shipmentTaskPrompts, alertTaskPrompts, paymentTaskPrompts, customerEmailTaskPrompts, customerMessageTaskPrompts, staffAppTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts, appChatTitleTaskPrompts, appChatAbilityTaskPrompts, appChatConversationTaskPrompts, agentMemoryTaskPrompts, secondBrainTaskPrompts, toolRulePrompts, turnRulePrompts, erpToolPrompts, workToolPrompts, dataToolPrompts)
 
 var coreTaskPrompts = []TaskPrompt{
 	{
@@ -237,6 +237,7 @@ CHỈ trả về JSON, không thêm bất kỳ văn bản nào khác.`,
 		Instructions: `Người gửi là nhân viên của công ty đang nhắn riêng với bot nội bộ, không phải khách hàng. Trong <tin_gan_day>, dòng "Người nhắn (nhân viên)" là tin trước của chính họ.
 - Việc của công ty là IN_SCOPE, kể cả khi không nhắc tới sản phẩm hay đơn hàng: giao việc, nhận việc, hỏi hay báo tiến độ, nhắc việc, nhóm nội bộ, báo cáo, số liệu, quy trình, và mọi việc tra cứu hay soạn thảo làm thay cho khách.
 - Nhờ bot gửi, hẹn giờ, đổi hay hủy một tin nhắn cho ai đó là IN_SCOPE, kể cả khi nội dung tin nói về hàng lỗi, giao thiếu hay khiếu nại.
+- Nhờ bot tìm, sửa hay đổi trạng thái một mục đã có trong ứng dụng CQA (chiến dịch, nhóm, khách, kênh, tác vụ, tài liệu, khiếu nại đã ghi...), nhờ giao việc cho agent hay trợ lý, hoặc đồng ý, bỏ một thao tác bot vừa soạn: IN_SCOPE.
 - Báo khiếu nại, hàng lỗi, giao sai hay thiếu thay cho khách, hoặc nhờ chuyển người khác hỗ trợ: vẫn là HANDOVER.
 - Việc rõ ràng không liên quan tới công việc vẫn là OUT_OF_SCOPE.
 - Các nhãn khác giữ như trên.`,

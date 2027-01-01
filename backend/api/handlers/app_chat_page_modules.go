@@ -20,6 +20,9 @@ import (
 type appPageModule struct {
 	Name string
 	What string // for the model
+	// With and Without are added to it: in a chat that has the tools reading
+	// conversations (mcp.AppTools), and in one that has not.
+	With, Without string
 	// Path is the route that lists the page: its guards say who may read it.
 	// Empty for a module that only has actions.
 	Path string
@@ -122,7 +125,8 @@ var appPageModules = []appPageModule{
 			"complaint_due_at", "customer_update", "resolution", "created_at"},
 	},
 	{
-		Name: "conversations", What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách nhắn sau cùng và đang chờ trả lời, không tính sticker, lời cảm ơn và hội thoại đã xử lý, internal là nhóm Zalo nội bộ, crm là nhóm Zalo đã gắn mã khách trong CRM, other là nhóm Zalo chưa phân loại trong CRM). Đọc nội dung bằng công cụ tra cứu tin nhắn",
+		Name: "conversations", What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách nhắn sau cùng và đang chờ trả lời, không tính sticker, lời cảm ơn và hội thoại đã xử lý, internal là nhóm Zalo nội bộ, crm là nhóm Zalo đã gắn mã khách trong CRM, other là nhóm Zalo chưa phân loại trong CRM)",
+		With: ". Đọc nội dung bằng công cụ tra cứu tin nhắn", Without: ". Không đọc được nội dung cuộc trò chuyện ở đây: cần đọc thì mời họ mở trang Tin nhắn hoặc nhờ Hỏi CQA trong ứng dụng",
 		Path: "/conversations", Rows: "data", Title: "customer_name", Finds: true, State: appPageAsked,
 		Ask: func(look appPageLook) url.Values {
 			ask := url.Values{"conversation_id": {look.ID}, "search": {look.Query}}
