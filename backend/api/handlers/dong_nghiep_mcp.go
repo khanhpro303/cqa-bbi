@@ -81,6 +81,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 			toolWords(engine.PromptToolWorkReminder, nil),
 			[]string{"ref"}, map[string]any{
 				"ref":              dongNghiepField("string", "Mã việc (T + 12 số)."),
+				"due_at":           dongNghiepField("string", "Hạn mới của việc. "+dongNghiepTimeFormat+" \"none\" là bỏ hạn. Truyền riêng với ref, không kèm tham số khác."),
 				"remind_at":        dongNghiepField("string", "Giờ nhắc mới. "+dongNghiepTimeFormat),
 				"every_minutes":    dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút (60 tới 10080), cần remind_at."),
 				"now":              dongNghiepField("boolean", "true: nhắc ngay một lần."),
@@ -206,7 +207,7 @@ func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, 
 	if _, ok := dongNghiepMCPScope(ctx, tenantID, agentType, turn.permissions); !ok {
 		return nil
 	}
-	return turn.filter(dongNghiepMCPTools())
+	return turn.filter(withProposedDue(dongNghiepMCPTools(), engine.AutoDeadlineOn(ctx, tenantID, turn.permissions.ChannelID)))
 }
 
 func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
@@ -313,6 +314,7 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 			return nil, err
 		}
 		for key, target := range map[string]*string{"title": &input.Title, "detail": &input.Detail, "due_at": &input.DueAt,
+			"due_level": &input.DueLevel, "due_reason": &input.DueReason,
 			"remind_at": &input.RemindAt, "group": &input.Group, "reminder_channel": &input.ReminderChannel} {
 			if *target, err = text(key); err != nil {
 				return nil, err
@@ -363,6 +365,16 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		if err != nil {
 			return nil, err
 		}
+		dueAt, err := text("due_at")
+		if err != nil {
+			return nil, err
+		}
+		if dueAt != "" {
+			if remindAt != "" || every != 0 || remindNow || stop || reminderChannel != "" {
+				return nil, errDueAlone
+			}
+			return changeDongNghiepDue(ctx, caller, ref, dueAt)
+		}
 		return remindDongNghiepWork(ctx, caller, ref, remindAt, every, remindNow, stop, reminderChannel)
 	}
 	return nil, casework.ErrManagedInvalid
@@ -380,6 +392,7 @@ type dongNghiepWorkBrief struct {
 	ReportedBy  string `json:"reported_by,omitempty"`
 	Status      string `json:"status"`
 	Due         string `json:"due,omitempty"`
+	DueByAI     bool   `json:"due_suggested_by_ai,omitempty"`
 	ETA         string `json:"eta,omitempty"`
 	Overdue     bool   `json:"overdue,omitempty"`
 	NextRemind  string `json:"next_reminder,omitempty"`
@@ -409,7 +422,7 @@ func dongNghiepWorkBriefs(ctx context.Context, tenantID string, items []casework
 		brief := dongNghiepWorkBrief{
 			Ref: item.DisplayRef(), Title: item.Title, Detail: dongNghiepShort(item.Detail, 300), Assignee: item.AssigneeName,
 			AssignedBy: item.ReporterName, Status: dongNghiepStatusLabels[item.Status], Due: format(item.DueAt),
-			Overdue: active && item.DueAt != nil && item.DueAt.Before(now), BatchID: item.BatchID,
+			DueByAI: dueSuggestedByAI(item), Overdue: active && item.DueAt != nil && item.DueAt.Before(now), BatchID: item.BatchID,
 			LastUpdated: format(&item.UpdatedAt),
 		}
 		if item.Detail == item.Title {

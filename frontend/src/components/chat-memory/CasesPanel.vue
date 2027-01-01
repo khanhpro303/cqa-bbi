@@ -96,6 +96,9 @@
                 <span class="iw-source-badge" :class="`iw-source-badge--${c.work_source || 'unknown'}`">
                   <v-icon size="11" class="mr-1">{{ workSourceIcon(c.work_source) }}</v-icon>{{ workSourceLabel(c.work_source) }}
                 </span>
+                <span v-if="c.due_at && ['open', 'in_progress'].includes(c.status)" class="iw-due-badge" :class="{ 'iw-due-badge--overdue': isOverdue(c) }" :data-testid="`case-due-${c.id}`">
+                  <v-icon size="11">mdi-calendar-clock-outline</v-icon>{{ formatDateTime(c.due_at) }}<template v-if="c.due_source === 'ai'"> · {{ $t('iw_due_ai') }}</template>
+                </span>
                 <span v-if="parseCaseImages(c.images).length" class="iw-img-badge">
                   <v-icon size="11">mdi-image-outline</v-icon>{{ parseCaseImages(c.images).length }}
                 </span>
@@ -649,6 +652,18 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
   background: rgba(var(--v-theme-on-surface), 0.06);
   border-color: rgba(var(--v-theme-on-surface), 0.12);
 }
+.iw-due-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+.iw-due-badge--overdue { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.08); }
 .iw-img-badge {
   display: inline-flex;
   align-items: center;

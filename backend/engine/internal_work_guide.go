@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"time"
 )
@@ -66,3 +67,23 @@ func AppendInternalWorkUnlinked(prompt, tenantID string) string {
 // StaffAccountUnlinked is a tool's answer to staff whose Zalo names no CQA
 // account, where the tool acts in the name of one.
 const StaffAccountUnlinked = "Zalo của nhân viên này chưa gắn với đúng một tài khoản CQA đang dùng nên chưa dùng được công cụ này. Chủ đơn vị hoặc quản trị viên gắn ở trang Người dùng, tab Whitelist nhân viên Zalo OA, cột Người dùng hệ thống."
+
+// WorkDueProposalRules tells the agent that plans work what to do without a
+// due time, while the company has AI propose them.
+const WorkDueProposalRules = `Người giao không nói hạn thì không hỏi lại vì thiếu hạn: để trống due_at, truyền due_level và due_reason, hệ thống tính hạn đề xuất theo lịch làm việc. Không tự nghĩ ra ngày giờ. Các mức due_level:
+` + internalWorkLevelRules + `
+Người giao nói rõ không cần hạn cũng là khong_han. Hạn đề xuất phải được nói rõ là "hạn AI đề xuất" khi xin xác nhận; người giao sửa thì truyền due_at.`
+
+const workDueGuide = `HẠN CỦA VIỆC SẮP GIAO (thay cho phần hạn và giờ nhắc trong mục Giao việc ở trên)
+Thiếu hạn không phải là thiếu thông tin. ` + WorkDueProposalRules + `
+Với hạn đề xuất, để trống remind_at thì hệ thống tự nhắc trước hạn 30 phút, trong giờ làm việc; người giao không cần nhắc thì remind_at là "none". summary có due_suggested_by_ai=true thì due là hạn đề xuất.`
+
+// AppendProposedDueGuide follows the guide of an agent that assigns work on a
+// channel (or in the app, without one) where AI proposes due times. Otherwise
+// the prompt stays as it was.
+func AppendProposedDueGuide(ctx context.Context, prompt, tenantID, channelID string) string {
+	if !AutoDeadlineOn(ctx, tenantID, channelID) {
+		return prompt
+	}
+	return strings.TrimSpace(prompt) + "\n\n" + workDueGuide
+}

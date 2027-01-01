@@ -78,6 +78,9 @@ type InternalWorkAlertSettings struct {
 	DefaultPersonalZaloGroupID string               `json:"default_personal_zalo_group_id,omitempty"`
 	DefaultStaffID             string               `json:"default_staff_id"`
 	Streams                    []InternalWorkStream `json:"streams"`
+	// AutoDeadline gives work recorded from this channel's chats a due time,
+	// whether or not staff are messaged about it (Enabled).
+	AutoDeadline bool `json:"auto_deadline,omitempty"`
 }
 
 // PersonalGroupIDs lists the distinct personal groups to validate and confirm.
@@ -164,7 +167,8 @@ func NormalizeInternalWorkAlertSettings(raw interface{}) (InternalWorkAlertSetti
 		return nil
 	}
 	for key, dst := range map[string]*bool{"enabled": &out.Enabled, "notify_assignee": &out.NotifyAssignee,
-		"also_group": &out.AlsoGroup, "include_handover": &out.IncludeHandover} {
+		"also_group": &out.AlsoGroup, "include_handover": &out.IncludeHandover,
+		"auto_deadline": &out.AutoDeadline} {
 		if err := readBool(key, dst); err != nil {
 			return out, err
 		}
@@ -423,8 +427,38 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		if st, ok := settings.Stream(key); ok {
 			stream = &st
 		}
+		if settings.AutoDeadline && len(updates) == 0 {
+			saveInternalWorkStream(ctx, work, key) // Its reminders go the same way.
+		}
 	}
 	people, group := planInternalWorkAlert(settings, stream, work)
+	return sendInternalWorkToStaff(ctx, channel, work, internalWorkMessage{people: people, group: group, alsoGroup: settings.AlsoGroup,
+		key: "internal_work:" + work.ID,
+		body: func(_ models.Channel, dest internalWorkAlertTarget) string {
+			return buildInternalWorkAlert(ctx, channel, work, stream, dest.Kind)
+		}}, updates...)
+}
+
+// internalWorkMessage is one message about a work and who may receive it: the
+// first person who can be reached, else the group (or both with alsoGroup).
+type internalWorkMessage struct {
+	people    []internalWorkAlertTarget
+	group     internalWorkAlertTarget
+	alsoGroup bool
+	key       string // transport receipt of a message without a saved update
+	body      func(target models.Channel, dest internalWorkAlertTarget) string
+	// allowed, when set, is asked right before each attempt to send.
+	allowed func(ctx context.Context) error
+}
+
+func sendInternalWorkToStaff(ctx context.Context, channel models.Channel, work models.CustomerCase, message internalWorkMessage, updates ...casework.Result) (delivered, unconfirmed bool) {
+	people, group := message.people, message.group
+	allowed := func() error {
+		if message.allowed == nil {
+			return nil
+		}
+		return message.allowed(ctx)
+	}
 	groupID := group.GroupID
 	if group.PersonalZaloGroupID != "" {
 		groupID = group.PersonalZaloGroupID
@@ -437,6 +471,9 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				if uid := workPeerOnChannel(ctx, channel, dest); uid != "" {
 					target, recipient = channel, uid
 				}
+			}
+			if err := allowed(); err != nil {
+				return err
 			}
 			// Only work DMs can switch accounts. Both attempts share one receipt.
 			if !isGroup && target.ChannelType == "zalo_oa" {
@@ -458,6 +495,9 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 					return err
 				}
 				target, recipient = bot, uid
+				if err := allowed(); err != nil {
+					return err
+				}
 			}
 			if isGroup {
 				err := sendInternalWorkGroupAlert(ctx, work, target, recipient, deliveryKey, body)
@@ -472,8 +512,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 			return err
 		}
 		if len(updates) == 0 {
-			body := buildInternalWorkAlert(ctx, channel, work, stream, dest.Kind)
-			return deliver(body, "internal_work:"+work.ID)
+			return deliver(message.body(target, dest), message.key)
 		}
 		result := updates[0]
 		body := InternalWorkNotice(result)
@@ -535,7 +574,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 			break
 		}
 	}
-	if groupID != "" && (!delivered || settings.AlsoGroup) {
+	if groupID != "" && (!delivered || message.alsoGroup) {
 		// When a saved update is meant to reach both destinations, keep it
 		// pending until the group is also covered. The person's receipt is
 		// checked separately on retry.

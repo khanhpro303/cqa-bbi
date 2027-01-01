@@ -1085,7 +1085,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. due_suggested_by_ai=true là hạn AI đề xuất, chưa ai đặt: khi nói tới hạn đó thì nói rõ như vậy. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao và giờ dự kiến, có thể có hạn, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1093,7 +1093,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao, hạn, giờ dự kiến hay lịch nhắc, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
+   "description": "Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ, việc của cấp dưới và việc bot tự ghi từ chat mà họ phụ trách (chủ đơn vị, quản trị viên xem được tất cả). Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng. Việc có người giao liệt kê trước. due_suggested_by_ai=true là hạn AI đề xuất, chưa ai đặt: khi nói tới hạn đó thì nói rõ như vậy. recorded_from_chat=true là việc bot tự ghi từ chat: không có người giao và giờ dự kiến, có thể có hạn, reported_by là người đã nhắn. Hỏi tiến độ việc đã giao thì truyền source=assigned để số đã xong trên tổng không lẫn việc bot tự ghi. Người nhắn báo xong mà không nói việc nào: chỉ có một việc có người giao đang mở thì là việc đó; việc recorded_from_chat thì hỏi lại đúng việc rồi mới cập nhật. maybe_more=true là danh sách bị cắt bớt: nói còn việc khác, hoặc tra lại với query, assignee, mine, source hay limit lớn hơn.",
    "schema": "09493359cd526321",
    "read_by": [
     "in-app-chat",
@@ -1102,7 +1102,7 @@
   },
   {
    "name": "internal_work_find",
-   "description": "Tra việc nội bộ của nhóm chat này: việc được giao vào nhóm, việc bot tự ghi từ nhóm, việc bot đã báo vào nhóm. Không thấy việc khác, kể cả việc riêng của người nhắn. Kết quả theo giờ địa phương: mã việc (ref), tên việc, người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn. recorded_from_chat=true là việc bot tự ghi từ chat, không có hạn và giờ dự kiến. can_update=false là người nhắn không được cập nhật việc đó. maybe_more=true là danh sách bị cắt bớt.",
+   "description": "Tra việc nội bộ của nhóm chat này: việc được giao vào nhóm, việc bot tự ghi từ nhóm, việc bot đã báo vào nhóm. Không thấy việc khác, kể cả việc riêng của người nhắn. Kết quả theo giờ địa phương: mã việc (ref), tên việc, người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn. due_suggested_by_ai=true là hạn AI đề xuất, chưa ai đặt. recorded_from_chat=true là việc bot tự ghi từ chat, không có giờ dự kiến. can_update=false là người nhắn không được cập nhật việc đó. maybe_more=true là danh sách bị cắt bớt.",
    "schema": "451113c7def11e50",
    "read_by": [
     "internal-work/group"
@@ -1118,7 +1118,7 @@
   },
   {
    "name": "internal_work_guide",
-   "description": "sha256:9ed5d4451796f38c86e2d5eea061b974641c079656e2a12ad3b900f069ee02c6",
+   "description": "sha256:c9baec5e4b1346088e5384194791e33a53a234147347750c03777af48874e1b6",
    "read_by": [
     "prompt/ai-engine"
    ]
@@ -1165,7 +1165,7 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú.",
+   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được trạng thái và ghi chú, không có giờ dự kiến.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1173,7 +1173,7 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được, chỉ gồm trạng thái và ghi chú.",
+   "description": "Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại. Việc bot tự ghi từ chat (recorded_from_chat) thì người phụ trách và quản trị viên cập nhật được trạng thái và ghi chú, không có giờ dự kiến.",
    "schema": "881d26b7c57befa6",
    "read_by": [
     "in-app-chat",
@@ -1182,7 +1182,7 @@
   },
   {
    "name": "internal_work_progress",
-   "description": "Ghi tiến độ một việc của nhóm chat này mà tin nhắn đang trả lời nói tới, theo tin được trích dẫn hoặc mã việc: đang làm, đã xong, giờ dự kiến xong hoặc ghi chú. Việc có người giao: người phụ trách, người giao, quản lý trực tiếp và quản trị viên. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên, chỉ gồm trạng thái và ghi chú. Người khác bị từ chối kèm tên người phụ trách. Việc mà tin nhắn không nói tới, hủy hoặc mở lại việc thì bị từ chối. Người giao được báo lại.",
+   "description": "Ghi tiến độ một việc của nhóm chat này mà tin nhắn đang trả lời nói tới, theo tin được trích dẫn hoặc mã việc: đang làm, đã xong, giờ dự kiến xong hoặc ghi chú. Việc có người giao: người phụ trách, người giao, quản lý trực tiếp và quản trị viên. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên, gồm trạng thái và ghi chú, không có giờ dự kiến. Người khác bị từ chối kèm tên người phụ trách. Việc mà tin nhắn không nói tới, hủy hoặc mở lại việc thì bị từ chối. Người giao được báo lại.",
    "schema": "99d230894da1a01c",
    "read_by": [
     "internal-work/group"
@@ -1190,7 +1190,7 @@
   },
   {
    "name": "internal_work_reminder",
-   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn. Việc bot tự ghi từ chat (recorded_from_chat) không có lịch nhắc.",
+   "description": "Đổi hạn, kênh hoặc lịch nhắc của một việc. Có thể đặt giờ nhắc mới, nhắc ngay một lần hoặc dừng nhắc. Đổi hạn thì chỉ truyền ref và due_at: lịch nhắc và tin báo tới hạn dời theo, AI không đổi lại hạn đó nữa. Việc có người giao: người giao, quản lý trực tiếp của người phụ trách và quản trị viên đổi được hạn và lịch nhắc. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên đổi được hạn; việc này chỉ được nhắc theo hạn, không đặt giờ nhắc riêng được. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
    "read_by": [
     "guide-mapping/private",
     "guide-mapping/public"
@@ -1198,8 +1198,8 @@
   },
   {
    "name": "internal_work_reminder",
-   "description": "Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn. Việc bot tự ghi từ chat (recorded_from_chat) không có lịch nhắc.",
-   "schema": "24d90dbfaeb7402a",
+   "description": "Đổi hạn, kênh hoặc lịch nhắc của một việc. Có thể đặt giờ nhắc mới, nhắc ngay một lần hoặc dừng nhắc. Đổi hạn thì chỉ truyền ref và due_at: lịch nhắc và tin báo tới hạn dời theo, AI không đổi lại hạn đó nữa. Việc có người giao: người giao, quản lý trực tiếp của người phụ trách và quản trị viên đổi được hạn và lịch nhắc. Việc bot tự ghi từ chat (recorded_from_chat): người phụ trách và quản trị viên đổi được hạn; việc này chỉ được nhắc theo hạn, không đặt giờ nhắc riêng được. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
+   "schema": "96f133d8bfad8b29",
    "read_by": [
     "in-app-chat",
     "internal-work"

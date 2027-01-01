@@ -2892,6 +2892,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// without them: a member's turn that Đồng nghiệp serves (dongNghiepMCPScope).
 		if permCtx.VerifiedZaloOAInbox && dongNghiepStaffTurn && agentPlan.Allows(agents.ToolInternalWorkCommit) {
 			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
+			systemPromptToUse = engine.AppendProposedDueGuide(ctx, systemPromptToUse, matchedChannel.TenantID, matchedChannel.ID)
 			systemPromptToUse = engine.AppendQuotedWorkGuide(systemPromptToUse, matchedChannel.TenantID, quotedWorks)
 		} else if staff.Known() && staff.UserID == "" && agentPlan.UsesRule(engine.PromptInternalWorkGuide) &&
 			(verifiedInbox || verifiedCollectedZaloOAInbox(payload, *matchedChannel, zaloCreds, activeSessionID)) {

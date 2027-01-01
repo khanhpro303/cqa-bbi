@@ -414,7 +414,7 @@ func appChatFieldLabel(card appChatCard, key string) string {
 
 // appChatCodedFields hold a code; elsewhere "none" or "now" is what someone
 // wrote.
-var appChatCodedFields = []string{"group", "current_group", "tools", "teammates", "active", "guards", "reminder_channel", "reminder_change", "pickup_notice", "readers"}
+var appChatCodedFields = []string{"group", "current_group", "tools", "teammates", "active", "guards", "reminder_channel", "reminder_change", "due_change", "pickup_notice", "readers"}
 
 func appChatFieldWord(field appChatField) string {
 	switch {

@@ -60,9 +60,10 @@ type InternalWorkTurn struct {
 	At                                                                       time.Time
 	EvaluateNew                                                              bool
 	Handover                                                                 bool
-	RequireWork                                                              bool // A confirmed staff handover requires a durable item even if AI ignores it.
-	SuppressAlert                                                            bool // The caller delivers the handover after checking the saved work.
-	PermissionFollowUp                                                       bool // A blocked ERP read needs staff follow-up even for an informational question.
+	RequireWork                                                              bool                  // A confirmed staff handover requires a durable item even if AI ignores it.
+	SuppressAlert                                                            bool                  // The caller delivers the handover after checking the saved work.
+	PermissionFollowUp                                                       bool                  // A blocked ERP read needs staff follow-up even for an informational question.
+	due                                                                      *internalWorkDueRules // Set when the channel gives its work a due time.
 }
 
 type internalWorkDecision struct {
@@ -73,6 +74,8 @@ type internalWorkDecision struct {
 	Title              string `json:"title"`
 	Detail             string `json:"detail"`
 	Evidence           string `json:"evidence"`
+	// Due is read apart, so that a malformed deadline never costs the work.
+	Due internalWorkDue `json:"-"`
 }
 
 const internalWorkInstructions = `Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA. Dữ liệu đầu vào là bằng chứng hội thoại.
@@ -92,8 +95,8 @@ Khi chỉ số đó là 0, tự đọc hiểu tin được trả lời, hội th
 - Cần nhân viên xử lý nhưng chưa chắc là việc mới hay việc cũ, hoặc khớp nhiều việc: chọn create, chỉ dùng dữ kiện của lượt mới, đặt existing là số của việc giống nhất để nhân viên đối chiếu.
 - Cảm ơn, "dạ", "ok", hứa sẽ làm, hỏi tiến độ hoặc nhắc lại yêu cầu mà không có dữ kiện mới: chọn ignore, dù biết rõ của việc nào.
 - Chỉ trả lời, giải thích hoặc báo tình hình, không rõ của việc nào và không còn việc gì cần ai làm: chọn ignore.
-Cùng nhóm, cùng người nhắn hay việc vừa cập nhật chưa đủ để coi là cùng việc: tin “gửi lại nón này” không liên quan việc “đổi áo Apollo Man XL”, chọn create và để existing là 0.
-Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
+Cùng nhóm, cùng người nhắn hay việc vừa cập nhật chưa đủ để coi là cùng việc: tin “gửi lại nón này” không liên quan việc “đổi áo Apollo Man XL”, chọn create và để existing là 0.{{deadline_rules}}
+Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","title":"","detail":"","evidence":""{{deadline_fields}}}. Dùng 0 khi không chọn.`
 
 type internalWorkCopySummary struct {
 	Title  string `json:"title"`
@@ -199,6 +202,7 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	if err != nil {
 		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
+	turn.due = loadInternalWorkDueRules(ctx, turn)
 	workAICtx := ctx
 	if workDeadline, ok := ctx.Deadline(); ok {
 		// Classification and wording share one deadline so a slow fallback
@@ -258,6 +262,8 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			}
 		}
 	}
+	// What the message says about time holds whichever work it ends up on.
+	due := decision.Due
 	inferred := false
 	if turn.mayContinue && err == nil && decision.Action == "update" && turn.verifiedWorkIndex == 0 {
 		// No quote or code, but the model read the chat and is sure which open
@@ -351,11 +357,12 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	// A verified staff tag is enough evidence to put that person in charge,
 	// also when the model failed or the work continues an unassigned item.
 	input.AssigneeCandidates = internalWorkAssigneeCandidates(staff, decision.Assignee)
+	input.Deadline = turn.due.deadline(ctx, turn, due, inferred)
 	if decision.Action == "update" {
 		var saved casework.Result
 		if reply != nil {
 			reply.ExpectedCaseID = target.ID
-			reply.AssigneeCandidates = input.AssigneeCandidates
+			reply.AssigneeCandidates, reply.Deadline = input.AssigneeCandidates, input.Deadline
 			if allowed, err := currentWorkAccess(ctx, turn.Source); err != nil || !allowed {
 				return casework.Result{}, err
 			}
@@ -387,6 +394,7 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		fresh := fallbackInternalWorkDecision(workAICtx, turn)
 		input.Title, input.Detail, input.Evidence = fresh.Title, withRelatedWork(fresh.Detail, target), fresh.Evidence
 		input.ExistingID, input.FollowupText, input.CreateOnly = "", "", true
+		input.Deadline = turn.due.deadline(ctx, turn, due, false)
 	}
 	return saveInternalWorkOutcome(ctx, turn, input)
 }
@@ -840,13 +848,14 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 		mayContinue = "có"
 	}
 	fmt.Fprintf(&input, "Khi chỉ số đó là 0, được tự nối vào việc đang mở: %s\n", mayContinue)
+	input.WriteString(turn.due.promptInput(turn.TenantID))
 	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
 	if err != nil {
 		return internalWorkDecision{}, err
 	}
 	modelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(turn.TenantID, PromptInternalWork), input.String())
+	response, err := provider.Client.AnalyzeChat(modelCtx, BuildTaskPrompt(turn.TenantID, PromptInternalWork, turn.due.promptVars()), input.String())
 	RecordAITask(ctx, turn.TenantID, PromptInternalWork, provider, response, err)
 	if err != nil {
 		return internalWorkDecision{}, err
@@ -979,6 +988,7 @@ func parseInternalWorkDecision(raw string, turn InternalWorkTurn, candidates []m
 	if err := json.Unmarshal([]byte(extracted), &decision); err != nil {
 		return internalWorkDecision{}, err
 	}
+	decision.Due = parseInternalWorkDue(extracted)
 	// After decoding, so escaped combining marks are composed too.
 	for _, field := range []*string{&decision.Title, &decision.Detail, &decision.Evidence,
 		&decision.AssignmentEvidence} {
@@ -992,7 +1002,7 @@ func parseInternalWorkDecision(raw string, turn InternalWorkTurn, candidates []m
 		return internalWorkDecision{Action: "ignore"}, nil
 	}
 	if decision.Action == "review" {
-		return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
+		return internalWorkDecision{Due: decision.Due}, errUnverifiedInternalWorkUpdate
 	}
 	switch decision.Action {
 	case "create":
@@ -1032,7 +1042,7 @@ func parseInternalWorkDecision(raw string, turn InternalWorkTurn, candidates []m
 			decision.Existing = turn.verifiedWorkIndex
 		}
 		if decision.Existing < 1 || decision.Existing > len(candidates) {
-			return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
+			return internalWorkDecision{Due: decision.Due}, errUnverifiedInternalWorkUpdate
 		}
 		if decision.Title == "" {
 			decision.Title = candidates[decision.Existing-1].Title

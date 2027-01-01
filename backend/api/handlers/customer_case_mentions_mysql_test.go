@@ -17,7 +17,7 @@ func TestGetInternalWorkNamesThePeopleTaggedInItsWordsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{},
 		&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.User{}, &models.Conversation{}, &models.Message{}, &models.ChatSession{},
-		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}, &models.ManagedInternalWork{}); err != nil {
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.AutoMigrate(&models.UserTenant{}); err != nil {

@@ -283,6 +283,11 @@
       :tenant-id="tenantId"
       :can-edit="authStore.canEdit('settings')"
     />
+    <WorkDeadlineSettings
+      v-if="activeTab === 'work-calendar'"
+      :tenant-id="tenantId"
+      :can-edit="authStore.canEdit('settings')"
+    />
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3000">{{ snackText }}</v-snackbar>
   </SectionPage>
@@ -299,6 +304,7 @@ import LinkedAccountManager from '../components/LinkedAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
+import WorkDeadlineSettings from '../components/settings/WorkDeadlineSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'

@@ -176,19 +176,26 @@ func loadInternalWorkCaseDeadlines(conn *gorm.DB, tenantID string, cases []custo
 		ids = append(ids, item.ID)
 	}
 	var deadlines []struct {
-		CaseID string
-		DueAt  *time.Time
+		CaseID, Source, Level, Reason string
+		DueAt                         *time.Time
 	}
-	if err := conn.Model(&models.ManagedInternalWork{}).Select("case_id", "due_at").
-		Where("tenant_id = ? AND case_id IN ? AND due_at IS NOT NULL", tenantID, ids).Find(&deadlines).Error; err != nil {
+	// A card has its due time in one of the two tables, by kind.
+	if err := conn.Raw(`SELECT case_id, due_at, due_source AS source, due_level AS level, due_reason AS reason
+			FROM managed_internal_works WHERE tenant_id = ? AND case_id IN ?
+		UNION ALL SELECT case_id, due_at, source, level, reason
+			FROM internal_work_deadlines WHERE tenant_id = ? AND case_id IN ?`, tenantID, ids, tenantID, ids).
+		Scan(&deadlines).Error; err != nil {
 		return err
 	}
-	byCase := make(map[string]*time.Time, len(deadlines))
-	for _, deadline := range deadlines {
-		byCase[deadline.CaseID] = deadline.DueAt
+	byCase := make(map[string]int, len(deadlines))
+	for i, deadline := range deadlines {
+		byCase[deadline.CaseID] = i
 	}
 	for i := range cases {
-		cases[i].DueAt = byCase[cases[i].ID]
+		if at, ok := byCase[cases[i].ID]; ok {
+			found := deadlines[at]
+			cases[i].DueAt, cases[i].DueSource, cases[i].DueLevel, cases[i].DueReason = found.DueAt, found.Source, found.Level, found.Reason
+		}
 	}
 	return nil
 }
@@ -218,6 +225,12 @@ func GetCustomerCase(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
 		return
+	}
+	if cc.CaseKind == casework.Kind {
+		if err := loadInternalWorkCaseDeadlines(conn, tenantID, cases); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
+			return
+		}
 	}
 	// The newest 500 events, shown oldest first.
 	var events []models.CustomerCaseEvent
@@ -269,6 +282,12 @@ type caseUpdateRequest struct {
 	ComplaintDueAt      *string `json:"complaint_due_at"`
 	Resolution          *string `json:"resolution"`
 	Note                string  `json:"note"`
+	// DueAt changes the due time of work a bot recorded, alone: RFC 3339, or
+	// empty to remove it.
+	DueAt *string `json:"due_at"`
+	// SeenDueAt is the due time the person was changing (empty: none): another
+	// one saved meanwhile answers 409.
+	SeenDueAt *string `json:"seen_due_at"`
 }
 
 // UpdateCustomerCase changes a case's status, assignee, what the bot may
@@ -289,6 +308,10 @@ func UpdateCustomerCase(c *gin.Context) {
 	}
 	if cc.CaseKind == casework.Kind && cc.WorkSource == casework.ManagedWorkSource {
 		c.JSON(http.StatusConflict, gin.H{"error": "managed_work_version_required"})
+		return
+	}
+	if req.DueAt != nil {
+		changeRecordedWorkDue(c, cc, req)
 		return
 	}
 	if cc.CaseKind == casework.Kind && !middleware.IsTenantManager(c) &&
@@ -486,6 +509,11 @@ func UpdateCustomerCase(c *gin.Context) {
 		if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND id = ?", tenantID, cc.ID).Updates(updates).Error; err != nil {
 			return err
 		}
+		if status, ok := updates["status"].(string); ok && cc.CaseKind == casework.Kind {
+			if err := casework.StatusChangedTx(tx, tenantID, cc.ID, status, now); err != nil {
+				return err
+			}
+		}
 		for _, e := range events {
 			if err := customercases.AddEventTx(tx, cc, e.Kind, actor, e.Text); err != nil {
 				return err
@@ -519,6 +547,11 @@ func UpdateCustomerCase(c *gin.Context) {
 		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, updated.ChannelID).First(&channel).Error
 	}
 	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{updated}, []complaintChannel{channel}); err == nil && len(views) == 1 {
+		if updated.CaseKind == casework.Kind {
+			if err := loadInternalWorkCaseDeadlines(conn, tenantID, views); err != nil {
+				log.Printf("[cases] due time of work %s: %v", updated.ID, err)
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{"case": views[0]})
 		return
 	}

@@ -555,6 +555,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/settings", handlers.SaveSetting)
 			tenant.GET("/settings/work-calendar", middleware.RequirePermission("settings", "r"), handlers.GetWorkCalendar)
 			tenant.PUT("/settings/work-calendar", middleware.RequirePermission("settings", "w"), handlers.SaveWorkCalendar)
+			tenant.GET("/settings/work-deadlines", middleware.RequirePermission("settings", "r"), handlers.GetWorkDeadlines)
+			tenant.PUT("/settings/work-deadlines", middleware.RequirePermission("settings", "w"), handlers.SaveWorkDeadlines)
 			tenant.GET("/settings/delivery-geography", middleware.RequirePermission("settings", "r"), handlers.GetDeliveryGeography)
 			tenant.PUT("/settings/delivery-geography", middleware.RequirePermission("settings", "w"), handlers.SaveDeliveryGeography)
 			tenant.GET("/settings/sepay", middleware.RequirePermission("settings", "r"), handlers.GetSePaySettings(cfg))
@@ -754,6 +756,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			managedWork.GET("", handlers.ListManagedInternalWork)
 			managedWork.GET("/options", handlers.ManagedInternalWorkOptions)
 			managedWork.POST("", middleware.RateLimit(20), handlers.CreateManagedInternalWork)
+			managedWork.POST("/suggest-due", middleware.RateLimit(20), handlers.SuggestManagedInternalWorkDue)
 			managedWork.PATCH("/:caseId", middleware.RateLimit(60), handlers.UpdateManagedInternalWork)
 			managedWork.PUT("/:caseId/reminder", middleware.RateLimit(12), handlers.SaveManagedInternalWorkReminder)
 			// Kanban board lists and card placement; work status stays the source of truth.

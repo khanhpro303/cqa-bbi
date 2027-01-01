@@ -206,6 +206,7 @@ type groupWorkBrief struct {
 	Recorded  bool   `json:"recorded_from_chat,omitempty"`
 	Status    string `json:"status"`
 	Due       string `json:"due,omitempty"`
+	DueByAI   bool   `json:"due_suggested_by_ai,omitempty"`
 	ETA       string `json:"eta,omitempty"`
 	Overdue   bool   `json:"overdue,omitempty"`
 	CanUpdate bool   `json:"can_update"`
@@ -219,7 +220,7 @@ func groupWorkBriefs(tenantID string, items []casework.ManagedWorkView, now time
 			done++
 		}
 		brief := groupWorkBrief{Ref: item.DisplayRef(), Title: item.Title, Assignee: item.AssigneeName, Recorded: item.Recorded(),
-			Status: dongNghiepStatusLabels[item.Status], Due: dongNghiepToolTime(item.DueAt, tenantID), CanUpdate: item.CanProgress}
+			Status: dongNghiepStatusLabels[item.Status], Due: dongNghiepToolTime(item.DueAt, tenantID), DueByAI: dueSuggestedByAI(item), CanUpdate: item.CanProgress}
 		if item.Status == "open" || item.Status == "in_progress" {
 			brief.ETA, brief.Overdue = dongNghiepToolTime(item.ETA, tenantID), item.DueAt != nil && item.DueAt.Before(now)
 		}

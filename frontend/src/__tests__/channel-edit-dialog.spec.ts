@@ -464,7 +464,7 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
       personal_zalo_handover_group_id: '',
       complaint_cases: true,
       internal_work_alerts: {
-        enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+        enabled: true, auto_deadline: false, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: 'staff',
         streams: [{ key: 'kho', name: 'Kho', description: '', group_id: '', personal_zalo_group_id: '', staff_id: '' }],
       },
@@ -605,7 +605,7 @@ it('offers approved personal Zalo groups for internal work even when CRM groups 
 
   expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
     internal_work_alerts: {
-      enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+      enabled: true, auto_deadline: false, notify_assignee: true, also_group: false, include_handover: false,
       default_group_id: '', default_personal_zalo_group_id: '123', default_staff_id: '',
       streams: [{
         key: 'warehouse', name: 'Warehouse', description: '', group_id: '', personal_zalo_group_id: '456', staff_id: '',

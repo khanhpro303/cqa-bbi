@@ -19,7 +19,7 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 	connectMySQL(t)
 	if err := db.DB.AutoMigrate(&models.User{}, &models.Tenant{}, &models.UserTenant{}, &models.Channel{}, &models.ZaloWhitelist{},
 		&models.InternalWorkStaffProfile{}, &models.InternalWorkAssignmentGrant{}, &models.InternalWorkBatch{},
-		&models.ManagedInternalWork{}, &models.InternalWorkAttachment{}, &models.InternalWorkReminderSchedule{},
+		&models.ManagedInternalWork{}, &models.InternalWorkDeadline{}, &models.InternalWorkAttachment{}, &models.InternalWorkReminderSchedule{},
 		&models.InternalWorkReminderDelivery{}, &models.InternalWorkManagerReport{},
 		&models.InternalWorkBoardList{}, &models.InternalWorkBoardRank{}); err != nil {
 		t.Fatal(err)

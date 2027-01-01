@@ -54,6 +54,9 @@ type Input struct {
 	CreateOnly bool
 	// A bot follow-up appends this delta and leaves staff-edited summary fields intact.
 	FollowupText string
+	// Deadline is what the bot read or chose for the work; nil keeps the work
+	// without one, as when the channel does not use automatic deadlines.
+	Deadline *RecordedDeadline
 }
 
 type Result struct {
@@ -207,6 +210,9 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 			if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
 				return err
 			}
+			if err := followupDeadline(tx, current, input.Deadline, input.Source, input.At); err != nil {
+				return err
+			}
 			return tx.Where("id = ?", current.ID).First(&outcome.Work).Error
 		}
 		if errors.Is(findErr, gorm.ErrRecordNotFound) && input.ExistingID != "" && input.FollowupText != "" {
@@ -240,8 +246,10 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 		if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
 			return err
 		}
-		outcome.Event, err = addEvent(tx, current, input, "opened")
-		return err
+		if outcome.Event, err = addEvent(tx, current, input, "opened"); err != nil {
+			return err
+		}
+		return openingDeadline(tx, current, input.Deadline, input.At)
 	})
 	if err != nil {
 		return Result{}, err

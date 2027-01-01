@@ -14,6 +14,8 @@ export interface InternalWorkStream {
 
 export interface InternalWorkAlertSettings {
   enabled: boolean
+  /** AI gives work a due time when nobody states one; works without alerts too. */
+  auto_deadline: boolean
   notify_assignee: boolean
   also_group: boolean
   include_handover: boolean
@@ -31,6 +33,7 @@ export function readInternalWorkAlertSettings(raw: unknown): InternalWorkAlertSe
   const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
   return {
     enabled: value.enabled === true,
+    auto_deadline: value.auto_deadline === true,
     notify_assignee: value.notify_assignee !== false,
     also_group: value.also_group === true,
     include_handover: value.include_handover === true,
@@ -60,6 +63,7 @@ export function normalizeInternalWorkAlertSettings(settings: InternalWorkAlertSe
   const defaultPersonalGroupID = settings.default_personal_zalo_group_id || ''
   return {
     enabled: settings.enabled,
+    auto_deadline: settings.auto_deadline,
     notify_assignee: settings.notify_assignee,
     also_group: settings.also_group,
     include_handover: settings.include_handover,

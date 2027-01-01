@@ -1,5 +1,14 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · AI tự đặt hạn cho việc nội bộ
+
+- **Việc không ai nói hạn vẫn có hạn**: AI chọn mức gấp, hệ thống tính giờ theo [lịch làm việc](/usage/general-settings#lich-lam-viec). Áp dụng cho việc bot ghi từ chat, việc giao qua Đồng nghiệp, Hỏi CQA, Telegram và nút **Gợi ý hạn** ở form Tạo việc. Hạn có nhãn **AI đề xuất** kèm lý do.
+- **[Đổi hạn sau khi tạo](/usage/internal-work#han-ai-de-xuat)** ngay trên thẻ, trong chi tiết việc hoặc nhắn qua chat. Lịch nhắc và tin báo tới hạn dời theo. Hạn nhân viên đã sửa thì AI không đổi lại.
+- **[Nhắc hạn việc bot ghi từ chat](/admin/staff-alerts#nhac-han-viec)**: trước 30 phút, đúng hạn, rồi tối đa 3 đầu ngày làm việc, chỉ trong giờ làm việc.
+- **Mặc định tắt**. Bật ở từng kênh: **Việc nội bộ → AI tự đặt hạn cho việc nội bộ**. Sửa thời lượng từng mức ở **Công ty → Lịch làm việc**. Riêng đổi hạn bằng tay dùng được ngay, không cần bật.
+- Đơn vị đã sửa prompt hay mô tả công cụ việc nội bộ thì bản đang dùng giữ nguyên. Mở AI Engines để xem phần mặc định vừa đổi.
+- Bot trả lời khách không đổi, khách không thấy hạn nội bộ. Không có quyền mới.
+
 ## 01/01/2027 · Đối chiếu việc trùng ngay trên thẻ, module Quản trị
 
 - **[Mã việc có thể trùng](/usage/internal-work)** nay bấm được. Rê chuột để xem nhanh việc kia, bấm để mở. Trên điện thoại thì chạm vào mã rồi bấm **Mở việc này**. Có ở cả thẻ trên bảng Kanban và trong chi tiết việc.

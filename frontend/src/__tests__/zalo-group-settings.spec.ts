@@ -183,7 +183,7 @@ describe('unanswered questions and internal work alerts', () => {
     })
     expect(zaloGroupSettingsPatch(settings, original)).toEqual({
       internal_work_alerts: {
-        enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+        enabled: true, auto_deadline: false, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: '',
         streams: [
           { key: 'kho', name: 'Kho', description: '', group_id: 'g-kho', personal_zalo_group_id: '', staff_id: '' },

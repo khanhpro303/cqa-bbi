@@ -20,6 +20,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 	"gorm.io/gorm"
 )
 
@@ -107,6 +109,7 @@ type dongNghiepPlan struct {
 	DueAt                     *time.Time                                  `json:"due_at,omitempty"`
 	RemindAt                  *time.Time                                  `json:"remind_at,omitempty"`
 	EveryMinutes              int                                         `json:"every_minutes,omitempty"`
+	Due                       workDueOrigin                               `json:"due_origin,omitzero"`
 	GroupName                 string                                      `json:"group_name,omitempty"`
 	DeliveryGroupID           string                                      `json:"delivery_group_id,omitempty"`
 	DeliveryGroupZaloID       string                                      `json:"delivery_group_zalo_id,omitempty"`
@@ -128,6 +131,8 @@ type dongNghiepPlanInput struct {
 	Title           string
 	Detail          string
 	DueAt           string
+	DueLevel        string // without DueAt: how urgent the agent finds the work
+	DueReason       string
 	RemindAt        string
 	EveryMinutes    int
 	Files           []string
@@ -411,6 +416,11 @@ func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dong
 	} else if plan.DueAt != nil && !plan.DueAt.After(now) {
 		problems = append(problems, dongNghiepProblem("due_at_passed"))
 	}
+	proposeDue := engine.AutoDeadlineOn(ctx, tenantID, sourceChannel.ID)
+	noReminder := proposeDue && declinesReminder(input.RemindAt)
+	if noReminder {
+		input.RemindAt = ""
+	}
 	if plan.RemindAt, err = parseDongNghiepToolTime(input.RemindAt, tenantID); err != nil {
 		problems = append(problems, dongNghiepProblem("invalid_remind_at", "format", "YYYY-MM-DD HH:MM"))
 	} else {
@@ -427,6 +437,10 @@ func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dong
 	}
 	if plan.EveryMinutes != 0 && (plan.EveryMinutes < 60 || plan.EveryMinutes > 7*24*60) {
 		problems = append(problems, dongNghiepProblem("invalid_remind_every_minutes", "min", 60, "max", 7*24*60))
+	}
+	if len(problems) == 0 {
+		plan.DueAt, plan.RemindAt, plan.Due = proposeWorkDue(ctx, tenantID, workDueRequest{on: proposeDue, due: plan.DueAt, remind: plan.RemindAt,
+			every: plan.EveryMinutes, noReminder: noReminder, level: input.DueLevel, reason: input.DueReason, now: now})
 	}
 
 	files := map[string]dongNghiepInboxFile{}
@@ -530,6 +544,7 @@ func dongNghiepPlanSummary(plan dongNghiepPlan, tenantID string) gin.H {
 	if plan.DueAt != nil {
 		summary["due"] = dongNghiepToolTime(plan.DueAt, tenantID)
 	}
+	plan.Due.describe(summary)
 	if plan.RemindAt != nil {
 		summary["remind_at"] = dongNghiepToolTime(plan.RemindAt, tenantID)
 	}
@@ -741,7 +756,9 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 		return nil, dongNghiepToolError{code: "confirmation_unavailable"}
 	case caller.turnID == plan.TurnID:
 		return nil, dongNghiepToolError{code: "confirm_in_a_later_message"}
-	case plan.DueAt != nil && !plan.DueAt.After(now):
+	}
+	moved := plan.Due.refresh(ctx, tenantID, now, &plan.DueAt, &plan.RemindAt)
+	if plan.DueAt != nil && !plan.DueAt.After(now) {
 		return nil, dongNghiepToolError{code: "due_at_passed"}
 	}
 	remindAt, every := plan.RemindAt, plan.EveryMinutes
@@ -761,7 +778,8 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 		TenantID: tenantID, CreatorUserID: caller.userID, SourceChannelID: caller.scope.channel.ID,
 		SourceThreadType: personalZaloThreadUser, SourceThreadID: caller.sender, SourceMessageID: caller.turnID,
 		IdempotencyKey: key, Title: plan.Title, Detail: plan.Detail, Evidence: plan.Detail,
-		DueAt: plan.DueAt, RemindAt: remindAt, ReminderEveryMinutes: every,
+		DueAt: plan.DueAt, DueSource: plan.Due.Source, DueLevel: plan.Due.Level, DueReason: plan.Due.Reason,
+		RemindAt: remindAt, ReminderEveryMinutes: every,
 		AssigneeWhitelistIDs: plan.AssigneeWhitelistIDs, ExpectedWhitelistUsers: plan.ExpectedWhitelistUsers,
 		Attachments: plan.Attachments, At: now, DeliveryGroupID: plan.DeliveryGroupID,
 		ExpectedDeliveryGroupZaloID: plan.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: plan.DeliveryGroupOAID,
@@ -793,7 +811,11 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 	case err != nil:
 		return nil, err
 	}
-	return dongNghiepCommitResult(created, plan, remindAt, tenantID), nil
+	result := dongNghiepCommitResult(created, plan, remindAt, tenantID)
+	if moved {
+		result["due_moved_since_plan"] = true // the proposed time had passed
+	}
+	return result, nil
 }
 
 // openDongNghiepPlan answers a commit that does not name the waiting plan. The
@@ -821,7 +843,8 @@ func (c dongNghiepCaller) created(ctx context.Context) (casework.ManagedBatchRes
 }
 
 // sameWork reports whether created is this plan's work: the same title and
-// deadline for the same people.
+// deadline for the same people. A time AI proposed moves with the clock between
+// two runs: its level says whether it is the same.
 func (p dongNghiepPlan) sameWork(created casework.ManagedBatchResult) bool {
 	if len(created.Work) == 0 || len(created.Work) != len(p.ExpectedWhitelistUsers) {
 		return false
@@ -831,8 +854,9 @@ func (p dongNghiepPlan) sameWork(created casework.ManagedBatchResult) bool {
 		assigned[userID] = true
 	}
 	for _, item := range created.Work {
+		sameLevel := p.Due.Source == workdeadline.SourceAI && item.DueSource == p.Due.Source && item.DueLevel == p.Due.Level
 		if !assigned[item.AssigneeID] || !strings.EqualFold(item.Title, p.Title) || (item.DueAt == nil) != (p.DueAt == nil) ||
-			(p.DueAt != nil && !item.DueAt.Equal(*p.DueAt)) {
+			(p.DueAt != nil && !sameLevel && !item.DueAt.Equal(*p.DueAt)) {
 			return false
 		}
 	}
@@ -900,10 +924,10 @@ func recordedWorkTakes(item casework.ManagedWorkView, eta, reminder bool) error 
 		return nil
 	case eta:
 		return dongNghiepToolError{code: "recorded_work_has_no_eta", details: gin.H{
-			"message": "Việc bot tự ghi từ chat chỉ có trạng thái và ghi chú, không có giờ dự kiến xong. Chưa ghi gì. Gọi lại không kèm eta và ghi giờ hẹn vào note."}}
+			"message": "Việc bot tự ghi từ chat không có giờ dự kiến xong. Chưa ghi gì. Gọi lại không kèm eta và ghi giờ hẹn vào note."}}
 	case reminder:
 		return dongNghiepToolError{code: "recorded_work_has_no_reminder", details: gin.H{
-			"message": "Việc bot tự ghi từ chat không có hạn và lịch nhắc nên không đặt nhắc được: nói rõ như vậy. Người nhắn có quyền giao việc và muốn được nhắc thì soạn một việc giao mới có giờ nhắc."}}
+			"message": "Việc bot tự ghi từ chat chỉ được nhắc theo hạn, không đặt giờ nhắc hay kênh nhắc riêng được. Chưa đổi gì. Muốn đổi lúc nhắc thì đổi hạn: gọi lại chỉ với due_at; bỏ hạn thì due_at là none."}}
 	}
 	return nil
 }
@@ -979,6 +1003,60 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 		return nil, err
 	}
 	result := gin.H{"updated": brief["items"], "assigner_notified": !updated.Recorded() && updated.CreatorUserID != caller.userID}
+	if already {
+		result["already_updated"] = true
+	}
+	return result, nil
+}
+
+// changeDongNghiepDue sets or removes the due time of a card, assigned (the
+// assigner or a manager) or recorded (the person in charge or a manager). Its
+// reminders move with it.
+func changeDongNghiepDue(ctx context.Context, caller dongNghiepCaller, ref, dueAt string) (gin.H, error) {
+	now := dongNghiepClock()
+	tenantID := caller.scope.channel.TenantID
+	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
+		return nil, err
+	}
+	due, err := parseWorkDueChange(dueAt, tenantID, now)
+	if err != nil {
+		return nil, err
+	}
+	var updated casework.ManagedWorkView
+	var receipt string
+	var already bool
+	for attempt := 0; attempt < 2; attempt++ {
+		item, err := findDongNghiepRef(ctx, caller, ref)
+		if err != nil {
+			return nil, err
+		}
+		receipt = caller.writeReceipt(agents.ToolInternalWorkReminder, item.ID, "due_at", due)
+		if already, err = caller.wrote(ctx, receipt); err != nil {
+			return nil, err
+		}
+		if already {
+			updated = item
+			break
+		}
+		if err := mayChangeWorkDue(item); err != nil {
+			return nil, err
+		}
+		updated, err = engine.ChangeWorkDeadline(ctx, casework.DeadlineChange{TenantID: tenantID, UserID: caller.userID, CaseID: item.ID,
+			Version: item.Revision(), DueAt: due, At: now, Confirm: func(tx *gorm.DB) error { return caller.confirm(tx, now) }})
+		if errors.Is(err, casework.ErrManagedConflict) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		break
+	}
+	caller.noteWrite(ctx, receipt)
+	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
+	if err != nil {
+		return nil, err
+	}
+	result := gin.H{"updated": brief["items"], "due_removed": due == nil}
 	if already {
 		result["already_updated"] = true
 	}

@@ -603,7 +603,7 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 	name := a.personName(ctx, t.person)
 	role := map[string]string{"owner": "chủ tài khoản", "admin": "quản trị viên"}[t.person.role]
 	parts := []string{fmt.Sprintf("NGƯỜI ĐANG CHAT\n- %s, %s của công ty trong ứng dụng.", engine.UntrustedText(name), cmp.Or(role, "thành viên")),
-		engine.AppendInternalWorkGuide("", t.person.tenantID, name, time.Now())}
+		engine.AppendProposedDueGuide(ctx, engine.AppendInternalWorkGuide("", t.person.tenantID, name, time.Now()), t.person.tenantID, "")}
 	if slices.Contains(scope.AgentTools, agents.ToolMyAssistants) {
 		// The block knows an unconfirmed Zalo chat by its empty ID. Here
 		// the member is signed in, and no Zalo chat reported anything.

@@ -602,7 +602,7 @@ func runAppChatAssistant(ctx context.Context, person workspacePerson, action mod
 var appChatActionNames = map[string]string{
 	"draft_order_create": "tạo đơn hàng", "draft_order_update": "sửa đơn hàng", "draft_order_cancel": "hủy đơn hàng",
 	agents.ToolAssignShipment: "gắn vận đơn", agents.ToolInternalWorkPlan: "giao việc nội bộ",
-	agents.ToolInternalWorkProgress: "cập nhật việc nội bộ", agents.ToolInternalWorkReminder: "đổi lịch nhắc việc",
+	agents.ToolInternalWorkProgress: "cập nhật việc nội bộ", agents.ToolInternalWorkReminder: "đổi hạn hoặc lịch nhắc việc",
 	agents.ToolRemember: "lưu ghi nhớ", agents.ToolForgetMemory: "bỏ ghi nhớ",
 	agents.ToolSaveMyAssistant: "lưu trợ lý riêng", agents.ToolMyAssistantWork: "việc của trợ lý riêng",
 	agents.ToolGiveAgentWork: "giao việc cho agent của công ty", agents.ToolAppDo: "thao tác trong ứng dụng",

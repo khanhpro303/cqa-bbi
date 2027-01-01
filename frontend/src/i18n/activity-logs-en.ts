@@ -325,6 +325,7 @@ export default {
   al_ev_service_quality_resolved: 'Marked a conversation as handled',
   al_ev_settings_delivery_geography_saved: 'Saved delivery areas',
   al_ev_settings_work_calendar_saved: 'Saved the work calendar',
+  al_ev_settings_work_deadlines_saved: 'Saved the due times of internal work by level',
   al_ev_user_login: 'Signed in',
   al_ev_user_login_google: 'Signed in with Google',
   al_ev_user_login_facebook: 'Signed in with Facebook',

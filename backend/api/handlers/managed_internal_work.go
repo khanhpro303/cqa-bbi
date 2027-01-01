@@ -16,6 +16,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 	"gorm.io/gorm"
 )
 
@@ -74,7 +76,7 @@ func ManagedInternalWorkOptions(c *gin.Context) {
 		writeManagedWorkError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": managedEmployeesWithAvatars(c, scope.TenantID, employees), "groups": groups, "reminder_channels": channels})
+	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "can_suggest_due": len(employees) > 0 && engine.AutoDeadlineOn(c.Request.Context(), scope.TenantID, ""), "employees": managedEmployeesWithAvatars(c, scope.TenantID, employees), "groups": groups, "reminder_channels": channels})
 }
 
 type managedEmployeeOption struct {
@@ -188,6 +190,14 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	if err != nil {
 		return input, err
 	}
+	dueSource, dueLevel, dueReason := value("due_source"), value("due_level"), value("due_reason")
+	if dueSource != workdeadline.SourceAI {
+		// A time in the form was picked by the person who sends it.
+		dueSource, dueLevel, dueReason = "", "", ""
+		if due != nil {
+			dueSource = workdeadline.SourceStaff
+		}
+	}
 	remind, err := optionalManagedTime(value("reminder_at"))
 	if err != nil {
 		return input, err
@@ -202,7 +212,7 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	return casework.ManagedCreateInput{
 		TenantID: scope.TenantID, CreatorUserID: scope.UserID, IdempotencyKey: "web:" + requestID,
 		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"], DeliveryGroupID: value("delivery_group_id"),
-		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval, ReminderChannelID: value("reminder_channel_id"), AssignmentChannelID: value("assignment_channel_id"),
+		DueAt: due, DueSource: dueSource, DueLevel: dueLevel, DueReason: dueReason, RemindAt: remind, ReminderEveryMinutes: interval, ReminderChannelID: value("reminder_channel_id"), AssignmentChannelID: value("assignment_channel_id"),
 		BoardListID: value("board_list_id"),
 	}, nil
 }
@@ -248,6 +258,7 @@ func UpdateManagedInternalWork(c *gin.Context) {
 		ETA      *time.Time `json:"eta"`
 		Note     string     `json:"note"`
 		Position *int64     `json:"position"`
+		DueAt    *string    `json:"due_at"` // alone: RFC 3339, or empty to remove it
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -255,6 +266,16 @@ func UpdateManagedInternalWork(c *gin.Context) {
 		return
 	}
 	scope := managedWorkScope(c)
+	if request.DueAt != nil {
+		if request.Version == 0 || request.Status != "" || request.ETA != nil || request.Note != "" || request.Position != nil {
+			writeManagedWorkError(c, casework.ErrManagedInvalid)
+			return
+		}
+		if item, ok := changeWorkDue(c, c.Param("caseId"), *request.DueAt, request.Version, nil); ok {
+			c.JSON(http.StatusOK, gin.H{"item": item})
+		}
+		return
+	}
 	item, err := casework.UpdateManagedProgress(c.Request.Context(), casework.ManagedProgressInput{
 		TenantID: scope.TenantID, UserID: scope.UserID, CaseID: c.Param("caseId"),
 		Version: request.Version, Status: request.Status, ETA: request.ETA, Note: request.Note, Position: request.Position,

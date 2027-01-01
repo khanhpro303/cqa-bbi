@@ -26,6 +26,9 @@ func ChangeWorkStatusTx(tx *gorm.DB, work models.CustomerCase, status, actorName
 	if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND id = ?", work.TenantID, work.ID).Updates(updates).Error; err != nil {
 		return err
 	}
+	if err := casework.StatusChangedTx(tx, work.TenantID, work.ID, status, at); err != nil {
+		return err
+	}
 	return AddEventTx(tx, work, "status", actorName, fmt.Sprintf("%s → %s", StatusLabel(work.Status), StatusLabel(status)))
 }
 

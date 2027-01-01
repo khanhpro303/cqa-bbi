@@ -10,6 +10,7 @@ Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân
 | AI bị lỗi | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định, thêm Telegram/email nếu có | Nhóm Zalo › Khi AI bị lỗi | Bật |
 | Vấn đề nghiêm trọng khi tóm tắt phiên chat | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định | Nhóm Zalo › Gửi cảnh báo vấn đề từ tóm tắt phiên | Bật |
 | Việc nội bộ mới | Người phụ trách, nhân viên của luồng, hoặc nhóm của luồng | Việc nội bộ › Báo việc nội bộ mới | Tắt |
+| [Việc nội bộ sắp tới hạn, tới hạn, quá hạn](#nhac-han-viec) | Người phụ trách, chưa có thì như tin việc mới | Việc nội bộ › AI tự đặt hạn cho việc nội bộ | Tắt |
 | Bản nháp Internbot | Nhóm giám thị | Chung › Internbot | Theo cài đặt Internbot |
 | [AI giữ lại tin tự động gửi khách](./agent-memory-permissions.md#ai-da-chan) | Nhóm bàn giao, không có nhóm thì nơi chuyển tiếp mặc định | Dùng chung cài đặt bàn giao, chưa đặt thì chỉ xem được ở tab AI đã chặn | Bật |
 | Chiến dịch gửi lỗi | Nhóm cảnh báo chiến dịch | Nhóm Zalo › Cảnh báo chiến dịch | Tắt |
@@ -70,6 +71,20 @@ Mỗi kênh cấu hình tối đa 12 luồng. Mỗi luồng chọn một nhân v
 - *Báo cả việc bot chuyển cho nhân viên*: việc sinh ra khi bot chuyển khách cho nhân viên đã được báo vào nhóm bàn giao, nên mặc định không báo lại ở đây.
 
 Mỗi việc chỉ báo một lần (ghi vào `last_alert_at` của việc). Nếu chắc chắn gửi thất bại, hệ thống bỏ đánh dấu để có thể thử lại. Nếu Zalo chưa xác nhận kết quả, hệ thống giữ đánh dấu để tránh báo trùng hoặc chuyển nhầm sang người khác. Tin không bao giờ gửi ngược vào chính nhóm chat sinh ra việc. Mọi lần gửi được ghi vào nhật ký thông báo với nguồn `internal_work`.
+
+### AI tự đặt hạn và nhắc hạn {#nhac-han-viec}
+
+Công tắc **AI tự đặt hạn cho việc nội bộ** nằm ngay dưới *Báo việc nội bộ mới*, riêng từng kênh, mặc định tắt. Khi bật, việc bot ghi từ chat trên kênh đó có [hạn theo mức gấp](/usage/internal-work#han-ai-de-xuat). Có ít nhất một kênh bật thì Hỏi CQA, bot Telegram của nhân viên và nút **Gợi ý hạn** ở form Tạo việc cũng đề xuất hạn. Đồng nghiệp trên Zalo theo công tắc của chính kênh đang chat.
+
+Việc bot ghi từ chat được nhắc như sau:
+
+- Trước hạn 30 phút, đúng hạn, rồi đầu mỗi ngày làm việc, tối đa 3 lần sau hạn. Chỉ gửi trong giờ làm việc; rơi ngoài giờ thì dời sang đầu ngày làm việc kế tiếp.
+- Người phụ trách nhận tin. Việc chưa có người phụ trách thì nhắn theo luồng như tin việc mới; AI chọn luồng một lần rồi dùng lại.
+- Tin ghi rõ khi đó là hạn AI đề xuất và cách đổi hạn. Sửa nội dung ở mẫu tin **Việc bot tự ghi: tin nhắc hạn** trong **AI Engines → Prompt cho các tác vụ AI → Việc nội bộ**.
+- Việc xong, hủy hoặc bị xóa thì dừng nhắc. Mở lại thì nhắc tiếp theo hạn còn lại. Đổi hạn thì lịch nhắc dời theo, không gửi lại tin của hạn cũ.
+- Kênh không bật *Báo việc nội bộ mới* thì việc vẫn có hạn nhưng không ai nhận tin. Việc bot chuyển cho nhân viên chỉ được nhắc khi bật thêm *Báo cả việc bot chuyển cho nhân viên*. Internbot không tự nhắn trước cho ai.
+
+Việc được giao giữ lịch nhắc và tin báo tới hạn riêng của nó, xem [Đồng nghiệp](./dong-nghiep.md).
 
 ### Trả lời tin báo việc trên Zalo {#tra-loi-tin-bao-viec}
 

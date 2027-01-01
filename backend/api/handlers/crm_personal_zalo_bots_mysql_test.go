@@ -26,7 +26,7 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		&models.CRMGroupCustomer{}, &models.CRMGroupZaloMember{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{},
 		&models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{},
 		&models.Conversation{}, &models.ChatSession{}, &models.OrderCart{}, &models.OrderAction{}, &models.Campaign{}, &models.CampaignSegment{},
-		&models.Job{}, &models.CustomerCase{}, &models.ManagedInternalWork{}, &models.InternalWorkReminderSchedule{},
+		&models.Job{}, &models.CustomerCase{}, &models.ManagedInternalWork{}, &models.InternalWorkDeadline{}, &models.InternalWorkReminderSchedule{},
 		&models.CampaignFollowUpDelivery{}, &models.DropshipShipment{}, &models.CloudifyOrderConfirmation{}, &models.CRMGroupOwner{},
 		&models.ERPEndpoint{}, &models.ERPGroupRateLimit{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)

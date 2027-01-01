@@ -144,6 +144,7 @@
                 @open="openDetail(item)"
                 @open-related="openRelated"
                 @related-failed="showSnack($event, 'error')"
+                @due-saved="dueSaved"
                 @move-to="listId => moveToList(item, listId)"
                 @move-up="shiftCard(item, list, -1)"
                 @move-down="shiftCard(item, list, 1)"
@@ -208,7 +209,11 @@
             :items="assignmentChannelOptions" label="Kênh giao việc" data-testid="managed-work-create-assignment-channel" />
           <ChannelSelect v-if="reminderChannelOptions.length > 1" v-model="draft.reminderChannelId" :items="reminderChannelOptions"
             label="Nhắc nhân viên qua" hint="Chọn một tài khoản để nhắc riêng từng người." persistent-hint data-testid="managed-work-create-reminder-channel" />
-          <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" /></v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
+          <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" hide-details="auto" data-testid="managed-work-create-due" />
+            <v-btn v-if="options.can_suggest_due && !draft.dueAt" variant="tonal" size="small" color="primary" prepend-icon="mdi-creation-outline" class="mt-2" :loading="suggestingDue"
+              :disabled="!draft.title.trim()" data-testid="managed-work-suggest-due" @click="suggestDue">{{ $t('iw_due_suggest') }}</v-btn>
+            <p v-if="suggestionText" class="text-caption text-medium-emphasis mt-1 mb-0" role="status" data-testid="managed-work-suggestion">{{ suggestionText }}</p>
+          </v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
           <v-select v-model="draft.reminderEveryMinutes" :items="recurrenceOptions" label="Lặp lại tới khi hoàn thành" :disabled="!draft.reminderAt" />
           <v-file-input v-model="draft.attachments" label="PDF hoặc ảnh JPG/PNG (tối đa 3 tệp, 5 MB mỗi tệp)" accept="application/pdf,image/jpeg,image/png" multiple show-size :rules="attachmentRules"
             hint="Ảnh trên 1 MB được gửi bằng liên kết thay vì gửi trực tiếp qua Zalo." persistent-hint />
@@ -241,7 +246,7 @@ import ChannelSelect from '../channels/ChannelSelect.vue'
 import UserSelect from '../users/UserSelect.vue'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
-import { inheritedReminderChannelLabel, isCaseOverdue, managedReminderChannelLabel, type CustomerCase, type ManagedReminderChannel } from './labels'
+import { dateTimeInputValue, inheritedReminderChannelLabel, isCaseOverdue, managedReminderChannelLabel, type CustomerCase, type ManagedReminderChannel } from './labels'
 import {
   arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizeRanks, pinCard, positionBetween,
   setCardRanks, statusLabels, statusOptions, type BoardList, type BoardRanks, type WorkStatus,
@@ -254,10 +259,11 @@ export interface ManagedWorkItem {
   assignee_avatar?: string
   customer_name?: string; customer_code?: string
   complaint_due_at?: string | null
+  due_source?: CustomerCase['due_source']; due_reason?: string; can_manage?: boolean; can_progress?: boolean
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; avatar?: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
-interface WorkOptions { can_create: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[]; reminder_channels: ManagedReminderChannel[] }
+interface WorkOptions { can_create: boolean; can_suggest_due?: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[]; reminder_channels: ManagedReminderChannel[] }
 // originBefore is where the card was, so a drop outside every list puts it back.
 type DragState = { kind: 'card'; id: string; fromList: string; originBefore: string | null; height: number; lifted: boolean } | { kind: 'list'; id: string; lifted: boolean }
 // beforeId is the card the dragged card goes above; null means the end of the list.
@@ -413,6 +419,7 @@ async function load() {
     canEditLists.value = savedLists.length > 0 && listResponse.data?.can_edit_lists === true
     if (optionsResponse) options.value = {
       can_create: Boolean(optionsResponse.data?.can_create),
+      can_suggest_due: optionsResponse.data?.can_suggest_due === true,
       employees: Array.isArray(optionsResponse.data?.employees) ? optionsResponse.data.employees : [],
       groups: Array.isArray(optionsResponse.data?.groups) ? optionsResponse.data.groups : [],
       reminder_channels: Array.isArray(optionsResponse.data?.reminder_channels) ? optionsResponse.data.reminder_channels : [],
@@ -817,6 +824,10 @@ function removeDeletedCase(id: string) {
   void load()
 }
 
+function dueSaved() {
+  showSnack(t('cc_saved'), 'success')
+  void load()
+}
 function caseDeleted(id: string) {
   removeDeletedCase(id)
   showSnack(t(isComplaint.value ? 'cc_deleted' : 'iw_deleted'), 'success')
@@ -834,8 +845,32 @@ function openRelated(work: CustomerCase) {
   selectedVersion.value = items.value.find(item => item.id === work.id)?.version || 0
   detailDialog.value = true
 }
+/** The due time AI proposed for the work being typed; it stops being a proposal once the person changes it. */
+const suggestion = ref<{ input: string; level: string; reason: string } | null>(null)
+const suggestingDue = ref(false)
+const suggestionInUse = computed(() => Boolean(suggestion.value) && suggestion.value!.input === draft.value.dueAt)
+const suggestionText = computed(() => {
+  if (!suggestion.value || !suggestionInUse.value) return ''
+  if (!suggestion.value.input) return t('iw_due_suggest_none')
+  return suggestion.value.reason ? t('iw_due_ai_reason', { reason: suggestion.value.reason }) : t('iw_due_ai_hint')
+})
+async function suggestDue() {
+  if (suggestingDue.value) return
+  const request = clientRequestId.value
+  suggestingDue.value = true; createError.value = ''
+  try {
+    const { data } = await api.post(`/tenants/${props.tenantId}/managed-internal-work/suggest-due`, { title: draft.value.title.trim(), detail: draft.value.detail.trim() })
+    // The form was closed, or the person typed a time meanwhile.
+    if (request !== clientRequestId.value || draft.value.dueAt) return
+    suggestion.value = { input: dateTimeInputValue(data.due_at), level: String(data.due_level || ''), reason: String(data.due_reason || '') }
+    draft.value.dueAt = suggestion.value.input
+    if (draft.value.dueAt && !draft.value.reminderAt) draft.value.reminderAt = dateTimeInputValue(data.remind_at)
+  } catch (error) {
+    if (request === clientRequestId.value) createError.value = apiError(error, t('iw_due_suggest_failed'))
+  } finally { suggestingDue.value = false }
+}
 function openCreate(list?: BoardList) {
-  draft.value = emptyDraft(); createError.value = ''; clientRequestId.value = crypto.randomUUID()
+  draft.value = emptyDraft(); suggestion.value = null; createError.value = ''; clientRequestId.value = crypto.randomUUID()
   createTarget.value = list && serverLists.value && list.status === 'open' ? list : null
   createDialog.value = true
 }
@@ -858,6 +893,11 @@ async function createWork() {
     if (!draft.value.deliveryGroupId && draft.value.assignmentChannelId) body.append('assignment_channel_id', draft.value.assignmentChannelId)
     if (draft.value.reminderChannelId) body.append('reminder_channel_id', draft.value.reminderChannelId)
     if (draft.value.dueAt) body.append('due_at', new Date(draft.value.dueAt).toISOString())
+    if (draft.value.dueAt && suggestion.value && suggestionInUse.value) {
+      body.append('due_source', 'ai')
+      body.append('due_level', suggestion.value.level)
+      body.append('due_reason', suggestion.value.reason)
+    }
     if (draft.value.reminderAt) body.append('reminder_at', new Date(draft.value.reminderAt).toISOString())
     if (draft.value.reminderEveryMinutes) body.append('reminder_every_minutes', String(draft.value.reminderEveryMinutes))
     draft.value.attachments.forEach(file => body.append('attachments', file))

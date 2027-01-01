@@ -186,6 +186,17 @@ func dongNghiepManagerReportBody(ctx context.Context, report models.InternalWork
 	location, _ := dongNghiepLocation(report.TenantID)
 	stamp := func(at time.Time) string { return at.In(location).Format("15:04 02/01") }
 	problems, _ := casework.LatestManagedDeliveryProblems(ctx, report.TenantID, dongNghiepCardIDs(cards))
+	// The cards share the batch's due time until someone moves one of them.
+	var due *time.Time
+	mixed := false
+	for i, card := range cards {
+		if i > 0 && !sameTime(cards[0].managed.DueAt, card.managed.DueAt) {
+			mixed = true
+		}
+	}
+	if !mixed {
+		due = cards[0].managed.DueAt
+	}
 	line := func(card dongNghiepManagerCard, ref bool) string {
 		parts := []string{}
 		if ref {
@@ -198,6 +209,8 @@ func dongNghiepManagerReportBody(ctx context.Context, report models.InternalWork
 		}
 		if open && card.managed.DueAt != nil && card.managed.DueAt.Before(now) {
 			parts = append(parts, "quá hạn")
+		} else if open && mixed && card.managed.DueAt != nil {
+			parts = append(parts, "hạn "+stamp(*card.managed.DueAt))
 		}
 		if problem := problems[card.work.ID]; open && problem != "" {
 			parts = append(parts, problem)
@@ -212,7 +225,13 @@ func dongNghiepManagerReportBody(ctx context.Context, report models.InternalWork
 			done++
 		case "open", "in_progress":
 			active++
+			if report.Kind != casework.ManagedReportDue || card.managed.DueAt == nil || card.managed.DueAt.After(now) {
+				break
+			}
 			pending = append(pending, line(card, true))
+			if mixed && (due == nil || card.managed.DueAt.After(*due)) {
+				due = card.managed.DueAt
+			}
 		}
 		all = append(all, line(card, true))
 	}
@@ -222,12 +241,15 @@ func dongNghiepManagerReportBody(ctx context.Context, report models.InternalWork
 		"han":     "",
 	}
 	show := map[string]bool{"neu_han": false, "neu_xong_het": active == 0}
-	if batch.DueAt != nil {
-		vars["han"], show["neu_han"] = batch.DueAt.In(location).Format("15:04 02/01/2006"), true
+	if due != nil {
+		vars["han"], show["neu_han"] = due.In(location).Format("15:04 02/01/2006"), true
 	}
 	if report.Kind == casework.ManagedReportDue {
 		if active == 0 {
 			return "", "all work done before the deadline"
+		}
+		if len(pending) == 0 {
+			return "", "no open work is due yet"
 		}
 		vars["chua_xong"] = strings.Join(pending, "\n")
 		return strings.TrimSpace(FillMessageTemplate(TaskPromptText(report.TenantID, PromptInternalWorkManagerDue), vars, show)), ""
@@ -298,6 +320,14 @@ func finishDongNghiepManagerReport(ctx context.Context, report models.InternalWo
 		}
 		if status == "sent" {
 			updates["last_sent_at"] = now
+		}
+		if current.Kind == casework.ManagedReportDue {
+			// Another card of the batch may be due later.
+			next, err := casework.NextManagedDue(tx, current.TenantID, current.BatchID, now)
+			if err != nil {
+				return err
+			}
+			updates["next_run_at"] = next
 		}
 		if current.Kind == casework.ManagedReportProgress && len(remaining) > 0 {
 			encoded, err := json.Marshal(remaining)

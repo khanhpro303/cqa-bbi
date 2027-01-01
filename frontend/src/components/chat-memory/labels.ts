@@ -182,6 +182,10 @@ export interface CustomerCase {
   last_followup_at: string | null
   complaint_due_at?: string | null
   due_at?: string | null
+  /** Internal work: who set the due time, and why AI proposed it. */
+  due_source?: '' | 'stated' | 'ai' | 'staff'
+  due_level?: string
+  due_reason?: string
   resolved_at: string | null
   created_at: string
   updated_at: string
@@ -364,8 +368,17 @@ export function caseEventIcon(kind: string): string {
     case 'update': return 'mdi-message-arrow-right-outline'
     case 'assign': return 'mdi-account-arrow-right-outline'
     case 'note': return 'mdi-note-text-outline'
+    case 'deadline': return 'mdi-calendar-clock'
     default: return 'mdi-pencil-outline'
   }
+}
+
+/** The value of a datetime-local input, in the browser's time zone. */
+export function dateTimeInputValue(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
 // waitingHours is how long a case has waited since it was opened, in hours.

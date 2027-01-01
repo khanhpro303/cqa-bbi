@@ -219,7 +219,7 @@ func TestRecordAlertReplyNotesConcurrentDeliveriesOnceMySQL(t *testing.T) {
 // their next progress report, once however often Zalo sends the message.
 func TestRecordAlertReplyReportsToTheAssignerMySQL(t *testing.T) {
 	f := newAlertReplyFixture(t)
-	if err := db.DB.AutoMigrate(&models.ManagedInternalWork{}, &models.InternalWorkManagerReport{}); err != nil {
+	if err := db.DB.AutoMigrate(&models.ManagedInternalWork{}, &models.InternalWorkDeadline{}, &models.InternalWorkManagerReport{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

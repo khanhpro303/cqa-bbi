@@ -29,6 +29,8 @@ type ReplyInput struct {
 	// Open work without a person in charge goes to the first verified staff.
 	AssigneeCandidates []AssigneeCandidate
 	At                 time.Time
+	// Deadline is a due time stated in the reply, when the channel reads them.
+	Deadline *RecordedDeadline
 }
 
 type ReplyResult struct {
@@ -128,6 +130,9 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 			return err
 		}
 		if err := saveWorkAttachments(tx, work, input.Attachments, input.At); err != nil {
+			return err
+		}
+		if err := followupDeadline(tx, work, input.Deadline, input.Source, input.At); err != nil {
 			return err
 		}
 		result.Updated = true

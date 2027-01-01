@@ -18,6 +18,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/workdeadline"
 )
 
 // Internal work from the in-app chat goes through casework like the "Việc nội
@@ -31,8 +33,10 @@ type appChatWork struct {
 	DueAt        *time.Time `json:"due_at,omitempty"`
 	RemindAt     *time.Time `json:"remind_at,omitempty"`
 	EveryMinutes int        `json:"every_minutes,omitempty"`
-	GroupID      string     `json:"group_id,omitempty"`
-	ReminderID   string     `json:"reminder_channel_id,omitempty"`
+	// Due says where DueAt comes from.
+	Due        workDueOrigin `json:"due_origin,omitzero"`
+	GroupID    string        `json:"group_id,omitempty"`
+	ReminderID string        `json:"reminder_channel_id,omitempty"`
 }
 
 func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, gin.H, error) {
@@ -40,6 +44,8 @@ func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[st
 		Title    string `json:"title"`
 		Detail   string `json:"detail"`
 		DueAt    string `json:"due_at"`
+		Level    string `json:"due_level"`
+		Reason   string `json:"due_reason"`
 		RemindAt string `json:"remind_at"`
 		Group    string `json:"group"`
 		Channel  string `json:"reminder_channel"`
@@ -118,6 +124,11 @@ func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[st
 	} else if work.DueAt != nil && !work.DueAt.After(now) {
 		problem("due_at_passed")
 	}
+	proposeDue := engine.AutoDeadlineOn(ctx, tenantID, "")
+	noReminder := proposeDue && declinesReminder(in.RemindAt)
+	if noReminder {
+		in.RemindAt = ""
+	}
 	if work.RemindAt, err = parseDongNghiepToolTime(in.RemindAt, tenantID); err != nil {
 		problem("invalid_remind_at", "format", "YYYY-MM-DD HH:MM")
 	} else if code := reminderProblem(work, now); code != "" {
@@ -148,13 +159,21 @@ func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[st
 		return appChatDraft{}, answer, nil
 	}
 
+	work.DueAt, work.RemindAt, work.Due = proposeWorkDue(ctx, tenantID, workDueRequest{on: proposeDue, due: work.DueAt, remind: work.RemindAt,
+		every: work.EveryMinutes, noReminder: noReminder, level: in.Level, reason: in.Reason, now: now})
+
 	card := appChatCard{Subject: work.Title}
 	card.add("title", work.Title)
 	if work.Detail != work.Title {
 		card.add("detail", work.Detail)
 	}
 	card.add("assignees", strings.Join(plan.AssigneeNames, ", "))
-	card.add("due", dongNghiepToolTime(work.DueAt, tenantID))
+	if work.Due.Source == workdeadline.SourceAI && work.DueAt != nil {
+		card.add("due_suggested", dongNghiepToolTime(work.DueAt, tenantID))
+		card.add("due_reason", work.Due.Reason)
+	} else {
+		card.add("due", dongNghiepToolTime(work.DueAt, tenantID))
+	}
 	card.add("remind", dongNghiepToolTime(work.RemindAt, tenantID))
 	if work.EveryMinutes > 0 {
 		card.add("repeat", dongNghiepEveryLabel(work.EveryMinutes))
@@ -201,12 +220,14 @@ func runAppChatWork(ctx context.Context, person workspacePerson, action models.A
 			*work.RemindAt = work.RemindAt.Add(time.Duration(work.EveryMinutes) * time.Minute)
 		}
 	}
+	moved := work.Due.refresh(ctx, person.tenantID, dongNghiepClock(), &work.DueAt, &work.RemindAt)
 	// The page's own way in (parseManagedWorkForm); the key makes a second
 	// run return the first one's work.
 	created, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
 		TenantID: person.tenantID, CreatorUserID: person.userID, IdempotencyKey: "web:app-chat:" + action.ID,
 		Title: work.Title, Detail: work.Detail, AssigneeUserIDs: work.Assignees, DeliveryGroupID: work.GroupID,
-		DueAt: work.DueAt, RemindAt: work.RemindAt, ReminderEveryMinutes: work.EveryMinutes, ReminderChannelID: work.ReminderID,
+		DueAt: work.DueAt, DueSource: work.Due.Source, DueLevel: work.Due.Level, DueReason: work.Due.Reason,
+		RemindAt: work.RemindAt, ReminderEveryMinutes: work.EveryMinutes, ReminderChannelID: work.ReminderID,
 	})
 	if err != nil {
 		return appChatWorkFailed(err)
@@ -215,7 +236,11 @@ func runAppChatWork(ctx context.Context, person workspacePerson, action models.A
 	for _, item := range created.Work {
 		refs = append(refs, item.DisplayRef()+" ("+item.AssigneeName+")")
 	}
-	return appChatDone("Đã giao " + strconv.Itoa(len(refs)) + " việc: " + strings.Join(refs, ", ") + ".")
+	done := "Đã giao " + strconv.Itoa(len(refs)) + " việc: " + strings.Join(refs, ", ") + "."
+	if moved && !created.Repeated {
+		done += " Hạn đề xuất trên thẻ đã qua nên được tính lại: " + dongNghiepToolTime(work.DueAt, person.tenantID) + "."
+	}
+	return appChatDone(done)
 }
 
 type appChatProgress struct {
@@ -302,6 +327,9 @@ type appChatReminder struct {
 	EveryMinutes int        `json:"every_minutes,omitempty"`
 	Now          bool       `json:"now,omitempty"`
 	ChannelID    *string    `json:"channel_id,omitempty"`
+	// ChangeDue sets the due time instead (nil DueAt: removes it).
+	ChangeDue bool       `json:"change_due,omitempty"`
+	DueAt     *time.Time `json:"due_at,omitempty"`
 }
 
 func prepareAppChatReminder(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, gin.H, error) {
@@ -309,6 +337,7 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 		Ref      string `json:"ref"`
 		RemindAt string `json:"remind_at"`
 		Channel  string `json:"reminder_channel"`
+		DueAt    string `json:"due_at"`
 	}
 	every, wrongEvery := mcpInt(args, "every_minutes")
 	now, wrongNow := mcpBool(args, "now")
@@ -320,6 +349,13 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 	in.Channel = strings.TrimSpace(in.Channel)
 	refuse := func(code string) (appChatDraft, gin.H, error) {
 		return appChatDraft{}, nil, dongNghiepToolError{code: code}
+	}
+	if strings.TrimSpace(in.DueAt) != "" {
+		if strings.TrimSpace(in.RemindAt) != "" || every != 0 || now || stop || in.Channel != "" {
+			return appChatDraft{}, nil, errDueAlone
+		}
+		draft, err := prepareAppChatDue(ctx, person, in.Ref, in.DueAt)
+		return draft, nil, err
 	}
 	switch {
 	case err != nil:
@@ -374,6 +410,31 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 	return appChatDraft{Arguments: stored, Card: card}, nil, err
 }
 
+// prepareAppChatDue is the card of a new due time, or of none.
+func prepareAppChatDue(ctx context.Context, person workspacePerson, ref, dueAt string) (appChatDraft, error) {
+	due, err := parseWorkDueChange(dueAt, person.tenantID, dongNghiepClock())
+	if err != nil {
+		return appChatDraft{}, err
+	}
+	item, err := findDongNghiepRef(ctx, appChatStaff(person), ref)
+	if err == nil {
+		err = mayChangeWorkDue(item)
+	}
+	if err != nil {
+		return appChatDraft{}, err
+	}
+	change := appChatReminder{Ref: item.DisplayRef(), Version: item.Revision(), ChangeDue: true, DueAt: due}
+	card := appChatCard{Subject: change.Ref}
+	card.add("work", item.Title+" · "+change.Ref)
+	card.add("assignees", item.AssigneeName)
+	if due == nil {
+		card.add("due_change", "no_due")
+	}
+	card.add("due", dongNghiepToolTime(due, person.tenantID))
+	stored, err := json.Marshal(change)
+	return appChatDraft{Arguments: stored, Card: card}, err
+}
+
 func runAppChatReminder(ctx context.Context, person workspacePerson, action models.AppChatAction) appChatOutcome {
 	var reminder appChatReminder
 	if json.Unmarshal(action.Arguments, &reminder) != nil {
@@ -382,6 +443,9 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), reminder.Ref)
 	if err == nil && !customercases.IsOpen(item.Status) {
 		return appChatRefused("Việc này đã đóng nên không còn nhắc nữa.")
+	}
+	if err == nil && reminder.ChangeDue {
+		return runAppChatDue(ctx, person, item, reminder)
 	}
 	if err == nil {
 		_, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{TenantID: person.tenantID, UserID: person.userID,
@@ -393,6 +457,23 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 	}
 	appChatCarryVersion(ctx, person, reminder.Ref, reminder.Version, reminder.Version+1)
 	return appChatDone("Đã đổi lịch nhắc của việc " + reminder.Ref + ".")
+}
+
+func runAppChatDue(ctx context.Context, person workspacePerson, item casework.ManagedWorkView, change appChatReminder) appChatOutcome {
+	updated, err := engine.ChangeWorkDeadline(ctx, casework.DeadlineChange{TenantID: person.tenantID, UserID: person.userID,
+		CaseID: item.ID, Version: change.Version, DueAt: change.DueAt, At: dongNghiepClock()})
+	if err != nil {
+		return appChatWorkFailed(err)
+	}
+	next := change.Version + 1
+	if updated.Recorded() {
+		next = updated.Revision()
+	}
+	appChatCarryVersion(ctx, person, change.Ref, change.Version, next)
+	if change.DueAt == nil {
+		return appChatDone("Đã bỏ hạn của việc " + change.Ref + ".")
+	}
+	return appChatDone("Đã đổi hạn của việc " + change.Ref + " sang " + dongNghiepToolTime(change.DueAt, person.tenantID) + ".")
 }
 
 // appChatCarryVersion: one request can make two cards about the same work, its
