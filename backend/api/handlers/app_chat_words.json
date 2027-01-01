@@ -70,7 +70,7 @@
   "ag_tool_help_lookup_payment_account": "Bot đưa số tài khoản ngân hàng công ty cho khách chuyển khoản, đúng tài khoản VietQR in trên phiếu xác nhận đơn (Cài đặt › Cloudify). Số tiền lấy từ tra đơn.",
   "ag_tool_help_lookup_reconciliation_summary": "Tra kỳ, doanh số thuần và cashback từ bảng đối soát của đúng khách.",
   "ag_tool_help_lookup_shipment": "Bot xem vận đơn của các hãng (qua Goship hoặc kết nối trực tiếp) và hành trình mới nhất do webhook đẩy về. Khách chỉ thấy đơn của mình, không thấy phí.",
-  "ag_tool_help_message_customer": "Nhân viên nhắn riêng nhờ bot gửi, hẹn giờ, đổi hoặc hủy tin ở trang Tin nhắn, kể cả trích dẫn một tin rồi nhờ gửi nguyên văn tin đó; họ đọc và đồng ý thì tin mới đi. Tự có khi họ có quyền Sửa Hội thoại; Zalo công ty cần thêm Nhắn bằng Zalo công ty.",
+  "ag_tool_help_message_customer": "Nhân viên nhắn riêng nhờ bot gửi, hẹn, đổi, hủy tin ở trang Tin nhắn, hoặc gửi nguyên văn tin họ trích dẫn; họ đồng ý thì tin mới đi. Tự có khi họ có quyền Sửa Hội thoại; Zalo công ty cần thêm Nhắn bằng Zalo công ty.",
   "ag_tool_help_my_assistant_work": "Người nhắn giao việc cho trợ lý riêng, kèm file họ vừa gửi trong chat, trả lời câu trợ lý hỏi hoặc dừng việc. Duyệt bản nháp (email, đơn, tin cho khách) vẫn làm trên trang. Tự có theo quyền Trợ lý cá nhân.",
   "ag_tool_help_my_assistants": "Bot đọc đội trợ lý riêng của chính người nhắn: tên, việc đang làm, câu đang hỏi và kết quả. Tự có trong chat riêng với người có quyền Trợ lý cá nhân.",
   "ag_tool_help_order_cart_checkout": "Khi khách muốn chốt đơn, bot gửi bản tóm tắt cả giỏ hàng để khách xem lại. Đơn chỉ được tạo thật khi chính khách trả lời xác nhận.",
