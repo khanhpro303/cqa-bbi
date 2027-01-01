@@ -198,26 +198,31 @@ func appChatGives(action models.AppChatAction) (appChatGiven, bool) {
 	return work, action.Tool == agents.ToolGiveAgentWork || action.Tool == agents.ToolMyAssistantWork && work.Action == "give"
 }
 
-// runAppChatGive gives the work of a card, once however often it is confirmed,
-// and has the chat hear of it.
+// runAppChatGive gives the work of a card, and has the chat hear of it.
 func runAppChatGive(ctx context.Context, person workspacePerson, action models.AppChatAction, work appChatGiven) appChatOutcome {
+	return giveAppChatWork(ctx, person, action.ChatID, "app:"+action.ID, work, appChatDone("Đã giao việc. Khi xong hoặc cần hỏi, agent tự báo vào cuộc chat này."))
+}
+
+// giveAppChatWork gives the work confirmed as once, once however often it is
+// confirmed, and has the in-app chat chatID hear of it: a new one, when there
+// is news, for work given elsewhere ("").
+func giveAppChatWork(ctx context.Context, person workspacePerson, chatID, once string, work appChatGiven, given appChatOutcome) appChatOutcome {
 	agentID := cmp.Or(work.Agent, work.Assistant)
-	id := uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{person.tenantID, person.userID, "app:" + action.ID, agentID}, "\x00"))).String()
-	given := appChatDone("Đã giao việc. Khi xong hoặc cần hỏi, agent tự báo vào cuộc chat này.")
+	id := uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{person.tenantID, person.userID, once, agentID}, "\x00"))).String()
 	if _, err := AgentTaskStore().Get(ctx, person.tenantID, id); err == nil {
 		return given // an earlier try gave it, and nobody heard
 	} else if !errors.Is(err, agenttask.ErrNotFound) {
-		log.Printf("[app-chat] action %s: %v", action.ID, err)
+		log.Printf("[app-chat] action %s: %v", once, err)
 		return appChatAgain()
 	}
-	files, err := appChatGivenFiles(ctx, person, action.ChatID, work.Files, true)
+	files, err := appChatGivenFiles(ctx, person, chatID, work.Files, true)
 	if err == nil {
 		in := agentTaskInput{AgentID: agentID, Title: work.Title, Goal: work.Goal, Expected: work.Expected, BudgetUSD: work.BudgetUSD, ConversationID: work.ConversationID, once: id}
 		for _, f := range files {
 			in.files = append(in.files, agenttask.GivenFile{Name: f.Name, Data: f.Data})
 		}
 		store := appchat.Store{DB: db.DB}
-		if err = store.Follow(ctx, appChatOwner(person), action.ChatID, id); err == nil {
+		if err = store.Follow(ctx, appChatOwner(person), chatID, id); err == nil {
 			if _, err = giveAgentTask(ctx, person, in); errors.Is(err, agenttask.ErrGiven) {
 				err = nil
 			}
@@ -229,7 +234,7 @@ func runAppChatGive(ctx context.Context, person workspacePerson, action models.A
 					gone = store.Unfollow(after, person.tenantID, id)
 				}
 				if gone != nil {
-					log.Printf("[app-chat] action %s: %v", action.ID, gone)
+					log.Printf("[app-chat] action %s: %v", once, gone)
 				}
 			}
 		}

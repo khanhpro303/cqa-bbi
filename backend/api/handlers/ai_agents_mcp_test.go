@@ -91,16 +91,17 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	}
 	// So does the button of the Messages page, for whoever may press it.
 	served[agents.ToolMessageCustomer], listed[agents.ToolMessageCustomer] = true, false
+	// So do the pages of the app and its agents, for whoever may use them. The
+	// in-app chat serves its own of the first three (appChatTools).
+	for _, name := range agents.StaffAppTools {
+		served[name], listed[name] = true, false
+	}
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
 	auto := agents.Agent{OwnerUserID: "fixture", Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()
 	for _, spec := range agenttask.Specs() {
 		served[spec.Name] = true
 		listed[spec.Name] = !slices.Contains(auto, spec.Name)
-	}
-	// The in-app chat serves these itself (appChatTools).
-	for _, name := range []string{agents.ToolGiveAgentWork, agents.ToolAppFind, agents.ToolAppDo} {
-		served[name], listed[name] = true, false
 	}
 	names := make([]string, 0, len(served))
 	for name := range served {

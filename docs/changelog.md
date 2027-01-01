@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Nhờ bot Zalo làm việc trong ứng dụng như Hỏi CQA
+
+- **Nhắn riêng bot Zalo** để [tìm và thao tác trên các trang](/admin/dong-nghiep#nho-lam-tren-app) (chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu...) và giao việc cho agent của công ty. Trước đây chỉ làm được ở Hỏi CQA.
+- App hiện từng thay đổi để bạn đọc; đồng ý ở tin nhắn sau thì bot mới làm. Quyền giữ nguyên như trên từng trang, không có quyền mới và không cần tick công cụ.
+- **Xóa và gửi hàng loạt** vẫn chỉ làm trong ứng dụng. Kết quả việc giao cho agent báo ở Hỏi CQA.
+- Việc bot chưa làm được thì bot được dặn nói rõ và chỉ chỗ làm, không đổi sang giao việc nội bộ.
+
 ## 01/01/2027 · Nhờ bot Zalo gửi và hẹn tin cho từng người
 
 - **Nhắn riêng bot Zalo**, ví dụ “10h30 gửi tin này cho Lê Tuấn Anh”, bot nay [soạn tin và hẹn gửi](/admin/dong-nghiep#nho-gui-tin) như Hỏi CQA. Trước đây bot hiểu nhầm thành giao việc nội bộ và chỉ tìm trong danh sách nhân viên.

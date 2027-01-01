@@ -20,6 +20,7 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - Quyền **Hỏi CQA qua Telegram** mặc định tắt và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin; người đó tự nối bot của mình, xem [Dùng qua Telegram](./app-chat.md#telegram).
 - Quyền **Train second brain** cũng mặc định tắt, trừ Owner, và không nằm trong mẫu nào. Owner cấp Sửa cho từng người, kể cả Admin, xem [Train bằng chat](./drive-knowledge.md#train-bang-chat).
 - Quyền **Nhắn bằng Zalo công ty** cho người có Sửa **Hội thoại** tự nhắn khách bằng bot Zalo và Zalo OA của công ty, ở trang **Tin nhắn**, qua Hỏi CQA và khi [nhờ bot Zalo gửi](./dong-nghiep.md#nho-gui-tin). Owner, Admin luôn có. Chiến dịch và nhiệm vụ bán hàng theo quyền **CRM** và quyền nhiệm vụ như trước. Member đang trả lời được khách khi tính năng này ra mắt thì được giữ quyền; bỏ của ai thì chỉnh ở đây. Nhắn bằng [Zalo của chính mình](/usage/messages#nhan-bang-zalo-nao) không cần quyền này.
+- Nhân viên [nhờ bot Zalo làm việc trong ứng dụng](./dong-nghiep.md#nho-lam-tren-app) thì bot làm theo đúng quyền của họ ở đây, không có quyền riêng. Bỏ quyền của ai thì bot cũng thôi làm cho người đó ngay.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Tìm đúng quyền theo tên trên menu

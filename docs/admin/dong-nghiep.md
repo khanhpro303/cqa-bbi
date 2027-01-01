@@ -15,6 +15,7 @@
 - **Hỏi về nhóm nội bộ.** Trong chat riêng, nhân viên hỏi được «công ty có những nhóm nội bộ nào», «nhóm Sales có ai». Bot đọc nhóm đang quản lý trong CRM bằng `internal_work_groups`: tên nhóm, kênh, nhân viên. Nhân viên chỉ thấy nhóm mà họ được gửi việc vào và tên người họ được giao việc, nên người không có quyền giao việc sẽ không thấy nhóm nào. Chủ đơn vị và quản trị viên thấy mọi nhóm gắn nhãn nội bộ, kèm lý do khi nhóm chưa dùng được. Khả năng này có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, không cần chọn công cụ.
 - **Báo tin cho cả nhóm.** Chủ đơn vị hoặc quản trị viên nhắn riêng Đồng nghiệp, ví dụ «Hãy báo vào group Sales nhớ nhắc khách đặt hàng Lễ 1/1/2027 trước 16:00 hôm nay». Bot soạn tin, đọc lại nguyên văn và tên nhóm, rồi hỏi «gửi luôn nhé?». Bạn đồng ý ở tin nhắn sau thì bot gửi một tin vào nhóm, đầu tin ghi tên bạn. Ngay trước khi gửi, hệ thống kiểm tra lại quyền và thành viên đang ở trong nhóm Zalo; có người ngoài danh sách nhân viên của nhóm trong CRM thì không gửi và nói lý do (trên Zalo OA, nhân viên có trong CRM mà chưa vào nhóm Zalo cũng vậy). Nhờ báo nhiều nhóm trong một tin nhắn thì bot soạn riêng cho từng nhóm; soạn tin mới ở tin nhắn sau thì các bản chưa gửi trước đó bị bỏ và bot nói lại. Mỗi bản soạn chỉ gửi một lần, hết hạn sau 30 phút. Nhóm vừa nhận tin của bạn trong 30 phút gần nhất thì bot nói rõ trước khi hỏi gửi thêm. Nếu Zalo không trả lời rõ, bot nhờ bạn xem trong nhóm và không tự gửi lại. Tin chung không tạo thẻ việc và không theo dõi ai đã xong; muốn theo dõi thì giao việc cho từng người. Mỗi lần gửi được ghi trong **Nhật ký hệ thống**.
 - **Nhờ gửi tin cho một người.** Nhắn riêng bot, ví dụ «10h30 gửi tin này cho Lê Tuấn Anh: …»: bot gửi hoặc hẹn giờ gửi tin, không tạo việc. Xem [Nhờ bot gửi và hẹn tin](#nho-gui-tin).
+- **Nhờ làm việc trong ứng dụng.** Nhắn riêng bot, ví dụ «tạm dừng chiến dịch Tết» hoặc «giao agent Tra cứu xem tồn FF901»: bot làm theo đúng quyền của bạn, sau khi bạn đồng ý. Xem [Nhờ bot làm việc trong ứng dụng](#nho-lam-tren-app).
 - **Hỏi kho ghi chú công ty.** Nhân viên nhắn riêng, ví dụ «công ty có bao nhiêu phòng ban», bot tìm trong [kho Google Drive](./drive-knowledge.md#hoi-tren-zalo) và trả lời kèm tên ghi chú. Chỉ có khi agent Nhân viên được tick **Tìm trong kho Google Drive**, và chỉ trong ghi chú mở cho mọi nhân viên.
 - **Train second brain.** Nhân viên có quyền **Train second brain** nhắn riêng điều cần nhớ, ví dụ «ghi vào second brain: hàng khuyến mãi không đổi trả», hoặc gửi file rồi nhắn «nạp vào tri thức» (xem [Nạp từ file](./drive-knowledge.md#train-file)). Bot soạn ghi chú theo `AGENTS.md` của [kho Google Drive](./drive-knowledge.md#train-bang-chat), app gửi nguyên văn bản soạn kèm mã. Nhắn `LƯU 4821` (đúng mã ở cuối bản soạn, viết riêng một dòng) thì bot mới ghi lên Drive. Lần đầu dùng từ một Zalo, bot gửi liên kết để người nhắn xác nhận Zalo đó là của mình. Có sẵn với mọi agent Nhân viên, không cần chọn công cụ. Ghi chú dài, ghi chú cho khách hoặc đổi quyền đọc thì bot gửi [liên kết](./drive-knowledge.md#train-lien-ket) để xem và bấm lưu trên trình duyệt. Ghi chú cho riêng bộ phận hoặc chưa chốt quyền thì nhắn ở Hỏi CQA.
 - **Hạn và lịch nhắc.** AI tự đổi «15h», «3h chiều», «thứ 6 10h»… thành giờ cụ thể. Theo prompt mặc định, AI nhắc người chưa xong 30 phút trước hạn nếu bạn không nói khác; bạn có thể dặn giờ nhắc, nhắc lặp lại hoặc không cần nhắc. Sau khi đã giao, nhắn «nhắc lại Châu lúc 14h», «đổi kênh nhắc việc KM2702 sang OA BBI», «dừng nhắc việc KM2702» hay «nhắc ngay đi» thì AI gọi `internal_work_reminder`.
@@ -63,13 +64,27 @@ Nhắn riêng bot, ví dụ «10h30 gửi tin này cho Lê Tuấn Anh: …» ho�
 
 Có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, trên Zalo OA, Chatbot Zalo cá nhân và Internbot, không cần chọn công cụ (`message_customer`). Đoạn app hiện để duyệt sửa được ở **AI Engines → Prompt cho các tác vụ AI → CRM**.
 
+## Nhờ bot làm việc trong ứng dụng {#nho-lam-tren-app}
+
+Nhắn riêng bot để tìm và thao tác trên [các trang mà Hỏi CQA làm được](./app-chat.md#thao-tac-tren-cac-trang): chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, giao dịch SePay, trợ lý riêng... và để giao việc cho agent của công ty.
+
+- **Quyền** là quyền của bạn trên chính trang đó, kiểm tra lúc soạn và lần nữa lúc làm. Giao việc cho agent cần quyền **Agents AI**.
+- **Duyệt trước khi làm.** App hiện tên thao tác, mục và từng thay đổi ngay dưới câu trả lời. Bạn đồng ý ở tin nhắn sau thì bot mới làm, một lần. Bản nháp hết hạn sau 30 phút; mục đã bị người khác đổi trong lúc chờ thì bot không làm và báo soạn lại.
+- **Chỉ làm trong ứng dụng:** xóa (kể cả đưa người ra khỏi nhóm, bỏ bớt chủ nhóm), gửi chiến dịch ngay, cho chiến dịch chạy, sửa nội dung, nhóm nhận hoặc lịch của chiến dịch đang chạy, gửi đối soát cho khách ngay và bật lịch gửi đối soát. Bot nói rõ và mời bạn làm trên trang hoặc qua Hỏi CQA.
+- **Việc giao cho agent** chạy nền. Kết quả và câu hỏi của agent báo trong Hỏi CQA, không báo vào chat Zalo.
+- **Chưa có trên Zalo:** đọc nội dung hội thoại khách, kết quả chấm từng hội thoại, nhật ký thông báo, tra web, vẽ biểu đồ. Các việc này làm ở Hỏi CQA.
+- Không có công cụ cho việc bạn nhờ thì bot được dặn nói rõ là chưa làm và chỉ chỗ làm, không đổi sang giao việc nội bộ.
+
+Có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, trên Zalo OA, Chatbot Zalo cá nhân và Internbot, không cần chọn công cụ (`app_find`, `app_do`, `give_agent_work`, `app_commit`). Đoạn app hiện để duyệt sửa được ở **AI Engines → Prompt cho các tác vụ AI → Việc nội bộ**.
+
 ## Nhắn riêng với Internbot {#internbot}
 
 Trên kênh Zalo cá nhân ở chế độ Internbot, nhân viên đã liên kết nhắn riêng thì bot trả lời thẳng cho họ. Nếu agent Đồng nghiệp phục vụ kênh đó, họ dùng được hai việc: **tra việc** và **báo tiến độ**. Tiến độ được ghi thật vào thẻ, theo đúng quyền như trên Đồng nghiệp.
 
+- [Thao tác trong ứng dụng](#nho-lam-tren-app) bạn đã đồng ý cũng được làm thật.
 - Ngoài tin bạn [nhờ gửi hoặc hẹn](#nho-gui-tin) và đã đồng ý, Internbot không tự nhắn trước cho ai, nên giao việc mới, đặt lịch nhắc và gửi tin vào nhóm làm ở Zalo OA, Zalo cá nhân chế độ Chatbot hoặc trang **Việc nội bộ**.
 - Trích dẫn tin giao hoặc nhắc việc cũ trên kênh này thì nội dung chỉ được ghi chú vào việc. Muốn đổi trạng thái thì nhắn không trích dẫn.
-- Đơn hàng và khiếu nại trên Internbot vẫn chỉ giả lập.
+- Đặt đơn, sửa đơn và ghi khiếu nại mới trên Internbot vẫn chỉ giả lập.
 - Nhắn “nhớ giúp anh…”, hỏi lại hoặc bỏ điều đã dạy được như chat riêng trên Zalo OA, theo đúng [quyền Trí nhớ AI](./agent-memory-permissions.md#ai-duoc-xem-va-sua).
 - Hỏi về nhóm nội bộ và [đọc số liệu trong app](./app-read.md) chưa có trên Internbot.
 - Cách bot trả lời sửa ở các prompt **Internbot: trả lời riêng nhân viên** và **Việc nội bộ: tra và báo tiến độ qua Internbot**.

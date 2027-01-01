@@ -15,7 +15,6 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
-	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -33,12 +32,7 @@ import (
 
 // customerMessageCaller is a verified staff member who may answer customers on
 // the Messages page.
-type customerMessageCaller struct {
-	internalNoticeCaller
-	agentKey string
-	person   workspacePerson
-	pages    *appPages
-}
+type customerMessageCaller struct{ staffAppCaller }
 
 func (c customerMessageCaller) messages(tx *gorm.DB) *gorm.DB {
 	return c.drafts(tx).Where("kind = ?", models.CustomerChatMessage)
@@ -47,30 +41,9 @@ func (c customerMessageCaller) messages(tx *gorm.DB) *gorm.DB {
 // customerMessageMCPCaller is the staff member the turn was signed for, while
 // the app lets them press "send" on the Messages page.
 func customerMessageMCPCaller(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext) (customerMessageCaller, bool, error) {
-	var none customerMessageCaller
-	app := servedAppChat.Load()
-	if app == nil || app.pages == nil || p == nil || p.AgentKey == "" || p.AgentTaskID != "" || !p.ToolAllowed(agents.ToolMessageCustomer) ||
-		(p.StaffMessage == nil && (p.InternalWorkTurnID == "" || p.InternalWorkTurnAt <= 0)) {
-		return none, false, nil
-	}
-	staff, ok := internalNoticeCaller{}, false
-	if m := p.StaffMessage; m != nil {
-		staff, ok = internbotStaffCaller(ctx, tenantID, agentType, p, *m)
-	} else {
-		staff, ok = internalGroupMCPCaller(ctx, tenantID, agentType, p)
-	}
-	if !ok {
-		return none, false, nil
-	}
-	person, err := appChatPerson(ctx, appchat.Owner{TenantID: tenantID, UserID: staff.userID})
-	if err != nil || person.role == "" {
-		return none, false, err
-	}
-	person.from = "zalo"
-	if !slices.ContainsFunc(app.pages.offers(person), func(action appPageAction) bool { return action.Name == "message_send" }) {
-		return none, false, nil
-	}
-	return customerMessageCaller{internalNoticeCaller: staff, agentKey: p.AgentKey, person: person, pages: app.pages}, true, nil
+	caller, ok, err := staffAppMCPCaller(ctx, tenantID, agentType, p, agents.ToolMessageCustomer)
+	ok = ok && slices.ContainsFunc(caller.pages.offers(caller.person), func(action appPageAction) bool { return action.Name == "message_send" })
+	return customerMessageCaller{caller}, ok, err
 }
 
 func customerMessageMCPTool() erpMCPTool {
@@ -132,7 +105,7 @@ func (c customerMessageCaller) waitingNote(ctx context.Context) string {
 		}
 		note += "\n- draft_id " + row.ID + ", tới " + engine.UntrustedText(row.CustomerName) + ", " + row.Subject + ": \"" + dongNghiepShort(engine.UntrustedText(row.Body), 80) + "\""
 	}
-	return note + c.waitsBeside(ctx, models.CustomerChatMessage, shown)
+	return note + c.waitsBeside(ctx, draftedMessages, shown)
 }
 
 type customerMessageArgs struct {
@@ -302,54 +275,22 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	if until := prepared.ExpiresAt; !until.IsZero() && until.Before(row.ExpiresAt) {
 		row.ExpiresAt = until.UTC()
 	}
-	// The message that agreed to it is processed again.
-	var confirmed []models.CustomerEmail
-	if err := caller.messages(db.DB.WithContext(ctx)).Where("confirm_turn_id = ? AND status NOT IN ?", caller.turnID, []string{models.WorkNoticeDraft, models.WorkNoticeFailed}).
-		Find(&confirmed).Error; err != nil {
-		return nil, err
-	}
-	for _, done := range confirmed {
-		if done.Args == row.Args {
-			return customerMessageOutcome(done, now), nil
-		}
-	}
-	var dropped []string
-	err = db.TransactionRetryingDeadlock(db.DB.WithContext(ctx), func(tx *gorm.DB) error {
-		dropped = nil
-		var earlier []models.CustomerEmail
-		if err := caller.messages(tx).Where("status = ?", models.WorkNoticeDraft).Order("created_at, id").Find(&earlier).Error; err != nil {
-			return err
-		}
-		for _, before := range earlier {
-			same := sameCustomerMessage(before.Args, row.Args)
-			if before.DraftTurnID == caller.turnID && !same {
-				continue
-			}
-			// Not when a send took it meanwhile.
-			gone := caller.messages(tx).Where("id = ? AND status = ?", before.ID, models.WorkNoticeDraft).Delete(&models.CustomerEmail{})
-			if gone.Error != nil {
-				return gone.Error
-			}
-			if gone.RowsAffected == 1 && before.Args != row.Args && now.Before(before.ExpiresAt) {
-				dropped = append(dropped, customerMessageLine(before))
-			}
-		}
-		// All that one message of the person asks for is shown in one answer.
-		if beside, err := caller.shownBeside(tx, readBack); err != nil {
-			return err
-		} else if !beside {
-			return notDone("các bản nháp đang chờ không hiện trọn trong một tin Zalo được. Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn.")
-		}
-		return tx.Create(&row).Error
-	})
+	done, dropped, err := caller.keepDraft(ctx, row, sameCustomerMessage, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn.")
 	if err != nil {
 		return nil, err
+	}
+	if done != nil {
+		return customerMessageOutcome(*done, now), nil
 	}
 	answer := customerMessageSummary(row)
 	answer["status"] = models.WorkNoticeDraft
 	next := "Chưa làm gì. Hệ thống tự hiện nguyên văn bản này và câu hỏi duyệt ngay dưới câu trả lời của bạn: chỉ viết một câu ngắn, không chép lại tin, không nói là đã gửi, đã hẹn hay đã hủy. Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và draft_id này."
 	if len(dropped) > 0 {
-		answer["dropped_not_sent"] = dropped
+		lines := make([]string, len(dropped))
+		for i, before := range dropped {
+			lines[i] = customerMessageLine(before)
+		}
+		answer["dropped_not_sent"] = lines
 		next += " dropped_not_sent là các bản nháp trước đó, đã bỏ và chưa gửi: nói cho họ biết. Hai tin gửi ngay tới cùng một nơi thì gộp vào một bản, hoặc soạn tin sau khi tin trước đã được duyệt."
 	}
 	answer["next"] = next
@@ -359,9 +300,9 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 // sameCustomerMessage reports whether two drafts are one wish, as two cards of
 // the in-app chat are (appChatTools.supersede): on the same thing, for the same
 // time and in place of the same message.
-func sameCustomerMessage(a, b string) bool {
-	one, _, _ := readAppPageStored(json.RawMessage(a))
-	two, _, _ := readAppPageStored(json.RawMessage(b))
+func sameCustomerMessage(a, b models.CustomerEmail) bool {
+	one, _, _ := readAppPageStored(json.RawMessage(a.Args))
+	two, _, _ := readAppPageStored(json.RawMessage(b.Args))
 	if one.Action != two.Action || one.ID != two.ID {
 		return false
 	}
@@ -440,28 +381,7 @@ func sendDraftedCustomerMessage(ctx context.Context, caller customerMessageCalle
 	run, cancel := context.WithTimeout(context.WithoutCancel(ctx), customerMessageRunTime)
 	defer cancel()
 	outcome := caller.pages.runAppPageAction(run, caller.person, models.AppChatAction{ID: row.ID, TenantID: row.TenantID, UserID: row.ActorUserID, Tool: agents.ToolAppDo, Arguments: json.RawMessage(row.Args)})
-	row.AttemptedAt = &now
-	update := map[string]any{"updated_at": dongNghiepClock().UTC()}
-	switch {
-	case outcome.Again:
-		// Nothing was done: the same yes may be carried out again.
-		row.Status, row.Reason, row.AttemptedAt = models.WorkNoticeDraft, "", nil
-		update["attempted_at"], update["confirm_turn_id"] = nil, ""
-	case outcome.Status == appchat.Succeeded:
-		row.Status = models.WorkNoticeSent
-	case outcome.Status == appchat.Refused:
-		row.Status = models.WorkNoticeFailed
-	default:
-		row.Status = models.WorkNoticeUnconfirmed
-	}
-	if !outcome.Again {
-		row.Reason = truncateRunes(customerMessageWords.Replace(outcome.Text), 1000)
-	}
-	update["status"], update["reason"] = row.Status, row.Reason
-	if err := caller.messages(db.DB.WithContext(context.WithoutCancel(ctx))).Where("id = ?", row.ID).Updates(update).Error; err != nil {
-		// The row stays "sending", so it is never carried out again.
-		log.Printf("[customer-message] %s is %s but was not saved: %v", row.ID, row.Status, err)
-	}
+	row = caller.closeDraft(ctx, row, now, outcome, customerMessageWords)
 	if outcome.Again {
 		return nil, notDone("ứng dụng đang bận. Bản nháp vẫn còn, gọi lại action=send với draft_id này sau ít phút hoặc khi họ nhắn lại.")
 	}
