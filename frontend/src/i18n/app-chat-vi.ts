@@ -302,6 +302,7 @@ export default {
   apc_f_reminder_change: 'Lịch nhắc',
   apc_f_channel_id: 'Kênh gửi',
   apc_f_text: 'Nội dung tin',
+  apc_f_source_id: 'Tin gốc',
   apc_f_send_at: 'Gửi lúc',
   apc_f_send_now: 'Gửi ngay',
   apc_f_also_scheduled: 'Tin khác đang hẹn',

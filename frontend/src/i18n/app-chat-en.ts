@@ -302,6 +302,7 @@ export default {
   apc_f_reminder_change: 'Reminders',
   apc_f_channel_id: 'Channel',
   apc_f_text: 'Message',
+  apc_f_source_id: 'Original message',
   apc_f_send_at: 'Send at',
   apc_f_send_now: 'Send now',
   apc_f_also_scheduled: 'Also scheduled',

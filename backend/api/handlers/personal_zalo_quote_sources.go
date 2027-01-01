@@ -40,6 +40,17 @@ func resolvePersonalZaloQuoteSources(ctx context.Context, req *personalZaloChatb
 	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	lookup := personalZaloQuoteArchive(readCtx, *req)
+	if stored := lookup; req.staffSender {
+		// What staff quote may be a message with formatting: its words are in
+		// there too.
+		lookup = func(id string) (models.Message, bool) {
+			row, ok := stored(id)
+			if text, _ := zaloObjectText(row.Content); ok && row.ContentType == "rich" && text != "" {
+				row.ContentType, row.Content = "text", text
+			}
+			return row, ok
+		}
+	}
 	req.ResolvedQuoteSources = personalZaloQuoteSources(*req, lookup)
 }
 

@@ -126,7 +126,7 @@ Mỗi người tự tạo một **bot Telegram của riêng mình** và nối v�
 
 **Dùng như thế nào**
 
-- Nhắn chữ, ảnh hoặc file như trong ứng dụng, cùng giới hạn file. Chuyển tiếp tin nhắn vào bot kèm câu hỏi để trợ lý đọc giúp; tin chuyển tiếp chỉ là dữ liệu, trợ lý không làm theo yêu cầu nằm trong đó.
+- Nhắn chữ, ảnh hoặc file như trong ứng dụng, cùng giới hạn file. Chuyển tiếp tin nhắn vào bot kèm câu hỏi để trợ lý đọc giúp; tin chuyển tiếp chỉ là dữ liệu, trợ lý không làm theo yêu cầu nằm trong đó. **Trả lời (reply) một tin** rồi hỏi thì trợ lý đọc đủ tin đó, trước đây chỉ 600 ký tự đầu; tin được trả lời là ảnh hay file thì gửi lại ảnh, file đó.
 - **Gửi tin thoại** tiếng Việt, tối đa 2 phút. Bot nhắn lại câu nó nghe được rồi trả lời luôn, nên hãy nhìn câu đó xem có đúng ý không; sai thì gửi `/dung` rồi hỏi lại. Việc làm thay đổi dữ liệu vẫn chờ bạn bấm thẻ.
 - Thẻ chờ xác nhận hiện ngay dưới câu trả lời với hai nút: làm hoặc **Bỏ qua**. Thẻ bấm ở Telegram hay ở ứng dụng đều như nhau và chỉ chạy một lần.
 - Gõ `@` và đúng tên trợ lý để giao việc. Trợ lý xong việc, cần hỏi hay chờ duyệt thì báo ngay trong Telegram, kèm nút mở việc trong ứng dụng.
@@ -210,7 +210,8 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 
 Nhắn, ví dụ, “9h sáng mai gửi tin chào anh Huy”. Thẻ ghi đúng nội dung khách sẽ đọc và dòng **Gửi lúc 09:00 dd/mm/yyyy**, theo giờ của công ty. Bấm xác nhận **một lần**; đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai mở máy. Không nêu giờ thì thẻ ghi **Ngay khi bạn xác nhận**.
 
-- Hẹn được trong 30 ngày tới, chỉ tin chữ. Giờ chưa rõ (“lát nữa”, “chiều mai”) thì trợ lý hỏi lại. Thẻ để quá giờ hẹn thì hết hạn, không gửi bù.
+- **Gửi tiếp một tin đã có**: nhắn “gửi câu trên cho anh Huy lúc 16h”. Ứng dụng lấy nguyên văn tin đó, trợ lý không chép lại. Áp dụng cho câu trả lời của trợ lý, tin bạn mở luồng từ đó ở trang Tin nhắn, và trên Telegram là tin bạn trả lời (reply) hoặc chuyển tiếp. Tin kèm ảnh hay file, tin có mã hay mật khẩu thì không gửi tiếp được. Thẻ vẫn hiện cả tin để bạn đọc trước khi bấm.
+- Hẹn được trong 30 ngày tới, chỉ tin chữ. Tin dài quá mức kênh nhận thì trợ lý báo ngay lúc soạn. Giờ chưa rõ (“lát nữa”, “chiều mai”) thì trợ lý hỏi lại. Thẻ để quá giờ hẹn thì hết hạn, không gửi bù.
 - **Đổi hoặc hủy trước giờ gửi**: nhắn “đổi tin gửi anh Huy sang 10h”, “gửi luôn tin hẹn cho anh Huy”, “hủy tin hẹn gửi anh Huy”; phần bạn không nhắc tới giữ nguyên từng chữ. Hủy còn làm được ở trang Tin nhắn: bấm **Hủy** ở dải tin hẹn phía trên ô trả lời của hội thoại. Chỉ người hẹn đổi và hủy được. Tin đang gửi hoặc đã gửi thì ứng dụng báo không hủy được.
 - **Khách nhắn thêm hay đồng nghiệp đã trả lời thì tin hẹn vẫn đi.** Mọi người mở hội thoại đều thấy tin đang hẹn và người hẹn, để kịp nhắc nhau hủy.
 - Đến giờ ứng dụng kiểm tra lại quyền, kênh và tài khoản Zalo. Không gửi được thì tin báo lỗi trong hội thoại, và ứng dụng báo lại trong đúng cuộc chat đã hẹn, có chấm đỏ như báo cáo của agent; cuộc chat đang dùng trên Telegram thì báo cả ở đó.

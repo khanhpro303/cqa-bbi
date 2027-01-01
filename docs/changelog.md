@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 01/01/2027 · Trích dẫn một tin rồi nhờ bot gửi nguyên văn tin đó
+
+- **Trích dẫn tin trong chat riêng với bot Zalo rồi nhắn “16h10 gửi tin này cho Lê Tuấn Anh”**: app [lấy đủ tin gốc và gửi nguyên văn](/admin/dong-nghiep#nho-gui-tin), bot không chép lại. Trước đây bot chỉ thấy 500 ký tự đầu của tin dài nên hỏi lại nội dung.
+- Tin gốc dài quá một tin Zalo thì phần duyệt hiện đoạn đầu, đoạn cuối và số ký tự; khi gửi vẫn đủ. Cùng một tin gửi cho vài người thì duyệt được trong một lượt. Đổi giờ và hủy tin hẹn dài cũng làm được trong Zalo.
+- **[Hỏi CQA](/admin/app-chat#hen-gio-gui-khach) và Telegram cũng vậy**: “gửi câu trên cho anh Huy”, hoặc trả lời, chuyển tiếp một tin trên Telegram rồi nhờ gửi.
+- **Bot đọc đủ tin nhân viên trích dẫn** trong chat riêng, nên nhờ soạn mail, báo nhóm, giao việc hay ghi chú theo “tin này” không còn thiếu phần sau. Telegram đọc đủ tin được trả lời, trước đây 600 ký tự.
+- Không gửi tiếp được ảnh, file, tin đã thu hồi, tin có mã hay mật khẩu: bot nói rõ lý do. Tin Zalo OA gửi đi nay được lưu đúng xuống dòng như lúc gửi. Cách bot trả lời khách và nhóm không đổi, không có quyền mới.
+
 ## 01/01/2027 · Phiên agent có tên ngắn theo chủ đề
 
 - **Mỗi phiên trong [Phiên agent](/admin/agent-sessions#ten-phien)** nay hiện tên ngắn do AI đặt, ví dụ **Tồn kho FF800 size L**, thay cho dòng đầu của tin nhắn. Tin nối tiếp như “còn màu đen không” được đặt tên theo phiên liền trước.

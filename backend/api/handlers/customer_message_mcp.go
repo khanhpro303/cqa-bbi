@@ -28,7 +28,14 @@ import (
 // buttons of the Messages page, pressed with the same rights, now or at the
 // time they name (app_chat_schedule.go). A Zalo chat has no card to confirm
 // on, so the draft waits for a yes in a later message the way an email to a
-// customer does (customer_email_mcp.go): the app itself shows it, whole.
+// customer does (customer_email_mcp.go): the app itself shows it, whole, but
+// for a long one that is already written somewhere (customerMessageLong).
+
+// customerMessageLong is how a message too long for one Zalo message is agreed
+// to when its words are not the agent's: one they quoted, or one scheduled
+// before. true: by its start, its end and its length; they have all of it in
+// the chat. false: not in Zalo at all, only where it shows whole.
+const customerMessageLong = true
 
 // customerMessageCaller is a verified staff member who may answer customers on
 // the Messages page.
@@ -59,7 +66,8 @@ func customerMessageMCPTool() erpMCPTool {
 				"action":          map[string]any{"type": "string", "enum": []string{"find", "scheduled", "draft", "cancel", "send", "discard"}},
 				"query":           text("Khi find: tên khách hoặc tên nhóm."),
 				"conversation_id": text("Khi draft: hội thoại nhận tin, lấy từ find. Có replaces thì bỏ trống được."),
-				"text":            text("Khi draft: đúng nguyên văn người nhận sẽ đọc, văn bản thường. Có replaces mà nội dung không đổi thì bỏ trống, không chép lại."),
+				"text":            text("Khi draft: đúng nguyên văn người nhận sẽ đọc, văn bản thường. Có source_id thì chỉ là lời nhắn thêm đặt trước tin gốc, không có thì bỏ trống. Có replaces mà nội dung không đổi thì bỏ trống, không chép lại."),
+				"source_id":       text("Khi draft: mã của tin trong chat này cần gửi tiếp nguyên văn: mã tin gốc trong <tin_duoc_tra_loi>, hoặc source_id trong sources của find và scheduled. Ứng dụng tự lấy đủ nội dung tin đó."),
 				"send_at":         text("Khi draft: giờ gửi YYYY-MM-DD HH:MM theo giờ công ty. Bỏ trống là gửi ngay khi họ đồng ý; có replaces thì bỏ trống là giữ giờ cũ."),
 				"replaces":        text("Khi draft: scheduled_id của tin đã hẹn mà tin này thay cho."),
 				"send_now":        map[string]any{"type": "boolean", "description": "Khi draft có replaces: true nếu họ muốn tin đã hẹn đi ngay thay vì chờ giờ."},
@@ -113,6 +121,7 @@ type customerMessageArgs struct {
 	Query          string `json:"query"`
 	ConversationID string `json:"conversation_id"`
 	Text           string `json:"text"`
+	SourceID       string `json:"source_id"`
 	SendAt         string `json:"send_at"`
 	Replaces       string `json:"replaces"`
 	SendNow        bool   `json:"send_now"`
@@ -203,6 +212,13 @@ func findCustomerMessageTargets(ctx context.Context, caller customerMessageCalle
 	if module == "conversations" {
 		answer["note"] = "Chỉ gồm các hội thoại mới nhất khớp query."
 	}
+	sources, err := caller.messageSources(ctx)
+	if err != nil {
+		log.Printf("[customer-message] channel %s: messages to send on: %v", caller.scope.channel.ID, err)
+	}
+	if len(sources) > 0 {
+		answer["sources"], answer["sources_note"] = sources, messageSourcesNote+" Gửi tiếp: truyền source_id khi draft."
+	}
 	return answer, nil
 }
 
@@ -248,6 +264,22 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 		}
 		old = mine[at]
 	}
+	// kept: the words come from where they are kept, not from the agent.
+	var origin *messageSource
+	kept := args.Action == "cancel" || old.ID != "" && strings.TrimSpace(args.Text) == ""
+	if source := strings.TrimSpace(args.SourceID); args.Action == "draft" && source != "" {
+		original, from, err := caller.messageSourceText(ctx, source)
+		if err != nil {
+			return nil, err
+		}
+		text, why := withOriginal(args.Text, original)
+		if why != "" {
+			return nil, notDone("%s", why)
+		}
+		// What the agent adds must show, whatever is left out of the original.
+		kept = text == original || personalZaloUTF16Len(args.Text) <= customerMessageAdded
+		args.Text, origin = text, &from
+	}
 	action, id, fields := customerMessageRoute(args, old)
 	if id == "" {
 		return nil, notDone("thiếu conversation_id (khi draft) hoặc scheduled_id (khi cancel). Lấy từ action=find hoặc action=scheduled.")
@@ -263,7 +295,10 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	now := dongNghiepClock().UTC().Truncate(time.Millisecond)
 	message := customerMessageOf(prepared, old)
 	readBack := engine.CustomerMessageReadBack(tenantID, message)
-	if size := personalZaloUTF16Len(readBack); size > workers.CustomerEmailTextLimit {
+	var shorten draftShortener
+	if kept {
+		shorten = shortenCustomerMessage(tenantID, message)
+	} else if size := personalZaloUTF16Len(readBack); size > workers.CustomerEmailTextLimit {
 		return nil, notDone("tin dài %d ký tự (gồm nơi nhận và câu hỏi duyệt), quá %d ký tự nên không hiện trọn trong một tin Zalo để duyệt được. Rút gọn, hoặc mời họ gửi ở trang Tin nhắn hay nhờ Hỏi CQA trên app.", size, workers.CustomerEmailTextLimit)
 	}
 	row := models.CustomerEmail{
@@ -275,7 +310,7 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	if until := prepared.ExpiresAt; !until.IsZero() && until.Before(row.ExpiresAt) {
 		row.ExpiresAt = until.UTC()
 	}
-	done, dropped, err := caller.keepDraft(ctx, row, sameCustomerMessage, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn.")
+	done, dropped, err := caller.keepDraft(ctx, row, sameCustomerMessage, shorten, "Mời nhân viên duyệt hoặc bỏ bản đã soạn trước (kể cả mail), rồi nhắn tiếp để soạn bản này; hoặc rút gọn, gửi ở trang Tin nhắn hay nhờ Hỏi CQA trên app.")
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +319,7 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 	}
 	answer := customerMessageSummary(row)
 	answer["status"] = models.WorkNoticeDraft
-	next := "Chưa làm gì. Hệ thống tự hiện nguyên văn bản này và câu hỏi duyệt ngay dưới câu trả lời của bạn: chỉ viết một câu ngắn, không chép lại tin, không nói là đã gửi, đã hẹn hay đã hủy. Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và draft_id này."
+	next := "Chưa làm gì. Hệ thống tự hiện bản này và câu hỏi duyệt ngay dưới câu trả lời của bạn (tin gốc quá dài thì hiện đoạn đầu, đoạn cuối và số ký tự, khi gửi vẫn đủ nguyên văn): chỉ viết một câu ngắn, không chép lại tin, không nói là đã gửi, đã hẹn hay đã hủy. Họ đồng ý ở tin nhắn sau thì gọi lại với action=send và draft_id này."
 	if len(dropped) > 0 {
 		lines := make([]string, len(dropped))
 		for i, before := range dropped {
@@ -293,8 +328,112 @@ func draftCustomerMessage(ctx context.Context, caller customerMessageCaller, arg
 		answer["dropped_not_sent"] = lines
 		next += " dropped_not_sent là các bản nháp trước đó, đã bỏ và chưa gửi: nói cho họ biết. Hai tin gửi ngay tới cùng một nơi thì gộp vào một bản, hoặc soạn tin sau khi tin trước đã được duyệt."
 	}
+	if origin != nil {
+		answer["source"] = gin.H{"at": origin.At, "by": origin.By, "length": origin.Length}
+	}
 	answer["next"] = next
 	return answer, nil
+}
+
+const (
+	// customerMessageStartEnd is how much of a long message shows, in UTF-16
+	// units, and customerMessageStartEndLess how much when one answer shows
+	// several.
+	customerMessageStartEnd     = 1200
+	customerMessageStartEndLess = 500
+	// customerMessageAdded is always within the start that shows
+	// (engine.CustomerMessageLongText).
+	customerMessageAdded = 150
+	// customerMessageSaid is left in such an answer, when it can be, for what the
+	// bot says itself.
+	customerMessageSaid = 300
+)
+
+// shownCustomerMessage is how much of row's words its read back shows: all of
+// them or their start and end, "" when it only points at another one.
+func shownCustomerMessage(row models.CustomerEmail) string {
+	if row.Kind != models.CustomerChatMessage {
+		return ""
+	}
+	for _, words := range []string{row.Body, engine.CustomerMessageLongText(row.TenantID, row.Body, customerMessageStartEnd), engine.CustomerMessageLongText(row.TenantID, row.Body, customerMessageStartEndLess)} {
+		if words != "" && strings.Contains(row.ReadBack, words) {
+			return words
+		}
+	}
+	return ""
+}
+
+// shortenCustomerMessage shows a message whose words are kept elsewhere when
+// the answer has no room for all of it: as the same one that is shown beside
+// it, or by its start and end. Others shown by theirs make room for it.
+func shortenCustomerMessage(tenantID string, message engine.CustomerMessage) draftShortener {
+	return func(row *models.CustomerEmail, room int, beside []models.CustomerEmail) ([]models.CustomerEmail, bool) {
+		var words []string
+		same := slices.IndexFunc(beside, func(other models.CustomerEmail) bool {
+			return other.Body == message.Text && shownCustomerMessage(other) != ""
+		})
+		if same >= 0 {
+			words = []string{engine.CustomerMessageSameText(tenantID, beside[same].CustomerName, message.Text)}
+		} else if customerMessageLong {
+			words = []string{engine.CustomerMessageLongText(tenantID, message.Text, customerMessageStartEnd), engine.CustomerMessageLongText(tenantID, message.Text, customerMessageStartEndLess)}
+		}
+		fits := func() bool {
+			for _, text := range words {
+				shown := message
+				shown.Text = text
+				readBack := engine.CustomerMessageReadBack(tenantID, shown)
+				if text == "" || personalZaloUTF16Len(readBack) > room {
+					continue
+				}
+				row.ReadBack = readBack
+				// It is not shown once the one it points at no longer is.
+				if same >= 0 && beside[same].ExpiresAt.Before(row.ExpiresAt) {
+					row.ExpiresAt = beside[same].ExpiresAt
+				}
+				return true
+			}
+			return false
+		}
+		if fits() {
+			return nil, true
+		}
+		if !customerMessageLong {
+			return nil, false
+		}
+		var shorter []models.CustomerEmail
+		for _, other := range beside {
+			was, less := shownCustomerMessage(other), engine.CustomerMessageLongText(tenantID, other.Body, customerMessageStartEndLess)
+			// What shows whole may be the agent's own words, unless this one
+			// has the same from where they are kept.
+			if other.ShownAt != nil || was == "" || less == "" || was == other.Body && other.Body != message.Text || personalZaloUTF16Len(less) >= personalZaloUTF16Len(was) {
+				continue
+			}
+			other.ReadBack = strings.Replace(other.ReadBack, was, less, 1)
+			room += personalZaloUTF16Len(was) - personalZaloUTF16Len(less)
+			shorter = append(shorter, other)
+		}
+		return shorter, fits()
+	}
+}
+
+// pointingAt finds the drafts not shown yet whose words show under before,
+// which is taken away: nobody would read what they say.
+func (c internalNoticeCaller) pointingAt(tx *gorm.DB, before models.CustomerEmail) ([]models.CustomerEmail, error) {
+	if before.ShownAt != nil || shownCustomerMessage(before) == "" {
+		return nil, nil
+	}
+	var rows []models.CustomerEmail
+	err := c.drafts(tx).Where("kind = ? AND status = ? AND shown_at IS NULL AND id <> ?", before.Kind, models.WorkNoticeDraft, before.ID).Order("created_at, id").Find(&rows).Error
+	words := engine.CustomerMessageSameText(before.TenantID, before.CustomerName, before.Body)
+	return slices.DeleteFunc(rows, func(row models.CustomerEmail) bool {
+		return row.Body != before.Body || !strings.Contains(row.ReadBack, words) || shownCustomerMessage(row) != ""
+	}), err
+}
+
+// A receipt or approval may have arrived since pointingAt read this draft.
+func dropUnshownDependentDraft(rows *gorm.DB, id string) (bool, error) {
+	gone := rows.Where("id = ? AND status = ? AND shown_at IS NULL", id, models.WorkNoticeDraft).Delete(&models.CustomerEmail{})
+	return gone.RowsAffected == 1, gone.Error
 }
 
 // sameCustomerMessage reports whether two drafts are one wish, as two cards of
@@ -394,14 +533,40 @@ const customerMessageRunTime = 30 * time.Second
 
 // discardCustomerMessage drops a draft the person does not want.
 func discardCustomerMessage(ctx context.Context, caller customerMessageCaller, id string) (gin.H, error) {
-	gone := caller.messages(db.DB.WithContext(ctx)).Where("id = ? AND status = ?", id, models.WorkNoticeDraft).Delete(&models.CustomerEmail{})
+	mine := func() *gorm.DB {
+		return caller.messages(db.DB.WithContext(ctx)).Where("id = ? AND status = ?", id, models.WorkNoticeDraft)
+	}
+	var drafts []models.CustomerEmail
+	if err := mine().Find(&drafts).Error; err != nil {
+		return nil, err
+	}
+	gone := mine().Delete(&models.CustomerEmail{})
 	if gone.Error != nil {
 		return nil, gone.Error
 	}
-	if gone.RowsAffected == 0 {
+	if gone.RowsAffected == 0 || len(drafts) == 0 {
 		return nil, notDone("không có bản nháp %s đang chờ. Gọi action=send không kèm draft_id để xem các bản đang chờ và các tin đã duyệt. Hủy tin đã hẹn thì dùng action=cancel.", id)
 	}
-	return gin.H{"status": "discarded", "draft_id": id, "next": "Đã bỏ bản nháp. Tin đã hẹn từ trước, nếu có, vẫn giữ nguyên."}, nil
+	answer := gin.H{"status": "discarded", "draft_id": id, "next": "Đã bỏ bản nháp. Tin đã hẹn từ trước, nếu có, vẫn giữ nguyên."}
+	lost, err := caller.pointingAt(db.DB.WithContext(ctx), drafts[0])
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, other := range lost {
+		removed, err := dropUnshownDependentDraft(caller.messages(db.DB.WithContext(ctx)), other.ID)
+		if err != nil {
+			return nil, err
+		}
+		if removed {
+			lines = append(lines, customerMessageLine(other))
+		}
+	}
+	if len(lines) > 0 {
+		answer["dropped_not_sent"] = lines
+		answer["next"] = "Đã bỏ bản nháp. Các bản trong dropped_not_sent chỉ dẫn lại nội dung của bản này nên cũng bị bỏ theo và chưa gửi: họ còn muốn gửi thì soạn lại ngay."
+	}
+	return answer, nil
 }
 
 // nothingToMessage is the answer when this call names no draft that may be
@@ -416,9 +581,9 @@ func nothingToMessage(found agreedDraft, now time.Time) gin.H {
 			waiting = append(waiting, customerMessageSummary(row))
 		}
 		answer["waiting"] = waiting
-		next += " waiting là các bản nháp đang chờ. Nhân viên đã được xem nguyên văn từng bản. Họ vừa đồng ý đúng bản nào thì gọi lại action=send với draft_id của nó. Chưa rõ bản nào thì nêu người nhận và giờ gửi rồi hỏi lại."
+		next += " waiting là các bản nháp đang chờ. Nhân viên đã được xem từng bản. Họ vừa đồng ý đúng bản nào thì gọi lại action=send với draft_id của nó. Chưa rõ bản nào thì nêu người nhận và giờ gửi rồi hỏi lại."
 	case found.unseen:
-		next += " Nhân viên chưa kịp đọc bản đang chờ. Bản nào chưa hiện thì hệ thống hiện nguyên văn ngay dưới câu trả lời này: mời họ đọc rồi đồng ý ở tin nhắn sau, không nói là đã gửi hay đã hẹn."
+		next += " Nhân viên chưa kịp đọc bản đang chờ. Bản nào chưa hiện thì hệ thống hiện ngay dưới câu trả lời này: mời họ đọc rồi đồng ý ở tin nhắn sau, không nói là đã gửi hay đã hẹn."
 	case found.expired:
 		next += " Bản nháp đã quá hạn 30 phút hoặc đã qua giờ gửi, soạn lại rồi hỏi lại."
 	default:

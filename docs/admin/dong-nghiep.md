@@ -54,12 +54,13 @@ Thẻ chỉ đổi trạng thái khi AI gọi công cụ cập nhật thành cô
 
 ## Nhờ bot gửi và hẹn tin {#nho-gui-tin}
 
-Nhắn riêng bot, ví dụ «10h30 gửi tin này cho Lê Tuấn Anh: …» hoặc «nhắn anh Huy là hàng đã về». Đây không phải giao việc: không có thẻ việc và không theo dõi ai đã xong.
+Nhắn riêng bot, ví dụ «10h30 gửi tin này cho Lê Tuấn Anh: …» hoặc «nhắn anh Huy là hàng đã về». Tin đã có sẵn trong chat thì trích dẫn (Trả lời) tin đó rồi nhắn «16h10 gửi tin này cho Lê Tuấn Anh». Đây không phải giao việc: không có thẻ việc và không theo dõi ai đã xong.
 
 - **Người nhận** là hội thoại ở trang [Tin nhắn](/usage/messages), không phải danh sách nhân viên được giao việc. Trùng tên thì bot hỏi lại. Người chưa từng có hội thoại với kênh nào của công ty thì chưa gửi được.
-- **Duyệt trước khi gửi.** App hiện nguyên văn tin, nơi nhận, tài khoản gửi và giờ gửi ngay dưới câu trả lời. Bạn đồng ý ở tin nhắn sau thì tin mới đi, hoặc được hẹn tới đúng giờ. Bản nháp hết hạn sau 30 phút.
+- **Gửi tiếp nguyên văn.** App lấy đủ tin gốc đã lưu để gửi, bot không chép lại, nên tin dài không bị cắt hay đổi chữ. Dặn thêm một câu thì câu đó đứng trước tin gốc. Chỉ lấy được tin trong chính chat riêng của bạn với bot, kể cả khi bạn nhắc lại ở tin nhắn sau. Không gửi tiếp được tin đã thu hồi, tin chứa mã hay mật khẩu, số liệu đối soát đã ẩn, và ảnh hay file. Trích dẫn khung duyệt của app thì bot gửi nội dung tin nằm trong khung đó. Trên Zalo OA, câu trả lời dài được tách thành nhiều tin: trích tin nào thì gửi tin đó.
+- **Duyệt trước khi gửi.** App hiện nguyên văn tin, nơi nhận, tài khoản gửi và giờ gửi ngay dưới câu trả lời. Tin gốc quá dài so với một tin Zalo thì hiện đoạn đầu, đoạn cuối và số ký tự, khi gửi vẫn đủ. Cùng một tin gửi cho vài người thì nội dung hiện ở bản đầu, các bản sau ghi là giống hệt; nhiều người quá một lượt duyệt thì bot nhờ chia ra. Bạn đồng ý ở tin nhắn sau thì tin mới đi, hoặc được hẹn tới đúng giờ. Bản nháp hết hạn sau 30 phút.
 - **Đổi giờ, đổi nội dung, gửi luôn hoặc hủy** tin đã hẹn cũng nhắn ở đây, và cũng chờ bạn đồng ý.
-- **Quyền giống [Hỏi CQA](./app-chat.md#hen-gio-gui-khach)**: cần **Sửa** ở mục Hội thoại; gửi bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**. Các giới hạn về giờ hẹn cũng như vậy. Chỉ gửi chữ; tin dài quá một tin Zalo thì gửi ở trang Tin nhắn.
+- **Quyền giống [Hỏi CQA](./app-chat.md#hen-gio-gui-khach)**: cần **Sửa** ở mục Hội thoại; gửi bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**. Các giới hạn về giờ hẹn cũng như vậy. Chỉ gửi chữ; tin bot soạn mới mà dài quá một tin Zalo thì gửi ở trang Tin nhắn.
 - **Đến giờ mà không gửi được** thì app báo trong Hỏi CQA, có chấm đỏ.
 
 Có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, trên Zalo OA, Chatbot Zalo cá nhân và Internbot, không cần chọn công cụ (`message_customer`). Đoạn app hiện để duyệt sửa được ở **AI Engines → Prompt cho các tác vụ AI → CRM**.

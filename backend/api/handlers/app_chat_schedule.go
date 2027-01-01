@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -26,8 +27,24 @@ import (
 // loadAppPageMessage adds to a conversation whose Zalo it is on, and what is
 // scheduled to go out there, by anyone. What takes the place of a scheduled
 // message keeps, of its words and its time, what the member did not change: the
-// model has read them shortened, so it does not write them again.
+// model has read them shortened, so it does not write them again. Nor does it
+// those of a message of the chat that the member wants sent on
+// (message_source.go): the card keeps the text itself from here on.
 func loadAppPageMessage(ctx context.Context, call appPageCall) error {
+	if id := call.text("source_id"); id != "" {
+		original, why, err := appChatSourceText(ctx, call.Person, call.ChatID, id)
+		if err != nil {
+			return err
+		}
+		if why == "" {
+			original, why = withOriginal(call.text("text"), original)
+		}
+		if why != "" {
+			return appChatRefusal{"not_possible", "Chưa soạn tin: " + why}
+		}
+		call.In["text"] = original
+		delete(call.In, "source_id")
+	}
 	if old, ok := call.Refs[call.text("replaces")]; ok {
 		if !call.has("text") {
 			call.In["text"] = old.text("text")
@@ -67,9 +84,12 @@ func fitsAppPageMessage(call appPageCall) string {
 		return "Tin hẹn cần thay nằm ở hội thoại khác. id của message_send phải là conversation_id của tin hẹn đó."
 	}
 	at := call.sendAt()
-	switch {
-	case call.text("text") == "":
-		return "Thiếu trường text: đúng nguyên văn khách sẽ đọc."
+	most, _ := call.Row["max_text"].(int)
+	switch size := utf8.RuneCountInString(call.text("text")); {
+	case most > 0 && size > most:
+		return fmt.Sprintf("Tin dài %d ký tự, hội thoại này chỉ nhận tối đa %d ký tự mỗi tin nên chưa gửi và cũng chưa hẹn. Hỏi họ muốn rút gọn hay chia thành nhiều tin.", size, most)
+	case size == 0:
+		return "Thiếu trường text: đúng nguyên văn khách sẽ đọc, hoặc source_id khi gửi tiếp một tin đã có trong cuộc chat."
 	case call.In["send_now"] == true && !at.IsZero():
 		return "Chỉ chọn một: send_at là hẹn giờ, send_now là gửi ngay."
 	case at.IsZero():

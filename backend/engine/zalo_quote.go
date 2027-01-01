@@ -14,12 +14,27 @@ import (
 
 const ZaloReplyMaxDepth = 8
 
+const (
+	// zaloQuoteRunes is enough of a quote to tell which message is meant,
+	// zaloWholeQuoteRunes more than a Zalo message holds.
+	zaloQuoteRunes      = 500
+	zaloWholeQuoteRunes = 3000
+	// The quotes of one turn together, in bytes.
+	zaloQuotesBytes      = 6000
+	zaloWholeQuotesBytes = 12_000
+	// zaloQuoteBytes is what a quote of zaloQuoteRunes takes.
+	zaloQuoteBytes = 800
+)
+
 // ZaloReply describes the original message referenced by a native Zalo reply.
 type ZaloReply struct {
 	MessageID      string `json:"message_id"`
 	Text           string `json:"text,omitempty"`
 	SenderName     string `json:"sender_name,omitempty"`
 	ReplyMessageID string `json:"-"`
+	// Whole: the person may ask for something to be done with all of it ("gửi
+	// tin này cho..."), so the start is not enough.
+	Whole bool `json:"-"`
 }
 
 func ValidZaloReplyID(id string) bool {
@@ -76,12 +91,20 @@ func MatchZaloReplyTwin(tx *gorm.DB, originalID string) *gorm.DB {
 
 func FormatZaloReplyContext(replies ...ZaloReply) string {
 	var lines []string
-	remaining := 6000
+	remaining := zaloQuotesBytes
+	if slices.ContainsFunc(replies, func(reply ZaloReply) bool { return reply.Whole }) {
+		remaining = zaloWholeQuotesBytes
+	}
 	for i := len(replies) - 1; i >= 0; i-- {
 		reply := replies[i]
 		line := ZaloReplyContextLine(reply)
 		if line == "" {
 			continue
+		}
+		// None is whole at the cost of the start of another.
+		if reply.Whole && len(line)+1 > remaining-i*zaloQuoteBytes {
+			reply.Whole = false
+			line = ZaloReplyContextLine(reply)
 		}
 		if len(line)+1 > remaining {
 			reply.Text, reply.SenderName = "", ""
@@ -114,7 +137,24 @@ func ZaloReplyContextLine(reply ZaloReply) string {
 	if name := zaloQuotePromptText(reply.SenderName, 100); name != "" {
 		line += " của " + name
 	}
-	if content := zaloQuotePromptText(reply.Text, 500); content != "" {
+	if reply.Whole {
+		// Its own lines, each marked: none reads as a line of the prompt. A
+		// secret may stand on the line after its name.
+		var lines []string
+		for part := range strings.SplitSeq(RedactPersonalZaloSecrets(reply.Text), "\n") {
+			if part = zaloQuotePromptText(part, zaloWholeQuoteRunes); part != "" {
+				lines = append(lines, part)
+			}
+		}
+		content := []rune(strings.Join(lines, "\n| "))
+		if len(content) > zaloWholeQuoteRunes {
+			content = append(content[:zaloWholeQuoteRunes], '…')
+		}
+		if len(content) > 0 {
+			return line + ":\n| " + string(content)
+		}
+	}
+	if content := zaloQuotePromptText(reply.Text, zaloQuoteRunes); content != "" {
 		return line + ": " + content
 	}
 	return line + " (chưa có nội dung tin gốc)"

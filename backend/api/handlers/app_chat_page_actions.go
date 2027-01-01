@@ -784,12 +784,14 @@ var appPageActions = []appPageAction{
 		Does: "Gửi tin nhắn cho khách vào hội thoại, ghi tên người đang chat. Khách thấy tin từ tài khoản của chính hội thoại đó: Zalo riêng của người đang chat, " +
 			"Zalo công ty (bot Zalo và Zalo OA, cần thêm quyền Nhắn bằng Zalo công ty) hoặc trang của kênh khác. Không gửi được bằng Zalo riêng của đồng nghiệp. " +
 			"Gửi ngay khi người dùng xác nhận, hoặc đúng giờ họ hẹn: họ nêu giờ gửi thì bắt buộc truyền send_at, không được bỏ qua; giờ chưa rõ (\"lát nữa\", \"chiều mai\") thì hỏi lại trước khi soạn. " +
-			"Đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai duyệt nữa, kể cả khi khách đã nhắn thêm. Nhắc đồng nghiệp làm việc thì không phải thao tác này mà là việc nội bộ. " +
+			"Đến giờ ứng dụng tự gửi đúng nguyên văn, không cần ai duyệt nữa, kể cả khi khách đã nhắn thêm. " +
+			"Họ nhờ gửi một tin đã có trong cuộc chat này (\"gửi tin này\", \"gửi câu trên\": câu trả lời của bạn, tin họ trích dẫn hay chuyển tiếp, tin mở luồng) thì truyền source_id, không chép lại: ứng dụng tự lấy đủ nguyên văn. Họ trích dẫn đúng tin đó thì gửi nguyên như vậy. Họ không trích dẫn mà câu trả lời của bạn có câu mở đầu hay câu hỏi dành cho chính họ thì bỏ source_id, chỉ viết phần cần gửi vào text; muốn sửa lời hay gửi một phần cũng vậy. Nhắc đồng nghiệp làm việc thì không phải thao tác này mà là việc nội bộ. " +
 			"Không lặp lại được: việc tự làm mỗi ngày, mỗi tuần thì người dùng đặt lịch ở trang Trợ lý của tôi, gửi khách định kỳ thì là chiến dịch. " +
 			"Đổi giờ hoặc nội dung tin đã hẹn: tìm nó ở module=scheduled_messages rồi truyền replaces cùng đúng phần cần đổi, phần không truyền giữ nguyên như tin cũ. Tin đã gửi không thu hồi được.",
 		Fields: []appPageField{
 			{Name: "send_at", Kind: "time", Help: "giờ gửi theo giờ công ty, trong 30 ngày tới; bỏ trống là gửi ngay khi xác nhận, có replaces thì là giữ giờ cũ"},
-			{Name: "text", Kind: "long", Help: "đúng nguyên văn khách sẽ đọc; bắt buộc, trừ khi có replaces mà nội dung không đổi thì bỏ trống, không chép lại"},
+			{Name: "text", Kind: "long", Help: "đúng nguyên văn khách sẽ đọc; bắt buộc, trừ khi có source_id (khi đó chỉ là lời nhắn thêm đặt trước tin gốc, không có thì bỏ trống) hoặc có replaces mà nội dung không đổi thì bỏ trống, không chép lại"},
+			{Name: "source_id", Kind: "text", Help: "tin trong cuộc chat này cần gửi tiếp nguyên văn, lấy từ sources của app_find module=conversations, hoặc là message_id trong <hoi_thoai_dang_mo>; chỉ gửi tiếp được chữ, không kèm file hay ảnh"},
 			{Name: "replaces", Kind: "text", Ref: "scheduled_messages", Help: "tin đã hẹn mà tin này thay cho, cùng hội thoại; tin cũ được hủy khi xác nhận"},
 			{Name: "send_now", Kind: "bool", Help: "true khi người dùng muốn tin đã hẹn (replaces) đi ngay thay vì chờ giờ"},
 		},

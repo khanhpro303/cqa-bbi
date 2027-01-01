@@ -60,7 +60,7 @@ func archiveZaloOAOutboundLine(ctx context.Context, encryptionKey string, payloa
 	}
 	line := chatmemory.GroupLine{
 		TenantID: matched.TenantID, ChannelID: matched.ID, SenderID: oaID, SenderName: name,
-		Staff: staff, Outbound: true, Inbound: zaloOAArchivedInbound(payload, id, at),
+		Staff: staff, Outbound: true, Inbound: zaloOAArchivedInbound(payload, id, at, true),
 	}
 	if threadType == "group" {
 		line.ZaloGroupID = payload.Recipient.ID
@@ -81,13 +81,19 @@ func archiveZaloOADirectInboundLine(ctx context.Context, channel models.Channel,
 	defer cancel()
 	if err := chatmemory.RecordZaloOALine(ctx, chatmemory.GroupLine{
 		TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: payload.Sender.ID, SenderName: senderName,
-		Inbound: zaloOAArchivedInbound(payload, id, at),
+		Inbound: zaloOAArchivedInbound(payload, id, at, payload.WholeQuotes),
 	}); err != nil {
 		log.Printf("[chat-memory] archive direct OA quote source channel=%s: %v", channel.ID, err)
 	}
 }
 
-func zaloOAArchivedInbound(payload ZaloWebhookPayload, id string, at time.Time) chatmemory.Inbound {
+// zaloOAArchivedInbound is a message as it is stored. ours: the company or its
+// staff wrote it, and may have it sent on as it was, lines and all.
+func zaloOAArchivedInbound(payload ZaloWebhookPayload, id string, at time.Time, ours bool) chatmemory.Inbound {
+	text := strings.TrimSpace(engine.RedactPersonalZaloSecrets(payload.Message.Text))
+	if !ours {
+		text = engine.UntrustedText(text)
+	}
 	media := make([]channels.Attachment, 0, len(payload.Message.Attachments))
 	for _, item := range payload.Message.Attachments {
 		url := strings.TrimSpace(item.Payload.URL)
@@ -114,7 +120,7 @@ func zaloOAArchivedInbound(payload ZaloWebhookPayload, id string, at time.Time) 
 	}
 	line := chatmemory.Inbound{
 		MessageID: id, ReplyMessageID: strings.TrimSpace(payload.Message.QuoteMsgID), SentAt: at, ContentType: "text",
-		Text: engine.UntrustedText(engine.RedactPersonalZaloSecrets(payload.Message.Text)),
+		Text: text,
 	}
 	if len(media) > 0 {
 		line.ContentType, line.Attachments = media[0].Type, media

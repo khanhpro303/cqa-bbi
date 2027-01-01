@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/inbox"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // useMessagesPage serves the app's real pages behind the bots, and takes what
@@ -60,7 +61,9 @@ func messagesPageChat(t *testing.T, tenant, channel, name string) string {
 // with the rights they have on the Messages page, as in the in-app chat: they
 // read it, and their yes in a later message does it once.
 func TestCustomerMessageChatMySQL(t *testing.T) {
+	t.Run("dependent drafts that have been shown or claimed are kept", testDropUnshownDependentDraft)
 	for _, channel := range []string{"zalo_oa", "personal_zalo_import"} {
+		t.Run(channel+" a quoted message", func(t *testing.T) { testCustomerMessageSources(t, channel) })
 		t.Run(channel, func(t *testing.T) {
 			setDongNghiepFixtureEnv(t)
 			f := newDongNghiepFixture(t, channel)
@@ -268,6 +271,45 @@ func TestCustomerMessageChatMySQL(t *testing.T) {
 			}
 			if rows = outgoing(); len(rows) != 1 || rows[0].Text != "Dạ em gửi ngay ạ" || rows[0].SendAt != nil {
 				t.Errorf("outgoing = %+v", rows)
+			}
+		})
+	}
+}
+
+func testDropUnshownDependentDraft(t *testing.T) {
+	tenant := connectAgentsConsoleMySQL(t)
+	now := time.Now().UTC()
+	for _, test := range []struct {
+		name    string
+		changed map[string]any
+		removed bool
+	}{
+		{name: "unshown", removed: true},
+		{name: "shown since lookup", changed: map[string]any{"shown_at": now}},
+		{name: "claimed since lookup", changed: map[string]any{"status": models.WorkNoticeSending}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			draft := models.CustomerEmail{ID: pkg.NewUUID(), TenantID: tenant, Kind: models.CustomerChatMessage,
+				Status: models.WorkNoticeDraft, ExpiresAt: now.Add(time.Minute)}
+			if err := db.DB.Create(&draft).Error; err != nil {
+				t.Fatal(err)
+			}
+			rows := func() *gorm.DB { return db.DB.Where("tenant_id = ?", tenant) }
+			if len(test.changed) > 0 {
+				if err := rows().Model(&draft).Updates(test.changed).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			removed, err := dropUnshownDependentDraft(rows(), draft.ID)
+			if err != nil || removed != test.removed {
+				t.Fatalf("removed = %v, err = %v, want removed = %v", removed, err, test.removed)
+			}
+			var remaining int64
+			if err := rows().Model(&models.CustomerEmail{}).Where("id = ?", draft.ID).Count(&remaining).Error; err != nil {
+				t.Fatal(err)
+			}
+			if (remaining == 0) != test.removed {
+				t.Fatalf("remaining = %d, want removed = %v", remaining, test.removed)
 			}
 		})
 	}

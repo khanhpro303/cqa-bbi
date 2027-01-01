@@ -43,7 +43,7 @@ const (
 	telegramAnswers = 4
 	telegramAsides  = 8
 	telegramTries   = 8
-	telegramQuote   = 600 // runes of a message replied to
+	telegramQuote   = 4096 // runes of a message replied to: Telegram's longest
 )
 
 // appChatTelegram works on what waits on the members' bots, one member at a
@@ -682,30 +682,125 @@ func telegramWords(message telegrambot.Message) string {
 		if text == "" {
 			return ""
 		}
-		from := "Tin chuyển tiếp"
+		from := telegramForwards
 		if name := message.Origin.Name(); name != "" {
 			from += " từ " + name
+		}
+		if telegramHasFile(message) {
+			from += telegramWithFile
 		}
 		return telegramQuoted(from + ":\n" + text)
 	}
 	if message.Contact != nil {
-		return telegramQuoted("Danh bạ:\n" + text)
+		return telegramQuoted(telegramContact + ":\n" + text)
 	}
 	if to := message.ReplyTo; to != nil && text != "" {
 		quoted := strings.TrimSpace(telegramText(*to))
-		if message.Quote != nil && message.Quote.Text != "" {
+		picked := message.Quote != nil && message.Quote.Text != "" && (message.Quote.Manual || quoted == "")
+		if picked {
 			quoted = message.Quote.Text
-		} else if quoted == "" && to.Voice != nil {
-			quoted = "(tin thoại)"
 		}
-		if runes := []rune(quoted); len(runes) > telegramQuote {
-			quoted = string(runes[:telegramQuote]) + "…"
+		if quoted == "" {
+			return telegramQuoted(telegramRepliesTo+telegramWordless+":\n"+telegramKind(*to)) + "\n\n" + text
 		}
-		if quoted != "" {
-			text = telegramQuoted("Trả lời tin:\n"+quoted) + "\n\n" + text
+		head := telegramRepliesTo
+		if telegramHasFile(*to) && !picked {
+			head += telegramWithFile
 		}
+		text = telegramReplying(head, quoted, text)
 	}
 	return text
+}
+
+// The first line of what telegramQuoted marks says whose words they are.
+const (
+	telegramRepliesTo = "Trả lời tin"
+	telegramForwards  = "Tin chuyển tiếp"
+	telegramContact   = "Danh bạ"
+	telegramCut       = " (chỉ còn đoạn đầu)"
+	telegramWordless  = " không có chữ"
+	telegramWithFile  = " (kèm ảnh hay file)"
+)
+
+func telegramHasFile(message telegrambot.Message) bool {
+	return len(message.Photo) > 0 || message.Document != nil || message.Video != nil || message.Audio != nil
+}
+
+// telegramReplying puts the message replied to over the reply, whole unless
+// one question cannot hold both.
+func telegramReplying(head, quoted, reply string) string {
+	whole := telegramQuoted(head+":\n"+quoted) + "\n\n" + reply
+	runes, over := []rune(quoted), utf8.RuneCountInString(whole)-appchat.MaxText
+	if over <= 0 && len(runes) <= telegramQuote {
+		return whole
+	}
+	keep := min(telegramQuote, len(runes)-max(over, 0)-len([]rune(telegramCut))-1)
+	return telegramQuoted(head+telegramCut+":\n"+string(runes[:max(keep, 0)])+"…") + "\n\n" + reply
+}
+
+// telegramKind says what a message without text is.
+func telegramKind(message telegrambot.Message) string {
+	switch {
+	case message.Voice != nil:
+		return "(tin thoại)"
+	case len(message.Photo) > 0:
+		return "(ảnh)"
+	case message.Document != nil:
+		return "(file " + message.Document.Name + ")"
+	case message.Contact != nil:
+		return "(danh bạ)"
+	}
+	return "(loại tin không đọc lại được)"
+}
+
+// telegramBlock is what telegramQuoted marked in a question.
+type telegramBlock struct{ from, text string }
+
+// source is its text to be sent on, or why it cannot be.
+func (b telegramBlock) source() (text, why string) {
+	switch {
+	case strings.HasSuffix(b.from, telegramCut):
+		return "", messageSourceCut
+	case strings.HasSuffix(b.from, telegramWordless), strings.HasSuffix(b.from, telegramWithFile):
+		return "", messageSourceNoun
+	case telegramIsCard(b.text):
+		return "", messageSourceFrame
+	}
+	return sourceWords(b.text)
+}
+
+// telegramIsCard reports whether text is a card of an action (telegramLine.card).
+func telegramIsCard(text string) bool {
+	head, _, _ := strings.Cut(text, "\n")
+	_, status, ok := strings.Cut(head, " · ")
+	return ok && slices.ContainsFunc([]string{appchat.Pending, "expired", appchat.Executing, appchat.Succeeded, appchat.Refused, appchat.Unknown, appchat.Dismissed},
+		func(s string) bool { return status == appChatWord("apc_act_"+s) })
+}
+
+// telegramQuotes reads the blocks telegramQuoted made back out of a question.
+func telegramQuotes(text string) (blocks []telegramBlock) {
+	var lines []string
+	end := func() {
+		if len(lines) == 0 {
+			return
+		}
+		block := telegramBlock{from: "tin được trích", text: strings.Join(lines, "\n")}
+		if from, ok := strings.CutSuffix(lines[0], ":"); ok && slices.ContainsFunc([]string{telegramRepliesTo, telegramForwards, telegramContact},
+			func(head string) bool { return strings.HasPrefix(from, head) }) {
+			block = telegramBlock{from: from, text: strings.Join(lines[1:], "\n")}
+		}
+		block.text = strings.TrimSpace(block.text)
+		blocks, lines = append(blocks, block), nil
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if words, ok := strings.CutPrefix(line, ">"); ok {
+			lines = append(lines, strings.TrimPrefix(words, " "))
+			continue
+		}
+		end()
+	}
+	end()
+	return blocks
 }
 
 func telegramText(message telegrambot.Message) string {

@@ -1,16 +1,27 @@
 package handlers
 
-import "github.com/vietbui/chat-quality-agent/engine"
+import (
+	"slices"
+
+	"github.com/vietbui/chat-quality-agent/engine"
+)
 
 // Keep the reply relationship separate from the current message, including
 // each source bubble in a collected turn. A quote cannot activate commands.
+// In a staff member's own chat what they quote themselves is given whole: they
+// ask for things to be done with it.
 func personalZaloQuotedContext(req personalZaloChatbotRequest) string {
 	var replies []engine.ZaloReply
+	whole := func(replyID string) bool {
+		return req.staffSender && req.ThreadType == personalZaloThreadUser && (replyID == req.MessageID ||
+			slices.ContainsFunc(req.InternbotTurnMessages, func(member personalZaloRecentMessage) bool { return member.MessageID == replyID }))
+	}
 	if len(req.ResolvedQuoteSources) > 0 {
 		for i := len(req.ResolvedQuoteSources) - 1; i >= 0; i-- {
 			reply := req.ResolvedQuoteSources[i].ZaloReply
 			reply.Text = redactPersonalZaloPairingCodes(reply.Text)
 			reply.SenderName = redactPersonalZaloPairingCodes(reply.SenderName)
+			reply.Whole = whole(reply.ReplyMessageID)
 			replies = append(replies, reply)
 		}
 		return engine.FormatZaloReplyContext(replies...)
@@ -23,6 +34,7 @@ func personalZaloQuotedContext(req personalZaloChatbotRequest) string {
 		reply.ReplyMessageID = replyID
 		reply.Text = redactPersonalZaloPairingCodes(reply.Text)
 		reply.SenderName = redactPersonalZaloPairingCodes(reply.SenderName)
+		reply.Whole = whole(replyID)
 		replies = append(replies, reply)
 	}
 	anchor := req.ZaloReply

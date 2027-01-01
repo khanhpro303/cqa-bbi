@@ -178,6 +178,8 @@ type Message struct {
 	Caption  string     `json:"caption"`
 	Photo    []File     `json:"photo"`
 	Document *File      `json:"document"`
+	Video    *File      `json:"video"`
+	Audio    *File      `json:"audio"`
 	Voice    *Voice     `json:"voice"`
 	Contact  *Contact   `json:"contact"`
 	Origin   *Origin    `json:"forward_origin"`
@@ -211,6 +213,8 @@ type Contact struct {
 // TextQuote is the part of the message replied to that was picked.
 type TextQuote struct {
 	Text string `json:"text"`
+	// Manual: the sender picked it. Telegram may add one by itself.
+	Manual bool `json:"is_manual"`
 }
 
 // Origin is where a forwarded message comes from.

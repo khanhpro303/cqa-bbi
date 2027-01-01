@@ -432,7 +432,7 @@ export default {
   ag_tool_email_customer: 'Write and send customer emails',
   ag_tool_help_email_customer: 'AI writes an email, with files (Google Drive too), to the customer’s address in Cloudify. Sent only after staff read it and agree in their own Zalo chat or on the task page. Needs CRM edit rights.',
   ag_tool_message_customer: 'Send and schedule messages',
-  ag_tool_help_message_customer: 'In a private chat, staff have the bot send, schedule, change or cancel a message to a conversation on the Messages page. It goes out only after they read it and agree. It comes with Conversations edit rights; the company Zalo also needs Write with the company Zalo.',
+  ag_tool_help_message_customer: 'In a private chat, staff have the bot send, schedule, change or cancel a message to a conversation on the Messages page, or quote a message and have it sent on word for word. It goes out only after they read it and agree. It comes with Conversations edit rights; the company Zalo also needs Write with the company Zalo.',
   ag_tool_search_drive: 'Search the Google Drive library',
   ag_tool_help_search_drive: 'Finds and reads internal notes (second brain) in Google Drive. On a task: notes its giver may read; restricted ones show only to them and the owner. In staff’s own Zalo chat: only notes open to all staff.',
   ag_tool_second_brain_read: 'Read the second brain',

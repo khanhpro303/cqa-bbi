@@ -341,6 +341,7 @@ func (s *appChatTools) serve(ctx context.Context, tenantID string, auth native.A
 		if err != nil {
 			return appChatResult(appChatRefusalBody(name, appPageRefusal(err)), true), false, true, nil
 		}
+		s.addSources(ctx, person, body)
 		return appChatResult(body, false), false, true, nil
 	case name == agents.ToolDrawChart:
 		result, err = s.draw(ctx, tenantID, auth, raw)
@@ -357,6 +358,22 @@ func (s *appChatTools) serve(ctx context.Context, tenantID string, auth native.A
 		return result, false, true, err
 	}
 	return native.ToolResult{}, false, false, nil
+}
+
+// addSources lists, beside the conversations, the messages of this chat that
+// message_send can send on into one.
+func (s *appChatTools) addSources(ctx context.Context, person workspacePerson, found gin.H) {
+	if !slices.Contains([]any{"conversations", "scheduled_messages"}, found["module"]) ||
+		!slices.ContainsFunc(s.pages.offers(person), func(action appPageAction) bool { return action.Name == "message_send" }) {
+		return
+	}
+	sources, err := appChatSources(ctx, person, s.chatID)
+	if err != nil {
+		log.Printf("[app-chat] chat %s: messages to send on: %v", s.chatID, err)
+	}
+	if len(sources) > 0 {
+		found["sources"], found["sources_note"] = sources, messageSourcesNote+" Gửi tiếp: truyền source_id trong fields của message_send."
+	}
 }
 
 // live is the member as they are now; false when they may not use the tool
