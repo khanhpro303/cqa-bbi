@@ -216,6 +216,31 @@ describe('ChatMemory page', () => {
     wrapper.unmount()
   })
 
+  it.each(['ManagedInternalWorkBoard', 'CasesPanel'])('opens the source of an internal work item from %s', async name => {
+    mocks.query = { tab: 'internal-work' }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const view = wrapper.getComponent({ name })
+    expect(view.props('canOpenSource')).toBe(true)
+    view.vm.$emit('open-conversation', { id: 'work-1', case_kind: 'internal_work', conversation_id: 'conv-1', channel_id: 'personal-1' })
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: 'messages', params: { tenantId: 'tenant-1' },
+      query: { conv: 'conv-1', channel_id: 'personal-1', tab: 'messages', work: 'work-1' },
+    })
+    view.vm.$emit('open-session', 's1')
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/sessions', { params: { id: 's1' } })
+    wrapper.unmount()
+  })
+
+  it.each(['ManagedInternalWorkBoard', 'CasesPanel'])('offers no source in %s to who may not read messages', async name => {
+    mocks.query = { tab: 'internal-work' }
+    mocks.perms = { cases: true, messages: false }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(wrapper.getComponent({ name }).props('canOpenSource')).toBe(false)
+    wrapper.unmount()
+  })
+
   it.each(['r', 'rw'])('hides both delete actions with messages:%s', async permission => {
     mocks.messagePermission = permission
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })

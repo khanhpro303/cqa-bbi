@@ -188,6 +188,7 @@
       :case-kind="caseKind"
       :can-manage-assignees="false"
       :can-delete="canDelete"
+      :can-open-source="canOpenSource"
       :managed-version="selectedVersion"
       :deleted-session-id="deletedSessionId"
       @saved="load"
@@ -274,9 +275,10 @@ const props = withDefaults(defineProps<{
   caseKind?: 'internal_work' | 'complaint'
   canMoveCards?: boolean
   canDelete?: boolean
+  canOpenSource?: boolean
   deletedCaseId?: string
   deletedSessionId?: string
-}>(), { caseKind: 'internal_work', canMoveCards: true })
+}>(), { caseKind: 'internal_work', canMoveCards: true, canOpenSource: true })
 const emit = defineEmits<{
   'deleted': [id: string]
   'open-session': [id: string]
