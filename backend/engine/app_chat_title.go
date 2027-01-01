@@ -65,6 +65,13 @@ func nameTopic(ctx context.Context, tenantID, prompt, label, input string) strin
 	modelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(tenantID, prompt), input)
+	if err != nil {
+		// What is asked keeps the name it has, which nobody has to act on: a
+		// failure is logged, not told to the staff of a channel.
+		scope, _ := AIUsageScopeFrom(ctx)
+		scope.ChannelID = ""
+		ctx = WithAIUsageScope(ctx, scope)
+	}
 	RecordAITask(ctx, tenantID, prompt, provider, response, err)
 	if err != nil {
 		return ""

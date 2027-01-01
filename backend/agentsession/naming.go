@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 // NameRequest is what a run is named after.
 type NameRequest struct {
 	TenantID string
-	// Ask is what the person wrote, Before the name of the run just before it
+	// Ask is what the person wrote, Before the name of their run just before it
 	// in the same chat: what a short follow-up is about.
 	Ask, Before string
 	// Meta says whose run it is, for the cost logs.
@@ -111,9 +112,14 @@ func AskFrom(ctx context.Context) (ask, title string) {
 	return a.ask, a.title
 }
 
+// asked is what the person wrote: the whole request where nobody said.
+func (m Meta) asked() string {
+	return cmp.Or(strings.TrimSpace(m.Ask), strings.TrimSpace(m.Brief))
+}
+
 // firstTitle is what a run is listed under when it starts.
 func (m Meta) firstTitle() string {
-	return TitleOf(cmp.Or(TitleOf(m.Title), TitleOf(m.Ask), m.Brief))
+	return cmp.Or(TitleOf(m.Title), TitleOf(m.asked()))
 }
 
 // nameRun has the run o started named, unless its work has a name or nothing
@@ -131,7 +137,7 @@ func (w *writer) nameRun(o op) {
 		}
 		title := known
 		if title == "" {
-			title = TitleOf(name(ctx, NameRequest{TenantID: o.tenantID, Ask: cmp.Or(o.meta.Ask, o.meta.Brief), Before: before, Meta: o.meta}))
+			title = TitleOf(name(ctx, NameRequest{TenantID: o.tenantID, Ask: o.meta.asked(), Before: before, Meta: o.meta}))
 		}
 		if title != "" && title != first {
 			enqueue(op{kind: opName, tenantID: o.tenantID, sessionID: o.sessionID, title: title, first: first})
@@ -139,14 +145,14 @@ func (w *writer) nameRun(o op) {
 	})
 }
 
-// earlierName reads the run before o's in its chat: before is its name, for
-// the namer, and known the name to take as it is, for another run on the same
+// earlierName reads the same person's run before o's in its chat: before is its
+// name, for the namer, and known the name to take as it is, for another run on the same
 // task or a run that was named already (a retry). A viewer may be kept from the
 // runs of one kind of agent (Recorded.KindPermissions), so only a run of this
 // one's kind is read: what it was about must not come out in this name.
 func earlierName(db *gorm.DB, o op, first string) (before, known string, err error) {
 	var run models.AgentSession
-	if err := db.Select("id", "source", "title", "agent_id", "agent_key", "conversation_key", "started_at").
+	if err := db.Select("id", "source", "title", "agent_id", "agent_key", "conversation_key", "requester_id", "started_at").
 		Where("tenant_id = ? AND id = ?", o.tenantID, o.sessionID).Take(&run).Error; err != nil {
 		return "", "", err
 	}
@@ -162,19 +168,22 @@ func earlierName(db *gorm.DB, o op, first string) (before, known string, err err
 	}
 	kind := db.Model(&models.AIAgent{}).Select("kind").Where("tenant_id = ? AND id = ?", o.tenantID, run.AgentID)
 	kin := db.Model(&models.AIAgent{}).Select("id").Where("tenant_id = ? AND kind = (?)", o.tenantID, kind)
-	var titles []string
-	if err := db.Model(&models.AgentSession{}).
+	var earlier []models.AgentSession
+	if err := db.Select("title", "brief").
 		Where("tenant_id = ? AND updated_at >= ? AND id <> ? AND started_at <= ?", o.tenantID, run.StartedAt.Add(-within), run.ID, run.StartedAt).
-		Where("conversation_key = ? AND source = ?", run.ConversationKey, run.Source).
+		Where("conversation_key = ? AND source = ? AND requester_id = ?", run.ConversationKey, run.Source, run.RequesterID).
 		Where("(agent_id = ? AND agent_key = ?) OR agent_id IN (?)", run.AgentID, run.AgentKey, kin).
-		Order("updated_at DESC").Limit(1).Pluck("title", &titles).Error; err != nil || len(titles) == 0 {
+		Order("updated_at DESC").Limit(1).Find(&earlier).Error; err != nil || len(earlier) == 0 {
 		return "", "", err
 	}
+	last := earlier[0]
 	if run.Source != SourceTask {
-		return titles[0], "", nil
+		return last.Title, "", nil
 	}
-	if titles[0] != first {
-		known = titles[0]
+	// Not the heading of the task's own text, under which runs were listed
+	// before they had names.
+	if last.Title != first && last.Title != TitleOf(last.Brief) {
+		known = last.Title
 	}
 	return "", known, nil
 }

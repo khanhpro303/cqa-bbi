@@ -114,7 +114,7 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 		return nil, nil
 	}
 	db := r.DB.WithContext(ctx).Model(&models.AgentSession{}).
-		Omit("brief", "answer").Where("tenant_id = ?", v.TenantID)
+		Omit("brief", "ask", "answer").Where("tenant_id = ?", v.TenantID)
 	db = r.scope(ctx, db, v, "r")
 	switch q.Source {
 	case "":
@@ -146,8 +146,8 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 	}
 	if text := strings.TrimSpace(q.Text); text != "" {
 		like := "%" + escapeLike(text) + "%"
-		// The title is a name: the words of the request are in the brief.
-		db = db.Where("title LIKE ? OR brief LIKE ? OR requester_name LIKE ? OR group_name LIKE ? OR customer_code LIKE ? OR agent_key LIKE ?",
+		// The title is a name: what the person wrote is in ask.
+		db = db.Where("title LIKE ? OR ask LIKE ? OR requester_name LIKE ? OR group_name LIKE ? OR customer_code LIKE ? OR agent_key LIKE ?",
 			like, like, like, like, like, like)
 	}
 	db = q.Before.After(db, r.Name())

@@ -192,7 +192,7 @@ func upsertSession(db *gorm.DB, o op, start bool, setupID string) error {
 		ID: o.sessionID, TenantID: o.tenantID, Source: clipRunes(m.Source, 24), Runtime: clipRunes(m.Runtime, 24),
 		AgentID: clipRunes(m.AgentID, 36), AgentKey: clipRunes(m.AgentKey, 64), Tier: clipRunes(m.Tier, 16),
 		Model: clipRunes(m.Model, 160), FlowID: clipRunes(m.FlowID, 64), Status: StatusRunning,
-		Title: m.firstTitle(), Brief: clipRunes(strings.TrimSpace(m.Brief), maxBrief),
+		Title: m.firstTitle(), Brief: clipRunes(strings.TrimSpace(m.Brief), maxBrief), Ask: clipRunes(m.asked(), maxBrief),
 		ChannelID: clipRunes(m.ChannelID, 36), ConversationKey: clipRunes(m.ConversationKey, 191), TurnID: clipRunes(m.TurnID, 64),
 		RequesterID: clipRunes(m.RequesterID, 128), RequesterName: clipRunes(m.RequesterName, 255),
 		CustomerCode: clipRunes(m.CustomerCode, 64), GroupID: clipRunes(m.GroupID, 64), GroupName: clipRunes(m.GroupName, 255),
@@ -217,8 +217,10 @@ func upsertSession(db *gorm.DB, o op, start bool, setupID string) error {
 	for _, column := range metaColumns {
 		set = append(set, clause.Assignment{Column: clause.Column{Name: column}, Value: fillEmpty(column)})
 	}
-	set = append(set, clause.Assignment{Column: clause.Column{Name: "brief"},
-		Value: gorm.Expr("CASE WHEN brief IS NULL OR brief = '' THEN VALUES(brief) ELSE brief END")})
+	for _, column := range []string{"brief", "ask"} {
+		set = append(set, clause.Assignment{Column: clause.Column{Name: column},
+			Value: gorm.Expr("CASE WHEN " + column + " IS NULL OR " + column + " = '' THEN VALUES(" + column + ") ELSE " + column + " END")})
+	}
 	if start {
 		// A retry of the same turn (same token) runs again.
 		set = append(set,

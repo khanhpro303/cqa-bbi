@@ -3544,6 +3544,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Single-use: consumed here so it never leaks into unrelated later turns.
 		// Small talk ("cảm ơn" before the color and size) leaves it for the
 		// actual answer.
+		asked := userText // without the constraint below, which is for the agent alone
 		if !strings.HasPrefix(userText, "#") && classified != "CASUAL" && !stockQuantityFollowup && len(quotedWorks) == 0 && agentPlan.Allows("inventory_by_sku") {
 			if lockedLine := engine.TakeAwaitingVariantLine(ctx, workKey); lockedLine != "" {
 				log.Printf("[stock-pick] variant-line lock active: scoping %q to chosen line %q (workKey=%s)", userText, lockedLine, workKey)
@@ -3734,7 +3735,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
 		// as zaloUserID, customerCode, and permissionToken).
 		var lfRes engine.LangflowResult
-		agentCtx := agentsession.WithAsk(agents.WithSetup(ctx, setup), userText, "")
+		agentCtx := agentsession.WithAsk(agents.WithSetup(ctx, setup), asked, "")
 		if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
 			agentCtx = withSePayCollectedOAInbox(agentCtx, payload, *matchedChannel, zaloCreds, activeSessionID)
 		}

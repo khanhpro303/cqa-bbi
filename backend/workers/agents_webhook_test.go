@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -252,7 +253,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	recorded, asked := "", ""
 	runtime.onRun = func(ctx context.Context) {
 		meta := engine.AgentRunMeta(ctx, runtime.inputs[len(runtime.inputs)-1].PermissionToken, agentsession.Meta{})
-		recorded, asked = meta.Setup, meta.Ask
+		recorded, asked = meta.Setup, cmp.Or(asked, meta.Ask)
 	}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })

@@ -141,6 +141,7 @@ func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine
 	if cfg.EncryptionKey == "" {
 		return "", errAgentConsoleFlow
 	}
+	ctx = agentsession.WithAsk(ctx, question, "")
 	channelID := channel.ID
 	scope := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: channelID, PersonalZalo: channel.ChannelType == "personal_zalo_import", ZaloUserID: sessionID, AgentType: tier, DryRun: true}
 	plan.Sign(&scope)

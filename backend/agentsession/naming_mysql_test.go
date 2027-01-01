@@ -42,7 +42,7 @@ func TestRecordedRunsAreNamedAfterTheirTopicMySQL(t *testing.T) {
 	// What the agent reads is composed around the person's words: those name it.
 	key := TokenKey("one-" + tenant)
 	first := Start(tenant, key, Meta{Brief: "<tin_nhom>\nLan: hi\n</tin_nhom>\n[Lan (khách)]: Chào em, FF800 size L còn không?",
-		Ask: "Chào em, FF800 size L còn không?", ConversationKey: "chat-1", ChannelID: "kenh", RequesterName: "Lan"})
+		Ask: "Chào em, FF800 size L còn không?", ConversationKey: "chat-1", RequesterName: "Lan"})
 	if got := title(first); got != "Tồn kho FF800 size L" {
 		t.Fatalf("title = %q", got)
 	}
@@ -100,9 +100,11 @@ func TestRecordedRunsAreNamedAfterTheirTopicMySQL(t *testing.T) {
 	if err := db.Where("id = ?", first.ID()).Take(&moved).Error; err != nil || moved.Title != "Tên khác" || !moved.UpdatedAt.Equal(row.UpdatedAt) {
 		t.Fatalf("named = %q at %s, was at %s, %v", moved.Title, moved.UpdatedAt, row.UpdatedAt, err)
 	}
-	found, err := Recorded{DB: db}.List(context.Background(), Viewer{TenantID: tenant}, Query{Text: "FF800 size L còn", Limit: 10})
-	if err != nil || len(found) != 1 || found[0].ID != first.ID() {
-		t.Fatalf("found by its request = %+v, %v", found, err)
+	for text, want := range map[string]int{"FF800 size L còn": 1, "tin_nhom": 0} { // what others said in the group finds nothing
+		found, err := Recorded{DB: db}.List(context.Background(), Viewer{TenantID: tenant}, Query{Text: text, Limit: 10})
+		if err != nil || len(found) != want || want == 1 && found[0].ID != first.ID() {
+			t.Fatalf("%q found %+v, %v", text, found, err)
+		}
 	}
 }
 
@@ -136,6 +138,13 @@ func TestRecordedWorkKeepsItsNameMySQL(t *testing.T) {
 	if len(*asked) != 1 || (*asked)[0].Ask != "Em lập file đối soát công nợ tháng 11 giúp anh" {
 		t.Fatalf("asked = %+v", *asked)
 	}
+	// The heading its runs were listed under before is not a name to take.
+	if err := db.Model(&models.AgentSession{}).Where("tenant_id = ?", tenant).UpdateColumn("title", "# Việc của bạn (mã 1)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := run("d", ""); got != "Đối soát công nợ tháng 11" || len(*asked) != 2 {
+		t.Fatalf("run after an old one = %q, %d calls", got, len(*asked))
+	}
 }
 
 // A viewer without the sales grant does not see the runs of sales agents: the
@@ -153,12 +162,13 @@ func TestRecordedNameLeavesOutAnotherKindOfAgentMySQL(t *testing.T) {
 		ids[key] = agent.ID
 	}
 	asked := testNamer(t, func(r NameRequest) string { return "Tên của " + r.Ask })
-	for i, turn := range []struct{ agent, ask, before string }{
-		{"ban-hang", "giá sàn lô A", ""},
-		{"kho", "còn không em", ""},
-		{"don-hang", "lấy 2 cái", "Tên của còn không em"},
+	for i, turn := range []struct{ agent, person, ask, before string }{
+		{"ban-hang", "lan", "giá sàn lô A", ""},
+		{"kho", "lan", "còn không em", ""},
+		{"kho", "minh", "công nợ của anh", ""}, // someone else in the same group
+		{"don-hang", "lan", "lấy 2 cái", "Tên của còn không em"},
 	} {
-		Start(tenant, turn.ask+tenant, Meta{AgentID: ids[turn.agent], AgentKey: turn.agent, Brief: turn.ask, ConversationKey: "chat"})
+		Start(tenant, turn.ask+tenant, Meta{AgentID: ids[turn.agent], AgentKey: turn.agent, RequesterID: turn.person, Brief: turn.ask, ConversationKey: "chat"})
 		flush()
 		if got := (*asked)[i]; got.Ask != turn.ask || got.Before != turn.before {
 			t.Fatalf("turn %d asked %+v", i, got)
