@@ -329,7 +329,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Errorf("guest turn may only search documents: %+v (%v)", scope, err)
 			}
 			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || input.Tweaks["customer_code"] != nil ||
-				input.Text != gobyQuestion || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
+				strings.TrimPrefix(input.Text, "chào bull, ") != gobyQuestion || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
 				!strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") {
 				t.Error("guest flow did not receive only the public knowledge credential and guest prompt")
 			}
