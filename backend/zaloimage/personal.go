@@ -1,17 +1,22 @@
 package zaloimage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // PersonalPhoto is either a signed gateway URL or an imported attachment with
@@ -74,6 +79,81 @@ func Caption(content string) string {
 		}
 	}
 	return ""
+}
+
+// Words is what people read in an object of personal Zalo that is no picture or
+// file, such as a reminder or a line about the group: its title and what stands
+// below it. A reminder has what it is about in the first and its time in the
+// second, so neither is enough alone. A shared link is read by Caption.
+func Words(content string) []string {
+	var object struct {
+		Action      string          `json:"action"`
+		Title       string          `json:"title"`
+		Description string          `json:"description"`
+		Params      json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal([]byte(content), &object) // one odd field leaves the others
+	words := []string{}
+	if action := strings.ToLower(strings.TrimSpace(object.Action)); action == "recommened.link" || action == "recommended.link" {
+		return words
+	}
+	if title := cmp.Or(strings.TrimSpace(object.Title), noticeSentence(object.Params)); title != "" {
+		words = append(words, title)
+	}
+	// A contact card has an object of its own here.
+	if below := strings.TrimSpace(object.Description); below != "" && !strings.HasPrefix(below, "{") && !strings.Contains(strings.Join(words, ""), below) {
+		words = append(words, below)
+	}
+	return words
+}
+
+var noticeSlot = regexp.MustCompile(`%(\d+)\$s`)
+
+// noticeSentence writes out a line of Zalo about the chat that came without a
+// title: a sentence with a slot for each name, title or time, and those. The
+// page reads it the same way (frontend/src/utils/message-render.ts).
+func noticeSentence(params json.RawMessage) string {
+	type line struct {
+		Sentence map[string]string `json:"msg"`
+		Parts    []struct {
+			Name string          `json:"dpn"`
+			At   json.RawMessage `json:"ts"` // milliseconds, as a number or as text
+		} `json:"highLightsV2"`
+	}
+	var outer struct {
+		Custom json.RawMessage `json:"customMsg"`
+	}
+	params = unquoted(params)
+	_ = json.Unmarshal(params, &outer)
+	for _, raw := range []json.RawMessage{params, unquoted(outer.Custom)} {
+		var notice line
+		_ = json.Unmarshal(raw, &notice)
+		sentence := cmp.Or(strings.TrimSpace(notice.Sentence["vi"]), strings.TrimSpace(notice.Sentence["en"]))
+		if sentence == "" {
+			continue
+		}
+		return strings.TrimSpace(noticeSlot.ReplaceAllStringFunc(sentence, func(slot string) string {
+			i, err := strconv.Atoi(strings.Trim(slot, "%$s"))
+			if err != nil || i < 1 || i > len(notice.Parts) {
+				return ""
+			}
+			part := notice.Parts[i-1]
+			if at, err := strconv.ParseInt(strings.Trim(string(part.At), `"`), 10, 64); strings.TrimSpace(part.Name) == "" && err == nil && at > 0 {
+				return pkg.ToVN(time.UnixMilli(at)).Format("15:04 02/01/2006")
+			}
+			return strings.TrimSpace(part.Name)
+		}))
+	}
+	return ""
+}
+
+// unquoted is an object that Zalo may write as text.
+func unquoted(raw json.RawMessage) json.RawMessage {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return json.RawMessage(text)
+	}
+	return raw
 }
 
 // DescribePersonal returns descriptions in input order. An unreadable image

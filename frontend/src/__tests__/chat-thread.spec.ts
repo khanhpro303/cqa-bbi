@@ -79,11 +79,14 @@ describe('a conversation in the look of its app', () => {
     const picture = 'https://photo-stal-1.zdn.vn/jpg/a.jpg'
     const wrapper = thread([
       message({ id: 'reminder', content: JSON.stringify({ title: 'Nhắc hẹn giao hàng', action: 'msginfo.actionlist' }) }),
+      message({ id: 'due', content_type: 'contact_card', content: JSON.stringify({ title: '⏰ Họp sale', description: 'Thứ Sáu, 1 tháng 1 lúc 16:20', action: 'show.profile', type: '8', params: '{"actions":[{"actionId":"action.open.reminder"}]}' }) }),
       message({ id: 'link', content: JSON.stringify({ action: 'recommened.link', title: 'Bảng giá', description: 'Mũ 2027', href: 'https://example.com/gia', params: { src: 'example.com' } }) }),
       message({ id: 'picture', content: JSON.stringify({ title: 'Mẫu mới', href: picture }) }),
     ], { platform: 'zalo' })
     const card = (id: string) => wrapper.get(`[data-message-id="${id}"]`)
     expect(card('reminder').text()).toContain('Nhắc hẹn giao hàng')
+    expect(card('due').get('.message-card__title').text()).toBe('⏰ Họp sale')
+    expect(card('due').get('.message-card__text').text()).toBe('Thứ Sáu, 1 tháng 1 lúc 16:20')
     for (const part of ['msg_external_link', 'Bảng giá', 'Mũ 2027', 'msg_link_source example.com']) expect(card('link').text()).toContain(part)
     expect(card('link').get('a').attributes('href')).toBe('https://example.com/gia')
     expect(card('picture').text()).toContain('Mẫu mới')

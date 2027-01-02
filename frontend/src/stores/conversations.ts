@@ -7,8 +7,8 @@ import type { ChatMention } from '../components/app-chat/types'
 import type { ZaloAccount } from '../utils/channel'
 import type { MessageMention } from '../utils/mentions'
 
-/** The last words of a conversation, as its row in the list says them. */
-export interface LastMessage { sender_type: string; sender_name: string; text: string; content_type: string }
+/** The last words of a conversation, as its row in the list says them: `words` where a message of Zalo's own says more than `text`. */
+export interface LastMessage { sender_type: string; sender_name: string; text: string; content_type: string; words?: string }
 
 export interface Conversation {
   id: string

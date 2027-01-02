@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ReplyBox from '../components/messages/ReplyBox.vue'
 import SendState from '../components/messages/SendState.vue'
-import { lastWords, plainAnswer } from '../components/messages/sendWords'
+import { lastWords, messageWords, plainAnswer } from '../components/messages/sendWords'
 import i18n from '../i18n'
 import { CHAT_HERE, useThreadChatStore } from '../stores/appChat'
 import { useConversationStore, type OtherAccount, type OutgoingMessage, type SendRules } from '../stores/conversations'
@@ -296,5 +296,12 @@ describe('the words of an answer', () => {
     expect(lastWords({ text: '[gấp] gọi lại' }, t)).toBe('[gấp] gọi lại')
     // A message taken back in Zalo comes as its ids alone, here cut short.
     expect(lastWords({ text: '{"globalMsgId":7512345,"cliMsgId":17' }, t)).toBe('msg_recalled_note')
+  })
+
+  it('says what a reminder is about and when, where a message stands in one line', () => {
+    const t = (key: string) => key
+    const content = JSON.stringify({ title: '⏰ Họp sale', description: 'Thứ Sáu, 1 tháng 1 lúc 16:20', action: 'show.profile', type: '8', params: '{"actions":[{"actionId":"action.open.reminder"}]}' })
+    expect(messageWords({ content, content_type: 'contact_card', attachments: '[]' }, t)).toBe('msg_reminder: ⏰ Họp sale · Thứ Sáu, 1 tháng 1 lúc 16:20')
+    expect(lastWords({ text: 'Thứ Sáu, 1 tháng 1 lúc 16:20', words: '⏰ Họp sale · Thứ Sáu, 1 tháng 1 lúc 16:20', content_type: 'contact_card' }, t)).toBe('⏰ Họp sale · Thứ Sáu, 1 tháng 1 lúc 16:20')
   })
 })

@@ -159,6 +159,10 @@ type inboxLast struct {
 	SenderName  string `json:"sender_name"`
 	Text        string `json:"text"`
 	ContentType string `json:"content_type"`
+	// Words is what the page shows in place of Text where Zalo's own object says
+	// more, as a reminder does. Agents read Text (app_chat_page_modules.go): what
+	// they are told does not change with the page.
+	Words string `json:"words,omitempty"`
 }
 
 type inboxThreads struct {
@@ -195,7 +199,11 @@ func (v inboxView) rows(ctx context.Context, tenantID string, conversations []mo
 		return nil, err
 	}
 	for _, m := range last {
-		rows[m.ConversationID] = inboxRow{Last: &inboxLast{SenderType: m.SenderType, SenderName: m.SenderName, Text: inboxText(m), ContentType: m.ContentType}}
+		last := &inboxLast{SenderType: m.SenderType, SenderName: m.SenderName, Text: inboxText(m), ContentType: m.ContentType}
+		if words := inboxWords(m); words != last.Text {
+			last.Words = words
+		}
+		rows[m.ConversationID] = inboxRow{Last: last}
 	}
 	unread, err := v.unread(conn, tenantID, conversations)
 	if err != nil {
@@ -273,6 +281,17 @@ func inboxText(m models.Message) string {
 		}
 	}
 	return inboxClip(text)
+}
+
+// inboxWords is a message in one line as people read it: of Zalo's own object
+// its title and what stands below it, where inboxText has only one of them.
+func inboxWords(m models.Message) string {
+	if !slices.Contains([]string{"text", "image", "file", "video", "link"}, m.ContentType) && strings.HasPrefix(strings.TrimSpace(m.Content), "{") {
+		if words := zaloimage.Words(m.Content); len(words) > 0 {
+			return inboxClip(strings.Join(words, " · "))
+		}
+	}
+	return inboxText(m)
 }
 
 func inboxClip(text string) string {
@@ -459,7 +478,7 @@ func inboxMessages(ctx context.Context, conversation models.Conversation, messag
 			return out, err
 		}
 		for _, original := range originals {
-			text := inboxText(original)
+			text := inboxWords(original)
 			if text == "" && original.ContentType != "text" {
 				text = "[" + original.ContentType + "]"
 			}

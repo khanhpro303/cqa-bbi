@@ -1,6 +1,6 @@
 import type { Translator } from '../agent-sessions/sessionFormat'
 import { messageFiles, isImageFile, isVideoFile } from './messageFiles'
-import { archivedMediaCaption, isRecalledMessage, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload } from '../../utils/message-render'
+import { archivedMediaCaption, isRecalledMessage, parseImageMessagePayload, parseReminderPayload, parseStructuredMessageText, parseThirdPartyLinkMessagePayload, reminderWords } from '../../utils/message-render'
 import type { LastMessage, Message } from '../../stores/conversations'
 
 /** Why a message did not go out, in the words of its channel where that has its own. */
@@ -16,7 +16,7 @@ export function messageWords(message: Pick<Message, 'content' | 'content_type' |
   const files = messageFiles(attachments)
   if (caption === undefined) {
     const reminder = parseReminderPayload(content)
-    if (reminder) return `${t('msg_reminder')}: ${reminder.description || reminder.title}`
+    if (reminder) return `${t('msg_reminder')}: ${reminderWords(reminder)}`
     const link = parseThirdPartyLinkMessagePayload(content)
     if (link) return link.title || link.href
     if (parseImageMessagePayload(content)) return t('msg_image_note')
@@ -34,7 +34,8 @@ export function messageWords(message: Pick<Message, 'content' | 'content_type' |
  * one. Some channels keep a picture or a link as JSON, and half of that can only be
  * searched for its title; a message without words comes as its kind, "[image]".
  */
-export function lastWords({ text, content_type: type = '' }: Pick<LastMessage, 'text'> & { content_type?: string }, t: Translator['t']): string {
+export function lastWords({ text, words, content_type: type = '' }: Pick<LastMessage, 'text' | 'words'> & { content_type?: string }, t: Translator['t']): string {
+  if (words) return words
   // Cut short it is no JSON any more, but it begins the same.
   if (/^\s*\{\s*"globalMsgId"/.test(text)) return t('msg_recalled_note')
   const kind = /^\[(\w+)\]$/.exec(text.trim())?.[1] ?? type
