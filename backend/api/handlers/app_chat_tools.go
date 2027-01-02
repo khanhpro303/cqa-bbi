@@ -60,6 +60,10 @@ type appChatTools struct {
 	usage engine.AIUsageScope
 	web   agenttask.Web
 	drive *drivekb.Service
+	// only is the one thing the answer may prepare, as a suggestion of the day
+	// names it, nil for anything: its words come from what others wrote, and the
+	// member has only pressed it.
+	only *string
 
 	mu       sync.Mutex
 	steps    []appchat.Step
@@ -438,6 +442,9 @@ func (s *appChatTools) Charts() []appchat.Chart {
 // prepare checks what a tool that writes would do and puts it on a card.
 func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name string, args map[string]json.RawMessage) (native.ToolResult, bool, error) {
 	key, _ := json.Marshal(args) // sorted by name
+	if s.only != nil && suggestedToolOf(name, key) != *s.only {
+		return appChatResult(gin.H{"error": "not_this_suggestion", "message": "Đề xuất này không nêu thao tác đó nên câu trả lời đầu tiên chưa soạn được. Nói cho người dùng biết cần làm gì thêm; họ bảo làm thì soạn ở câu sau."}, true), false, nil
+	}
 	s.mu.Lock()
 	if s.prepared == nil {
 		s.prepared = map[string]string{}

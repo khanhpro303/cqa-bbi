@@ -1,10 +1,13 @@
-// Package worksuggest has the company's own AI read its internal Zalo groups
-// on a schedule and say what is worth doing ("Đề xuất hôm nay"). It writes
-// suggestions and nothing else: to do one, a person presses it and confirms
-// what the in-app chat prepares.
+// Package worksuggest has the company's own AI look through the app on a
+// schedule and say what would save its people work ("Đề xuất hôm nay"). It
+// writes suggestions and nothing else: to do one, a person presses it and
+// confirms what the in-app chat prepares.
 //
-// Each reading is of one group. Whoever may read that group may therefore read
-// everything that went into a suggestion, which Store.List asks each time.
+// There is one AI and no reader per page. It looks for somebody, the managers
+// together or one member, with the tools that answer them in the in-app chat
+// and no more than they may see (Explore), so a page that chat learns to read is
+// one this AI reads too. The internal Zalo groups the company chose are the one
+// thing that is brought to it, so that no message of theirs is left out.
 package worksuggest
 
 import (
@@ -28,11 +31,10 @@ import (
 )
 
 const (
-	// JobType is the kind of the job that reads the groups, one per company.
+	// JobType is the kind of the job that looks, one per company.
 	JobType = "work_suggestions"
-	// DefaultCron reads before work, and after lunch for what came up since and
-	// for groups the morning did not get through.
-	DefaultCron = "0 7,13 * * *"
+	// DefaultCron looks once, before work.
+	DefaultCron = "0 7 * * *"
 
 	settingsKey = "work_suggestions_settings"
 	// The budget of a day unless the company sets its own, in USD.
@@ -42,18 +44,23 @@ const (
 
 // Settings are what the company chose besides the groups and the schedule.
 type Settings struct {
-	// BudgetUSD is the most the readings of one day may cost.
+	// BudgetUSD is the most the looks of one day may cost.
 	BudgetUSD float64 `json:"budget_usd"`
+	// App lets the AI look through the app, and not only read the chosen groups.
+	// A company that set this up when it was about groups alone has it off until
+	// it says so.
+	App bool `json:"app"`
 }
 
 // LoadSettings reads them, or the defaults.
 func LoadSettings(ctx context.Context, conn *gorm.DB, tenantID string) (Settings, error) {
-	settings := Settings{BudgetUSD: defaultBudget}
+	settings := Settings{BudgetUSD: defaultBudget, App: true}
 	var rows []models.AppSetting
 	if err := conn.WithContext(ctx).Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenantID, settingsKey).Limit(1).Find(&rows).Error; err != nil {
 		return settings, err
 	}
 	if len(rows) == 1 {
+		settings.App = false
 		_ = json.Unmarshal([]byte(rows[0].ValuePlain), &settings)
 	}
 	if settings.BudgetUSD <= 0 || settings.BudgetUSD > maxBudget {
@@ -79,6 +86,40 @@ func SaveSettings(tx *gorm.DB, tenantID string, settings Settings) error {
 		Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: settingsKey, ValuePlain: string(value), CreatedAt: now, UpdatedAt: now}).Error
 }
 
+// Person is whom the AI looks for, with the rights it reads by.
+type Person struct{ TenantID, UserID, Role, Permissions string }
+
+// May reports whether they hold a grant.
+func (p Person) May(resource, action string) bool {
+	return p.Role != "" && models.HasMemberPermission(p.Role, p.Permissions, resource, action)
+}
+
+// rights are the kinds of data they may read.
+func (p Person) rights() []string {
+	return slices.DeleteFunc(slices.Clone(models.MemberPermissionGroups), func(resource string) bool { return !p.May(resource, "r") })
+}
+
+// Round is one stretch of the AI at work: what it is asked, and what answers it.
+type Round struct {
+	Person Person
+	// App: it may look things up in the app, and not only read the input.
+	App           bool
+	System, Input string
+	// Trail is where everything it is shown of the app goes, for a code to cite.
+	Trail *Trail
+	// Suggest takes what it suggests, and answers what of that cannot be used.
+	Suggest func(raw json.RawMessage) (answer string, failed bool)
+	// Budget is what is used of the day's, and the whole of it, in USD.
+	Budget func(ctx context.Context) (spent, budget float64, err error)
+}
+
+// Explore runs a round and returns the AI's closing words. It fails with
+// ErrNoAI or ErrSpent when it is no use to ask again. Tests replace it.
+type Explore func(ctx context.Context, round Round) (string, error)
+
+// ErrSpent: the day's budget is used up.
+var ErrSpent = errors.New("đã chạm mức chi của ngày")
+
 // Tool is a tool of the app a suggestion may be done with, as the AI reads of
 // it: in the words that describe it to the in-app chat.
 type Tool struct {
@@ -86,10 +127,11 @@ type Tool struct {
 	Does string `json:"does"`
 }
 
-// Ask asks the model of an AI task and returns its raw answer. Tests replace it.
+// Ask asks the model of an AI task and returns its raw answer. It is for what
+// needs no tools. Tests replace it.
 type Ask func(ctx context.Context, tenantID, task, system, input string) (string, error)
 
-// ErrNoAI means the company has no usable model for the readings.
+// ErrNoAI means the company has no usable model for this.
 var ErrNoAI = errors.New("chưa có model AI cho Đề xuất hôm nay")
 
 // TenantAsk asks the model the company set for the task (Model tác vụ), else
@@ -117,7 +159,7 @@ func TenantAsk(cfg *config.Config) Ask {
 // tasks are the AI tasks the budget of a day is for.
 var tasks = []string{engine.PromptWorkSuggestions, engine.PromptWorkSuggestionMatch}
 
-// spentToday sums what the readings cost since midnight in zone. Calls that
+// spentToday sums what the looks cost since midnight in zone. Calls that
 // are logged without a cost count as ai.AIResponse.BudgetCostUSD has them, so
 // that the budget also holds for a model whose price is unknown.
 func spentToday(ctx context.Context, conn *gorm.DB, tenantID string, now time.Time, zone *time.Location) (float64, error) {

@@ -3,21 +3,22 @@
   <div class="suggestions" tabindex="-1" data-testid="suggestions-view">
     <div v-if="store.reading" class="suggestions__bar">
       <span v-if="store.running" class="cqa-pill is-info is-live" role="status">{{ t('wsug_running') }}</span>
-      <span v-else>{{ store.reading.last_run_at ? t('wsug_last', { when: dayAndTime(store.reading.last_run_at, locale) }) : t('wsug_never') }}</span>
-      <v-btn v-if="store.chosen.length" icon variant="text" size="small" :disabled="store.running || !store.reading.agents_on" :aria-label="t('wsug_run')" :title="t('wsug_run')" data-testid="suggestions-run" @click="store.readNow()"><v-icon size="20">mdi-refresh</v-icon></v-btn>
-      <v-btn icon variant="text" size="small" :aria-label="t('wsug_settings')" :title="t('wsug_settings')" data-testid="suggestions-settings" @click="settings = true"><v-icon size="20">mdi-cog-outline</v-icon></v-btn>
+      <span v-else :title="seen.join(', ') || undefined" data-testid="suggestions-last">{{ lastLook }}</span>
+      <v-btn v-if="store.reading.saved && store.hasSight" icon variant="text" size="small" :disabled="store.running || !store.reading.agents_on" :aria-label="t('wsug_run')" :title="t('wsug_run')" data-testid="suggestions-run" @click="store.readNow()"><v-icon size="20">mdi-refresh</v-icon></v-btn>
+      <v-btn icon variant="text" size="small" :aria-label="t('wsug_settings')" :title="t('wsug_settings')" data-testid="suggestions-settings" @click="openSettings()"><v-icon size="20">mdi-cog-outline</v-icon></v-btn>
     </div>
 
     <p v-if="store.reading && !store.reading.agents_on" class="suggestions__note cqa-state is-warning">{{ t('wsug_agents_off') }}</p>
     <ul v-else-if="troubled.length && !store.running" class="suggestions__note" data-testid="suggestions-trouble">
-      <li v-for="group in troubled" :key="group.id" class="cqa-state is-warning"><strong>{{ group.name }}</strong>: {{ problemText(group.problem) }}</li>
+      <li v-for="(one, at) in troubled" :key="at" class="cqa-state is-warning"><strong>{{ one.name }}</strong>: {{ problemText(one.problem) }}</li>
     </ul>
+    <button v-if="narrow" type="button" class="suggestions__wider" data-testid="suggestions-wider" @click="openSettings(true)"><v-icon size="18" color="primary" aria-hidden="true">mdi-creation-outline</v-icon><span>{{ t('wsug_wider') }}</span><v-icon size="18" aria-hidden="true">mdi-chevron-right</v-icon></button>
     <p v-if="store.problem" class="suggestions__note cqa-state is-error" role="alert">{{ t(store.problem) }}</p>
 
     <div v-if="store.loading && !store.list.length" class="cqa-empty" role="status"><v-progress-circular indeterminate size="24" width="3" color="primary" :aria-label="t('loading')" /></div>
     <div v-else-if="store.failed && !store.list.length" class="cqa-empty" role="alert">{{ t('wsug_load_failed') }}<v-btn variant="tonal" size="small" @click="store.load()">{{ t('retry') }}</v-btn></div>
     <div v-else-if="!store.list.length && (!store.reading || store.reading.agents_on || !store.isSetUp)" class="cqa-empty" data-testid="suggestions-empty">
-      <template v-if="store.reading && !store.isSetUp">{{ t('wsug_off') }}<v-btn color="primary" variant="flat" size="small" @click="settings = true">{{ t('wsug_choose') }}</v-btn></template>
+      <template v-if="store.reading && !store.isSetUp">{{ t('wsug_off') }}<v-btn color="primary" variant="flat" size="small" @click="openSettings()">{{ t('wsug_choose') }}</v-btn></template>
       <template v-else>{{ t(store.running ? 'wsug_none_yet' : 'wsug_none') }}</template>
     </div>
     <section v-for="part in parts" :key="part.key" :aria-label="part.title || undefined">
@@ -32,7 +33,7 @@
     </section>
     <p class="suggestions__note"><ProviderText :text="t('wsug_scope')" /></p>
 
-    <SuggestionSettings v-if="store.reading" v-model="settings" :tenant-id="store.tenantId" :reading="store.reading" @saved="store.saved" />
+    <SuggestionSettings v-if="store.reading" v-model="settings" :tenant-id="store.tenantId" :reading="store.reading" :wider="wider" @saved="store.saved" @go="emit('go', $event)" />
   </div>
 </template>
 
@@ -52,7 +53,29 @@ const store = useWorkSuggestionsStore()
 const problemText = useProblemText()
 
 const settings = ref(false)
-const troubled = computed(() => store.chosen.filter(g => g.problem))
+/** The settings were opened to let the AI see the whole app. */
+const wider = ref(false)
+function openSettings(all = false) {
+  wider.value = all
+  settings.value = true
+}
+/** Set up when the AI read the chosen groups alone. */
+const narrow = computed(() => !!store.reading?.saved && store.reading.on && !store.reading.app)
+
+const managers = computed(() => store.reading?.lookers.find(l => !l.name))
+const seen = computed(() => managers.value?.pages ?? [])
+const lastLook = computed(() => {
+  const at = store.reading?.last_run_at
+  if (!at) return t('wsug_never')
+  const what = [seen.value.length ? t('wsug_n_pages', { n: seen.value.length }) : '', store.chosen.length ? t('wsug_n_groups', { n: store.chosen.length }) : ''].filter(Boolean)
+  return [t('wsug_last', { when: dayAndTime(at, locale.value) }), what.join(', ')].filter(Boolean).join(' · ')
+})
+/** Whom it did not look for to the end, and the groups with a reason of their own. */
+const troubled = computed(() => {
+  const all = managers.value?.problem
+  return [...(store.reading?.lookers ?? []).filter(l => l.problem).map(l => ({ name: l.name || t('wsug_managers'), problem: l.problem })),
+    ...store.chosen.filter(g => g.problem && g.problem !== all)]
+})
 const TITLES: Record<SuggestionPart, string> = { sure: '', unsure: 'wsug_part_unsure', same: 'wsug_part_same' }
 const parts = computed(() => (Object.keys(TITLES) as SuggestionPart[])
   .map(key => ({ key, title: TITLES[key] && t(TITLES[key]), items: store.list.filter(s => partOf(s) === key) })).filter(part => part.items.length))
@@ -65,6 +88,9 @@ const parts = computed(() => (Object.keys(TITLES) as SuggestionPart[])
 .suggestions__bar > span { margin-inline-end: auto; }
 .suggestions__note { margin: 0 2px; padding: 0; list-style: none; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.5; }
 .suggestions__note.cqa-state, .suggestions__note .cqa-state { color: color-mix(in srgb, rgb(var(--tone)) 62%, rgb(var(--v-theme-on-surface))); }
+.suggestions__wider { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 1px dashed rgba(var(--v-theme-primary), 0.4); border-radius: 14px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.suggestions__wider span { flex: 1; min-width: 0; }
+.suggestions__wider:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 section { display: grid; gap: 8px; }
 h3 { margin: 6px 2px 0; color: var(--cqa-muted); font-size: 0.8125rem; font-weight: 600; }
 .cqa-empty { padding-block: 36px; }

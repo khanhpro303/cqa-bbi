@@ -129,6 +129,7 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["staff-drive"] = toolTextsOf(staffDrive)
 	surfaces["second-brain/app"] = toolTextsOf(secondBrainTools(false))
 	surfaces["app-read"] = toolTextsOf([]erpMCPTool{appReadMCPTool(appReadModules())})
+	surfaces["work-suggestions"] = toolTextsOfSpecs([]ai.ToolSpec{lookSuggestTool(texts)})
 	surfaces["chart"] = toolTextsOf([]erpMCPTool{chartMCPTool()})
 	surfaces["sepay"] = toolTextsOfSpecs(append(sepay.Tools(texts), agents.SePayReportToolSpec(texts)))
 

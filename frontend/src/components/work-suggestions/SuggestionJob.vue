@@ -14,7 +14,7 @@
         <span class="text-body-2">{{ job.last_run_at ? t('wsug_last', { when: dayAndTime(job.last_run_at, locale) }) : t('no_runs') }}</span>
         <span v-if="job.last_run_at && job.last_run_status" class="cqa-pill" :class="job.last_run_status === 'success' ? 'is-success' : job.last_run_status === 'running' ? 'is-info' : 'is-warning'">{{ t(`job_run_status_${job.last_run_status}`, job.last_run_status) }}</span>
         <v-spacer />
-        <v-btn v-if="auth.canView('work_suggestions') && auth.canView('messages')" color="primary" variant="flat" prepend-icon="mdi-calendar-star" @click="show">{{ t('wsug_open') }}</v-btn>
+        <v-btn v-if="auth.canView('work_suggestions')" color="primary" variant="flat" prepend-icon="mdi-calendar-star" @click="show">{{ t('wsug_open') }}</v-btn>
       </div>
     </v-card>
   </div>

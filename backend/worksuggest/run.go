@@ -9,10 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/agentswitch"
@@ -26,10 +23,7 @@ import (
 const (
 	// runTimeout stays under the 30 minutes the scheduler gives a job.
 	runTimeout = 25 * time.Minute
-	askTimeout = 3 * time.Minute
-	// maxReadings bounds what one run reads of one group; the next goes on.
-	maxReadings = 8
-	// maxFailures in a row end a run: the model, not the group, is at fault.
+	// maxFailures in a row end a run: the model, not what it reads, is at fault.
 	maxFailures = 2
 	// openWorks bounds what suggestions are compared with, matched how many of
 	// them are.
@@ -37,8 +31,8 @@ const (
 	matched   = 60
 )
 
-// Why a group was not read to the end. The casework.InternalGroup... reasons
-// stand here too.
+// Why a look did not get through, or a group was not read to the end. The
+// casework.InternalGroup... reasons stand for groups too.
 const (
 	ProblemStranger = "stranger"    // someone who is no colleague writes there
 	ProblemNoChat   = "no_chat"     // the app has no conversation of it yet
@@ -48,14 +42,19 @@ const (
 	ProblemBehind   = "behind"      // there was more than one run reads
 	ProblemWaiting  = "not_reached" // the run ended before its turn
 	ProblemApp      = "app_failed"  // the app's own fault; the log has it
-	problemGone     = "gone"        // it is not chosen any more
+	problemGone     = "gone"        // there is nobody to look for any more
 	problemNone     = ""
 )
 
 // Runner runs the job. Its fields are replaced in tests.
 type Runner struct {
-	Ask   Ask
-	Tools func(ctx context.Context, tenantID string) []Tool
+	Explore Explore
+	// Glance opens every page that has an overview for the person, so that a look
+	// begins with the whole of the app before it. It adds what it shows to trail.
+	Glance func(ctx context.Context, person Person, trail *Trail) []Page
+	Ask    Ask
+	// Tools are what the person could have the app do.
+	Tools func(ctx context.Context, person Person) []Tool
 	// Tell tells those who may see the suggestions a run wrote that there are
 	// some.
 	Tell func(ctx context.Context, run models.JobRun)
@@ -66,12 +65,21 @@ type Runner struct {
 var ErrRunning = errors.New("đang có một lượt đọc khác chạy")
 
 // ErrOff: the AI Agents switch is off, which stops this too.
-var ErrOff = errors.New("công tắc Agents AI đang tắt nên chưa đọc nhóm nào")
+var ErrOff = errors.New("công tắc Agents AI đang tắt nên AI chưa xem gì")
+
+// ErrNothing: neither the app nor any group is there to be read.
+var ErrNothing = errors.New("chưa cho AI xem cả app và cũng chưa chọn nhóm nào")
 
 // summary is what a run says of itself. Whoever may see jobs reads it, so it
 // has counts and nothing of what was read.
 type summary struct {
-	Message  string         `json:"message"`
+	Message string `json:"message"`
+	// Looks are whom the AI looked for, Looked those it got through with.
+	Looks  int `json:"looks"`
+	Looked int `json:"looked"`
+	// Pages are the pages it opened, Groups the chosen ones, Read those without
+	// anything left to read.
+	Pages    int            `json:"pages"`
 	Groups   int            `json:"groups"`
 	Read     int            `json:"read"`
 	Messages int            `json:"messages"`
@@ -82,7 +90,7 @@ type summary struct {
 	Problems map[string]int `json:"problems,omitempty"`
 }
 
-// Run reads every chosen group once, one after another.
+// Run looks once for everybody there is to look for, one after another.
 func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
@@ -96,7 +104,7 @@ func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, erro
 	if err := db.DB.Create(&run).Error; err != nil {
 		return nil, fmt.Errorf("record the run: %w", err)
 	}
-	sum, err := rn.readAll(ctx, job.TenantID, run.ID)
+	sum, err := rn.lookAll(ctx, job.TenantID, run.ID)
 	if sum.New > 0 && rn.Tell != nil {
 		rn.Tell(context.WithoutCancel(ctx), run)
 	}
@@ -106,14 +114,14 @@ func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, erro
 func (rn *Runner) finish(job models.Job, run models.JobRun, sum summary, failed error) (*models.JobRun, error) {
 	finished := rn.Now()
 	run.Status, run.FinishedAt = "success", &finished
-	sum.Message = fmt.Sprintf("Đọc %d/%d nhóm, %d tin: %d đề xuất mới", sum.Read, sum.Groups, sum.Messages, sum.New)
+	sum.Message = fmt.Sprintf("Xem %d trang, đọc %d/%d nhóm (%d tin): %d đề xuất mới", sum.Pages, sum.Read, sum.Groups, sum.Messages, sum.New)
 	if failed != nil {
 		run.Status, run.ErrorMessage = "error", failed.Error()
-	} else if left := sum.Groups - sum.Read; left > 0 {
-		if run.Status = "error"; sum.Read > 0 {
+	} else if sum.Looked < sum.Looks || sum.Read < sum.Groups {
+		if run.Status = "error"; sum.Looked > 0 || sum.Read > 0 || sum.New > 0 {
 			run.Status = "partial"
 		}
-		run.ErrorMessage = fmt.Sprintf("Chưa đọc hết %d/%d nhóm. Xem lý do từng nhóm ở Đề xuất hôm nay trong Hỏi CQA.", left, sum.Groups)
+		run.ErrorMessage = "AI chưa xem hết. Xem lý do ở Đề xuất hôm nay trong Hỏi CQA."
 	}
 	raw, _ := json.Marshal(sum)
 	run.Summary = string(raw)
@@ -171,22 +179,21 @@ func lock(ctx context.Context, tenantID string) (release func(), err error) {
 	}, nil
 }
 
-// reader is one run at work.
-type reader struct {
+// looker is one run at work.
+type looker struct {
 	*Runner
 	tenantID  string
 	runID     string
 	zone      *time.Location
-	budget    float64
+	settings  Settings
 	zalos     db.CompanyZalos
-	tools     []Tool
 	teachings []string
 	sum       summary
 	// fresh are the suggestions this run wrote.
 	fresh []string
 }
 
-func (rn *Runner) readAll(ctx context.Context, tenantID, runID string) (summary, error) {
+func (rn *Runner) lookAll(ctx context.Context, tenantID, runID string) (summary, error) {
 	var none summary
 	conn := db.DB.WithContext(ctx)
 	if on, err := agentswitch.Enabled(conn, tenantID); err != nil || !on {
@@ -195,70 +202,61 @@ func (rn *Runner) readAll(ctx context.Context, tenantID, runID string) (summary,
 		}
 		return none, err
 	}
-	var groups []models.WorkSuggestionGroup
-	if err := conn.Where("tenant_id = ?", tenantID).Order("read_at, group_id").Find(&groups).Error; err != nil {
-		return none, err
-	}
-	if len(groups) == 0 {
-		return none, errors.New("chưa chọn nhóm nào để đọc")
-	}
 	settings, err := LoadSettings(ctx, conn, tenantID)
 	if err != nil {
 		return none, err
 	}
-	r := &reader{Runner: rn, tenantID: tenantID, runID: runID, zone: zoneOf(tenantID), budget: settings.BudgetUSD, sum: summary{Groups: len(groups), Problems: map[string]int{}}}
+	groups, err := Chosen(ctx, tenantID)
+	if err != nil {
+		return none, err
+	}
+	if !settings.App && len(groups) == 0 {
+		return none, ErrNothing
+	}
+	r := &looker{Runner: rn, tenantID: tenantID, runID: runID, zone: zoneOf(tenantID), settings: settings, sum: summary{Problems: map[string]int{}}}
 	if r.zalos, err = db.LoadCompanyZalos(conn, tenantID); err != nil {
 		return r.sum, err
 	}
 	if r.teachings, err = teachings(ctx, tenantID); err != nil {
 		return r.sum, err
 	}
-	r.tools = rn.Tools(ctx, tenantID)
-
-	failures, stop := 0, problemNone
-	for _, group := range groups {
-		if stop == problemNone && r.stopped(ctx) {
+	audiences, err := r.audiences(ctx)
+	if err != nil {
+		return r.sum, err
+	}
+	failures, stop, since := 0, "", time.Time{}
+	for _, a := range audiences {
+		r.sum.Looks++
+		if stop == "" && r.stopped(ctx) {
 			stop = ProblemWaiting
 		}
-		problem := stop
-		if problem == problemNone {
-			problem = r.group(ctx, group.GroupID)
+		if stop != "" {
+			r.sum.Problems[stop]++
+			r.missed(context.WithoutCancel(ctx), a, stop)
+			continue
 		}
+		problem := r.look(ctx, a)
 		switch problem {
 		case problemGone:
-			r.sum.Groups--
+			r.sum.Looks--
 			continue
-		case ProblemAI:
-			if failures++; failures >= maxFailures {
+		case problemNone, ProblemBehind:
+			r.sum.Looked++
+			failures = 0
+		default:
+			r.sum.Problems[problem]++
+			if failures++; problem == ProblemQuota || problem == ProblemBudget || problem == ProblemWaiting {
+				stop = problem
+			} else if failures >= maxFailures {
 				stop = ProblemWaiting
 			}
-		case ProblemQuota, ProblemBudget:
-			stop = problem
-		default:
-			failures = 0
 		}
-		if ctx.Err() != nil {
-			stop = ProblemWaiting
-		}
-		if problem == problemNone {
-			r.sum.Read++
-		} else {
-			r.sum.Problems[problem]++
-		}
-		// Who was not read keeps the place in the line that the last reading
-		// gives, or the same groups would come last in every run.
-		changes := map[string]any{"problem": problem}
-		if !slices.Contains([]string{ProblemQuota, ProblemBudget, ProblemWaiting}, problem) {
-			changes["read_at"] = rn.Now()
-		}
-		// The run may be out of time: how it went is saved all the same.
-		if err := db.DB.WithContext(context.WithoutCancel(ctx)).Model(&models.WorkSuggestionGroup{}).Where("tenant_id = ? AND group_id = ?", tenantID, group.GroupID).
-			Updates(changes).Error; err != nil {
-			return r.sum, err
+		if a.id == Managers && a.last != nil {
+			since = *a.last
 		}
 	}
-	if stop == problemNone {
-		if err := r.match(ctx, groups); err != nil { // they are shown without it
+	if stop == "" {
+		if err := r.match(ctx, groups, since); err != nil { // they are shown without it
 			log.Printf("[work-suggestions] %s: compare with open work: %v", tenantID, err)
 		}
 	}
@@ -267,290 +265,72 @@ func (rn *Runner) readAll(ctx context.Context, tenantID, runID string) (summary,
 
 // stopped reports whether somebody stopped the run on the jobs page, or its
 // time is over. Runs by the schedule hear of a stop in no other way.
-func (r *reader) stopped(ctx context.Context) bool {
+func (r *looker) stopped(ctx context.Context) bool {
 	var running int64
 	err := db.DB.WithContext(ctx).Model(&models.JobRun{}).Where("id = ? AND status = 'running'", r.runID).Count(&running).Error
 	return ctx.Err() != nil || err == nil && running == 0
 }
 
-// group reads what is new in one group and returns why it did not get through.
-func (r *reader) group(ctx context.Context, groupID string) string {
-	failed := func(what string, err error) string {
-		if ctx.Err() != nil {
-			return ProblemWaiting
-		}
-		if errors.Is(err, errGone) {
-			return problemGone
-		}
-		log.Printf("[work-suggestions] %s: group %s: %s: %v", r.tenantID, groupID, what, err)
-		return ProblemApp
+// missed notes why an audience was not looked for. They keep their place in the
+// line.
+func (r *looker) missed(ctx context.Context, a audience, problem string) {
+	row := models.WorkSuggestionLook{TenantID: r.tenantID, Audience: a.id, Problem: problem, CreatedAt: r.Now()}
+	if err := db.DB.WithContext(ctx).Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"problem"})}).Create(&row).Error; err != nil {
+		log.Printf("[work-suggestions] %s: note that %s was not looked for: %v", r.tenantID, a.id, err)
 	}
-	conn := db.DB.WithContext(ctx)
-	state, err := chosenGroup(conn, r.tenantID, groupID) // a run is long: it may have been left out since
-	if err != nil {
-		return failed("read how far it was read", err)
-	}
-	chat, problem, err := casework.CheckInternalGroup(ctx, r.tenantID, groupID)
-	if err != nil {
-		return failed("check", err)
-	}
-	if problem != "" {
-		return problem
-	}
-	var conversation models.Conversation
-	err = conn.Select("id").Where("tenant_id = ? AND channel_id = ? AND external_conversation_id = ?", r.tenantID, chat.Channel.ID, chat.ExternalConversationID()).Take(&conversation).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ProblemNoChat
-	}
-	if err != nil {
-		return failed("find its chat", err)
-	}
-	for range maxReadings {
-		if r.stopped(ctx) {
-			return ProblemWaiting
-		}
-		messages, err := unread(ctx, conn, conversation.ID, state, r.Now())
-		if err != nil {
-			return failed("read its messages", err)
-		}
-		if len(messages) == 0 {
-			return problemNone
-		}
-		if hasStranger(r.zalos, chat.Channel.ID, messages) {
-			return ProblemStranger
-		}
-		if problem, err := r.reading(ctx, &state, chat, conversation.ID, messages); err != nil {
-			return failed("save a reading", err)
-		} else if problem != problemNone {
-			return problem
-		}
-	}
-	return ProblemBehind
 }
 
-// reading has the AI read the next part of messages and saves what it found.
-func (r *reader) reading(ctx context.Context, state *models.WorkSuggestionGroup, chat casework.InternalGroupChat, conversationID string, messages []models.Message) (string, error) {
-	conn, now := db.DB.WithContext(ctx), r.Now()
-	hasWork, err := linked(ctx, conn, r.tenantID, chat, messages)
-	if err != nil {
-		return "", err
-	}
-	in := input{Now: now.In(r.zone).Format(whenLayout + " (Monday)"), Group: clip(chat.Group.Name, 160), Messages: []line{}, Notes: []note{}, Tools: r.tools, Teachings: r.teachings}
-	_ = json.Unmarshal(state.Notes, &in.Notes)
-	codes, runes, taken := map[string]string{}, 0, 0
-	type dated struct {
-		line
-		at time.Time
-	}
-	var lines []dated
-	for i, m := range messages {
-		code := fmt.Sprintf("M%d", i+1)
-		l, ok := read(m, code, r.zone)
-		size := utf8.RuneCountInString(l.Text)
-		if runes > 0 && runes+size > readRunes {
-			break
-		}
-		if taken++; !ok {
-			continue
-		}
-		runes += size
-		l.HasWork = hasWork[m.ExternalMessageID]
-		codes[code] = m.ID
-		lines = append(lines, dated{l, m.SentAt})
-	}
-	slices.SortStableFunc(lines, func(a, b dated) int { return a.at.Compare(b.at) })
-	for _, l := range lines {
-		in.Messages = append(in.Messages, l.line)
-	}
-	last := messages[taken-1]
-	var out answer
-	var rows []models.WorkSuggestion
-	if len(in.Messages) > 0 {
-		if in.Suggested, rows, err = pastOf(ctx, conn, r.tenantID, state.GroupID, now, r.zone); err != nil {
-			return "", err
-		}
-		earlier := map[string]string{}
-		for i, row := range rows {
-			earlier[in.Suggested[i].ID] = row.ID
-		}
-		problem := problemNone
-		if out, problem = r.ask(ctx, in, codes, earlier); problem != problemNone {
-			return problem, nil
-		}
-	}
-	return "", r.save(ctx, state, conversationID, last, out, len(in.Messages))
+// spent is Round.Budget.
+func (r *looker) spent(ctx context.Context) (spent, budget float64, err error) {
+	spent, err = spentToday(ctx, db.DB, r.tenantID, r.Now(), r.zone)
+	return spent, r.settings.BudgetUSD, err
 }
 
-// ask asks for suggestions, and once more when the answer cannot be used or
-// leaves some without a message to rest on. The second answer counts, unless
-// it has fewer that can be used.
-func (r *reader) ask(ctx context.Context, in input, codes, earlier map[string]string) (answer, string) {
-	raw, err := json.Marshal(in)
-	if err != nil {
-		log.Printf("[work-suggestions] %s: write the input: %v", r.tenantID, err)
-		return answer{}, ProblemApp
-	}
-	system := engine.BuildTaskPrompt(r.tenantID, engine.PromptWorkSuggestions, nil)
-	var out answer
-	var unusable error
-	for try := range 2 {
-		text := system
-		if try > 0 {
-			why := strings.Join(out.dropped, "; ")
-			if unusable != nil {
-				why = unusable.Error()
-			}
-			text += "\n\nLần trả lời trước chưa dùng được: " + why + ". Trả lời lại đầy đủ, đúng định dạng JSON."
-		}
-		answered, problem := r.call(ctx, engine.PromptWorkSuggestions, text, string(raw))
-		if problem != problemNone {
-			if try > 0 && unusable == nil { // the first answer had some that can be used
-				break
-			}
-			return answer{}, problem
-		}
-		next, err := check(answered, codes, earlier, r.tools, r.zone)
-		if try == 0 || unusable != nil || err == nil && len(next.found) >= len(out.found) {
-			out, unusable = next, err
-		}
-		if unusable == nil && len(out.dropped) == 0 {
-			break
-		}
-	}
-	if unusable != nil {
-		log.Printf("[work-suggestions] %s: unusable answer: %v", r.tenantID, unusable)
-		return answer{}, ProblemAI
-	}
-	if len(out.dropped) > 0 {
-		r.sum.Dropped += len(out.dropped)
-		log.Printf("[work-suggestions] %s: %d suggestions without a message or words", r.tenantID, len(out.dropped))
-	}
-	return out, problemNone
-}
-
-// call is one call of the model, within the day's budget.
-func (r *reader) call(ctx context.Context, task, system, in string) (string, string) {
-	spent, err := spentToday(ctx, db.DB, r.tenantID, r.Now(), r.zone)
+// affords says why the model is not to be asked now, "" when it is.
+func (r *looker) affords(ctx context.Context) string {
+	spent, budget, err := r.spent(ctx)
 	if err != nil {
 		log.Printf("[work-suggestions] %s: read the cost of today: %v", r.tenantID, err)
-		return "", ProblemApp
+		return ProblemApp
 	}
-	if spent >= r.budget {
-		return "", ProblemBudget
+	if spent >= budget {
+		return ProblemBudget
+	}
+	return problemNone
+}
+
+// problemOf names why the model did not answer; ctx is the run's.
+func (r *looker) problemOf(ctx context.Context, err error) string {
+	switch {
+	case err == nil:
+		return problemNone
+	case ctx.Err() != nil: // the run is over, which is no fault of the model
+		return ProblemWaiting
+	case errors.Is(err, ErrSpent):
+		return ProblemBudget
+	case errors.Is(err, ErrNoAI), engine.IsPermanentAIError(err):
+		return ProblemQuota
+	}
+	log.Printf("[work-suggestions] %s: the model did not answer: %v", r.tenantID, err)
+	return ProblemAI
+}
+
+// call is one call of the model without tools, within the day's budget.
+func (r *looker) call(ctx context.Context, task, system, in string) (string, string) {
+	if problem := r.affords(ctx); problem != problemNone {
+		return "", problem
 	}
 	asking, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	out, err := r.Ask(asking, r.tenantID, task, system, in)
-	switch {
-	case err == nil:
-		return out, problemNone
-	case ctx.Err() != nil: // the run is over, which is no fault of the model
-		return "", ProblemWaiting
-	case errors.Is(err, ErrNoAI), engine.IsPermanentAIError(err):
-		return "", ProblemQuota
-	}
-	return "", ProblemAI
-}
-
-// save writes what a reading found together with how far it got, so that a
-// message is either read and answered for or still to read.
-func (r *reader) save(ctx context.Context, state *models.WorkSuggestionGroup, conversationID string, last models.Message, out answer, messages int) error {
-	now := r.Now()
-	var fresh []string
-	again := 0
-	notes := []note{}
-	_ = json.Unmarshal(state.Notes, &notes)
-	if out.note != "" {
-		notes = append(notes, note{now.In(r.zone).Format(whenLayout), out.note})
-	}
-	oldest := now.In(r.zone).AddDate(0, 0, -noteDays).Format(whenLayout)
-	notes = slices.DeleteFunc(notes, func(n note) bool { return n.Day < oldest })
-	notes = notes[max(0, len(notes)-notesMax):]
-	kept, err := json.Marshal(notes)
-	if err != nil {
-		return err
-	}
-	err = db.TransactionRetryingDeadlock(db.DB.WithContext(context.WithoutCancel(ctx)), func(tx *gorm.DB) error {
-		fresh, again = nil, 0
-		if _, err := chosenGroup(tx.Clauses(clause.Locking{Strength: "UPDATE"}), r.tenantID, state.GroupID); err != nil {
-			return err
-		}
-		for rank, s := range out.found {
-			if s.same != "" {
-				if open, err := goOn(tx, s, rank, now); err != nil {
-					return err
-				} else if open {
-					again++
-					continue
-				}
-			}
-			evidence, _ := json.Marshal(s.evidence)
-			row := models.WorkSuggestion{ID: uuid.NewString(), TenantID: r.tenantID, GroupID: state.GroupID, ConversationID: conversationID,
-				Title: s.title, Reason: s.why, Todo: s.todo, Tool: s.tool, Evidence: evidence, At: s.at, Unsure: s.unsure, Rank: rank, SeenAt: now, CreatedAt: now}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-			fresh = append(fresh, row.ID)
-		}
-		if len(out.settled) > 0 {
-			if err := tx.Model(&models.WorkSuggestion{}).Where("tenant_id = ? AND id IN ? AND done_at IS NULL", r.tenantID, out.settled).
-				Updates(map[string]any{"done_at": now, "done_by": ""}).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Model(&models.WorkSuggestionGroup{}).Where("tenant_id = ? AND group_id = ?", r.tenantID, state.GroupID).
-			Updates(map[string]any{"read_to": last.CreatedAt, "read_to_id": last.ID, "notes": kept}).Error
-	})
-	if err != nil {
-		return err
-	}
-	state.ReadTo, state.ReadToID, state.Notes = &last.CreatedAt, last.ID, kept
-	r.fresh = append(r.fresh, fresh...)
-	r.sum.Messages += messages
-	r.sum.New += len(fresh)
-	r.sum.Again += again
-	r.sum.Settled += len(out.settled)
-	return nil
-}
-
-// goOn brings an earlier suggestion up to date with what was read now. It
-// reports false when that one is closed: what comes up after all is a new one,
-// or nobody would see it.
-func goOn(tx *gorm.DB, s suggestion, rank int, now time.Time) (bool, error) {
-	var row models.WorkSuggestion
-	if err := tx.Where("id = ?", s.same).Take(&row).Error; err != nil || row.DoneAt != nil {
-		return false, err
-	}
-	evidence := []string{}
-	_ = json.Unmarshal(row.Evidence, &evidence)
-	evidence = without(append(evidence, s.evidence...))
-	raw, _ := json.Marshal(evidence[max(0, len(evidence)-maxEvidence):])
-	changes := map[string]any{"reason": s.why, "todo": s.todo, "evidence": raw, "unsure": s.unsure, "rank_no": rank, "seen_at": now}
-	if s.at != nil {
-		changes["at"] = s.at
-	}
-	if s.tool != "" {
-		changes["tool"] = s.tool
-	}
-	return true, tx.Model(&row).Updates(changes).Error
-}
-
-// errGone: the company left the group out while it was being read.
-var errGone = errors.New("the group is not chosen any more")
-
-func chosenGroup(tx *gorm.DB, tenantID, groupID string) (models.WorkSuggestionGroup, error) {
-	var row models.WorkSuggestionGroup
-	err := tx.Where("tenant_id = ? AND group_id = ?", tenantID, groupID).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = errGone
-	}
-	return row, err
+	return out, r.problemOf(ctx, err)
 }
 
 // match has the AI say which suggestions are open internal work already: when
 // there are new ones, or new work that may be an older one done from a chat.
 // Work has readers of its own, so what comes back is an ID and no words of it.
-func (r *reader) match(ctx context.Context, groups []models.WorkSuggestionGroup) error {
+// since is when the managers were last looked for.
+func (r *looker) match(ctx context.Context, groups []models.WorkSuggestionGroup, since time.Time) error {
 	conn := db.DB.WithContext(ctx)
 	ids := make([]string, len(groups))
 	for i, group := range groups {
@@ -560,10 +340,7 @@ func (r *reader) match(ctx context.Context, groups []models.WorkSuggestionGroup)
 	if err != nil || len(works) == 0 {
 		return err
 	}
-	since := func(at time.Time) bool { // of the run before this one
-		return slices.ContainsFunc(groups, func(g models.WorkSuggestionGroup) bool { return g.ReadAt != nil && at.After(*g.ReadAt) })
-	}
-	if len(r.fresh) == 0 && !slices.ContainsFunc(works, func(w casework.ManagedWorkView) bool { return since(w.CreatedAt) }) {
+	if len(r.fresh) == 0 && !slices.ContainsFunc(works, func(w casework.ManagedWorkView) bool { return w.CreatedAt.After(since) }) {
 		return nil
 	}
 	var rows []models.WorkSuggestion
@@ -600,7 +377,7 @@ func (r *reader) match(ctx context.Context, groups []models.WorkSuggestionGroup)
 	for i, row := range rows {
 		code := fmt.Sprintf("S%d", i+1)
 		suggestions[code] = row.ID
-		in.Suggestions = append(in.Suggestions, item{code, row.Title, clip(row.Todo, 300), names[row.GroupID], when(row.At)})
+		in.Suggestions = append(in.Suggestions, item{code, row.Title, clip(row.Todo, 300), names[groupOf(row)], when(row.At)})
 	}
 	for i, work := range works {
 		code := fmt.Sprintf("W%d", i+1)
@@ -631,4 +408,12 @@ func (r *reader) match(ctx context.Context, groups []models.WorkSuggestionGroup)
 		}
 	}
 	return nil
+}
+
+// groupOf is the group a suggestion is about, "" when it rests on none.
+func groupOf(row models.WorkSuggestion) string {
+	if row.GroupID != "" {
+		return row.GroupID
+	}
+	return append(list(row.GroupIDs), "")[0]
 }

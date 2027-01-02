@@ -155,8 +155,14 @@ func (c InternalChats) Conversation(channelID, externalID string) bool {
 	if number, ok := strings.CutPrefix(externalID, personalZaloUser); ok {
 		return c.Zalos.Has(channelID, number)
 	}
-	number, ok := strings.CutPrefix(externalID, personalZaloGroup)
+	number, ok := cutPersonalGroup(externalID)
 	return ok && c.Group(channelID, number)
+}
+
+// cutPersonalGroup is the number of a group as the conversations of a personal
+// Zalo name it.
+func cutPersonalGroup(externalID string) (number string, ok bool) {
+	return strings.CutPrefix(externalID, personalZaloGroup)
 }
 
 // Subject tells it of a chat with one person or in a group, by their own ID:

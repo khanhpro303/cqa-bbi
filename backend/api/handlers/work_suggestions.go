@@ -3,6 +3,7 @@ package handlers
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -29,15 +30,15 @@ import (
 	"github.com/vietbui/chat-quality-agent/worksuggest"
 )
 
-// "Đề xuất hôm nay": what the AI found worth doing in the internal Zalo groups
-// (package worksuggest). A suggestion is done in a chat of the in-app chat,
-// with the card and the rights of any other chat.
+// "Đề xuất hôm nay": what the AI found worth doing when it looked through the
+// app (package worksuggest; work_suggestion_look.go has what it looks with). A
+// suggestion is done in a chat of the in-app chat, with the card and the rights
+// of any other chat.
 
 // RegisterWorkSuggestions adds the routes of the list to those of a workspace.
 func RegisterWorkSuggestions(tenant *gin.RouterGroup) {
-	sees := []gin.HandlerFunc{middleware.RequirePermission(models.PermWorkSuggestions, "r"), middleware.RequirePermission(models.PermMessages, "r")}
-	tenant.GET("/work-suggestions", append(sees, ListWorkSuggestions)...)
-	tenant.POST("/work-suggestions/:suggestionId/mark", middleware.RequirePermission(models.PermWorkSuggestions, "w"), middleware.RequirePermission(models.PermMessages, "r"), MarkWorkSuggestion)
+	tenant.GET("/work-suggestions", middleware.RequirePermission(models.PermWorkSuggestions, "r"), ListWorkSuggestions)
+	tenant.POST("/work-suggestions/:suggestionId/mark", middleware.RequirePermission(models.PermWorkSuggestions, "w"), MarkWorkSuggestion)
 	manage := tenant.Group("/work-suggestion-settings", middleware.RequireRole("owner", "admin"))
 	manage.GET("", GetWorkSuggestionSettings)
 	manage.PUT("", SaveWorkSuggestionSettings)
@@ -46,25 +47,12 @@ func RegisterWorkSuggestions(tenant *gin.RouterGroup) {
 
 var workSuggestionRunner *worksuggest.Runner
 
-// NewWorkSuggestionRunner builds the runner of the job, which "Đọc ngay" uses
+// NewWorkSuggestionRunner builds the runner of the job, which "Xem ngay" uses
 // too.
 func NewWorkSuggestionRunner(cfg *config.Config) *worksuggest.Runner {
-	workSuggestionRunner = &worksuggest.Runner{Ask: worksuggest.TenantAsk(cfg), Tools: workSuggestionTools, Tell: tellWorkSuggestions, Now: time.Now}
+	workSuggestionRunner = &worksuggest.Runner{Explore: workSuggestionExplore(cfg), Glance: workSuggestionGlance, Ask: worksuggest.TenantAsk(cfg),
+		Tools: workSuggestionTools, Tell: tellWorkSuggestions, Now: time.Now}
 	return workSuggestionRunner
-}
-
-// workSuggestionTools are the tools of the in-app chat a suggestion may name,
-// as that chat describes them.
-func workSuggestionTools(ctx context.Context, tenantID string) []worksuggest.Tool {
-	texts, out := engine.LoadToolTexts(ctx, tenantID), []worksuggest.Tool{}
-	for _, name := range agents.SuggestedTools() {
-		key := appChatTexts[name]
-		if key == "" {
-			key = engine.ToolTextKey(name)
-		}
-		out = append(out, worksuggest.Tool{Name: name, Does: texts.Text(key, nil)})
-	}
-	return out
 }
 
 func (p workspacePerson) suggestionViewer() worksuggest.Viewer {
@@ -72,9 +60,10 @@ func (p workspacePerson) suggestionViewer() worksuggest.Viewer {
 }
 
 // maySuggestions reports whether the person may see (r) or do (w) suggestions,
-// as the routes ask.
+// as the routes ask. What each rests on they may see by other rights, which
+// worksuggest.List asks.
 func (g agentTaskGrant) maySuggestions(action string) bool {
-	return g.may(models.PermWorkSuggestions, action) && g.may(models.PermMessages, "r")
+	return g.may(models.PermWorkSuggestions, action)
 }
 
 // ListWorkSuggestions lists those the person may see now.
@@ -106,12 +95,31 @@ type workSuggestionGroup struct {
 	ReadAt  *time.Time `json:"read_at"`
 }
 
-// workSuggestionState is how the reading stands.
+// workSuggestionLooker is somebody the AI looks for.
+type workSuggestionLooker struct {
+	// Name is the member's, "" for the managers together.
+	Name     string     `json:"name"`
+	LookedAt *time.Time `json:"looked_at"`
+	// Problem is why the last look did not get through.
+	Problem string `json:"problem"`
+	// Pages are the pages it read then.
+	Pages []string `json:"pages"`
+}
+
+// workSuggestionState is how the looking stands.
 type workSuggestionState struct {
-	On       bool                  `json:"on"`
-	AgentsOn bool                  `json:"agents_on"`
-	Cron     string                `json:"cron"`
-	Budget   float64               `json:"budget_usd"`
+	On       bool `json:"on"`
+	AgentsOn bool `json:"agents_on"`
+	// App: it may look through the whole app. Saved: the company has set this up.
+	App    bool    `json:"app"`
+	Saved  bool    `json:"saved"`
+	Cron   string  `json:"cron"`
+	Budget float64 `json:"budget_usd"`
+	// Spent is what today cost so far.
+	Spent   float64                `json:"spent_usd"`
+	Lookers []workSuggestionLooker `json:"lookers"`
+	// Unsorted are the Zalo groups it leaves out until CRM says whose they are.
+	Unsorted int                   `json:"unsorted_groups"`
 	LastRun  *time.Time            `json:"last_run_at"`
 	Status   string                `json:"last_run_status"`
 	Error    string                `json:"last_run_error"`
@@ -120,12 +128,23 @@ type workSuggestionState struct {
 
 func workSuggestionReading(ctx context.Context, person workspacePerson) (workSuggestionState, error) {
 	conn := db.DB.WithContext(ctx)
-	state := workSuggestionState{Cron: worksuggest.DefaultCron, Groups: []workSuggestionGroup{}}
+	state := workSuggestionState{Cron: worksuggest.DefaultCron, Groups: []workSuggestionGroup{}, Lookers: []workSuggestionLooker{}}
 	settings, err := worksuggest.LoadSettings(ctx, conn, person.tenantID)
 	if err != nil {
 		return state, err
 	}
-	state.Budget = settings.BudgetUSD
+	state.Budget, state.App = settings.BudgetUSD, settings.App
+	if state.Spent, err = worksuggest.Spent(ctx, person.tenantID); err != nil {
+		return state, err
+	}
+	if state.Lookers, err = workSuggestionLookers(ctx, person.tenantID); err != nil {
+		return state, err
+	}
+	reach, err := db.LoadReach(conn, person.tenantID)
+	if err != nil {
+		return state, err
+	}
+	state.Unsorted = reach.Unsorted()
 	if state.AgentsOn, err = agentswitch.Enabled(conn, person.tenantID); err != nil {
 		return state, err
 	}
@@ -135,6 +154,7 @@ func workSuggestionReading(ctx context.Context, person workspacePerson) (workSug
 		return state, err
 	}
 	if err == nil {
+		state.Saved = true
 		state.On, state.Cron, state.LastRun, state.Status = job.IsActive, job.ScheduleCron, job.LastRunAt, job.LastRunStatus
 		var run models.JobRun
 		if err := conn.Select("error_message").Where("job_id = ?", job.ID).Order("started_at DESC").Limit(1).Find(&run).Error; err != nil {
@@ -181,6 +201,36 @@ func workSuggestionReading(ctx context.Context, person workspacePerson) (workSug
 	return state, nil
 }
 
+// workSuggestionLookers are the managers and the members with the right, with
+// how the AI last looked for each.
+func workSuggestionLookers(ctx context.Context, tenantID string) ([]workSuggestionLooker, error) {
+	conn := db.DB.WithContext(ctx)
+	looks, err := worksuggest.Looks(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	of := func(audience, name string) workSuggestionLooker {
+		looker := workSuggestionLooker{Name: name, Pages: []string{}}
+		if at := slices.IndexFunc(looks, func(l models.WorkSuggestionLook) bool { return l.Audience == audience }); at >= 0 {
+			looker.LookedAt, looker.Problem = looks[at].LookedAt, looks[at].Problem
+			_ = json.Unmarshal(looks[at].Pages, &looker.Pages)
+		}
+		return looker
+	}
+	var members []struct{ UserID, Name, Role, Permissions string }
+	if err := conn.Table("user_tenants").Select("user_tenants.user_id, users.name, user_tenants.role, user_tenants.permissions").
+		Joins("JOIN users ON users.id = user_tenants.user_id").Where("user_tenants.tenant_id = ?", tenantID).Order("users.name, users.id").Scan(&members).Error; err != nil {
+		return nil, err
+	}
+	out := []workSuggestionLooker{of(worksuggest.Managers, "")}
+	for _, m := range members {
+		if m.Role != "owner" && m.Role != "admin" && (agentTaskGrant{role: m.Role, permissions: m.Permissions}).maySuggestions("r") {
+			out = append(out, of(m.UserID, m.Name))
+		}
+	}
+	return out, nil
+}
+
 func workSuggestionFail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, worksuggest.ErrNotFound):
@@ -208,7 +258,7 @@ func MarkWorkSuggestion(c *gin.Context) {
 		workSuggestionFail(c, err)
 		return
 	}
-	// The log is read by people who may not read the group.
+	// The log is read by people who may not read what it rests on.
 	person.log("work_suggestion."+in.Mark, "work_suggestion", view.ID, "")
 	c.JSON(http.StatusOK, gin.H{"suggestion": view})
 }
@@ -229,6 +279,7 @@ func SaveWorkSuggestionSettings(c *gin.Context) {
 	ctx, person := c.Request.Context(), requestPerson(c)
 	var in struct {
 		On     bool     `json:"on"`
+		App    *bool    `json:"app"`
 		Cron   string   `json:"cron"`
 		Budget float64  `json:"budget_usd"`
 		Groups []string `json:"groups"`
@@ -242,7 +293,7 @@ func SaveWorkSuggestionSettings(c *gin.Context) {
 		in.Cron = worksuggest.DefaultCron
 	}
 	if _, err := cron.ParseStandard(in.Cron); err != nil || len(strings.Fields(in.Cron)) != 5 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cron", "message": "Giờ đọc không hợp lệ."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cron", "message": "Giờ xem không hợp lệ."})
 		return
 	}
 	before, err := workSuggestionReading(ctx, person)
@@ -256,12 +307,16 @@ func SaveWorkSuggestionSettings(c *gin.Context) {
 			return
 		}
 	}
-	if in.On && len(in.Groups) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "no_groups", "message": "Chọn ít nhất một nhóm để AI đọc."})
+	app := before.App // a page from before it could be said
+	if in.App != nil {
+		app = *in.App
+	}
+	if in.On && !app && len(in.Groups) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing_to_read", "message": "Cho AI xem cả app, hoặc chọn ít nhất một nhóm."})
 		return
 	}
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := worksuggest.SaveSettings(tx, person.tenantID, worksuggest.Settings{BudgetUSD: in.Budget}); err != nil {
+		if err := worksuggest.SaveSettings(tx, person.tenantID, worksuggest.Settings{BudgetUSD: in.Budget, App: app}); err != nil {
 			return err
 		}
 		if err := worksuggest.Choose(tx, person.tenantID, in.Groups); err != nil {
@@ -280,7 +335,7 @@ func SaveWorkSuggestionSettings(c *gin.Context) {
 	if sched := engine.GetDefaultScheduler(); sched != nil {
 		sched.ReloadJobs()
 	}
-	person.log("work_suggestion.settings", "job", workSuggestionJobID(person.tenantID), fmt.Sprintf("Đề xuất hôm nay: %s, đọc %d nhóm", map[bool]string{true: "bật", false: "tắt"}[in.On], len(in.Groups)))
+	person.log("work_suggestion.settings", "job", workSuggestionJobID(person.tenantID), fmt.Sprintf("Đề xuất hôm nay: %s, %s, đọc %d nhóm", map[bool]string{true: "bật", false: "tắt"}[in.On], map[bool]string{true: "xem cả app", false: "chỉ xem nhóm"}[app], len(in.Groups)))
 	GetWorkSuggestionSettings(c)
 }
 
@@ -292,8 +347,8 @@ func workSuggestionJobID(tenantID string) string {
 func saveWorkSuggestionJob(tx *gorm.DB, tenantID, schedule string, on bool) error {
 	now := time.Now()
 	job := models.Job{
-		ID: workSuggestionJobID(tenantID), TenantID: tenantID, Name: "Đề xuất hôm nay: đọc nhóm nội bộ", JobType: worksuggest.JobType,
-		Description:     "AI đọc các nhóm Zalo nội bộ được chọn rồi đề xuất việc nên làm. Bật, tắt và chọn nhóm ở Đề xuất hôm nay trong Hỏi CQA.",
+		ID: workSuggestionJobID(tenantID), TenantID: tenantID, Name: "Đề xuất hôm nay", JobType: worksuggest.JobType,
+		Description:     "AI tự xem app và các nhóm Zalo nội bộ được chọn rồi đề xuất việc nên làm. Bật, tắt và cài đặt ở Đề xuất hôm nay trong Hỏi CQA.",
 		InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]", OutputSchedule: "instant", ScheduleType: "cron", ScheduleCron: schedule, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job).Error; err != nil {
@@ -301,10 +356,10 @@ func saveWorkSuggestionJob(tx *gorm.DB, tenantID, schedule string, on bool) erro
 	}
 	// In words of their own: a false is the column's default to GORM.
 	return tx.Model(&models.Job{}).Where("id = ?", job.ID).
-		Updates(map[string]any{"is_active": on, "notify_on_error": false, "schedule_cron": schedule, "updated_at": now}).Error
+		Updates(map[string]any{"name": job.Name, "description": job.Description, "is_active": on, "notify_on_error": false, "schedule_cron": schedule, "updated_at": now}).Error
 }
 
-// RunWorkSuggestions reads the groups now, in the background.
+// RunWorkSuggestions has the AI look now, in the background.
 func RunWorkSuggestions(c *gin.Context) {
 	ctx, person := c.Request.Context(), requestPerson(c)
 	if workSuggestionRunner == nil {
@@ -314,9 +369,14 @@ func RunWorkSuggestions(c *gin.Context) {
 	var job models.Job
 	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", workSuggestionJobID(person.tenantID), person.tenantID).Take(&job).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		c.JSON(http.StatusConflict, gin.H{"error": "no_groups", "message": "Chọn nhóm và lưu cài đặt trước đã."})
+		c.JSON(http.StatusConflict, gin.H{"error": "not_set_up", "message": "Lưu cài đặt Đề xuất hôm nay trước đã."})
 		return
 	}
+	if err != nil {
+		workSuggestionFail(c, err)
+		return
+	}
+	settings, err := worksuggest.LoadSettings(ctx, db.DB, person.tenantID)
 	if err != nil {
 		workSuggestionFail(c, err)
 		return
@@ -324,8 +384,8 @@ func RunWorkSuggestions(c *gin.Context) {
 	if chosen, err := worksuggest.Chosen(ctx, person.tenantID); err != nil {
 		workSuggestionFail(c, err)
 		return
-	} else if len(chosen) == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "no_groups", "message": "Chưa chọn nhóm nào để AI đọc."})
+	} else if len(chosen) == 0 && !settings.App {
+		c.JSON(http.StatusConflict, gin.H{"error": "nothing_to_read", "message": "Chưa cho AI xem cả app và cũng chưa chọn nhóm nào."})
 		return
 	}
 	// Said now: in the background nobody hears why nothing came of it.
@@ -333,7 +393,7 @@ func RunWorkSuggestions(c *gin.Context) {
 		workSuggestionFail(c, err)
 		return
 	} else if !on {
-		c.JSON(http.StatusConflict, gin.H{"error": "ai_agents_off", "message": "Công tắc Agents AI đang tắt nên AI chưa đọc nhóm nào."})
+		c.JSON(http.StatusConflict, gin.H{"error": "ai_agents_off", "message": "Công tắc Agents AI đang tắt nên AI chưa xem gì."})
 		return
 	}
 	if running, err := worksuggest.Running(ctx, person.tenantID); err != nil {
@@ -350,7 +410,7 @@ func RunWorkSuggestions(c *gin.Context) {
 		c.JSON(http.StatusAccepted, gin.H{"started": false})
 		return
 	}
-	person.log("work_suggestion.run", "job", job.ID, "Đọc nhóm nội bộ ngay")
+	person.log("work_suggestion.run", "job", job.ID, "Cho AI xem app và đề xuất ngay")
 	go func() {
 		defer stop()
 		defer jobCancelFuncs.Delete(job.ID)
@@ -483,17 +543,18 @@ func (in *appChatAsk) suggestionTaken(person workspacePerson) func(tx *gorm.DB, 
 }
 
 // appChatSuggestionNote tells the model which suggestion the chat is to do, ""
-// when it is none or the member may no longer see it.
-func appChatSuggestionNote(ctx context.Context, person workspacePerson, chat models.AppChat) (string, error) {
+// when it is none or the member may no longer see it, and what of the app does
+// it.
+func appChatSuggestionNote(ctx context.Context, person workspacePerson, chat models.AppChat) (note, tool string, err error) {
 	if chat.SuggestionID == "" || !person.maySuggestions("r") {
-		return "", nil
+		return "", "", nil
 	}
 	s, err := worksuggest.One(ctx, person.suggestionViewer(), chat.SuggestionID)
 	if errors.Is(err, worksuggest.ErrNotFound) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	zone := tenantLocation(chat.TenantID)
 	var b strings.Builder
@@ -524,15 +585,35 @@ func appChatSuggestionNote(ctx context.Context, person workspacePerson, chat mod
 	}
 	line("Nhóm Zalo nội bộ", s.Group.Name)
 	line("conversation_id", s.ConversationID)
+	if slices.ContainsFunc(s.Evidence, func(e worksuggest.Evidence) bool { return e.Customer }) {
+		line("Lưu ý", "dựa trên lời khách viết: kiểm tra lại với người dùng trước khi soạn")
+	}
 	if s.SameWork != nil {
 		line("Có thể trùng với việc nội bộ đã có", cmp.Or(s.SameWork.Title, "một việc mà người dùng không được xem"))
 	}
-	b.WriteString("\nTin làm căn cứ:")
+	b.WriteString("\nCăn cứ:")
 	for _, e := range s.Evidence {
-		fmt.Fprintf(&b, "\n- %s, %s: %s", e.At.In(zone).Format("15:04 02/01"), engine.UntrustedText(e.From), engine.UntrustedText(strings.Join(append([]string{e.Text}, e.Files...), " ")))
+		if e.At == nil {
+			fmt.Fprintf(&b, "\n- Trang %s: %s", engine.UntrustedText(e.Title), engine.UntrustedText(e.Saw))
+			continue
+		}
+		fmt.Fprintf(&b, "\n- Tin lúc %s, %s: %s", e.At.In(zone).Format("15:04 02/01"), engine.UntrustedText(e.From), engine.UntrustedText(strings.Join(append([]string{e.Text}, e.Files...), " ")))
 	}
 	b.WriteString("\n</de_xuat>")
-	return b.String(), nil
+	return b.String(), s.Tool, nil
+}
+
+// suggestedToolOf names what a card does as a suggestion does: a button of a page
+// by the button, and not by the tool for all of them.
+func suggestedToolOf(tool string, arguments []byte) string {
+	if tool != agents.ToolAppDo {
+		return tool
+	}
+	var call struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(arguments, &call)
+	return suggestedAction(call.Action)
 }
 
 // suggestionOf is the suggestion the chat of a card was opened to do, or "".
@@ -549,7 +630,7 @@ func suggestionDoneByOther(ctx context.Context, person workspacePerson, action m
 	if err != nil || id == "" {
 		return false, err
 	}
-	return worksuggest.DoneByOther(ctx, person.suggestionViewer(), id, action.Tool)
+	return worksuggest.DoneByOther(ctx, person.suggestionViewer(), id, suggestedToolOf(action.Tool, action.Arguments))
 }
 
 // suggestionDone closes the suggestion of a chat whose card did what it names.
@@ -559,7 +640,7 @@ func suggestionDone(ctx context.Context, person workspacePerson, action models.A
 	}
 	id, err := suggestionOf(ctx, action)
 	if err == nil && id != "" {
-		err = worksuggest.Did(ctx, person.suggestionViewer(), id, action.Tool)
+		err = worksuggest.Did(ctx, person.suggestionViewer(), id, suggestedToolOf(action.Tool, action.Arguments))
 	}
 	if err != nil { // the work is done all the same
 		log.Printf("[work-suggestions] %s: close the suggestion of chat %s: %v", action.TenantID, action.ChatID, err)

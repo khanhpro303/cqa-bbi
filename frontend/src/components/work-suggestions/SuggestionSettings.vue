@@ -1,4 +1,4 @@
-<!-- Which internal groups the AI reads, when, and for how much. Owners and admins. -->
+<!-- What the AI looks at, when, for whom and for how much. Owners and admins. -->
 <template>
   <v-dialog v-model="open" max-width="620" scrollable @after-leave="focusBack">
     <v-card class="cqa-dialog" data-testid="suggestion-settings">
@@ -8,9 +8,14 @@
         <v-switch v-model="form.on" color="primary" density="compact" hide-details :label="t('wsug_on')" data-testid="suggestion-on" />
 
         <section>
-          <h3>{{ t('wsug_groups') }}</h3>
+          <v-switch v-model="form.app" color="primary" density="compact" hide-details :label="t('wsug_app')" data-testid="suggestion-app" />
+          <p><ProviderText :text="t('wsug_app_hint')" /></p>
+          <p v-if="form.app && reading.unsorted_groups" data-testid="suggestion-unsorted"><ProviderText :text="t('wsug_unsorted', { n: reading.unsorted_groups })" /> <button type="button" @click="go('crm?tab=groups')">{{ t('wsug_unsorted_open') }}</button></p>
+        </section>
+
+        <section>
+          <h3><ProviderText :text="t('wsug_groups')" /></h3>
           <p>{{ t('wsug_groups_hint') }}</p>
-          <p>{{ t('wsug_privacy') }}</p>
           <p v-if="!reading.groups.length" class="settings__none">{{ t('wsug_groups_none') }}</p>
           <ul v-else class="settings__groups">
             <li v-for="group in reading.groups" :key="group.id">
@@ -30,38 +35,58 @@
         <div class="cqa-pair">
           <v-select v-if="hours" v-model="hours" :items="HOURS" :label="t('wsug_hours')" multiple chips closable-chips density="compact" hide-details="auto" :error-messages="hours.length ? '' : t('wsug_hours_none')" data-testid="suggestion-hours" />
           <v-text-field v-else v-model="form.cron" :label="t('wsug_cron')" density="compact" hide-details="auto" />
-          <v-text-field v-model.number="form.budget_usd" type="number" min="0.05" max="50" step="0.5" :label="t('wsug_budget')" suffix="USD" density="compact" :hint="t('wsug_budget_hint')" persistent-hint />
+          <v-text-field v-model.number="form.budget_usd" type="number" min="0.05" max="50" step="0.5" :label="t('wsug_budget')" suffix="USD" density="compact" :hint="t('wsug_budget_hint', { spent })" persistent-hint />
         </div>
+
+        <section data-testid="suggestion-lookers">
+          <h3>{{ t('wsug_lookers') }}</h3>
+          <p>{{ t('wsug_lookers_managers') }}<template v-if="members.length"> {{ t('wsug_lookers_members', { names: members.join(', ') }) }}</template></p>
+          <p>{{ t('wsug_lookers_hint') }} <button v-if="auth.canView('users')" type="button" @click="go('users?tab=users')">{{ t('wsug_lookers_open') }}</button></p>
+        </section>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" role="alert">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="open = false">{{ t('cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" :disabled="hours?.length === 0" data-testid="suggestion-save" @click="save">{{ t('save') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="hours?.length === 0 || form.on && !form.app && !form.groups.length" data-testid="suggestion-save" @click="save">{{ t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import api from '../../api'
+import { useAuthStore } from '../../stores/auth'
 import { ZALO_LOGO_URL } from '../../utils/channel'
 import { useFocusBack } from '../../utils/focusBack'
+import ProviderText from '../ProviderText.vue'
 import { cronOf, hoursOf, type SuggestionReading } from './types'
 import { useProblemText } from './problems'
 
-const props = defineProps<{ tenantId: string; reading: SuggestionReading }>()
+const props = defineProps<{
+  tenantId: string
+  reading: SuggestionReading
+  /** Opened to let the AI see the whole app: that is switched on, and waits to be saved. */
+  wider?: boolean
+}>()
 const open = defineModel<boolean>({ required: true })
-const emit = defineEmits<{ saved: [reading: SuggestionReading] }>()
-const { t } = useI18n()
+const emit = defineEmits<{ saved: [reading: SuggestionReading]; go: [path: string] }>()
+const { t, locale } = useI18n()
+const auth = useAuthStore()
 const problemText = useProblemText()
 const focusBack = useFocusBack(() => open.value)
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => ({ value: hour, title: `${String(hour).padStart(2, '0')}:00` }))
-const form = reactive({ on: false, groups: [] as string[], cron: '', budget_usd: 1 })
+const members = computed(() => props.reading.lookers.map(l => l.name).filter(Boolean))
+const spent = computed(() => new Intl.NumberFormat(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(props.reading.spent_usd))
+function go(page: string) {
+  open.value = false
+  emit('go', `/${props.tenantId}/${page}`)
+}
+const form = reactive({ on: false, app: false, groups: [] as string[], cron: '', budget_usd: 1 })
 /** Null for a schedule that was written by hand: it is edited as it is. */
 const hours = ref<number[] | null>(null)
 const saving = ref(false)
@@ -69,9 +94,9 @@ const error = ref('')
 
 watch(open, now => {
   if (!now) return
-  const { on, groups, cron, budget_usd } = props.reading
+  const { on, app, saved, groups, cron, budget_usd } = props.reading
   // Opened for the first time it is to be switched on; nothing runs before it is saved.
-  Object.assign(form, { on: on || !groups.some(g => g.chosen), groups: groups.filter(g => g.chosen).map(g => g.id), cron, budget_usd })
+  Object.assign(form, { on: on || !saved, app: app || !!props.wider, groups: groups.filter(g => g.chosen).map(g => g.id), cron, budget_usd })
   hours.value = hoursOf(cron)
   error.value = ''
 }, { immediate: true })
@@ -95,6 +120,8 @@ async function save() {
 .settings { display: grid; gap: 18px; }
 h3 { margin: 0; font-size: 0.9375rem; font-weight: 650; }
 p { margin: 2px 0 0; color: var(--cqa-muted); font-size: 0.8438rem; line-height: 1.5; }
+p button { padding: 0; border: 0; background: none; color: var(--chat-link, rgb(var(--v-theme-primary))); font: inherit; font-weight: 600; cursor: pointer; }
+p button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 4px; }
 .settings__none { padding: 12px 0; }
 .settings__groups { margin: 8px 0 0; padding: 0; list-style: none; border: 1px solid var(--cqa-line); border-radius: 12px; }
 .settings__groups li { padding: 6px 12px; }
@@ -106,4 +133,5 @@ p { margin: 2px 0 0; color: var(--cqa-muted); font-size: 0.8438rem; line-height:
 .settings__group { display: grid; gap: 1px; min-width: 0; padding-block: 4px; font-size: 0.875rem; overflow-wrap: anywhere; }
 .settings__group strong { font-weight: 600; }
 .settings__group span { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; }
+@media (pointer: coarse) { p button { min-height: 36px; } }
 </style>

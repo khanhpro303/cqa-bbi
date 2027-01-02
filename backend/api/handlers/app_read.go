@@ -55,6 +55,8 @@ type appReadModule struct {
 	// title is the name of the page in the app; answers says what the module
 	// holds. The agent chooses by them.
 	title, answers string
+	// page is where that is, after the company in the address.
+	page string
 	// needs are the permissions of that page (agents.HasGrants).
 	needs []string
 	// adds are the permissions that add to the answer, for those who hold them.

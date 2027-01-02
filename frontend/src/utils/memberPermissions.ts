@@ -31,7 +31,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'knowledge', label: 'Knowledge', icon: 'mdi-book-open-variant', area: 'operations', hint: 'Tài liệu bot, tư vấn sản phẩm' },
   { key: 'ai_agents', label: 'Gợi ý sản phẩm', icon: 'mdi-lightbulb-on-outline', area: 'sales', hint: 'Cấu hình, theo dõi và làm mới gợi ý sản phẩm' },
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', icon: 'mdi-bullseye-arrow', area: 'sales', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
-  { key: 'work_suggestions', label: 'Đề xuất hôm nay', icon: 'mdi-calendar-star', area: 'operations', hint: 'Trong Hỏi CQA: việc nên làm AI thấy ở nhóm Zalo nội bộ mà người đó là thành viên, kèm tin gốc (cần Xem ở Hội thoại). Sửa = nhờ app làm, đánh dấu đã làm hoặc không cần. Chọn nhóm và giờ đọc vẫn do Owner, Admin.' },
+  { key: 'work_suggestions', label: 'Đề xuất hôm nay', icon: 'mdi-calendar-star', area: 'operations', hint: 'Trong Hỏi CQA: mỗi ngày AI xem app bằng đúng quyền của người đó rồi đề xuất việc nên làm cho riêng họ. Sửa = nhờ app làm, đánh dấu đã làm hoặc không cần. Mỗi người được cấp là thêm một lượt AI xem, có tốn chi phí AI. Cài đặt vẫn do Owner, Admin.' },
   { key: 'logs', label: 'Nhật ký', icon: 'mdi-history', area: 'system', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
   { key: 'settings', label: 'Cài đặt hệ thống', icon: 'mdi-cog-outline', area: 'system', hint: 'Cài đặt chung, lịch làm việc, địa bàn, thông báo, danh sách người dùng và kết nối AI ngoài (MCP)' },
   { key: 'ai_engines', label: 'AI Engines', icon: 'mdi-engine-outline', area: 'ai', hint: 'Sức khoẻ chatbot, prompt tác vụ, bộ nhớ, tích hợp ERP, KiotViet và SePay MCP', protected: true },

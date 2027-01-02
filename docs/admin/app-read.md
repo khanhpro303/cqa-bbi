@@ -40,7 +40,9 @@ Kỳ mặc định là từ đầu tháng tới nay. Hỏi được hôm nay, h�
 - Mỗi hội thoại chỉ giữ phân tích mới nhất, nên số của tháng cũ giảm dần khi khách nhắn lại. Không nên so hai tháng với nhau bằng số này.
 - Kỳ có nhiều hội thoại thì lần hỏi đầu có thể mất thời gian. Bot báo đang tổng hợp, hỏi lại sau khoảng một phút là có. Số được giữ 5 phút, câu trả lời ghi rõ tính lúc nào.
 - Bot chỉ đọc, không sửa hay gửi gì. Nguyên văn tin nhắn, số điện thoại, bằng chứng khiếu nại và giá sàn của nhiệm vụ bán hàng không nằm trong kết quả.
-- Chưa có: Nhật ký hoạt động, cài đặt, người dùng, nhãn thủ công trên Meta và Pancake, Dropship.
+- [Đề xuất hôm nay](/usage/work-suggestions) mở đầu mỗi lượt xem bằng mọi module người nhận được xem, nên module mới có mặt ở đó ngay.
+- Nhật ký hoạt động và phiên chat không có ở đây: Hỏi CQA và nhắn riêng bot Zalo xem bằng `app_find` (`activity_logs`, `chat_sessions`), AI bên ngoài bằng `cqa_list_activity`, `cqa_list_chat_sessions`.
+- Chưa có: cài đặt, người dùng, nhãn thủ công trên Meta và Pancake, Dropship.
 
 Xem cách tạo, thử và theo dõi nhiệm vụ tại [Nhiệm vụ bán hàng](../usage/sales-missions.md).
 

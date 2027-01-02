@@ -22,10 +22,11 @@ const at = '2027-01-02T00:00:00Z'
 const suggestion = (id: string, over: Partial<Suggestion> = {}): Suggestion => ({
   id, title: `Việc ${id}`, reason: 'Nhóm có thẻ nhắc hẹn', todo: 'Giao nhóm Kho kiểm kho', tool: 'internal_work_plan', at: '2027-01-04T02:00:00Z', past: false, unsure: false,
   group: { id: 'g1', name: 'Kho', channel: 'Zalo văn phòng', channel_type: 'personal_zalo_import' }, conversation_id: 'c1',
-  evidence: [{ message_id: 'm1', from: 'Lan', at, text: 'Kiểm kho quý 1\nThứ Hai lúc 09:00' }], same_work: null, done: false, created_at: at, seen_at: at, ...over,
+  evidence: [{ message_id: 'm1', from: 'Lan', at, text: 'Kiểm kho quý 1\nThứ Hai lúc 09:00', group: 'Kho', channel_type: 'personal_zalo_import', page: 'messages?conv=c1' }], sources: ['Kho'], shared: true, same_work: null, done: false, created_at: at, seen_at: at, ...over,
 })
 const reading = (over: Partial<SuggestionReading> = {}): SuggestionReading => ({
-  on: true, agents_on: true, cron: '0 7,13 * * *', budget_usd: 1, last_run_at: at, last_run_status: 'success', last_run_error: '',
+  on: true, agents_on: true, app: true, saved: true, cron: '0 7,13 * * *', budget_usd: 1, spent_usd: 0.42, unsorted_groups: 0,
+  lookers: [{ name: '', looked_at: at, problem: '', pages: ['Khiếu nại', 'Tin nhắn'] }], last_run_at: at, last_run_status: 'success', last_run_error: '',
   groups: [{ id: 'g1', name: 'Kho', channel: 'Zalo văn phòng', problem: '', chosen: true, read_at: at }, { id: 'g2', name: 'Khách sỉ', channel: 'OA', problem: 'has_customer_data', chosen: false, read_at: null }], ...over,
 })
 
@@ -45,7 +46,7 @@ function person(role = 'member', permissions: Record<string, string> = { message
   useAuthStore().tenantPerms = { role, permissions } as never
   const chat = useAppChatStore()
   chat.enter('t1', 'u1', true)
-  chat.abilities = { ready: true, problem: '', max_text: 4000, tools: [{ name: 'internal_work_plan', writes: true }] } as never
+  chat.abilities = { ready: true, problem: '', max_text: 4000, tools: [{ name: 'internal_work_plan', writes: true }], actions: [{ name: 'channel_sync', module: 'channels' }] } as never
   return chat
 }
 
@@ -88,7 +89,7 @@ describe('what is suggested in the empty chat', () => {
 
   it('invites an owner to set it up until they put it off', async () => {
     person('owner', {})
-    server = { open: [], closed: [], reading: reading({ on: false, groups: [] }) }
+    server = { open: [], closed: [], reading: reading({ on: false, saved: false, groups: [] }) }
     const { wrapper } = await welcome()
     expect(wrapper.find(find('welcome-setup')).exists()).toBe(true)
     await wrapper.findAll('button')[1]!.trigger('click')
@@ -158,6 +159,33 @@ describe('what is suggested in the empty chat', () => {
     expect(wrapper.text()).toContain('Kiểm kho quý 1')
   })
 
+  it('does one with a button of a page, for who has that button', async () => {
+    const chat = person()
+    server.open = [suggestion('s1', { tool: 'app_do:channel_sync' }), suggestion('s2', { tool: 'app_do:job_edit' })]
+    const { store } = await welcome()
+    expect(server.open.map(store.canDo)).toEqual([true, false])
+    chat.abilities = { ...chat.abilities!, actions: undefined }
+    expect(store.canDo(server.open[0]!)).toBe(false)
+  })
+
+  it('says where the AI saw it, and leads there who may go', async () => {
+    person('member', { work_suggestions: 'r' })
+    server.open = [suggestion('s1', { tool: '', sources: ['Khiếu nại', 'Kho', 'Chiến dịch'], evidence: [
+      { title: 'Khiếu nại', saw: '4 khiếu nại đang mở', page: 'chat-memory?tab=cases' },
+      { message_id: 'm2', from: 'Chị Hoa', at, text: 'sao giao thiếu hoài', channel: 'OA Sỉ', channel_type: 'zalo_oa', customer: true, page: 'messages?conv=c2' },
+    ] })]
+    const { wrapper } = await welcome()
+    expect(wrapper.find('small').text()).toContain('Khiếu nại, Kho +1')
+    await wrapper.find(find('suggestion-more')).trigger('click')
+    const [page, said] = wrapper.findAll(find('suggestion-evidence'))
+    expect(page!.text()).toContain('4 khiếu nại đang mở')
+    await page!.find('button').trigger('click')
+    expect(wrapper.emitted('go')).toEqual([['/t1/chat-memory?tab=cases']])
+    expect(said!.text()).toContain('Lời khách viết')
+    expect(said!.find('img').exists()).toBe(true)
+    expect(said!.find('button').exists()).toBe(false) // they may not open chats
+  })
+
   it('puts one aside with a way back', async () => {
     vi.useFakeTimers()
     person()
@@ -220,6 +248,28 @@ describe('the view with all of them', () => {
     expect(wrapper.find(find('suggestions-trouble')).text()).toContain('Kho: Có người chưa nhận diện là nhân viên')
   })
 
+  it('says what was looked at, for whom it did not get through, and offers the whole app to who reads groups alone', async () => {
+    person('owner', {})
+    server.reading = reading({ lookers: [{ name: '', looked_at: at, problem: 'budget', pages: ['Khiếu nại', 'Tin nhắn'] }, { name: 'Lan', looked_at: null, problem: 'not_reached', pages: [] }],
+      groups: [{ id: 'g1', name: 'Kho', channel: 'Z', problem: 'budget', chosen: true, read_at: at }] })
+    let wrapper = await view()
+    expect(wrapper.find(find('suggestions-last')).text()).toContain('2 trang, 1 nhóm')
+    const trouble = wrapper.find(find('suggestions-trouble')).text()
+    expect(trouble).toContain('Owner và Admin: Đã chạm mức chi')
+    expect(trouble).toContain('Lan: Chưa tới lượt')
+    expect(trouble).not.toContain('Kho') // the same reason once
+    expect(wrapper.find(find('suggestions-wider')).exists()).toBe(false)
+
+    server.reading = reading({ app: false })
+    await useWorkSuggestionsStore().load()
+    wrapper = mount(SuggestionsView, { global })
+    await wrapper.find(find('suggestions-wider')).trigger('click')
+    mocks.api.put.mockResolvedValue({ data: reading() })
+    await wrapper.find(find('suggestion-save')).trigger('click')
+    await flushPromises()
+    expect(mocks.api.put.mock.calls[0]![1]).toMatchObject({ on: true, app: true, groups: ['g1'] })
+  })
+
   it('reads now and follows until the run ended', async () => {
     vi.useFakeTimers()
     person('owner', {})
@@ -257,10 +307,10 @@ describe('the view with all of them', () => {
 
   it('says why there is nothing when the AI agents are switched off, and still lets it be set up', async () => {
     person('owner', {})
-    server = { open: [], closed: [], reading: reading({ on: false, agents_on: false, groups: [] }) }
+    server = { open: [], closed: [], reading: reading({ on: false, saved: false, agents_on: false, groups: [] }) }
     const wrapper = await view()
     expect(wrapper.text()).toContain('Công tắc Agents AI đang tắt')
-    expect(wrapper.find(find('suggestions-empty')).text()).toContain('Chọn nhóm')
+    expect(wrapper.find(find('suggestions-empty')).text()).toContain('Cài đặt')
   })
 
   it('opens one again that was put aside here and closed by somebody else', async () => {
@@ -293,20 +343,25 @@ describe('the view with all of them', () => {
 describe('setting it up', () => {
   it('saves the chosen groups and hours, and cannot take a group with customers', async () => {
     person('owner', {})
-    const now = reading({ on: false, groups: reading().groups.map(g => ({ ...g, chosen: false })) })
+    const now = reading({ on: false, saved: false, unsorted_groups: 3, lookers: [...reading().lookers, { name: 'Lan', looked_at: null, problem: '', pages: [] }], groups: reading().groups.map(g => ({ ...g, chosen: false })) })
     mocks.api.put.mockResolvedValue({ data: reading() })
     const wrapper = mount(SuggestionSettings, { global, props: { modelValue: true, tenantId: 't1', reading: now } })
     expect(wrapper.find(find('suggestion-group-g2')).attributes('data-disabled')).toBe('true')
     expect(wrapper.text()).toContain('Nhóm có khách hoặc mã khách')
+    expect(wrapper.find(find('suggestion-unsorted')).text()).toContain('3 nhóm Zalo chưa rõ')
+    expect(wrapper.find(find('suggestion-lookers')).text()).toContain('Nhận danh sách riêng: Lan.')
     await wrapper.find(find('suggestion-save')).trigger('click')
     await flushPromises()
-    expect(mocks.api.put).toHaveBeenCalledWith('/tenants/t1/work-suggestion-settings', { on: true, groups: [], cron: '0 7,13 * * *', budget_usd: 1 })
+    expect(mocks.api.put).toHaveBeenCalledWith('/tenants/t1/work-suggestion-settings', { on: true, app: true, groups: [], cron: '0 7,13 * * *', budget_usd: 1 })
     expect(wrapper.emitted('saved')).toHaveLength(1)
+    const again = mount(SuggestionSettings, { global, props: { modelValue: true, tenantId: 't1', reading: now } })
+    await again.find(find('suggestion-lookers')).find('button').trigger('click')
+    expect(again.emitted('go')).toEqual([['/t1/users?tab=users']])
   })
 
   it('reads at once after the first time', async () => {
     person('owner', {})
-    server.reading = reading({ on: false, groups: [] })
+    server.reading = reading({ on: false, saved: false, groups: [] })
     const store = useWorkSuggestionsStore()
     store.enter('t1')
     await flushPromises()

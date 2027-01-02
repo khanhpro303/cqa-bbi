@@ -67,12 +67,13 @@ Có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, trê
 
 ## Nhờ bot làm việc trong ứng dụng {#nho-lam-tren-app}
 
-Nhắn riêng bot để tìm và thao tác trên [các trang mà Hỏi CQA làm được](./app-chat.md#thao-tac-tren-cac-trang): chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, giao dịch SePay, trợ lý riêng, [Đề xuất hôm nay](/usage/work-suggestions)... và để giao việc cho agent của công ty.
+Nhắn riêng bot để tìm và thao tác trên [các trang mà Hỏi CQA làm được](./app-chat.md#thao-tac-tren-cac-trang): chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, giao dịch SePay, trợ lý riêng, nhật ký hoạt động, tóm tắt phiên chat của khách, [Đề xuất hôm nay](/usage/work-suggestions)... và để giao việc cho agent của công ty.
 
 - **Quyền** là quyền của bạn trên chính trang đó, kiểm tra lúc soạn và lần nữa lúc làm. Giao việc cho agent cần quyền **Agents AI**.
 - **Duyệt trước khi làm.** App hiện tên thao tác, mục và từng thay đổi ngay dưới câu trả lời. Bạn đồng ý ở tin nhắn sau thì bot mới làm, một lần. Bản nháp hết hạn sau 30 phút; mục đã bị người khác đổi trong lúc chờ thì bot không làm và báo soạn lại.
 - **Chỉ làm trong ứng dụng:** xóa (kể cả đưa người ra khỏi nhóm, bỏ bớt chủ nhóm), gửi chiến dịch ngay, cho chiến dịch chạy, sửa nội dung, nhóm nhận hoặc lịch của chiến dịch đang chạy, gửi đối soát cho khách ngay và bật lịch gửi đối soát. Bot nói rõ và mời bạn làm trên trang hoặc qua Hỏi CQA.
 - **Việc giao cho agent** chạy nền. Kết quả và câu hỏi của agent báo trong Hỏi CQA, không báo vào chat Zalo.
+- **Lời khách viết không đi vào chat Zalo:** đề xuất hay phiên chat có trích lời khách thì bot chỉ báo là có, mở trong app để đọc.
 - **Chưa có trên Zalo:** đọc nội dung hội thoại khách, kết quả chấm từng hội thoại, nhật ký thông báo, tra web, vẽ biểu đồ. Các việc này làm ở Hỏi CQA.
 - Không có công cụ cho việc bạn nhờ thì bot được dặn nói rõ là chưa làm và chỉ chỗ làm, không đổi sang giao việc nội bộ.
 

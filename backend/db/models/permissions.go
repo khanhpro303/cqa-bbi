@@ -52,9 +52,10 @@ const (
 	// the vault's own rules, so the Owner grants it to each person, admins
 	// included.
 	PermSecondBrain = "second_brain"
-	// PermWorkSuggestions: what the AI suggests from the internal Zalo groups
-	// (r = see those of one's own groups, w = have them done or put aside).
-	// PermMessages:r goes with it: a suggestion quotes the group's messages.
+	// PermWorkSuggestions: what the AI suggests when it looks through the app
+	// (r = have it look for oneself and see what came of it, w = have that done or
+	// put aside). It opens nothing else: the AI looks with the rights the person
+	// has.
 	PermWorkSuggestions = "work_suggestions"
 )
 

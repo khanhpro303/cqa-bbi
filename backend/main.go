@@ -280,7 +280,7 @@ func main() {
 	engine.RegisterJobRunner(recommend.JobType, recRunner.Run)
 	handlers.SetRecommendRunner(recRunner)
 
-	// "Đề xuất hôm nay": the AI reads the internal groups and suggests work.
+	// "Đề xuất hôm nay": the AI looks through the app and suggests work.
 	engine.RegisterJobRunner(worksuggest.JobType, handlers.NewWorkSuggestionRunner(cfg).Run)
 
 	// Start worker pool (Asynq server)

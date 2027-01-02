@@ -542,9 +542,12 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
-	suggestion, err := appChatSuggestionNote(ctx, person, t.chat)
+	suggestion, suggested, err := appChatSuggestionNote(ctx, person, t.chat)
 	if err != nil {
 		return none, err
+	}
+	if t.chat.SuggestionID != "" && len(earlier) == 0 { // so far they have only pressed it
+		tools.only = &suggested
 	}
 	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
 		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID)), beside, suggestion}, func(note string) bool { return note == "" })

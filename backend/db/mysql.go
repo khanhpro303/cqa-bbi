@@ -128,6 +128,7 @@ func AutoMigrate() error {
 		&models.WorkSuggestionMark{},
 		&models.WorkSuggestionGroup{},
 		&models.WorkSuggestionReader{},
+		&models.WorkSuggestionLook{},
 		&models.AppSetting{},
 		&models.PromotionSync{},
 		&models.WebDealerPromotionSync{},

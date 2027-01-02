@@ -556,7 +556,7 @@ func ToolTextGroup(tools []string) string {
 		case ok:
 		case strings.HasPrefix(name, "sepay_"), slices.Contains(sepay.ReplyToolNames, name):
 			t.Group = ToolGroupInternalFinance
-		case strings.HasPrefix(name, "cqa_"):
+		case strings.HasPrefix(name, "cqa_"), name == ToolSuggestWork:
 			t.Group = ToolGroupApp
 		}
 		if i > 0 && t.Group != group {
