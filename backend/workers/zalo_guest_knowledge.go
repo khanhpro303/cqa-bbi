@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -135,6 +136,7 @@ func handleZaloOAGuestKnowledge(
 			}
 		}()
 		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
+		payload.WholeQuotes = meta.IntakeHistory.For(false)
 		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
 	}
 	ctx, memTurn, memoryEnabled := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, text)
@@ -217,8 +219,15 @@ func handleZaloOAGuestKnowledge(
 	// knowledge-only tokens; it keeps the guest's conversation per session.
 	var runner engine.FlowRunner = langflow
 	provider, model := "langflow", flow.FlowID
+	memoryCtx := ctx
 	if rt, ok := plan.NativeRuntime(); ok && canAnswer {
-		runner = agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
+		turn := agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
+		if memoryEnabled && meta.IntakeHistory.For(false) {
+			var since time.Time
+			turn.History, since = chatmemory.OAHistory(ctx, chatmemory.OAChat{Turn: memTurn, Guest: true, MessageIDs: []string{payload.Message.MsgID}})
+			memoryCtx = chatmemory.WithHistorySince(ctx, since)
+		}
+		runner = turn
 		provider, model = plan.Selection.Agent.Provider, plan.Selection.Agent.Model
 	}
 	// The guest's own chat has memory across days, as a personal Zalo guest
@@ -227,7 +236,7 @@ func handleZaloOAGuestKnowledge(
 	// this same chat taught. Nothing is read by mã KH.
 	var memory string
 	if memoryEnabled && canAnswer {
-		memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
+		memory = zaloOAGuestMemoryContext(memoryCtx, channel.Metadata, memTurn)
 	}
 	keepLock := func() {}
 	if engine.RunsWithoutLangflow(runner) {

@@ -9,11 +9,12 @@ import (
 // Keep the reply relationship separate from the current message, including
 // each source bubble in a collected turn. A quote cannot activate commands.
 // In a staff member's own chat what they quote themselves is given whole: they
-// ask for things to be done with it.
+// ask for things to be done with it. So is what a customer quotes in a 1:1 chat
+// where the shared history is on.
 func personalZaloQuotedContext(req personalZaloChatbotRequest) string {
 	var replies []engine.ZaloReply
 	whole := func(replyID string) bool {
-		return req.staffSender && req.ThreadType == personalZaloThreadUser && (replyID == req.MessageID ||
+		return (req.staffSender || req.sharedHistory) && req.ThreadType == personalZaloThreadUser && (replyID == req.MessageID ||
 			slices.ContainsFunc(req.InternbotTurnMessages, func(member personalZaloRecentMessage) bool { return member.MessageID == replyID }))
 	}
 	if len(req.ResolvedQuoteSources) > 0 {

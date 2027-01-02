@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -57,7 +58,7 @@ func TestTurnsKeepWithinBudget(t *testing.T) {
 	for _, turn := range turns {
 		total += len([]rune(turn.Text))
 	}
-	if total > historyRunes || len(turns) < 4 || turns[0].Speaker != "Khách" {
+	if total > chatmemory.HistoryRunes || len(turns) < 4 || turns[0].Speaker != "Khách" {
 		t.Errorf("%d turns, %d characters", len(turns), total)
 	}
 }

@@ -71,11 +71,14 @@ import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 
 type IntakeMode = 'off' | 'staff' | 'all'
-type IntakePart = 'session'
+type IntakePart = 'session' | 'history'
 type IntakeState = Record<IntakePart, IntakeMode> & {
   channels_without_keyword: Array<{ id: string, name: string, channel_type: string }>
 }
-const PARTS: Array<{ key: IntakePart, modes: IntakeMode[] }> = [{ key: 'session', modes: ['off', 'staff', 'all'] }]
+const PARTS: Array<{ key: IntakePart, modes: IntakeMode[] }> = [
+  { key: 'session', modes: ['off', 'staff', 'all'] },
+  { key: 'history', modes: ['off', 'staff', 'all'] },
+]
 
 const props = defineProps<{ tenantId: string, canEdit: boolean }>()
 const emit = defineEmits<{ notify: [text: string, color: string] }>()

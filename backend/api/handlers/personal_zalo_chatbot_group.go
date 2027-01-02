@@ -82,6 +82,13 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 		input := personalZaloGroupClassifierInput("Chatbot", req, staff, recent, botReplies)
 		turn.Inferred = needsReply(ctx, req.TenantID, input)
 	}
+	// Whether the group calls for an answer shows from the start of each
+	// message; the agent that answers reads them whole.
+	if addressed || turn.Inferred {
+		if whole := readPersonalZaloHistory(ctx, channel, req, personalZaloERPIdentity{}).Lines; len(whole) > 0 {
+			turn.Conversation = personalZaloReplyConversation(req, staff, personalZaloGroupClassifierHistory(whole), botReplies)
+		}
+	}
 	return turn
 }
 

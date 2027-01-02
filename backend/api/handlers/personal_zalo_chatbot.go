@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
@@ -103,6 +104,10 @@ type personalZaloChatbotRequest struct {
 	// says who is writing reads it. What they sent is fromStaff's to say, in a
 	// group too.
 	staffSender bool
+	// sharedHistory: the agent reads the chat by the rules of every channel
+	// (intake.HistorySetting, personalZaloHistory). Set where the sender is
+	// recognised.
+	sharedHistory bool
 	// quotedWorks are the works that messages of this 1:1 staff turn reply to,
 	// for the Đồng nghiệp agent; quotedWorkMessages are those messages' IDs.
 	quotedWorks        []engine.QuotedWork
@@ -416,6 +421,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			req.staffSender = identity.AgentType == agents.TierPrivate
 			sessionConfig.KeywordWithText = intake.ParseMode(settings[intake.SessionSetting].ValuePlain).For(req.staffSender)
+			req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(req.staffSender)
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
@@ -464,6 +470,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		groupStaff := groupAccess.Staff
+		if req.ThreadType == personalZaloThreadGroup {
+			req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(groupStaff)
+		}
 		// Staff reporting on the group's work, in an internal group that takes it.
 		if handlePersonalZaloGroupWork(c, ctx, cfg, channel, req, sessionConfig) {
 			return
@@ -863,18 +872,27 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				flowCtx, cancelFlow = context.WithDeadline(ctx, deadline.Add(-10*time.Second))
 				defer cancelFlow()
 			}
-			memory := personalZaloChatMemory(ctx, cfg, channel, req, identity, models.ChatSessionSourcePersonalZalo)
+			var history personalZaloHistory
+			if groupTurn.Conversation == "" {
+				history = readPersonalZaloHistory(ctx, channel, req, identity)
+			}
+			memory := personalZaloChatMemory(chatmemory.WithHistorySince(ctx, history.Since), cfg, channel, req, identity, models.ChatSessionSourcePersonalZalo)
 			conversation := groupTurn.Conversation
 			if conversation == "" {
-				lines := personalZaloGroupClassifierHistory(internbotConversationLines(ctx, channel, req))
-				conversation = personalZaloReplyConversation(req, groupTurn.Staff, lines, nil)
+				lines := history.Lines
+				if !req.sharedHistory {
+					lines = internbotConversationLines(ctx, channel, req)
+				} else if _, native := agentPlan.NativeRuntime(); native && history.Turns != nil {
+					lines = nil // it reads them as its conversation
+				}
+				conversation = personalZaloReplyConversation(req, groupTurn.Staff, personalZaloGroupClassifierHistory(lines), nil)
 			} else {
 				conversation += req.ImageContext
 			}
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, senderRule: senderRule, guest: guest, complaint: generation.complaint,
 				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, staffRequest: staffRequest, plan: agentPlan,
-				memory: memory, conversation: conversation, currentText: currentText,
+				memory: memory, conversation: conversation, history: history.Turns, currentText: currentText,
 				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
 			})
 			if errors.Is(err, errPersonalZaloReconciliationHandled) || errors.Is(err, errPersonalZaloGroupScopeChanged) {

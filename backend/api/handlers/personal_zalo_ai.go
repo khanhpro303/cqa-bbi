@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -36,7 +37,7 @@ type personalZaloAI struct {
 
 func newPersonalZaloAI(cfg *config.Config) personalZaloAI {
 	keys := append([]string{
-		agentswitch.SettingKey, intake.SessionSetting,
+		agentswitch.SettingKey, intake.SessionSetting, intake.HistorySetting,
 		"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token",
 	}, engine.LangflowSettingKeys...)
 	return personalZaloAI{
@@ -57,6 +58,9 @@ type personalZaloAIOptions struct {
 	draft               bool
 	// conversation is the recent thread as seen by the sender.
 	conversation string
+	// history is a 1:1 chat as the conversation of a native agent
+	// (personalZaloHistory.Turns).
+	history []chatmemory.RecentTurn
 	// memory is what earlier sessions taught about this chat
 	// (personalZaloChatMemory), added to the prompt.
 	memory string
@@ -100,8 +104,9 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 // recent messages are in the prompt and the session's exchanges are kept by
 // agents.NativeTurn); every other turn runs on the tenant's Langflow flow.
 // An Internbot draft (draft) never reaches the customer, so it is left out
-// of the session's transcript.
-func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity personalZaloERPIdentity, plan agents.Plan, draft bool) engine.FlowRunner {
+// of the session's transcript. history, in a 1:1 chat where the shared history
+// is on, is what the agent reads instead of that transcript.
+func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity personalZaloERPIdentity, plan agents.Plan, draft bool, history []chatmemory.RecentTurn) engine.FlowRunner {
 	rt, ok := plan.NativeRuntime()
 	if !ok {
 		return ai.scoped
@@ -113,7 +118,7 @@ func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity persona
 	log.Printf("[agents] personal Zalo channel %s: native agent %s answers", req.ChannelID, plan.Selection.Agent.Key)
 	return agents.NativeTurn{
 		Runtime: rt, Agent: plan.Selection.Agent, Tier: tier,
-		UserText: req.Text, MessageID: req.MessageID, Forget: draft,
+		UserText: req.Text, MessageID: req.MessageID, Forget: draft, History: history,
 	}
 }
 
@@ -271,7 +276,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	ctx = engine.WithUsageAgentKey(ctx, plan.AgentKey())
 	flowCtx = engine.WithUsageAgentKey(flowCtx, plan.AgentKey())
 	result.agent = plan.Selection.Agent
-	runner := ai.runner(req, options.identity, plan, options.draft)
+	runner := ai.runner(req, options.identity, plan, options.draft, options.history)
 	native := engine.RunsWithoutLangflow(runner)
 
 	handoverGuide := ""

@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -41,7 +42,7 @@ const (
 const (
 	// MaxReport bounds the text of a report; the task's page has the rest.
 	MaxReport = 6000
-	// The model reads the last reports, each cut to messageRunes.
+	// The model reads the last reports, each cut to chatmemory.HistoryMessageRunes.
 	promptReports = 3
 	newsLimit     = 20
 	// linkOrphan is how long a chat waits for its work to be given.
@@ -509,7 +510,7 @@ func Reports(messages []models.AppChatMessage, open map[string]bool, zone *time.
 			line = fmt.Sprintf("- Lúc %s, ứng dụng báo: %s (conversation_id %s): %s.", message.CreatedAt.In(zone).Format("15:04 02/01"),
 				engine.UntrustedText(report.Title), report.ConversationID, outcome)
 		}
-		if text := engine.UntrustedText(clip(message.Text, messageRunes)); text != "" {
+		if text := engine.UntrustedText(clip(message.Text, chatmemory.HistoryMessageRunes)); text != "" {
 			line += " Nội dung: " + text
 		}
 		if len(report.Options) > 0 {

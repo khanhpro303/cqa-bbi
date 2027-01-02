@@ -1,6 +1,8 @@
 # Cách bot nhận tin
 
-Trước khi agent đọc một tin nhắn, app phải biết cuộc chat đang mở hay đóng và bot có nên lên tiếng không. Phần này dùng một luật chung cho Zalo OA, khách OA chưa xác thực và Zalo cá nhân ở chế độ Chatbot.
+Trước khi agent đọc một tin nhắn, app phải biết cuộc chat đang mở hay đóng, bot có nên lên tiếng không, và đưa cho agent những tin nào đã nói trước đó. Phần này dùng một luật chung cho mọi kênh thay vì mỗi kênh một kiểu.
+
+Có hai công tắc, bật riêng từng cái: [Gõ từ khóa mở phiên kèm câu hỏi](#tu-khoa-kem-cau-hoi) và [Đọc đủ tin cũ trước khi trả lời](#doc-du-tin-cu).
 
 Chỉnh ở **Agents AI › Kênh › Cách bot nhận tin**. Owner hoặc admin có quyền sửa Agents AI và xem AI Engines mới đổi được, người khác chỉ xem. Mỗi lần đổi có dòng **Đổi cách bot nhận tin** trong [Nhật ký hoạt động](/usage/activity-logs).
 
@@ -41,6 +43,29 @@ Bật cho nhân viên trước, dùng thử vài ngày rồi mới bật cho m�
 
 Để không kênh nào tự đổi cách trả lời, app đã điền sẵn từ khóa mặc định vào các Zalo OA đang để trống, một lần. Zalo OA kết nối mới cũng được điền sẵn. Vì vậy đổi `CHATBOT_SESSION_KEYWORD` về sau chỉ có tác dụng với kênh kết nối sau đó; kênh đang có thì sửa trong cài đặt kênh. Khi bạn chọn **Mọi người**, app liệt kê các kênh còn để trống rồi mới hỏi xác nhận.
 
+## Đọc đủ tin cũ trước khi trả lời {#doc-du-tin-cu}
+
+Khi bật, agent ở kênh nào cũng đọc chat riêng theo cùng một mức: **20 tin gần nhất trong 24 giờ**, mỗi tin tới 4.000 ký tự, cả đoạn tới 24.000 ký tự. Trong nhóm xem bên dưới.
+
+Ví dụ bot hỏi “Bạn lấy màu nào?”, phiên đóng, rồi khách nhắn `chào bull, màu đen nha`. Bot đọc được câu mình vừa hỏi nên làm tiếp đúng sản phẩm đó.
+
+| | Khi tắt | Khi bật |
+|---|---|---|
+| Phiên đã đóng rồi mở lại trên Zalo OA | Agent không đọc tin của phiên trước | Đọc tiếp tin của phiên trước |
+| Tin dài | Zalo OA cắt còn 1.200 ký tự, Zalo cá nhân còn 500 | Tới 4.000 ký tự |
+| Tin nhân viên gõ tay trên OA | Agent chỉ biết trong vài phút | Đọc trong 24 giờ, ghi rõ là lời nhân viên |
+| Tin nhân viên gõ tay trên Zalo cá nhân | Lẫn với lời bot | Tách riêng lời bot và lời nhân viên |
+| Tin khách trích dẫn trong chat riêng | Đọc đoạn đầu | Đọc tới 3.000 ký tự, như chat riêng của nhân viên |
+
+- **Đóng phiên vẫn là đóng hẳn.** Phiên đóng thì bot không trả lời cho tới khi có từ khóa. Công tắc này chỉ để bot nhớ đã nói gì khi phiên mở lại.
+- **[Hồ sơ khách và tóm tắt phiên](/usage/customer-insights) giữ nguyên.** Đó là trí nhớ dài hạn. Phiên nào đã nằm trọn trong các tin đang đọc thì lời tóm tắt của chính phiên đó không đưa vào lần nữa.
+- **Không đọc lẫn người khác.** Người nhắn đổi vai (khách thành nhân viên hay ngược lại) hoặc đổi mã khách thì agent chỉ đọc từ lúc đổi, kể cả khi đổi giữa phiên. Khách OA vừa bị gỡ quyền không đọc lại được tin lúc còn quyền. Phiên đã xóa trong app, kể cả tin nhân viên gõ tay trong lúc đó, cũng không được đọc.
+- **Trong nhóm** Zalo OA, agent đọc tin của chính người đang hỏi và câu bot trả lời họ, như cũ. Nhóm Zalo cá nhân đọc 15 tin trong 6 giờ, như cũ, nhưng không còn bị cắt còn 500 ký tự.
+- **Internbot** đọc theo công tắc này khi trả lời nhân viên và khi soạn nháp cho khách (mức **Mọi người**).
+- Agent còn chạy trên Langflow của Zalo OA vẫn nhớ theo cách của Langflow cho tới khi được [chuyển](/admin/agents#chuyen-agent-khoi-langflow).
+
+Agent đọc nhiều hơn nên mỗi câu trả lời tốn thêm tiền AI. Bật cho nhân viên trước, xem [Chi phí AI ở Trang chủ](/usage/dashboard) tăng bao nhiêu rồi mới bật cho mọi người.
+
 ## Kiểm tra vì sao bot im {#vi-sao-bot-im}
 
 Log của `cqa-app` ghi lý do bằng cùng một bộ mã ở mọi kênh: dòng `[intake]` khi mở phiên hoặc khi Zalo cá nhân im, dòng `[zalo-drop]` khi Zalo OA im.
@@ -58,4 +83,4 @@ Log của `cqa-app` ghi lý do bằng cùng một bộ mã ở mọi kênh: dòn
 
 ## Internbot, Telegram, Hỏi CQA và MCP ngoài {#kenh-khac}
 
-Zalo cá nhân ở chế độ Internbot không dùng từ khóa: nhân viên đã liên kết nhắn riêng là được trả lời. Telegram và Hỏi CQA không có từ khóa hay phiên phải mở: người đã đăng nhập nhắn là được trả lời. MCP ngoài chỉ cho công cụ khác đọc dữ liệu, không nhận tin nhắn nên không có phần này.
+Zalo cá nhân ở chế độ Internbot không dùng từ khóa: nhân viên đã liên kết nhắn riêng là được trả lời. Telegram và Hỏi CQA không có từ khóa hay phiên phải mở: người đã đăng nhập nhắn là được trả lời. Hai kênh này từ trước đã đọc 20 tin gần nhất của đoạn chat, mỗi tin tới 4.000 ký tự, nên không cần công tắc. MCP ngoài chỉ cho công cụ khác đọc dữ liệu, không nhận tin nhắn nên không có phần này.

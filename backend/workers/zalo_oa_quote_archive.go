@@ -81,7 +81,7 @@ func archiveZaloOADirectInboundLine(ctx context.Context, channel models.Channel,
 	defer cancel()
 	if err := chatmemory.RecordZaloOALine(ctx, chatmemory.GroupLine{
 		TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: payload.Sender.ID, SenderName: senderName,
-		Inbound: zaloOAArchivedInbound(payload, id, at, payload.WholeQuotes),
+		Inbound: zaloOAArchivedInbound(payload, id, at, payload.StaffChat),
 	}); err != nil {
 		log.Printf("[chat-memory] archive direct OA quote source channel=%s: %v", channel.ID, err)
 	}

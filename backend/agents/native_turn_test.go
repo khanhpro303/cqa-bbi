@@ -99,7 +99,9 @@ func TestNativeTurnTranscriptRedis(t *testing.T) {
 	if in := run("m5", "x", "y", false, given); len(in.History) != 1 || in.History[0].Text != "từ chat memory" {
 		t.Fatalf("caller history = %+v", in.History)
 	}
-	if n := client.LLen(ctx, transcriptKey("t", session)).Val(); n != 3 {
-		t.Fatalf("transcript entries = %d, want 3 (m1, m2, m4)", n)
+	// The transcript goes on meanwhile: a turn without a history of its own
+	// does not find a gap.
+	if in := run("m6", "x", "y", true, nil); len(in.History) != 8 || in.History[7].Text != "y" {
+		t.Fatalf("history after the caller's = %+v", in.History)
 	}
 }

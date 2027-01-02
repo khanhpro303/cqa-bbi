@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/intake"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -363,6 +364,8 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 	if err != nil {
 		return "", err
 	}
+	personalzaloalerts.RememberSaid(ctx, personalzaloalerts.Chat{TenantID: payload.TenantID, ChannelID: payload.ChannelID,
+		AccountExternalID: payload.AccountExternalID, ThreadType: payload.ThreadType, ThreadID: payload.ThreadID}, text)
 	var resp struct {
 		Status string `json:"status"`
 	}
@@ -416,7 +419,7 @@ func GetChannelSessionDefaults(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		keyword := cfg.ChatbotSessionKeyword
-		if intakeModes.Session == intake.All {
+		if intakeModes["session"] == intake.All {
 			keyword = ""
 		}
 		c.JSON(http.StatusOK, gin.H{

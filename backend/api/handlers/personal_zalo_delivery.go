@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -106,6 +107,7 @@ func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
+	personalzaloalerts.RememberSaid(ctx, req.zaloChat(), reply)
 	response["delivery_token"] = token
 	c.JSON(http.StatusOK, response)
 }
@@ -164,6 +166,7 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 		response["images"] = images
 	}
 	response["delivery_token"] = token
+	personalzaloalerts.RememberSaid(c, req.zaloChat(), response["reply"].(string))
 	c.JSON(http.StatusOK, response)
 }
 

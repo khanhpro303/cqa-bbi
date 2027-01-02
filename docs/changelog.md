@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 02/01/2027 · Bot đọc đủ tin cũ trước khi trả lời
+
+- **Một mức chung cho chat riêng ở mọi kênh**: 20 tin gần nhất trong 24 giờ, mỗi tin tới 4.000 ký tự. Trước đây Zalo OA cắt còn 1.200 ký tự, Zalo cá nhân còn 500.
+- **Mở lại phiên thì bot nhớ câu đang nói dở.** Bot hỏi màu, phiên đóng, khách gõ “chào bull, màu đen nha” thì bot làm tiếp đúng sản phẩm đó. Trước đây Zalo OA quên tin của phiên trước.
+- **Bot đọc được tin nhân viên trả lời tay**, trên cả Zalo OA và Zalo cá nhân, và biết đó không phải lời mình.
+- **Mặc định tắt.** Bật ở [Agents AI › Kênh › Cách bot nhận tin](/admin/chat-intake#doc-du-tin-cu): chọn **Nhân viên** trước, xem tiền AI tăng bao nhiêu rồi chọn **Mọi người**.
+- Không đổi: đóng phiên là đóng hẳn, hồ sơ khách, tóm tắt phiên, quyền xem dữ liệu. Hỏi CQA và Telegram đã đọc ở mức này từ trước. Không có quyền mới.
+
 ## 02/01/2027 · Mở phiên chat theo một luật chung cho mọi kênh Zalo
 
 - **Gõ từ khóa kèm câu hỏi trong một tin**: “chào bull ơi, còn size L không” mở phiên và được trả lời luôn. Trước đây phải gửi đúng y “chào bull” rồi mới hỏi. Dùng cho chat riêng trên Zalo OA và Zalo cá nhân, cả nhân viên lẫn khách.

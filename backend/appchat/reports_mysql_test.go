@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/knowledge"
@@ -234,7 +235,7 @@ func TestHistoryKeepsTheTalkMySQL(t *testing.T) {
 	s, lan, _ := testStore(t)
 	chat, _, answer := s.mustAsk(t, lan, Question{Text: "Giao việc"})
 	s.mustFinish(t, lan, answer.ID, "Đã giao.")
-	for range historyMessages + 1 {
+	for range chatmemory.HistoryMessages + 1 {
 		task := work(t, lan, "", agenttask.Succeeded)
 		if err := errors.Join(s.Follow(t.Context(), lan, chat.ID, task.ID),
 			s.AddReport(t.Context(), News{TenantID: lan.TenantID, UserID: lan.UserID, ChatID: chat.ID, RootID: task.ID, TaskID: task.ID, Runs: 1, Status: task.Status, Last: true}, Report{Kind: ReportDone}, "Xong")); err != nil {

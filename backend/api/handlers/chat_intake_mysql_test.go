@@ -49,7 +49,7 @@ func TestChatIntakeSwitchMySQL(t *testing.T) {
 	if w.Code != http.StatusOK || out["session"] != "off" || strings.Join(names, ",") != "A trống,B chỉ có dấu" {
 		t.Fatalf("a workspace that never set it: %d %v", w.Code, out)
 	}
-	for _, bad := range []gin.H{{}, {"session": "on"}, {"session": ""}, {"session": "ALL"}} {
+	for _, bad := range []gin.H{{}, {"session": "on"}, {"session": ""}, {"session": "ALL"}, {"history": "yes"}, {"other": "all"}, {"session": "off", "history": "off"}} {
 		if w, _ := agentsTestRequest(t, SaveChatIntake, http.MethodPut, "", tenant, "owner", bad); w.Code != http.StatusBadRequest {
 			t.Errorf("%v = %d", bad, w.Code)
 		}
@@ -66,15 +66,20 @@ func TestChatIntakeSwitchMySQL(t *testing.T) {
 			t.Errorf("with %s the dialog shows %q as the default keyword, want %q", mode, got, want)
 		}
 	}
-	if got, err := readChatIntake(t.Context(), tenant); err != nil || got.Session != intake.All {
+	// Each part is its own switch.
+	if w, out := agentsTestRequest(t, SaveChatIntake, http.MethodPut, "", tenant, "owner", gin.H{"history": "staff"}); w.Code != http.StatusOK ||
+		out["history"] != "staff" || out["session"] != "all" {
+		t.Fatalf("save history: %d %v", w.Code, out)
+	}
+	if got, err := readChatIntake(t.Context(), tenant); err != nil || got["session"] != intake.All || got["history"] != intake.Staff {
 		t.Errorf("stored %v, %v", got, err)
 	}
 	var logged int64
-	for until := time.Now().Add(2 * time.Second); logged < 4 && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+	for until := time.Now().Add(2 * time.Second); logged < 5 && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
 		db.DB.Model(&models.ActivityLog{}).Where("tenant_id = ? AND action = ?", tenant, "ai.chat_intake_changed").Count(&logged)
 	}
-	if logged != 4 {
-		t.Errorf("%d changes in the activity log, want 4", logged)
+	if logged != 5 {
+		t.Errorf("%d changes in the activity log, want 5", logged)
 	}
 }
 

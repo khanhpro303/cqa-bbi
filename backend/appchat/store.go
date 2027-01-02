@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
@@ -374,7 +375,7 @@ func (s Store) History(ctx context.Context, owner Owner, chatID string, before t
 			Order("created_at DESC").Limit(limit).Find(&messages).Error
 		return messages, err
 	}
-	messages, err := last(historyMessages, "role <> ?")
+	messages, err := last(chatmemory.HistoryMessages, "role <> ?")
 	if err != nil {
 		return nil, nil, err
 	}

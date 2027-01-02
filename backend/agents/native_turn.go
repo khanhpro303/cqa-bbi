@@ -32,8 +32,8 @@ func (r RunResult) LangflowResult() engine.LangflowResult {
 // Langflow keeps each session's conversation in the flow's memory; a native
 // agent keeps none, so NativeTurn keeps it: the customer's messages and the
 // agent's answers, per session (the Langflow session id the caller passes),
-// in Redis (see transcript limits). Callers that read the chat elsewhere
-// (the Zalo OA worker reads chat memory) set History instead.
+// in Redis (see transcript limits). Callers that read the chat itself
+// (chatmemory.History) set History instead.
 type NativeTurn struct {
 	Runtime Runtime
 	Agent   Agent
@@ -46,8 +46,8 @@ type NativeTurn struct {
 	// MessageID is the sender's message id: a retried turn replaces its
 	// own transcript entry instead of adding another.
 	MessageID string
-	// History, when set, is the conversation the agent reads; the session
-	// transcript is then neither read nor written.
+	// History, when set, is the conversation the agent reads in place of the
+	// session transcript. That is kept up to date all the same.
 	History []chatmemory.RecentTurn
 	// Forget leaves this turn out of the session transcript: an Internbot
 	// draft goes to the supervisor group, not to the customer.
@@ -66,7 +66,6 @@ func (NativeTurn) RunsWithoutLangflow() bool { return true }
 // flow runs to be logged (engine.WithLangflowUsageLog).
 func (n NativeTurn) RunFlowWithCustomerUsage(ctx context.Context, sessionID, zaloUserID, message, _, _, _, customerCode, permissionToken, agentToken, systemPrompt string) (engine.LangflowResult, error) {
 	history := n.History
-	remember := history == nil && !n.Forget
 	key := transcriptKey(n.Agent.TenantID, sessionID)
 	if history == nil {
 		history = readTranscript(ctx, key, n.MessageID)
@@ -82,7 +81,7 @@ func (n NativeTurn) RunFlowWithCustomerUsage(ctx context.Context, sessionID, zal
 		return out, err
 	}
 	engine.RecordTurnUsage(ctx, n.Agent.Key, systemPrompt+"\n"+message, out)
-	if remember {
+	if !n.Forget {
 		user := strings.TrimSpace(n.UserText)
 		if user == "" {
 			user = message

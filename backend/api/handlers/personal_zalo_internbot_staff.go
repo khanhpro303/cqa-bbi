@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -90,8 +91,12 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	plan := ai.routeDraftAgent(ctx, channel, req, identity.AgentType, personalZaloAgentPlan(ctx, req, identity))
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
-	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
-	lines := internbotConversationLines(ctx, channel, req)
+	history := readPersonalZaloHistory(ctx, channel, req, identity)
+	memory := personalZaloChatMemory(chatmemory.WithHistorySince(ctx, history.Since), ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
+	lines := history.Lines
+	if !req.sharedHistory {
+		lines = internbotConversationLines(ctx, channel, req)
+	}
 	scope, settle, err := ai.internbotScope(ctx, channel, req, mode)
 	if err != nil {
 		return http.StatusServiceUnavailable

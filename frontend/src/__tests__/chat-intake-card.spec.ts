@@ -14,7 +14,7 @@ const VBtnToggle = { name: 'VBtnToggle', props: ['modelValue', 'disabled'], emit
 const VDialog = { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' }
 
 async function open(session = 'off', channels: unknown[] = [], canEdit = true) {
-  mocks.get.mockResolvedValue({ data: { session, channels_without_keyword: channels } })
+  mocks.get.mockResolvedValue({ data: { session, history: 'off', channels_without_keyword: channels } })
   const wrapper = mount(ChatIntakeCard, {
     props: { tenantId: 't1', canEdit },
     global: { stubs: { VBtn, VBtnToggle, VDialog, ChannelLabel: { template: '<span><slot /></span>' } } },
@@ -31,7 +31,7 @@ const choose = async (wrapper: Wrapper, mode: string, part = 'session') => {
 
 beforeEach(() => {
   mocks.get.mockReset()
-  mocks.put.mockReset().mockImplementation(async (_url: string, body: object) => ({ data: { session: 'off', channels_without_keyword: [], ...body } }))
+  mocks.put.mockReset().mockImplementation(async (_url: string, body: object) => ({ data: { session: 'off', history: 'off', channels_without_keyword: [], ...body } }))
 })
 
 describe('How the bot takes messages', () => {
@@ -66,6 +66,20 @@ describe('How the bot takes messages', () => {
     await choose(wrapper, 'all')
     expect(wrapper.find('[data-testid="chat-intake-confirm"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="chat-intake-open-channels"]').exists()).toBe(false)
+  })
+
+  it('turns reading the chat on by itself, and explains it before everyone', async () => {
+    const wrapper = await open('staff', noKeyword)
+    await choose(wrapper, 'staff', 'history')
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith(URL, { history: 'staff' })
+    expect(toggle(wrapper, 'history').props('modelValue')).toBe('staff')
+    await choose(wrapper, 'all', 'history')
+    expect(wrapper.get('[data-testid="chat-intake-confirm"]').text()).toContain('ci_history_all')
+    // Who gets an answer does not change with this one.
+    expect(wrapper.find('[data-testid="chat-intake-open-channels"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="chat-intake-confirm-all"]').trigger('click')
+    await flushPromises()
+    expect(mocks.put).toHaveBeenLastCalledWith(URL, { history: 'all' })
   })
 
   it('keeps the old choice when saving fails', async () => {

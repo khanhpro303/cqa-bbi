@@ -1222,6 +1222,7 @@ func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjec
 		fallback = personalCustomerScope(fallback, customerCode, nil).Where("agent_type <> 'private'")
 		hasLast = fallback.Order("last_activity_at DESC").First(&last).Error == nil
 	}
+	hasLast = hasLast && !readsSession(ctx, last.StartedAt)
 	if !hasCard && !hasLast {
 		return ""
 	}
