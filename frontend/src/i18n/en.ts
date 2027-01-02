@@ -3,6 +3,7 @@ import qualityMeta from './quality-meta-en'
 import qualityInsight from './quality-insight-en'
 import aiAgents from './ai-agents-en'
 import taskModels from './task-models-en'
+import aiStatus from './ai-status-en'
 import customerDebt from './customer-debt-en'
 import agentSessions from './agent-sessions-en'
 import agentTasks from './agent-tasks-en'
@@ -26,6 +27,7 @@ export default {
   ...qualityMeta,
   ...aiAgents,
   ...taskModels,
+  ...aiStatus,
   ...customerDebt,
   ...agentSessions,
   ...agentTasks,

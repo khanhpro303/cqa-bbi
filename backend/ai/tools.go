@@ -103,9 +103,9 @@ var (
 )
 
 // withToolRetry retries a tool-calling request like withRetry does.
-func withToolRetry(ctx context.Context, provider string, fn func() (ToolChatResponse, error)) (ToolChatResponse, error) {
+func (w callWatch) withToolRetry(ctx context.Context, provider string, fn func() (ToolChatResponse, error)) (ToolChatResponse, error) {
 	var out ToolChatResponse
-	_, err := withRetry(ctx, provider, func() (AIResponse, error) {
+	_, err := w.withRetry(ctx, provider, func() (AIResponse, error) {
 		resp, err := fn()
 		if err == nil {
 			out = resp
@@ -118,15 +118,15 @@ func withToolRetry(ctx context.Context, provider string, fn func() (ToolChatResp
 // withTemperatureFallback sends req, and once more without a temperature
 // when the model refuses the one set (some reasoning models only take their
 // default).
-func withTemperatureFallback(ctx context.Context, provider string, req ToolChatRequest,
+func (w callWatch) withTemperatureFallback(ctx context.Context, provider string, req ToolChatRequest,
 	send func(ToolChatRequest) (ToolChatResponse, error)) (ToolChatResponse, error) {
-	resp, err := withToolRetry(ctx, provider, func() (ToolChatResponse, error) { return send(req) })
+	resp, err := w.withToolRetry(ctx, provider, func() (ToolChatResponse, error) { return send(req) })
 	if err == nil || req.Temperature == nil || !temperatureRefused(err) {
 		return resp, err
 	}
 	log.Printf("[%s] model refused temperature %.2f; sending again with the default: %v", provider, *req.Temperature, err)
 	req.Temperature = nil
-	return withToolRetry(ctx, provider, func() (ToolChatResponse, error) { return send(req) })
+	return w.withToolRetry(ctx, provider, func() (ToolChatResponse, error) { return send(req) })
 }
 
 func temperatureRefused(err error) bool {

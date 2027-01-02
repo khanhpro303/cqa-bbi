@@ -66,7 +66,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 |-------|---------|
 | **AI Engines** | Sức khoẻ chatbot, prompt hệ thống, tích hợp ERP, cảnh báo đơn Cloudify, KiotViet, SePay MCP, cấu hình parser và Firecrawl. |
 | **AI Agents** | Agent, bộ điều phối, gán kênh và công cụ của bot. Bật/tắt Agents AI và tạo hai agent đầu tiên cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Riêng tắt ở trang Tổng quan chỉ cần quyền Sửa AI Engines. |
-| **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
+| **Cấu hình AI** | Kết nối nhà cung cấp, [tình trạng nhà cung cấp](/usage/ai-settings#tinh-trang-nha-cung-cap) và dòng cảnh báo khi đang lỗi, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
 | **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
 | **Đề xuất hôm nay** | Xem [việc nên làm AI thấy trong nhóm Zalo nội bộ](/usage/work-suggestions) mà người đó là thành viên, kèm tin gốc; cần thêm Xem Hội thoại. Sửa cho phép nhờ app làm và đánh dấu. Owner và Admin luôn có; chọn nhóm và giờ đọc chỉ Owner, Admin làm được. |
 | **Hỏi CQA qua Telegram** | Cần Sửa. Tự nối bot Telegram riêng để chat với [Hỏi CQA](./app-chat.md#telegram) theo đúng quyền của mình. Nội dung đi qua máy chủ Telegram. |

@@ -3868,7 +3868,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// Retry transient failures, but never leave the customer in silence:
 			// on the last attempt tell them the bot could not answer.
 			// Permanent failures get the fallback immediately.
-			if noteTurnOver(ctx, err, secondBrain) || isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
+			if noteTurnOver(ctx, err, secondBrain) || isLastAttempt(ctx) || agents.StaysFailed(err) {
 				log.Printf("[zalo-drop] reason=langflow_error sender=%s flow=%s flow_source=%s key_source=%s err=%v", payload.Sender.ID, flowIDToUse, flowSource, lfCfg.APIKeySource, err)
 				reply := botFailureReply(err, false)
 				if requiredStaffHandoverErr != nil {

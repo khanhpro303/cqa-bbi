@@ -144,6 +144,7 @@ func AutoMigrate() error {
 		&models.ERPCustomerCodeExclusion{},
 		&models.NotificationLog{},
 		&models.AIUsageLog{},
+		&models.AIProviderStatus{},
 		&models.OAuthClient{},
 		&models.OAuthAuthorizationCode{},
 		&models.OAuthToken{},

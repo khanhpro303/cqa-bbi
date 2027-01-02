@@ -154,7 +154,7 @@ func answerGroupWork(ctx context.Context, cfg *config.Config, turn groupWorkTurn
 	case err == nil:
 		return withQuotedWorkStatus(reply, engine.QuotedWorkStatus(ctx, turn.channel.TenantID, works),
 			turn.channel.ChannelType == "personal_zalo_import", false), true, nil
-	case !turn.lastTry && !errors.Is(err, agents.ErrPermanent):
+	case !turn.lastTry && !agents.StaysFailed(err):
 		return "", false, fmt.Errorf("answer about the work of a group: %w", err)
 	}
 	engine.ReportAIFailure(ctx, engine.AIFailure{

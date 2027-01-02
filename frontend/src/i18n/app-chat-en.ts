@@ -199,6 +199,7 @@ export default {
   apc_err_action_closed: 'This card is closed.',
   apc_err_try_again: 'It did not work yet. Please press it again.',
   apc_err_timeout: 'This took too long. Ask something shorter or try again.',
+  apc_err_ai_account: 'The AI cannot answer because the company’s AI connection needs a check (API key, plan or model). Ask an administrator to open Settings › AI configuration.',
   apc_err_ai_refused: 'The AI service could not process the request. Ask an administrator to check the model and connection settings.',
   apc_err_ai_failed: 'The AI has a problem right now. Try again in a few minutes.',
   apc_err_empty_answer: 'The AI gave no answer. Please try again.',

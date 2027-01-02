@@ -102,7 +102,10 @@ Cuộc chat ở **Hỏi CQA** (trong app và Telegram) không vào trang này, t
   khoản luôn thấy, admin khác chỉ thấy khi có quyền xem dữ liệu mà việc đã đọc. Việc đã đọc ghi chú Google Drive không mở cho
   mọi nhân viên thì admin khác không thấy. Việc đã xóa thì không còn biết đã đọc gì, nên cũng chỉ người giao và chủ tài khoản thấy.
 - Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
-  dịch vụ ngoài (như model AI) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
+  dịch vụ ngoài (như model AI) chỉ giữ mã HTTP và mã lỗi ngắn, không giữ nội dung phản hồi.
+- Phiên lỗi vì nhà cung cấp AI ghi rõ lý do và chỗ sửa: hết hạn mức hoặc chưa kích hoạt thanh
+  toán, khóa API không được nhận, chưa có khóa, không có model đang chọn, quá nhiều yêu cầu.
+  Xem thêm [Tình trạng nhà cung cấp AI](/usage/ai-settings#tinh-trang-nha-cung-cap).
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong
   danh mục tool). Tool chỉ dành cho nhân viên và tool ngoài danh mục (SePay,
   báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).

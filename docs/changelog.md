@@ -1,5 +1,14 @@
 # Lịch sử cập nhật
 
+## 02/01/2027 · Lỗi nhà cung cấp AI được báo rõ ngay trong app
+
+- **[Tình trạng nhà cung cấp AI](/usage/ai-settings#tinh-trang-nha-cung-cap)** ở Cài đặt › Cấu hình AI: nhà cung cấp nào đang lỗi, vì sao, cần làm gì, lỗi từ lúc nào. Tính cả việc chạy nền. Khi có lỗi, người có quyền **Cấu hình AI** thấy một dòng báo trên mọi trang, trên điện thoại là biểu tượng ở thanh trên cùng.
+- **[Phiên agent](/admin/agent-sessions), Hỏi CQA, Telegram và nút kiểm tra khóa** nói đúng lý do: hết hạn mức hoặc chưa kích hoạt thanh toán, sai khóa API, sai model, quá tải. Trước đây lỗi thanh toán bị ghi thành “Agent trả lời quá lâu”.
+- **Lỗi cần người xử lý không còn bị gọi lại** nhiều lần: khách nhận câu xin lỗi hoặc được chuyển nhân viên sớm hơn.
+- **[Model dự phòng cho agent](/usage/ai-settings#model-du-phong-agent)**: model của agent lỗi thì nhà cung cấp khác trả lời thay. Mặc định tắt.
+- **[Tin báo nhân viên](/admin/staff-alerts)** có thêm lỗi của việc chạy nền, mỗi lỗi tối đa một tin mỗi 6 giờ.
+- Khách không bao giờ thấy lý do lỗi. Không có quyền mới.
+
 ## 02/01/2027 · Mở phiên chat theo một luật chung cho mọi kênh Zalo
 
 - **Gõ từ khóa kèm câu hỏi trong một tin**: “chào bull ơi, còn size L không” mở phiên và được trả lời luôn. Trước đây phải gửi đúng y “chào bull” rồi mới hỏi. Dùng cho chat riêng trên Zalo OA và Zalo cá nhân, cả nhân viên lẫn khách.

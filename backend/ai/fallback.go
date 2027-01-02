@@ -14,6 +14,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"google.golang.org/genai"
+
+	"github.com/vietbui/chat-quality-agent/plainerr"
 )
 
 // ProviderCandidate binds a provider to the model selected for the task.
@@ -337,6 +339,7 @@ func canFailOver(err error) bool {
 		return errors.As(err, &networkErr) || errors.Is(err, io.EOF) ||
 			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errVisionUnavailable) || errors.Is(err, errToolsUnavailable) || errors.Is(err, errVideoUnavailable)
 	default:
-		return status >= 500 && status <= 599
+		// Claude and Gemini answer 400 for an empty account and a wrong key.
+		return status >= 500 && status <= 599 || plainerr.Lasting(err.Error(), status)
 	}
 }

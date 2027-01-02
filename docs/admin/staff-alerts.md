@@ -15,6 +15,8 @@ Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân
 | [AI giữ lại tin tự động gửi khách](./agent-memory-permissions.md#ai-da-chan) | Nhóm bàn giao, không có nhóm thì nơi chuyển tiếp mặc định | Dùng chung cài đặt bàn giao, chưa đặt thì chỉ xem được ở tab AI đã chặn | Bật |
 | Chiến dịch gửi lỗi | Nhóm cảnh báo chiến dịch | Nhóm Zalo › Cảnh báo chiến dịch | Tắt |
 
+**Việc chạy nền** không thuộc kênh nào (phân tích, tìm kiếm theo nghĩa, đặt tên...) cũng được báo khi lỗi cần người xử lý, như hết hạn mức hay sai khóa API. Tin đi qua kênh Zalo đầu tiên đang bật **Khi AI bị lỗi** và có nơi nhận, mỗi lỗi tối đa một tin mỗi 6 giờ. Tin báo lỗi AI chỉ gửi cho nhân viên: nhóm đã gắn khách hàng không nhận được.
+
 Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
 
 ## Cách đọc tin báo lỗi {#tin-bao-loi}

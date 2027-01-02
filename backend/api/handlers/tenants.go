@@ -309,7 +309,7 @@ func DeleteTenant(c *gin.Context) {
 				return err
 			}
 		}
-		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}, &models.InternalWorkAttachment{}} {
+		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.AIProviderStatus{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}, &models.InternalWorkAttachment{}} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err
 			}

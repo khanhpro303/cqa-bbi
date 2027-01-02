@@ -570,6 +570,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PATCH("/settings/notification-routes/:routeId", middleware.RequireRole("owner", "admin"), handlers.SetNotificationRouteEnabled)
 			tenant.POST("/settings/notification-routes/:routeId/test", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.TestNotificationRoute)
 			tenant.PUT("/settings/ai", middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.SaveAISettings)
+			tenant.GET("/settings/ai/status", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.GetAIProviderStatus)
 			tenant.GET("/settings/ai/tasks", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.ListAITaskModels)
 			tenant.PUT("/settings/ai/tasks", middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.SaveAITaskModels)
 			tenant.GET("/settings/ai/flows", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.ListAIFlowModels)

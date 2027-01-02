@@ -266,6 +266,7 @@
   "apc_e_my_assistant_delete": "Xóa hẳn, không khôi phục được.",
   "apc_e_my_schedule_delete": "Xóa hẳn, không khôi phục được.",
   "apc_err_action_closed": "Thẻ này đã đóng.",
+  "apc_err_ai_account": "AI chưa trả lời được vì phần kết nối AI của công ty cần được kiểm tra (khóa API, gói cước hoặc model). Nhờ quản trị viên mở Cài đặt › Cấu hình AI.",
   "apc_err_ai_agents_off": "Công ty đang tắt Agents AI, nên trợ lý tạm nghỉ.",
   "apc_err_ai_failed": "AI đang gặp lỗi. Hãy thử lại sau ít phút.",
   "apc_err_ai_not_configured": "Công ty chưa cài đặt AI để trả lời. Nhờ quản trị viên vào Cấu hình AI.",

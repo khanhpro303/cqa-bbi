@@ -8,7 +8,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"gorm.io/gorm"
 )
 
@@ -44,5 +46,7 @@ func ListNineRouterModels(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "9router_models_failed"})
 		return
 	}
+	// The relay answers this key again. A model's own failure stays.
+	engine.ForgetAIProviderFailures(ctx, middleware.GetTenantID(c), "9router", plainerr.Refused, plainerr.Network)
 	c.JSON(http.StatusOK, gin.H{"models": models})
 }

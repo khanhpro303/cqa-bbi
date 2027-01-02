@@ -42,7 +42,7 @@ func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 	if len(images) == 0 {
 		return AIResponse{}, errNoImages
 	}
-	return withRetry(ctx, "claude", func() (AIResponse, error) {
+	return c.withRetry(ctx, "claude", func() (AIResponse, error) {
 		opts := []option.RequestOption{option.WithAPIKey(c.apiKey), option.WithHTTPClient(claudeHTTPClient)}
 		if c.baseURL != "" {
 			opts = append(opts, option.WithBaseURL(c.baseURL))
@@ -87,7 +87,7 @@ func (o *OpenAIProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 	if len(images) == 0 {
 		return AIResponse{}, errNoImages
 	}
-	return withRetry(ctx, o.providerName(), func() (AIResponse, error) {
+	return o.withRetry(ctx, o.providerName(), func() (AIResponse, error) {
 		content := make([]map[string]interface{}, 0, len(images)+1)
 		content = append(content, map[string]interface{}{"type": "text", "text": text})
 		for _, im := range images {
@@ -118,7 +118,7 @@ func (g *GeminiProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 	if len(images) == 0 {
 		return AIResponse{}, errNoImages
 	}
-	return withRetry(ctx, "gemini", func() (AIResponse, error) {
+	return g.withRetry(ctx, "gemini", func() (AIResponse, error) {
 		clientCfg := &genai.ClientConfig{APIKey: g.apiKey, Backend: genai.BackendGeminiAPI, HTTPClient: NewHTTPClientWithTimeout()}
 		if g.baseURL != "" {
 			clientCfg.HTTPOptions = genai.HTTPOptions{BaseURL: g.baseURL}

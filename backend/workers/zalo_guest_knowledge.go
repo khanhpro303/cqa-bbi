@@ -255,7 +255,7 @@ func handleZaloOAGuestKnowledge(
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
 	}
 	if err != nil {
-		if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
+		if isLastAttempt(ctx) || agents.StaysFailed(err) {
 			engine.ReportAIFailure(ctx, engine.AIFailure{
 				TenantID: channel.TenantID, ChannelID: channel.ID, Task: engine.PromptGuestKnowledge,
 				Provider: provider, Model: model, Err: err, Urgent: true, Customer: payload.Sender.ID,
