@@ -130,6 +130,8 @@ export interface ChatAbilities {
   tools: { name: string; writes: boolean }[]
   /** What can be done on the pages of the app, by the same rights as there. */
   actions?: { name: string; module: string }[]
+  /** The pages it finds things on. */
+  pages?: string[]
   /** Order tools that are closed to the person, and why. */
   orders_blocked?: { tool: string; why: string }[]
   /** They may use the chat in Telegram, or have a bot from when they could. */

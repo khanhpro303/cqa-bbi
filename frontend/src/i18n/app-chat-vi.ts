@@ -507,7 +507,7 @@ export default {
   apc_a_my_schedule_delete: 'Xóa lịch trợ lý',
   apc_a_recommendations_refresh: 'Tính lại gợi ý sản phẩm',
   apc_a_work_suggestion_mark: 'Đánh dấu đề xuất',
-  apc_a_work_suggestions_refresh: 'Cho AI đọc nhóm và đề xuất ngay',
+  apc_a_work_suggestions_refresh: 'Cho AI xem app và đề xuất ngay',
   apc_a_orders_poll: 'Kiểm tra đơn Cloudify ngay',
   apc_a_promotions_sync: 'Đồng bộ khuyến mãi B2B',
 
@@ -531,6 +531,8 @@ export default {
   apc_m_my_assistants: 'Trợ lý của tôi',
   apc_m_my_schedules: 'Lịch của trợ lý',
   apc_m_work_suggestions: 'Đề xuất hôm nay',
+  apc_m_activity_logs: 'Nhật ký hệ thống',
+  apc_m_chat_sessions: 'Phiên chat của khách',
   apc_m_company: 'Cập nhật dữ liệu',
 
   // Điều cần biết trước khi bấm
@@ -566,6 +568,7 @@ export default {
   // Khả năng
   apc_can_text: 'Danh sách này đi theo quyền của bạn trong công ty. Cần thêm quyền, hãy nhờ quản trị viên ở mục Người dùng.',
   apc_can_read: 'Đọc và tra cứu',
+  apc_can_see: 'Xem {page}',
   apc_can_write: 'Làm thay bạn, sau khi bạn xác nhận',
   apc_can_pages: 'Thao tác trên các trang, sau khi bạn xác nhận',
   apc_can_blocked: 'Đơn hàng đang bị khóa',

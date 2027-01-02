@@ -166,8 +166,9 @@ import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import { vAsciiReveal } from '../utils/asciiReveal'
 
-const tab = ref('reports')
 const route = useRoute()
+const tab = ref(route.query.tab === 'journal' ? 'journal' : 'reports')
+watch(() => route.query.tab, wanted => { if (wanted === 'journal' || wanted === 'reports') tab.value = wanted })
 const router = useRouter()
 const tenantId = computed(() => route.params.tenantId as string)
 

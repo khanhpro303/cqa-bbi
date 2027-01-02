@@ -507,7 +507,7 @@ export default {
   apc_a_my_schedule_delete: 'Delete assistant schedule',
   apc_a_recommendations_refresh: 'Recalculate recommendations',
   apc_a_work_suggestion_mark: 'Mark a suggestion',
-  apc_a_work_suggestions_refresh: 'Have the AI read the groups and suggest now',
+  apc_a_work_suggestions_refresh: 'Have the AI look through the app and suggest now',
   apc_a_orders_poll: 'Check Cloudify orders now',
   apc_a_promotions_sync: 'Sync B2B promotions',
 
@@ -531,6 +531,8 @@ export default {
   apc_m_my_assistants: 'My assistants',
   apc_m_my_schedules: 'Assistant schedules',
   apc_m_work_suggestions: 'Suggestions for today',
+  apc_m_activity_logs: 'Activity Logs',
+  apc_m_chat_sessions: 'Customer chat sessions',
   apc_m_company: 'Data refresh',
 
   // What to know before confirming
@@ -566,6 +568,7 @@ export default {
   // Abilities
   apc_can_text: 'This list follows your permissions in the company. If you need more, ask an administrator under Users.',
   apc_can_read: 'Read and look up',
+  apc_can_see: 'See {page}',
   apc_can_write: 'Do for you, once you confirm',
   apc_can_pages: 'Work on the pages, once you confirm',
   apc_can_blocked: 'Orders that are closed to you',

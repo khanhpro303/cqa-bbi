@@ -45,10 +45,11 @@ var tools = []tool{
 	{
 		name: "cqa_list_channels", title: "Kênh chat", needs: []string{"channels:r"},
 		description: "List a company's chat channels with their last sync and number of conversations.",
+		page:        "channels",
 		run:         listChannels,
 	},
 	{
-		name: "cqa_list_conversations", title: "Cuộc hội thoại", needs: []string{"messages:r"},
+		name: "cqa_list_conversations", title: "Cuộc hội thoại", customers: true, needs: []string{"messages:r"},
 		description: "List conversations of every channel, latest first, optionally by channel, customer name or code, date of the last message, " +
 			"or only those waiting for an answer. kind is crm (a customer with a code in CRM), internal (colleagues) or other (not sorted in CRM, so a customer or a colleague).",
 		params: []param{channelParam, {"customer_name", "string", "Part of the customer's name"},
@@ -56,42 +57,48 @@ var tools = []tool{
 			{"waiting", "boolean", "Only conversations of the last 30 days where the customer wrote last and still needs an answer: without internal ones, those marked as handled, those where only a sticker or a thank-you came within 30 minutes of our reply, and those where the customer only ever sent stickers. A page may then hold fewer than limit"},
 			{"latest", "integer", "Also return this many latest messages of each conversation, at most 3, clipped. Then limit is at most 20"},
 			sinceParam, pageParam, limitParam("20", "100")},
-		run: listConversations,
+		page: "messages",
+		run:  listConversations,
 	},
 	{
-		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", needs: []string{"messages:r"},
+		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", customers: true, needs: []string{"messages:r"},
 		description: "Read a conversation: its latest messages, oldest first, with their files by name. To read further back while has_older is true, " +
 			"pass the first message's id as before. Long messages make a page shorter than limit.",
 		params: []param{{"conversation_id", "string", "Conversation id"},
 			{"before", "string", "Message id: return the messages before it"}, limitParam("50", "100")},
 		required: []string{"conversation_id"},
+		page:     "messages",
 		run:      getMessages,
 	},
 	{
-		name: "cqa_search_messages", title: "Tìm trong tin nhắn", needs: []string{"messages:r"},
+		name: "cqa_search_messages", title: "Tìm trong tin nhắn", customers: true, needs: []string{"messages:r"},
 		description: "Find messages containing a text, latest first. Searches the last 30 days unless since says otherwise, at most 90 days back.",
 		params:      []param{{"query", "string", "Text to find, at least 3 characters"}, sinceParam, limitParam("20", "50")},
 		required:    []string{"query"},
+		page:        "messages",
 		run:         searchMessages,
 	},
 	{
 		name: "cqa_list_jobs", title: "Công việc phân tích", needs: []string{"jobs:r"},
 		description: "List analysis jobs with their schedule and last run. last_run_id is the job_run_id of cqa_get_job_results.",
+		page:        "jobs",
 		run:         listJobs,
 	},
 	{
-		name: "cqa_get_job_results", title: "Kết quả một lần chạy", needs: []string{"jobs:r", "messages:r"},
+		name: "cqa_get_job_results", title: "Kết quả một lần chạy", customers: true, needs: []string{"jobs:r", "messages:r"},
 		description: "Get the quality evaluations, violations and tags of one job run.",
 		params:      []param{{"job_run_id", "string", "Job run id, such as last_run_id of cqa_list_jobs"}, pageParam, limitParam("50", "200")},
 		required:    []string{"job_run_id"},
+		page:        "jobs",
 		run:         getJobResults,
 	},
 	{
-		name: "cqa_search_violations", title: "Vi phạm chất lượng", needs: []string{"jobs:r", "messages:r"},
+		name: "cqa_search_violations", title: "Vi phạm chất lượng", customers: true, needs: []string{"jobs:r", "messages:r"},
 		description: "Find quality violations, latest first, by severity, channel or date.",
 		params: []param{{"severity", "string", "NGHIEM_TRONG (serious) or CAN_CAI_THIEN (to improve)"},
 			channelParam, sinceParam, pageParam, limitParam("20", "200")},
-		run: searchViolations,
+		page: "jobs",
+		run:  searchViolations,
 	},
 	{
 		name: "cqa_get_stats", title: "Thống kê", needs: []string{"messages:r"},
@@ -103,15 +110,17 @@ var tools = []tool{
 		name: "cqa_get_notification_logs", title: "Nhật ký thông báo", needs: []string{"jobs:r|logs:r"},
 		description: "List notifications the app sent, latest first, and whether they arrived.",
 		params:      []param{{"status", "string", "sent or failed"}, sinceParam, pageParam, limitParam("20", "200")},
+		page:        "notifications",
 		run:         getNotificationLogs,
 	},
 	{
-		name: "cqa_list_complaints", title: "Khiếu nại", needs: []string{"cases:r"},
+		name: "cqa_list_complaints", title: "Khiếu nại", customers: true, needs: []string{"cases:r"},
 		description: "List customer complaints with a count per status. Unresolved ones by default, most urgent first.",
 		params: []param{{"status", "string", "active (open and in_progress, the default), open, in_progress, resolved, cancelled or all"},
 			{"severity", "string", "high, medium or low"}, {"query", "string", "Part of the title, the customer's name or code"},
 			{"since", "string", "Only complaints opened from this day on: 2026-01-31 (Vietnam time)"}, pageParam, limitParam("20", "100")},
-		run: listComplaints,
+		page: "chat-memory?tab=cases",
+		run:  listComplaints,
 	},
 	{
 		name: "cqa_list_internal_work", title: "Việc nội bộ",
@@ -120,21 +129,41 @@ var tools = []tool{
 			"due_suggested_by_ai=true means AI proposed that due time and no person set or stated it.",
 		params: []param{{"assignee", "string", "Part of the assignee's name"}, {"query", "string", "Part of the title or detail"},
 			{"overdue_only", "boolean", "Only work past its due time"}, pageParam, limitParam("20", "100")},
-		run: listInternalWork,
+		page: "chat-memory?tab=internal-work",
+		run:  listInternalWork,
 	},
 	{
-		name: "cqa_list_work_suggestions", title: "Đề xuất hôm nay", needs: []string{"work_suggestions:r", "messages:r"},
-		description: "List what the app's AI suggests doing, from the internal Zalo groups this person may read: the reason, the messages it rests on, " +
-			"and may_be_done_already=true when there is internal work that looks the same. unsure=true means the AI was not certain. " +
+		name: "cqa_list_work_suggestions", title: "Đề xuất hôm nay", needs: []string{"work_suggestions:r"},
+		description: "List what the app's AI suggests this person do today, after looking through the parts of the app they may see and the internal Zalo groups the company lets it read: " +
+			"the reason, what it saw and where, and may_be_done_already=true when there is internal work that looks the same. unsure=true means the AI was not certain, " +
+			"from_customers=true that it rests on what customers wrote. " +
 			"Read only: to do one or to put it aside, the person opens Đề xuất hôm nay in the app's own chat (Hỏi CQA).",
 		params: []param{{"status", "string", "open (default) or closed (done or put aside)"}, pageParam, limitParam("20", "50")},
 		run:    listWorkSuggestions,
 	},
 	{
-		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", needs: []string{"reports:r"},
+		name: "cqa_list_activity", title: "Nhật ký hệ thống", needs: []string{"logs:r"},
+		page: "activity-logs",
+		description: "Count what people did in the app, to spot work repeated by hand: each action with how many times, people, days and things, without names or details. " +
+			"With action it lists the things that one action was done to, and between which hours. The last 30 days unless since says otherwise, at most 90 days back.",
+		params: []param{{"action", "string", "One action, such as job.trigger, as an earlier answer names it"}, sinceParam, limitParam("30", "100")},
+		run:    listActivity,
+	},
+	{
+		name: "cqa_list_chat_sessions", title: "Phiên chat", customers: true, needs: []string{"messages:r"},
+		page: "chat-memory?tab=sessions",
+		description: "List what the chatbots' sessions with customers came to, latest first: the summary, outcome, intents and issues the app's AI wrote after each one. " +
+			"The last 7 days unless since says otherwise.",
+		params: []param{{"query", "string", "Part of the customer's name or code"}, {"issues", "string", "any (with an issue) or high (with a serious one)"},
+			channelParam, sinceParam, pageParam, limitParam("20", "50")},
+		run: listChatSessions,
+	},
+	{
+		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", customers: true, needs: []string{"reports:r"},
 		description: "Get the daily operations report: Zalo and Messenger volume, issues, complaints, confirmed orders and reply times. " +
 			"The latest one by default; available_dates lists the other days.",
 		params: []param{{"date", "string", "Report day, such as 2026-01-31"}},
+		page:   "ops-reports",
 		run:    getOpsReport,
 	},
 }
@@ -213,6 +242,7 @@ func listConversations(ctx context.Context, by caller, args arguments) (any, err
 			conversations.customer_name, conversations.message_count, conversations.last_message_at`).
 		Joins("LEFT JOIN channels ON channels.id = conversations.channel_id").
 		Where("conversations.tenant_id = ?", by.TenantID)
+	query = by.reach.Chats(query, "conversations.id", "conversations.channel_id")
 	if id := args.text("channel_id"); id != "" {
 		query = query.Where("conversations.channel_id = ?", id)
 	}
@@ -362,7 +392,7 @@ func conversationLinks(conn *gorm.DB, tenantID string, ids []string) (map[string
 func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
 	conn, conversationID := db.DB.WithContext(ctx), args.text("conversation_id")
 	var conversation conversationRow
-	found := conn.Model(&models.Conversation{}).
+	found := by.reach.Chats(conn.Model(&models.Conversation{}), "conversations.id", "conversations.channel_id").
 		Select(`conversations.id, conversations.channel_id, channels.name AS channel_name, channels.channel_type,
 			conversations.customer_name, conversations.message_count, conversations.last_message_at`).
 		Joins("LEFT JOIN channels ON channels.id = conversations.channel_id").
@@ -439,13 +469,17 @@ func searchMessages(ctx context.Context, by caller, args arguments) (any, error)
 	// messages has no index by company and time, so go through the
 	// conversations active in the period. MySQL itself stops a slow search:
 	// it would go on after this request is gone.
+	within, hidden := by.reach.Where("conversations.id", "conversations.channel_id")
+	if within != "" {
+		within = " AND " + within
+	}
 	err = db.DB.WithContext(ctx).Raw(`SELECT /*+ MAX_EXECUTION_TIME(5000) */ conversations.id AS conversation_id, conversations.customer_name, `+messageColumns+`
 		FROM conversations STRAIGHT_JOIN messages FORCE INDEX (idx_msg_conv_time)
 			ON messages.conversation_id = conversations.id AND messages.sent_at >= ?
 		WHERE conversations.tenant_id = ? AND conversations.last_message_at >= ? AND messages.tenant_id = conversations.tenant_id
-			AND messages.content LIKE ? ESCAPE '!'
+			AND messages.content LIKE ? ESCAPE '!'`+within+`
 		ORDER BY messages.sent_at DESC, messages.id DESC LIMIT ?`,
-		since, by.TenantID, since, containing(text), limit+1).Scan(&rows).Error
+		slices.Concat([]any{since, by.TenantID, since, containing(text)}, hidden, []any{limit + 1})...).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -520,6 +554,7 @@ func jobResults(ctx context.Context, by caller, args arguments, def int, where s
 			job_results.severity, job_results.rule_name, job_results.evidence, job_results.detail, job_results.created_at`).
 		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
 		Where("job_results.tenant_id = ?", by.TenantID).Where(where, values...)
+	query = by.reach.Chats(query, "conversations.id", "conversations.channel_id")
 	if id := args.text("channel_id"); id != "" {
 		query = query.Where("conversations.channel_id = ?", id)
 	}

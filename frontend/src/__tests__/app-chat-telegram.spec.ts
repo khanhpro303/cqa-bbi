@@ -15,8 +15,8 @@ vi.mock('../api', () => ({ default: mocks.api }))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
 
-/** What the member's Telegram bot says in the words of the chat panel: cards, reports, errors, names of tools. */
-const SAID = /^(apc_(a|do|e|f|pf|v|act|err|report|tool)_|ag_tool_|as_tool_|at_file_err_|apc_untitled$)/
+/** What the server says in the words of the chat panel, in the member's Telegram bot and of what a suggestion rests on: cards, reports, errors, names of tools and pages. */
+const SAID = /^(apc_(a|do|e|f|m|pf|v|act|err|report|tool)_|ag_tool_|as_tool_|at_file_err_|apc_untitled$)/
 
 describe('the words of the Telegram bot', () => {
   // After changing one of them: npx vitest run src/__tests__/app-chat-telegram.spec.ts -u

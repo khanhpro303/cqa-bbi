@@ -229,6 +229,12 @@ func (a *AppChatAPI) about(c *gin.Context) {
 	for _, action := range a.pages.offers(person) {
 		actions = append(actions, gin.H{"name": action.Name, "module": action.Module})
 	}
+	pages := []string{} // those it finds things on
+	for _, module := range a.pages.readable(person) {
+		if module.Path != "" && a.pages.allows(person, http.MethodGet, module.Path) {
+			pages = append(pages, module.Name)
+		}
+	}
 	blocked, err := appChatOrdersBlocked(ctx, person)
 	if err != nil {
 		appChatFail(c, err)
@@ -243,7 +249,7 @@ func (a *AppChatAPI) about(c *gin.Context) {
 		}
 		telegram = err == nil
 	}
-	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "orders_blocked": blocked, "telegram": telegram, "max_text": appchat.MaxText, "voice": a.speech.longest()})
+	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "actions": actions, "pages": pages, "orders_blocked": blocked, "telegram": telegram, "max_text": appchat.MaxText, "voice": a.speech.longest()})
 }
 
 func (a *AppChatAPI) chats(c *gin.Context) {
@@ -542,9 +548,12 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
-	suggestion, err := appChatSuggestionNote(ctx, person, t.chat)
+	suggestion, suggested, err := appChatSuggestionNote(ctx, person, t.chat)
 	if err != nil {
 		return none, err
+	}
+	if t.chat.SuggestionID != "" && len(earlier) == 0 { // so far they have only pressed it
+		tools.only = &suggested
 	}
 	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
 		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID)), beside, suggestion}, func(note string) bool { return note == "" })

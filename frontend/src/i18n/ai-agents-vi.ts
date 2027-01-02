@@ -514,7 +514,7 @@ export default {
   ag_tool_help_my_assistants: 'Bot đọc đội trợ lý riêng của chính người nhắn: tên, việc đang làm, câu đang hỏi và kết quả. Tự có trong chat riêng với người có quyền Trợ lý cá nhân.',
   ag_tool_help_save_my_assistant: 'Người nhắn nhờ bot tạo trợ lý riêng hoặc sửa lời hướng dẫn, công cụ, model, chi phí. Kiểm tra và giới hạn như trang Trợ lý của tôi. Tự có theo quyền Trợ lý cá nhân.',
   ag_tool_help_give_agent_work: 'Trong Hỏi CQA và chat riêng với bot Zalo: người có quyền Agents AI giao việc cho agent của công ty, xác nhận rồi mới chạy. Agent báo kết quả trong Hỏi CQA. Không kèm được file.',
-  ag_tool_help_app_find: 'Trong Hỏi CQA và chat riêng với bot Zalo: tìm chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu... trên những trang người hỏi mở được.',
+  ag_tool_help_app_find: 'Trong Hỏi CQA và chat riêng với bot Zalo: tìm chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, phiên chat, nhật ký hệ thống... trên những trang người hỏi mở được.',
   ag_tool_help_app_commit: 'Bot Zalo làm hoặc bỏ thao tác vừa soạn, khi nhân viên đã đọc và trả lời ở tin nhắn sau. Hỏi CQA dùng thẻ xác nhận thay cho công cụ này.',
   ag_tool_help_app_do: 'Trong Hỏi CQA và chat riêng với bot Zalo: làm thay người hỏi một thao tác của trang, đúng quyền của họ, sau khi họ xác nhận. Xóa và gửi hàng loạt chỉ làm trong ứng dụng.',
   ag_tool_help_my_assistant_work: 'Người nhắn giao việc cho trợ lý riêng, kèm file họ vừa gửi trong chat, trả lời câu trợ lý hỏi hoặc dừng việc. Duyệt bản nháp (email, đơn, tin cho khách) vẫn làm trên trang. Tự có theo quyền Trợ lý cá nhân.',

@@ -116,7 +116,8 @@ func DeleteChatSession(cfg *config.Config) gin.HandlerFunc {
 // ListChatSessions lists chatbot sessions. Query: id (one session),
 // subject_type + subject_id
 // (one customer or group), q (name, customer code or Zalo id), channel_id, status, issues ("any" or "high"),
-// alerted ("true"), from / to (YYYY-MM-DD, last activity).
+// alerted ("true"), from / to (YYYY-MM-DD, last activity), with ("customers":
+// not those of staff).
 func ListChatSessions(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	page, perPage := pageParams(c)
@@ -126,6 +127,15 @@ func ListChatSessions(c *gin.Context) {
 	alerted := c.Query("alerted") == "true"
 	from, to := c.Query("from"), c.Query("to")
 	sessionID := c.Query("id")
+	sessions := db.DB.Model(&models.ChatSession{})
+	if c.Query("with") == "customers" {
+		var err error
+		if sessions, err = db.SessionsWithCustomers(sessions, tenantID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+			return
+		}
+	}
+	sessions = sessions.Session(&gorm.Session{})
 	scope := func(tx *gorm.DB) *gorm.DB {
 		tx = tx.Where("tenant_id = ?", tenantID)
 		if sessionID != "" {
@@ -162,9 +172,9 @@ func ListChatSessions(c *gin.Context) {
 		return tx
 	}
 	var total int64
-	scope(db.DB.Model(&models.ChatSession{})).Count(&total)
+	scope(sessions).Count(&total)
 	var rows []models.ChatSession
-	scope(db.DB.Model(&models.ChatSession{})).Order("last_activity_at DESC").
+	scope(sessions).Order("last_activity_at DESC").
 		Offset((page - 1) * perPage).Limit(perPage).Find(&rows)
 	channels, byID := chatMemoryChannels(tenantID)
 	c.JSON(http.StatusOK, gin.H{"data": chatSessionViews(rows, byID), "channels": channels, "total": total, "page": page, "per_page": perPage})

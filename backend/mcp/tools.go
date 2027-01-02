@@ -27,7 +27,11 @@ const externalAccess = models.PermSettings + ":r"
 
 // caller is the person a tool runs for, in one workspace. Tools get nothing
 // else about the request.
-type caller struct{ UserID, TenantID, Role, Permissions string }
+type caller struct {
+	UserID, TenantID, Role, Permissions string
+	// reach is what of the chats it reads; the zero one is all of them.
+	reach db.Reach
+}
 
 // can reports whether the caller holds a grant such as "messages:r".
 // "jobs:r|logs:r" asks for any one of them.
@@ -51,6 +55,10 @@ type tool struct {
 	needs []string
 	// anyWorkspace: the tool takes no tenant_id.
 	anyWorkspace bool
+	// page is where the app shows the same, after the company in its address.
+	page string
+	// customers: what customers wrote is in the answer, or told from it.
+	customers bool
 	// run returns fields picked one by one, never a database model: those
 	// hold keys, provider payloads and recipients.
 	run func(ctx context.Context, by caller, args arguments) (any, error)

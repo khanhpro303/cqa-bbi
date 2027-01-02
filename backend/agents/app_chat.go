@@ -249,6 +249,34 @@ func AppChatTools(role string, may func(resource, action string) bool) []string 
 	return out
 }
 
+// ToolSuggestWork takes the suggestions of the AI that looks through the app by
+// itself. It is in no catalog: nobody can be given it.
+const ToolSuggestWork = "suggest_work"
+
+// notForLook are the reading tools that the AI of "Đề xuất hôm nay" does
+// without when it looks through the app by itself (package worksuggest), and
+// why. Every other tool that the in-app chat reads with is its too, a new one
+// without a word here.
+var notForLook = map[string]string{
+	ToolSearchWeb:            "What it reads of the company must not go out as a search nobody asked for.",
+	ToolDrawChart:            "There is no answer to draw under.",
+	ToolReadFile:             "It reads the files of one chat.",
+	ToolMyAssistants:         "They are their owner's alone.",
+	ToolRecallMemory:         "It holds what one person taught for themselves; the company's own comes along with the input.",
+	ToolSecondBrainRead:      "It shows the rules of the vault to those who train it.",
+	ToolSearchDrive:          "A note has readers of its own, and a suggestion may have others.",
+	ToolReadAgentPlaybook:    "It says how to answer and write, which nobody asked for.",
+	ToolDraftShipment:        "It prepares a form for somebody to send.",
+	ToolDraftDebtReminder:    "It prepares a message for somebody to send.",
+	ToolLookupPaymentAccount: "It answers a customer who pays.",
+}
+
+// ReadsForLook reports whether the AI that looks through the app by itself
+// reads with a catalog tool.
+func ReadsForLook(tool string) bool {
+	return AppChatRuleFor(tool).Mode == AppChatRead && notForLook[tool] == ""
+}
+
 // SuggestedTools are the catalog tools a suggestion of the day may name.
 func SuggestedTools() []string {
 	var out []string

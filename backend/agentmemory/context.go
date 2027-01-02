@@ -295,6 +295,13 @@ const addendumOpen = "<tri_nho_lien_quan>"
 // HasAddendum reports whether a tool result carries the block of ToolAddendum.
 func HasAddendum(result string) bool { return strings.Contains(result, addendumOpen) }
 
+// WithoutAddendum is a tool result without that block: for a reader who is not
+// the person it is for.
+func WithoutAddendum(result string) string {
+	before, _, _ := strings.Cut(result, addendumOpen)
+	return strings.TrimSpace(before)
+}
+
 // ToolAddendum is the block added to a tool result for its memories. more is
 // how many others about these customers did not fit.
 func ToolAddendum(list []models.AgentMemory, more int) string {

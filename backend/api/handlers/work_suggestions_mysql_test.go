@@ -20,7 +20,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/worksuggest"
 )
@@ -114,20 +113,21 @@ func TestWorkSuggestionSettingsMySQL(t *testing.T) {
 	f := newSuggestionFixture(t)
 	given := ""
 	runner := NewWorkSuggestionRunner(f.cfg)
-	runner.Ask = func(_ context.Context, _, task, _, input string) (string, error) {
-		if task == engine.PromptWorkSuggestionMatch {
-			return `{"same":[]}`, nil
+	runner.Explore = func(_ context.Context, round worksuggest.Round) (string, error) {
+		if round.Person.Role != "admin" { // Lan has one to herself
+			return `{"suggestions":[]}`, nil
 		}
-		given = input
-		return `{"note":"","settled":[],"suggestions":[{"title":"Giao việc kiểm kho","why":"có thẻ nhắc hẹn","todo":"Giao nhóm Kho kiểm kho","tool":"internal_work_plan","at":"","sure":true,"messages":["M1"]}]}`, nil
+		given = round.Input
+		return `{"note":"","settled":[],"suggestions":[{"title":"Giao việc kiểm kho","why":"có thẻ nhắc hẹn","todo":"Giao nhóm Kho kiểm kho","tool":"internal_work_plan","at":"","sure":true,"because":["M1"]}]}`, nil
 	}
+	runner.Ask = func(context.Context, string, string, string, string) (string, error) { return `{"same":[]}`, nil }
 	f.lan.call(http.MethodGet, "/work-suggestion-settings", nil, http.StatusForbidden)
 	f.lan.call(http.MethodPut, "/work-suggestion-settings", gin.H{"on": true}, http.StatusForbidden)
 	f.lan.call(http.MethodPost, "/work-suggestion-settings/run", nil, http.StatusForbidden)
 	f.boss.call(http.MethodPost, "/work-suggestion-settings/run", nil, http.StatusConflict) // nothing chosen yet
 
 	good := func(groups ...string) gin.H {
-		return gin.H{"on": true, "cron": "0 7,13 * * *", "budget_usd": 1.5, "groups": groups}
+		return gin.H{"on": true, "app": false, "cron": "0 7,13 * * *", "budget_usd": 1.5, "groups": groups}
 	}
 	f.boss.call(http.MethodPut, "/work-suggestion-settings", good(f.group), http.StatusBadRequest) // a customer's
 	f.boss.call(http.MethodPut, "/work-suggestion-settings", good(), http.StatusBadRequest)
@@ -143,7 +143,7 @@ func TestWorkSuggestionSettingsMySQL(t *testing.T) {
 	}
 	f.boss.call(http.MethodPut, "/work-suggestion-settings", good(f.kho), http.StatusOK)
 	state := f.boss.call(http.MethodPut, "/work-suggestion-settings", good(f.kho), http.StatusOK)
-	if state["on"] != true || state["budget_usd"] != 1.5 || state["agents_on"] != true {
+	if state["on"] != true || state["app"] != false || state["saved"] != true || state["budget_usd"] != 1.5 || state["agents_on"] != true {
 		t.Errorf("state = %v", state)
 	}
 	var rows []models.Job
@@ -168,8 +168,18 @@ func TestWorkSuggestionSettingsMySQL(t *testing.T) {
 	if found := list["suggestions"].([]any); len(found) != 1 || list["reading"] == nil {
 		t.Fatalf("the boss sees %v", list)
 	}
-	if list := f.lan.call(http.MethodGet, "/work-suggestions", nil, http.StatusOK); len(list["suggestions"].([]any)) != 1 || list["reading"] != nil {
+	if list := f.lan.call(http.MethodGet, "/work-suggestions", nil, http.StatusOK); len(list["suggestions"].([]any)) != 0 || list["reading"] != nil {
 		t.Errorf("Lan sees %v", list)
+	}
+	// Who it looks for, the managers first, and when it did.
+	lookers := list["reading"].(map[string]any)["lookers"].([]any)
+	if len(lookers) != 3 {
+		t.Fatalf("lookers = %v", lookers)
+	}
+	for i, name := range []string{"", "Lan", "Minh"} {
+		if l := lookers[i].(map[string]any); l["name"] != name || l["looked_at"] == nil || l["problem"] != "" {
+			t.Errorf("looker %d = %v", i, l)
+		}
 	}
 
 	// Off: the job stays, and does not run.
@@ -184,8 +194,19 @@ func TestWorkSuggestionSettingsMySQL(t *testing.T) {
 	none := good()
 	none["on"] = false
 	f.boss.call(http.MethodPut, "/work-suggestion-settings", none, http.StatusOK)
-	if said := f.boss.call(http.MethodPost, "/work-suggestion-settings/run", nil, http.StatusConflict); said["error"] != "no_groups" {
+	if said := f.boss.call(http.MethodPost, "/work-suggestion-settings/run", nil, http.StatusConflict); said["error"] != "nothing_to_read" {
 		t.Errorf("without a group = %v", said)
+	}
+	// With the app open to it, no group is needed. A save that does not say
+	// whether it is open leaves that as it was.
+	open := good()
+	open["app"] = true
+	if state := f.boss.call(http.MethodPut, "/work-suggestion-settings", open, http.StatusOK); state["app"] != true || state["on"] != true {
+		t.Errorf("for the whole app = %v", state)
+	}
+	delete(open, "app")
+	if state := f.boss.call(http.MethodPut, "/work-suggestion-settings", open, http.StatusOK); state["app"] != true {
+		t.Errorf("an older app closed it: %v", state)
 	}
 	f.boss.call(http.MethodPut, "/work-suggestion-settings", off, http.StatusOK)
 
@@ -223,7 +244,7 @@ func TestWorkSuggestionRoutesMySQL(t *testing.T) {
 	if err := db.DB.Where("tenant_id = ? AND action = ?", f.tenant, "work_suggestion.not_needed").Take(&logged).Error; err != nil || strings.Contains(logged.Detail, "kho") {
 		t.Errorf("log = %+v, %v", logged, err)
 	}
-	for permissions, want := range map[string]int{`{"messages":"r"}`: http.StatusForbidden, `{"work_suggestions":"rw"}`: http.StatusForbidden, `{"messages":"r","work_suggestions":"r"}`: http.StatusOK} {
+	for permissions, want := range map[string]int{`{"messages":"r"}`: http.StatusForbidden, `{"work_suggestions":"r"}`: http.StatusOK} {
 		other := f.member(t, "Khác", "member", permissions)
 		other.call(http.MethodGet, "/work-suggestions", nil, want)
 		other.call(http.MethodPost, mark, gin.H{"mark": "done"}, http.StatusForbidden)

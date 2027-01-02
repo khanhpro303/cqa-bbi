@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import api from '../api'
-import type { Suggestion, SuggestionMark, SuggestionReading } from '../components/work-suggestions/types'
+import type { Suggestion, SuggestionMark, SuggestionMine, SuggestionReading } from '../components/work-suggestions/types'
 import { useAppChatStore } from './appChat'
 import { useAuthStore } from './auth'
 
@@ -14,11 +14,13 @@ const SOON = 5000
 const LATER = 20_000
 /** How many the empty chat shows. */
 const FIRST = 3
+/** What a suggestion names a button of a page by. */
+const BUTTON = 'app_do:'
 /** How long a suggestion that was put aside can be taken back where it stood. */
 export const UNDO_FOR = 6000
 
 /**
- * "Đề xuất hôm nay": what the AI found worth doing in the internal groups. It
+ * "Đề xuất hôm nay": what the AI found worth doing when it looked through the app. It
  * lives inside the in-app chat and has no page: the empty chat shows the first
  * ones, a view of the panel all of them.
  */
@@ -32,6 +34,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   const closed = ref<Suggestion[] | null>(null)
   /** Only owners and admins get it. */
   const reading = ref<SuggestionReading | null>(null)
+  const mine = ref<SuggestionMine | null>(null)
   const loading = ref(false)
   const failed = ref(false)
   /** Marked just now and still in its place, to be taken back. */
@@ -50,8 +53,8 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   let heard = ''
   const readSince = ref('')
 
-  // A suggestion quotes the messages it rests on.
-  const may = computed(() => auth.canView('work_suggestions') && auth.canView('messages'))
+  // What a suggestion rests on is left to the server: it gives nobody one they may not read.
+  const may = computed(() => auth.canView('work_suggestions'))
   const canEdit = computed(() => auth.canEdit('work_suggestions'))
   const open = computed(() => list.value.filter(s => !leaving.value[s.id]))
   const chosen = computed(() => reading.value?.groups.filter(g => g.chosen) ?? [])
@@ -59,11 +62,17 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   const first = computed(() => list.value.filter(s => !s.same_work).slice(0, FIRST))
   /** Nobody knows yet whether there are some. */
   const waiting = computed(() => may.value && !loadedAt.value && !failed.value)
-  const isSetUp = computed(() => !!reading.value?.on && chosen.value.length > 0)
+  /** There is something for the AI to look at. */
+  const hasSight = computed(() => !!reading.value?.app || chosen.value.length > 0)
+  const isSetUp = computed(() => !!reading.value?.on && hasSight.value)
   const base = () => `/tenants/${encodeURIComponent(tenantId.value)}`
 
-  /** The chat has the tool for this person: it says so itself, by their rights of now. */
-  const canDo = (s: Suggestion) => canEdit.value && !!s.tool && !!chat.abilities?.ready && chat.abilities.tools.some(tool => tool.name === s.tool)
+  /** The chat has the tool, or the button of the page, for this person: it says so itself, by their rights of now. */
+  const canDo = (s: Suggestion) => {
+    const able = chat.abilities
+    if (!canEdit.value || !s.tool || !able?.ready) return false
+    return s.tool.startsWith(BUTTON) ? !!able.actions?.some(action => BUTTON + action.name === s.tool) : able.tools.some(tool => tool.name === s.tool)
+  }
 
   function enter(tenant: string) {
     if (tenant !== tenantId.value) {
@@ -73,7 +82,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
       trouble.value = { id: '', key: '' }
       tenantId.value = tenant
       list.value = []
-      closed.value = reading.value = null
+      closed.value = reading.value = mine.value = null
       leaving.value = busy.value = {}
       failed.value = loading.value = false
       problem.value = ''
@@ -90,15 +99,16 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   let asked = 0
   async function load() {
     if (!tenantId.value || !may.value) return
-    const mine = ++asked, tenant = tenantId.value, told = heard
+    const call = ++asked, tenant = tenantId.value, told = heard
     loading.value = true
     try {
-      const { data } = await api.get<{ suggestions?: Suggestion[] | null; reading?: SuggestionReading | null }>(`${base()}/work-suggestions`, { params: { state: 'open' } })
-      if (mine !== asked || tenant !== tenantId.value) return
+      const { data } = await api.get<{ suggestions?: Suggestion[] | null; reading?: SuggestionReading | null; mine?: SuggestionMine | null }>(`${base()}/work-suggestions`, { params: { state: 'open' } })
+      if (call !== asked || tenant !== tenantId.value) return
       // One that can still be taken back keeps its place.
       const fresh = data.suggestions ?? []
       list.value = [...fresh, ...list.value.filter(s => leaving.value[s.id] && !fresh.some(f => f.id === s.id))]
       reading.value = data.reading ?? null
+      mine.value = data.mine ?? null
       loadedAt.value = Date.now()
       readSince.value = told
       failed.value = false
@@ -106,9 +116,9 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
       if (running.value) follow()
       if (closed.value) void loadClosed()
     } catch {
-      if (mine === asked) failed.value = true
+      if (call === asked) failed.value = true
     } finally {
-      if (mine === asked) loading.value = false
+      if (call === asked) loading.value = false
     }
   }
   async function loadClosed() {
@@ -131,7 +141,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
       if (tenant !== tenantId.value) return
       const { [s.id]: _, ...others } = leaving.value
       leaving.value = word === 'open' ? others : { ...others, [s.id]: word }
-      said.value = word === 'open' ? done ? 'wsug_said_closed' : 'wsug_said_open' : word === 'done' ? 'wsug_said_done' : 'wsug_said_away'
+      said.value = word === 'open' ? done ? 'wsug_said_closed' : 'wsug_said_open' : word === 'done' ? s.shared ? 'wsug_said_done' : 'wsug_said_done_own' : 'wsug_said_away'
       if (word === 'open') void load()
       else setTimeout(() => leave(s.id, word), UNDO_FOR)
     } catch {
@@ -158,7 +168,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   }
   watch(() => chat.busy, now => { if (!now && trouble.value.key === 'wsug_chat_busy') trouble.value = { id: '', key: '' } })
 
-  // ---------- Reading now ----------
+  // ---------- Looking now ----------
   /** Until when a run started here is believed to go on. */
   const pending = ref(0)
   const running = computed(() => pending.value > 0 || reading.value?.last_run_status === 'running')
@@ -189,11 +199,11 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
     }, Date.now() - since < 60_000 ? SOON : LATER)
   }
   function saved(now: SuggestionReading) {
-    const first = !chosen.value.length
+    const first = !hasSight.value || !reading.value?.saved || now.app && !reading.value.app
     reading.value = now
     if (first && isSetUp.value && now.agents_on) void readNow() // the first ones need not wait for tomorrow
     else void load()
   }
 
-  return { tenantId, list, closed, reading, loading, failed, leaving, busy, problem, trouble, said, started, readSince, may, canEdit, open, first, waiting, chosen, isSetUp, running, canDo, enter, hear, load, loadClosed, mark, start, readNow, saved }
+  return { tenantId, list, closed, reading, mine, loading, failed, leaving, busy, problem, trouble, said, started, readSince, may, canEdit, open, first, waiting, chosen, hasSight, isSetUp, running, canDo, enter, hear, load, loadClosed, mark, start, readNow, saved }
 })

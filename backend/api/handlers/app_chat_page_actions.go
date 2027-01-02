@@ -65,6 +65,10 @@ type appPageAction struct {
 	Gone func(call appPageCall) string
 	// InApp keeps it, or some uses of it, out of a chat without cards.
 	InApp appPageInApp
+	// Suggested marks the ones a suggestion of the day may be done with: they
+	// stay inside the company and can be undone or do no harm twice. Closed
+	// unless it is said here, as in the tool catalog (agents.ToolInfo.Suggested).
+	Suggested bool
 }
 
 // appPageInApp is what the company wants confirmed on a card of the app and
@@ -650,7 +654,7 @@ var appPageActions = []appPageAction{
 			return ""
 		},
 	},
-	{Name: "channel_sync", Module: "channels", Method: http.MethodPost, Path: "/channels/:channelId/sync", Does: "Đồng bộ tin nhắn của kênh ngay.", Watch: []string{"name"}},
+	{Name: "channel_sync", Suggested: true, Module: "channels", Method: http.MethodPost, Path: "/channels/:channelId/sync", Does: "Đồng bộ tin nhắn của kênh ngay.", Watch: []string{"name"}},
 	{
 		Name: "channel_ai_team", Module: "channels", Method: http.MethodPut, Path: "/channels/:channelId/ai-team", Does: "Chọn đội agent trả lời khách ở kênh.",
 		Fields: []appPageField{{Name: "team_id", Kind: "text", Need: true, Ref: "ai_teams"}}, Watch: []string{"name"},
@@ -728,7 +732,7 @@ var appPageActions = []appPageAction{
 		Fields: appPageOn, Body: appPageEnabled("active"), Fits: ofJobType("Đây không phải tác vụ báo tiền về SePay.", sepay.JobType), Watch: []string{"name", "is_active"}},
 	{Name: "job_stop", Module: "jobs", Method: http.MethodPost, Path: "/jobs/:jobId/cancel", Does: "Dừng lần chạy đang diễn ra của tác vụ.", Watch: []string{"name"}},
 	{
-		Name: "job_edit", Module: "jobs", Method: http.MethodPut, Path: "/jobs/:jobId", Some: true, Does: "Đổi tên, mô tả hoặc lịch chạy của tác vụ.",
+		Name: "job_edit", Suggested: true, Module: "jobs", Method: http.MethodPut, Path: "/jobs/:jobId", Some: true, Does: "Đổi tên, mô tả hoặc lịch chạy của tác vụ.",
 		Fields: []appPageField{
 			{Name: "name", Kind: "text", Was: "name"}, {Name: "description", Kind: "text", Was: "description"},
 			{Name: "schedule_type", Kind: "enum", Of: []string{"cron", "after_sync", "manual"}, Was: "schedule_type", Help: "manual: không tự chạy"},
@@ -850,9 +854,9 @@ var appPageActions = []appPageAction{
 		Watch:  []string{"title", "mark", "done"},
 	},
 	{Name: "work_suggestions_refresh", Module: "work_suggestions", Method: http.MethodPost, Path: "/work-suggestion-settings/run", New: true,
-		Does: "Cho AI đọc tin mới trong các nhóm nội bộ đã chọn và đề xuất ngay, không chờ đến giờ. Đọc trong nền, xong mà có đề xuất mới thì ứng dụng báo trong Hỏi CQA.",
+		Does: "Cho AI tự xem app và tin mới trong các nhóm nội bộ đã chọn rồi đề xuất ngay, không chờ đến giờ. Chạy trong nền, xong mà có đề xuất mới thì ứng dụng báo trong Hỏi CQA.",
 		Done: func(appPageRow) string {
-			return "AI đang đọc các nhóm trong nền, có đề xuất mới sẽ hiện ở Đề xuất hôm nay trong Hỏi CQA."
+			return "AI đang xem app trong nền, có đề xuất mới sẽ hiện ở Đề xuất hôm nay trong Hỏi CQA."
 		}},
 
 	{
@@ -894,7 +898,7 @@ var appPageActions = []appPageAction{
 		}},
 	{Name: "document_archive", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/archive", Does: "Lưu trữ tài liệu.", Watch: []string{"title"}},
 	{Name: "document_restore", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/restore", Archived: true, Does: "Khôi phục tài liệu đã lưu trữ.", Watch: []string{"title"}},
-	{Name: "document_reindex", Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/reindex", Slow: true, Does: "Lập lại chỉ mục tìm kiếm của tài liệu.", Fits: notWhileArchived, Watch: []string{"title"}},
+	{Name: "document_reindex", Suggested: true, Module: "documents", Method: http.MethodPost, Path: "/knowledge/:docId/reindex", Slow: true, Does: "Lập lại chỉ mục tìm kiếm của tài liệu.", Fits: notWhileArchived, Watch: []string{"title"}},
 
 	{
 		Name: "mission_status", Module: "sales_missions", Method: http.MethodPost, Path: "/sales-missions/:missionId/status", Does: "Cho nhiệm vụ bán hàng chạy, tạm dừng hoặc kết thúc.",
@@ -916,7 +920,7 @@ var appPageActions = []appPageAction{
 			}
 		},
 	},
-	{Name: "shipment_refresh", Module: "shipments", Method: http.MethodPost, Path: "/dropship/shipments/:id/refresh", Does: "Hỏi lại hãng vận chuyển về vận đơn.", Watch: []string{"display_code"}},
+	{Name: "shipment_refresh", Suggested: true, Module: "shipments", Method: http.MethodPost, Path: "/dropship/shipments/:id/refresh", Does: "Hỏi lại hãng vận chuyển về vận đơn.", Watch: []string{"display_code"}},
 	{Name: "ai_team_default", Module: "ai_teams", Method: http.MethodPost, Path: "/ai-teams/:teamId/default", Does: "Đặt đội agent mặc định cho các kênh chưa chọn đội.", Watch: []string{"name", "is_default"}},
 	{
 		Name: "zalo_approval", Module: "zalo_approvals", Method: http.MethodPut, Path: "/channels/:channelId/personal-zalo/approvals/:threadType/:threadId",

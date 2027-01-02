@@ -155,8 +155,14 @@ func (c InternalChats) Conversation(channelID, externalID string) bool {
 	if number, ok := strings.CutPrefix(externalID, personalZaloUser); ok {
 		return c.Zalos.Has(channelID, number)
 	}
-	number, ok := strings.CutPrefix(externalID, personalZaloGroup)
+	number, ok := cutPersonalGroup(externalID)
 	return ok && c.Group(channelID, number)
+}
+
+// cutPersonalGroup is the number of a group as the conversations of a personal
+// Zalo name it.
+func cutPersonalGroup(externalID string) (number string, ok bool) {
+	return strings.CutPrefix(externalID, personalZaloGroup)
 }
 
 // Subject tells it of a chat with one person or in a group, by their own ID:
@@ -176,6 +182,21 @@ func InternalConversations(tx *gorm.DB, tenantID string) ([]string, error) {
 		return nil, err
 	}
 	return chats.Conversations(tx, tenantID)
+}
+
+// SessionsWithCustomers keeps, of a query on chat_sessions, what a bot talked
+// about with customers: not a chat of staff with a bot of theirs, nor one in an
+// internal group.
+func SessionsWithCustomers(query *gorm.DB, tenantID string) (*gorm.DB, error) {
+	chats, err := LoadInternalChats(query, tenantID)
+	if err != nil {
+		return query, err
+	}
+	internal, err := chats.Conversations(query, tenantID)
+	if err != nil {
+		return query, err
+	}
+	return query.Where("chat_sessions.agent_type <> 'private' AND COALESCE(chat_sessions.conversation_id, '') NOT IN ?", append(internal, "-")), nil
 }
 
 // Conversations is InternalConversations of chats that are read already.

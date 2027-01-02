@@ -37,7 +37,7 @@ features:
     link: /usage/internal-work
     linkText: Xem Việc nội bộ
   - title: Làm việc cùng AI
-    details: Hỏi CQA ngay trên trang đang xem, nhận gợi ý việc nên làm từ nhóm Zalo nội bộ và đọc kỹ thẻ trước khi xác nhận.
+    details: Hỏi CQA ngay trên trang đang xem, nhận việc nên làm mà AI tự thấy khi xem app mỗi ngày và đọc kỹ thẻ trước khi xác nhận.
     link: /admin/app-chat
     linkText: Dùng Hỏi CQA
   - title: Kiểm tra chất lượng CSKH

@@ -166,7 +166,7 @@ describe('the chat beside the page', () => {
   })
 
   it('opens on the suggestions of the day from a link, which then leaves the address', async () => {
-    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
+    useAuthStore().tenantPerms = { role: 'member', permissions: { work_suggestions: 'r' } } as never
     route.query = { tab: 'orders', chat: 'suggestions' }
     const wrapper = await app()
     expect(wrapper.find(find('suggestions-view')).exists()).toBe(true)
@@ -176,8 +176,8 @@ describe('the chat beside the page', () => {
   })
 
   it('takes the news of suggestions for read once the first ones stand in the empty chat', async () => {
-    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
-    const suggestion = { id: 's1', title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], same_work: null, done: false, created_at: '', seen_at: '' }
+    useAuthStore().tenantPerms = { role: 'member', permissions: { work_suggestions: 'r' } } as never
+    const suggestion = { id: 's1', title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], sources: ['Kho'], shared: true, same_work: null, done: false, created_at: '', seen_at: '' }
     const answers = mocks.api.get.getMockImplementation()!
     mocks.api.get.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/work-suggestions') ? Promise.resolve({ data: { suggestions: [suggestion] } })
       : path.endsWith('/news') ? Promise.resolve({ data: { chats: [{ id: 'k7', title: 'Đề xuất hôm nay', news_at: '2027-01-02T00:00:00Z', kind: 'suggestions', agent: '', work: 'Có 1 đề xuất mới' }], waiting: 0 } }) : answers(path, ...rest))
@@ -192,8 +192,8 @@ describe('the chat beside the page', () => {
   })
 
   it('keeps the news while some of the suggestions do not stand in the empty chat', async () => {
-    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
-    const suggestion = { title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], same_work: null, done: false, created_at: '', seen_at: '' }
+    useAuthStore().tenantPerms = { role: 'member', permissions: { work_suggestions: 'r' } } as never
+    const suggestion = { title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], sources: ['Kho'], shared: true, same_work: null, done: false, created_at: '', seen_at: '' }
     const answers = mocks.api.get.getMockImplementation()!
     mocks.api.get.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/work-suggestions') ? Promise.resolve({ data: { suggestions: ['a', 'b', 'c', 'd'].map(id => ({ ...suggestion, id })) } })
       : path.endsWith('/news') ? Promise.resolve({ data: { chats: [{ id: 'k7', title: 'Đề xuất hôm nay', news_at: '2027-01-02T00:00:00Z', kind: 'suggestions', agent: '', work: 'Có 4 đề xuất mới' }], waiting: 0 } }) : answers(path, ...rest))

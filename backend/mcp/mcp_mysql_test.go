@@ -422,6 +422,8 @@ func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
 		"cqa_get_stats": `"conversations":1,"messages":3,"period":"week"`, "cqa_get_notification_logs": "báo cáo KHACH_A", "cqa_list_complaints": `"counts":{"open":1}`,
 		"cqa_list_internal_work": "việc bot mở từ chat", "cqa_get_ops_report": "chat KHACH_A",
 		"cqa_list_work_suggestions": `"text":"tin đầu của KHACH_A"`,
+		"cqa_list_activity":         `"action":"mcp.created","times":1,"people":1`,
+		"cqa_list_chat_sessions":    `"sessions":[`,
 	}
 	for _, tool := range tools {
 		text, failed := h.call(token, tool.name, strings.Replace(`{"tenant_id":"`+h.tenant+`",`+args[tool.name]+`}`, ",}", "}", 1))
@@ -533,10 +535,11 @@ func TestToolsFollowThePersonsPermissionsMySQL(t *testing.T) {
 	for permissions, more := range map[string][]string{
 		`{"settings":"r"}`:                             nil,
 		`{"settings":"r","channels":"r"}`:              {"list_channels"},
-		`{"settings":"r","messages":"r"}`:              {"list_conversations", "get_messages", "search_messages", "get_stats"},
+		`{"settings":"r","messages":"r"}`:              {"list_conversations", "get_messages", "search_messages", "get_stats", "list_chat_sessions"},
 		`{"settings":"r","jobs":"r"}`:                  {"list_jobs", "get_notification_logs"},
-		`{"settings":"r","jobs":"r","messages":"r"}`:   {"list_conversations", "get_messages", "search_messages", "get_stats", "list_jobs", "get_notification_logs", "get_job_results", "search_violations"},
-		`{"settings":"r","logs":"r"}`:                  {"get_notification_logs"},
+		`{"settings":"r","jobs":"r","messages":"r"}`:   {"list_conversations", "get_messages", "search_messages", "get_stats", "list_chat_sessions", "list_jobs", "get_notification_logs", "get_job_results", "search_violations"},
+		`{"settings":"r","logs":"r"}`:                  {"get_notification_logs", "list_activity"},
+		`{"settings":"r","work_suggestions":"r"}`:      {"list_work_suggestions"},
 		`{"settings":"r","cases":"r"}`:                 {"list_complaints"},
 		`{"settings":"r","reports":"r"}`:               {"get_ops_report"},
 		`{"settings":"r","orders":"rw","crm":"rw"}`:    nil,
