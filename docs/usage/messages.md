@@ -60,9 +60,9 @@ Nút viền đứt là nguồn chưa dùng được. **Instagram** và **Shopee*
 
 Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loại kênh và từ khóa vẫn áp dụng dù không nằm trong số này.
 
-## Đọc một hội thoại
+## Đọc một hội thoại {#doc-mot-hoi-thoai}
 
-- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, video, sticker, file và link mà hệ thống đã lưu được. Video phát ngay trong khung chat khi bạn bấm vào; tin trả lời có kèm ảnh nhỏ hoặc biểu tượng của ảnh, video, file được trích dẫn (trên Zalo). Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
+- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, video, sticker, file và link mà hệ thống đã lưu được. Video phát ngay trong khung chat khi bạn bấm vào; tin trả lời có kèm ảnh nhỏ hoặc biểu tượng của ảnh, video, file được trích dẫn (trên Zalo). Nhắc hẹn của Zalo hiện tên việc và giờ hẹn; dòng báo tạo hay xóa nhắc hẹn hiện nguyên câu Zalo viết. Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn. Cuộn lên để xem tin cũ hơn; vạch **Tin chưa đọc** cho biết bạn đọc tới đâu.
 - **Luồng việc**: xem [Nhờ agent ngay cạnh hội thoại](#luong-tro-ly).
 - **Đánh giá** là dòng thời gian các lần QC, mới nhất ở trên, chia theo ngày: điểm, thay đổi so với lần trước và nhận xét. Bấm **Xem chi tiết** để đọc từng vấn đề kèm gợi ý và tin nhắn dẫn chứng, **Thu gọn** để quay lại. Khi chưa có tác vụ QC, mục này trống.
 - **Phân loại** là dòng thời gian tương tự, gồm nhãn và tóm tắt của từng lần phân loại.
