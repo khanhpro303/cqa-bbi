@@ -594,6 +594,7 @@ export default {
   apc_ask_my_work: 'Hôm nay mình có việc gì đến hạn?',
   apc_ask_give_work: 'Giao một việc cho đồng nghiệp',
   apc_ask_knowledge: 'Tìm trong tài liệu công ty',
+  apc_ask_law: 'Tra một quy định pháp luật',
   apc_ask_train: 'Thêm kiến thức vào second brain',
   apc_ask_assistants: 'Trợ lý riêng của mình đang làm gì?',
   // Gợi ý còn thiếu mã, tên, nội dung: đặt sẵn đoạn đầu để người dùng gõ nốt
@@ -603,6 +604,7 @@ export default {
   apc_begin_shipment: 'Tra hành trình vận đơn ',
   apc_begin_give_work: 'Giao việc cho ',
   apc_begin_knowledge: 'Tìm trong tài liệu công ty về ',
+  apc_begin_law: 'Tra quy định pháp luật về ',
   apc_begin_train: 'Ghi vào second brain: ',
 
   // Biểu đồ trong câu trả lời

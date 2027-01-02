@@ -14,6 +14,9 @@ const (
 	// PromptStaffDriveIntent tells the 1:1 classifier of Zalo OA about staff
 	// whose agent searches the vault (agents.Plan.StaffDriveIntentRule).
 	PromptStaffDriveIntent = "staff_drive_intent"
+	// PromptStaffLawIntent tells it about staff whose agent looks up the law
+	// (agents.Plan.StaffLawIntentRule).
+	PromptStaffLawIntent = "staff_law_intent"
 )
 
 var secondBrainTaskPrompts = []TaskPrompt{
@@ -75,5 +78,12 @@ VIẾT ĐỂ TÌM LẠI ĐƯỢC
 		Title:        "Tìm trong kho Google Drive: nhận ra câu hỏi về công ty",
 		Description:  "Nối vào bộ phân loại tin 1:1 trên Zalo OA khi người nhắn là nhân viên và Agent nội bộ của kênh được bật công cụ tìm trong kho Google Drive, để câu hỏi về công ty tới được bot thay vì bị trả lời là ngoài phạm vi.",
 		Instructions: `Người gửi là nhân viên, và bot tra được "second brain", kho ghi chú nội bộ của công ty. Câu hỏi về chính công ty là IN_SCOPE, kể cả khi không nhắc tới sản phẩm hay đơn hàng và chưa rõ bot có câu trả lời: cơ cấu, phòng ban, ai phụ trách việc gì, quy định, quy trình, chính sách, hướng dẫn nội bộ. Việc rõ ràng không liên quan tới công ty vẫn là OUT_OF_SCOPE.`,
+	},
+	{
+		Key:          PromptStaffLawIntent,
+		Group:        "knowledge",
+		Title:        "Tra cứu pháp luật: nhận ra câu hỏi về luật",
+		Description:  "Nối vào bộ phân loại tin 1:1 trên Zalo OA khi người nhắn là nhân viên và Agent nội bộ của kênh được bật công cụ tra cứu pháp luật, để câu hỏi về luật tới được bot thay vì bị trả lời là ngoài phạm vi.",
+		Instructions: `Người gửi là nhân viên, và bot tra được kho văn bản pháp luật Việt Nam. Câu hỏi về pháp luật là IN_SCOPE, kể cả khi không nhắc tới sản phẩm, đơn hàng hay công ty: luật, nghị định, thông tư, thuế, hóa đơn, kế toán, lao động, bảo hiểm, hợp đồng, xử phạt, thủ tục hành chính, hiệu lực của một văn bản.`,
 	},
 }

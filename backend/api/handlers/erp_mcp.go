@@ -292,6 +292,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, askSearchDrive(visibleSecondBrainMCPTools(agentType, turn), len(staffDrive) > 0)...)
 		listed = append(listed, visibleAppReadMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleChartMCPTools(turn)...)
+		listed = append(listed, visibleLawMCPTools(tenantID, agentType, turn)...)
 		listed = append(listed, staffDrive...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
@@ -392,6 +393,10 @@ func ERPMCP(c *gin.Context) {
 		// open to all of them.
 		if params.Name == agents.ToolSearchDrive && staffDriveTurn(tenantID, agentType, turn.permissions) {
 			reply(handleStaffDriveTool(c.Request.Context(), tenantID, turn.permissions, params.Arguments))
+			return
+		}
+		if params.Name == agents.ToolSearchLaw {
+			reply(handleLawTool(c.Request.Context(), tenantID, agentType, turn, params.Arguments))
 			return
 		}
 		if params.Name == agents.ToolMessageCustomer {

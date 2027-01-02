@@ -129,6 +129,7 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 	surfaces["staff-drive"] = toolTextsOf(staffDrive)
 	surfaces["second-brain/app"] = toolTextsOf(secondBrainTools(false))
 	surfaces["app-read"] = toolTextsOf([]erpMCPTool{appReadMCPTool(appReadModules())})
+	surfaces["law"] = toolTextsOf([]erpMCPTool{lawMCPTool()})
 	surfaces["chart"] = toolTextsOf([]erpMCPTool{chartMCPTool()})
 	surfaces["sepay"] = toolTextsOfSpecs(append(sepay.Tools(texts), agents.SePayReportToolSpec(texts)))
 
@@ -144,7 +145,7 @@ func toolTextSurfaces(t *testing.T, tenant string) map[string][]toolText {
 
 	erp := erpMCPListedTools(tenant, agents.TierPrivate, false, false)
 	erp = append(erp, agentMemoryMCPTools()...)
-	erp = append(erp, appReadMCPTool(appReadModules()), chartMCPTool())
+	erp = append(erp, appReadMCPTool(appReadModules()), chartMCPTool(), lawMCPTool())
 	chat := &appChatTools{erp: toolTextServer{toolTextSpecs(wordTools(texts, erp))}, person: workspacePerson{tenantID: tenant},
 		scope: engine.GroupPermissionContext{TenantID: tenant, AgentTools: everyTool}}
 	chat.person.role = "owner"

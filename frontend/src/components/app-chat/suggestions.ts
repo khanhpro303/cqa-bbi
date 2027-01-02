@@ -17,6 +17,7 @@ const SUGGESTIONS: Suggestion[] = [
   { key: 'apc_ask_jobs', tool: 'cqa_list_jobs', pages: ['jobs', 'notifications', 'activity-logs'] },
   { key: 'apc_ask_knowledge', tool: ['search_knowledge', 'search_drive'], pages: ['knowledge'] },
   { key: 'apc_ask_train', tool: 'second_brain_draft', pages: ['knowledge'] },
+  { key: 'apc_ask_law', tool: 'search_law', pages: ['knowledge'] },
   { key: 'apc_ask_give_work', tool: 'internal_work_plan', pages: ['users', 'sales-missions'] },
   { key: 'apc_ask_assistants', tool: 'my_assistant_work', pages: ['my-assistants', 'ai-agents'] },
   { key: 'apc_ask_incoming', tool: 'lookup_incoming_stock', pages: ['recommendations'] },

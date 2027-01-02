@@ -458,6 +458,8 @@ export default {
   ag_tool_help_second_brain_save: 'Only on Zalo: writes the draft to Google Drive once the same person sends LƯU with its code, then updates INDEX and LOG. It also drops a waiting draft when that person says not to save it.',
   ag_tool_search_web: 'Search the web',
   ag_tool_help_search_web: 'The agent searches the web and reads public pages it found or links it was given, and cites them. Not after reading customer data or app figures. The owner turns this on in AI Engines, Web · Firecrawl.',
+  ag_tool_search_law: 'Look up the law',
+  ag_tool_help_search_law: 'Searches the store of Vietnamese law and answers with the document number, article, clause and whether it is in force. Works in staff’s own Zalo chats and on given tasks; Ask CQA has it built in. Not for customers or groups. The server must be connected to the store.',
   ag_tool_read_file: 'Read task files',
   ag_tool_help_read_file: 'A personal assistant reads the files sent with its task and those made in it. Ask CQA reads the files sent in the chat. An AI model looks at pictures and scans and copies them out. Always on, never ticked.',
   ag_tool_read_agent_playbook: 'Read business guides',

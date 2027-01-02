@@ -73,6 +73,8 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	served[appRead], listed[appRead] = true, false
 	// And the one that draws in the in-app chat.
 	served[chartMCPTool().Name], listed[chartMCPTool().Name] = true, false
+	// Vietnamese law, ticked on a staff agent.
+	served[lawMCPTool().Name], listed[lawMCPTool().Name] = true, true
 	for _, tool := range dongNghiepMCPTools() {
 		served[tool.Name] = true
 		// The configuration catalog includes the workflows that use a
@@ -227,7 +229,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		if tool.Group == agents.ToolGroupTeamwork || tool.TasksOnly {
 			continue // Requires a signed run of an agent task.
 		}
-		if tool.Name == agents.ToolEmailCustomer || tool.Name == agents.ToolSearchDrive {
+		if tool.Name == agents.ToolEmailCustomer || tool.Name == agents.ToolSearchDrive || tool.Name == agents.ToolSearchLaw {
 			continue // Requires a verified staff turn of an agent it is ticked on.
 		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&

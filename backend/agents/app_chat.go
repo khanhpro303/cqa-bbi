@@ -194,6 +194,8 @@ var appChatRules = map[string]AppChatRule{
 	// Only while the owner lets this chat use the web
 	// (handlers.appChatToolNames), and as AppChatKeepsWeb says.
 	ToolSearchWeb: appRead(),
+	// Only while the server has the store of law (handlers.appChatToolNames).
+	ToolSearchLaw: appRead(),
 
 	ToolSaveMyAssistantSchedule: appNo("Đặt lịch ở trang Trợ lý của tôi, hoặc nhắn bot trên Zalo."),
 }
@@ -203,7 +205,7 @@ var appChatRules = map[string]AppChatRule{
 // a new one too, closes the web to its chat for good.
 var appChatWebTools = []string{
 	"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-	"search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook, ToolReadFile, ToolSearchWeb, ToolDrawChart,
+	"search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook, ToolReadFile, ToolSearchWeb, ToolSearchLaw, ToolDrawChart,
 	ToolSecondBrainRead, ToolSecondBrainDraft,
 	// They write what the member asked for, and read nothing back.
 	ToolSaveMyAssistant, ToolMyAssistantWork, ToolGiveAgentWork,

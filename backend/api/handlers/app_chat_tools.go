@@ -31,6 +31,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/legalrag"
 	"github.com/vietbui/chat-quality-agent/mcp"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 )
@@ -89,6 +90,9 @@ func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine
 	return slices.DeleteFunc(names, func(name string) bool {
 		if name == agents.ToolSearchWeb {
 			return !web
+		}
+		if name == agents.ToolSearchLaw {
+			return !legalrag.Configured()
 		}
 		if name == agents.ToolSearchDrive || agents.IsSecondBrainTool(name) {
 			return drive == nil || !drive.Enabled

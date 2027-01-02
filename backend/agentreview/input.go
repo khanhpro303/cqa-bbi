@@ -7,6 +7,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/legalrag"
 )
 
 // What the AI reads, in characters. The shares keep a review of ten long
@@ -233,7 +234,8 @@ func describeTools(tenantID string) []toolInput {
 	}
 	out := []toolInput{}
 	for _, t := range agents.Catalog() {
-		if t.Hidden {
+		// No advice to tick what this server cannot serve.
+		if t.Hidden || t.Name == agents.ToolSearchLaw && !legalrag.Configured() {
 			continue
 		}
 		text := public[t.Name]

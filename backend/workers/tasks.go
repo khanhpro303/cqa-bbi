@@ -2355,6 +2355,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		} else {
 			senderRule := agentPlan.StaffDriveIntentRule(matchedChannel.TenantID,
 				agents.SecondBrainIntentRule(matchedChannel.TenantID, agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), secondBrain))
+			senderRule = agentPlan.StaffLawIntentRule(matchedChannel.TenantID, senderRule)
 			if turnTier == agents.TierPrivate {
 				senderRule = engine.StaffSenderIntentRule(matchedChannel.TenantID, senderRule)
 			}

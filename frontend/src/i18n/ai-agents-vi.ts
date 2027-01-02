@@ -458,6 +458,8 @@ export default {
   ag_tool_help_second_brain_save: 'Chỉ có trên Zalo: ghi bản đã soạn lên Google Drive khi chính người đó nhắn LƯU kèm mã, rồi cập nhật INDEX và LOG. Cũng bỏ bản đang chờ khi người đó nói không lưu nữa.',
   ag_tool_search_web: 'Tìm trên web',
   ag_tool_help_search_web: 'Agent tìm, đọc web công khai, kèm link. Chỉ mở trang tìm được hoặc link người giao gửi. Đã đọc dữ liệu khách hàng hoặc số liệu trong app thì không ra web nữa. Chủ tài khoản bật ở AI Engines, Đọc web · Firecrawl.',
+  ag_tool_search_law: 'Tra cứu pháp luật',
+  ag_tool_help_search_law: 'Tra văn bản pháp luật Việt Nam, trả lời kèm số hiệu, điều, khoản, hiệu lực. Chạy khi nhân viên chat Zalo riêng và khi giao việc; Hỏi CQA có sẵn. Khách và nhóm không dùng được. Cần máy chủ đã nối kho luật.',
   ag_tool_read_file: 'Đọc file của việc',
   ag_tool_help_read_file: 'Trợ lý riêng đọc file người giao gửi kèm và file đã tạo trong cùng việc. Hỏi CQA đọc file gửi trong cuộc chat. Ảnh và bản scan do model AI nhìn rồi chép lại. Tự có, không cần chọn.',
   ag_tool_read_agent_playbook: 'Đọc hướng dẫn nghiệp vụ',

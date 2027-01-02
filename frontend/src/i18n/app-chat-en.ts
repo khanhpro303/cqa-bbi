@@ -594,6 +594,7 @@ export default {
   apc_ask_my_work: 'What is due for me today?',
   apc_ask_give_work: 'Hand a task to a colleague',
   apc_ask_knowledge: 'Search the company documents',
+  apc_ask_law: 'Look up a legal rule',
   apc_ask_train: 'Add knowledge to the second brain',
   apc_ask_assistants: 'What are my own assistants doing?',
   // Suggestions that lack a code, a name or what to write: the beginning, for the person to finish
@@ -603,6 +604,7 @@ export default {
   apc_begin_shipment: 'Track shipment ',
   apc_begin_give_work: 'Hand a task to ',
   apc_begin_knowledge: 'Search the company documents about ',
+  apc_begin_law: 'Look up the law on ',
   apc_begin_train: 'Add to the second brain: ',
 
   // Charts in an answer

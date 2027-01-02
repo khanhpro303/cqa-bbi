@@ -19,6 +19,7 @@
 - **Tìm trong kho Google Drive**: xem mục [Kho Google Drive](#kho-google-drive).
 - **Train second brain**: xem mục [Train second brain](#train-second-brain).
 - **Tra web**: xem mục [Tra web](#tra-web).
+- **Tra cứu pháp luật**: hỏi về luật, thuế, hóa đơn, lao động..., trợ lý trả lời kèm số hiệu, điều, khoản. Có sẵn khi máy chủ đã nối kho luật, xem [Tra cứu pháp luật](./legal-search.md).
 - **Gõ @** để giao việc cho một agent: xem mục [Giao việc cho agent](#giao-viec-cho-agent).
 - **Mở luồng cạnh một hội thoại khách** ở trang **Tin nhắn**: xem [Nhờ agent ngay cạnh hội thoại](/usage/messages#luong-tro-ly).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#bieu-đo) bên dưới.
@@ -164,6 +165,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu chatbot | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Kho Google Drive | Mọi thành viên, khi đã nối thư mục; chỉ những ghi chú người đó được đọc, xem [Ai được đọc](./drive-knowledge.md#ai-đuoc-đoc) |
+| Tra cứu pháp luật | Mọi thành viên, khi máy chủ đã nối kho luật; xem [Tra cứu pháp luật](./legal-search.md) |
 | Train second brain | Sửa Train second brain, do Owner cấp cho từng người; xem [Train second brain](#train-second-brain) |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Nói thay vì gõ | Mọi thành viên dùng được chat này; qua Telegram thì theo quyền Hỏi CQA qua Telegram |

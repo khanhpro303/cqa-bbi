@@ -131,6 +131,9 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolSecondBrainRead, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
 	{Name: ToolSecondBrainDraft, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat, ComesAppChat}},
 	{Name: ToolSecondBrainSave, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Comes: []string{ComesStaffChat}},
+	// Vietnamese law, from the company's own store (package legalrag), for
+	// staff: on a task, in the in-app chat and in their own Zalo chats.
+	{Name: ToolSearchLaw, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true},
 	// The web, through the company's Firecrawl account, when its owner lets
 	// tasks use it.
 	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Tasks: true, TasksOnly: true},
@@ -272,6 +275,7 @@ const (
 	ToolReadFile      = "read_file"
 	ToolSearchDrive   = "search_drive"
 	ToolSearchWeb     = "search_web"
+	ToolSearchLaw     = "search_law"
 	ToolPastWork      = "past_work"
 	// The company's vault of notes, trained by chat.
 	ToolSecondBrainRead  = "second_brain_read"
@@ -408,8 +412,9 @@ var ToolPermission = map[string][]string{
 	ToolSecondBrainRead:  {"second_brain"},
 	ToolSecondBrainDraft: {"second_brain"},
 	ToolSecondBrainSave:  {"second_brain"},
-	// Anybody can read the web.
+	// Anybody can read the web, and the law.
 	ToolSearchWeb: nil,
+	ToolSearchLaw: nil,
 	// They answer with customers' codes and names (a code of several accounts
 	// lists them), which the app shows on its CRM pages.
 	ToolLookupOrder:    {"orders", "crm"},

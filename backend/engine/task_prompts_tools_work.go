@@ -46,6 +46,7 @@ const (
 	PromptToolSearchDriveZalo   = "tool_search_drive_zalo"
 	PromptToolSearchWeb         = "tool_search_web"
 	PromptToolSearchWebApp      = "tool_search_web_app"
+	PromptToolSearchLaw         = "tool_search_law"
 	PromptToolPastWork          = "tool_past_work"
 	PromptToolProposeOrder      = "tool_propose_order"
 	PromptToolProposeCase       = "tool_propose_complaint"
@@ -351,6 +352,13 @@ var workToolPrompts = []TaskPrompt{
 		fixedText("doc_trang", "Cách đọc cả trang", toolWebPage),
 		fixedText("bao_mat", "Quy tắc không đưa dữ liệu công ty ra ngoài", "query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file, ghi chú nội bộ. Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: cuộc chat đã đọc dữ liệu khách hàng thì không ra web được nữa."),
 		fixedText("gioi_han", "Số lần tìm và đọc", "Mỗi câu trả lời chỉ được tìm và đọc tổng cộng 6 lần."),
+	),
+	toolText(PromptToolSearchLaw, "search_law", "Tra cứu pháp luật",
+		"Khi nhân viên hỏi về luật, ở Hỏi CQA, chat Zalo riêng với Agent nội bộ được bật công cụ này, hoặc việc được giao: tra kho văn bản pháp luật.",
+		`Tra kho văn bản pháp luật Việt Nam (luật, nghị định, thông tư...: thuế, hóa đơn, kế toán, lao động, bảo hiểm, doanh nghiệp, xử phạt...). Hỏi về quy định của nhà nước thì tra ở đây trước, không trả lời bằng trí nhớ, và chỉ tìm trên web khi kho chưa có; quy định riêng của công ty thì dùng công cụ khác. {ket_qua} Đoạn nhắc tới điều khác, văn bản khác hoặc chưa đủ ý thì {tra_tiep}. Chỉ kết luận từ các đoạn tìm được và ghi số hiệu, điều, khoản cho từng ý. Câu trả lời phụ thuộc điều kiện (thời điểm, loại hình, mức doanh thu...) mà người hỏi chưa nói thì nêu từng trường hợp. Không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. Việc hệ trọng thì nhắc kiểm tra lại văn bản gốc hoặc hỏi người phụ trách pháp lý, kế toán. {bao_mat}`,
+		fixedText("ket_qua", "Kết quả của một lần tra và dấu hiệu văn bản hết hiệu lực", "Kết quả là tối đa 8 đoạn gần nghĩa nhất, chưa chắc có câu trả lời: so_hieu, ten, dieu, khoan, tinh_trang, hieu_luc_tu. Có luu_y thì phải theo và nói lại cho người hỏi; văn bản hết hiệu lực chỉ dùng cho thời gian nó còn hiệu lực. bi_cat: đoạn chỉ có phần đầu. kho là ngày cập nhật của kho, nói ra khi có kho_cu hoặc khi người hỏi cần quy định mới nhất."),
+		fixedText("tra_tiep", "Cách đọc tiếp một văn bản", "gọi lại với document là số hiệu văn bản, thêm article, clause nếu biết; xem dieu, khoan của đoạn trả về, không có đúng điều đó thì công cụ trả đoạn khác của văn bản"),
+		fixedText("bao_mat", "Quy tắc không đưa dữ liệu công ty ra ngoài", "query được gửi tới dịch vụ AI bên ngoài để tìm theo nghĩa: không đưa vào đó tên, số điện thoại, công nợ của khách hay nội dung file."),
 	),
 	toolText(PromptToolPastWork, "past_work", "Xem lại việc cũ",
 		toolForTasks+"xem lại việc đã làm cho chủ.",
