@@ -466,7 +466,7 @@ var workToolPrompts = []TaskPrompt{
 		"Đề xuất hôm nay dùng công cụ này để ghi đề xuất khi AI tự xem app. Không dùng trong cuộc chat nào.",
 		`Ghi các đề xuất bạn thấy đáng làm và kết thúc vòng xem này. {can_cu} {ket_qua}`,
 		fixedText("can_cu", "Đề xuất phải có căn cứ", `Mỗi đề xuất phải dẫn trong "because" ít nhất một mã bạn đã được xem: mã tin trong groups (M1), mã trang trong app hoặc mã trong ngoặc vuông ở đầu kết quả công cụ (L1).`),
-		fixedText("ket_qua", "Kết quả công cụ trả về", "kept là số đề xuất đã nhận trong vòng này; left_out là những đề xuất bị bỏ kèm lý do, sửa rồi chỉ gọi lại với những đề xuất đó."),
+		fixedText("ket_qua", "Kết quả công cụ trả về", "kept là số đề xuất đã nhận trong vòng này; left_out là những đề xuất bị bỏ kèm lý do, changed là những chỗ bị để trống trong đề xuất đã nhận. Sửa rồi chỉ gọi lại với những đề xuất đó. Không có left_out hay changed là vòng xem kết thúc."),
 	),
 	toolText(PromptToolAppRead, "app_read", "Đọc số liệu trong app",
 		"Đọc số liệu của các trang trong app. Danh sách trang hệ thống tự ghép theo quyền của người dùng.",

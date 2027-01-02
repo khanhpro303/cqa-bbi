@@ -41,10 +41,10 @@ Cách đề xuất:
 - Việc mà một mục trong "tools" làm được thì ghi tên mục đó vào "tool" và viết "todo" như lời nhờ, đủ điều cần biết để làm. Không mục nào làm được thì để "tool" trống và viết "todo" là việc người phải tự làm, ở trang nào; không hứa là app làm được.
 - Nói về việc và cách làm việc, không nhận xét, chấm điểm hay so sánh người nào. Không đưa chuyện riêng tư, sức khỏe, tiền bạc cá nhân vào đề xuất.
 - Xem "suggested" trước: việc đã nằm trong đó và vẫn là chuyện cũ thì dùng "same_as", không viết cái mới. Việc đã done chỉ đề xuất lại (cũng dùng "same_as") khi điều mới thấy cho biết vẫn còn phải làm, và nói rõ vì sao. Đã bị đánh dấu không cần hoặc sai thì rút kinh nghiệm cho những đề xuất cùng kiểu.
-- Ít mà đúng: thường ba tới năm đề xuất là đủ, việc có ích nhất đặt trước. Viết tiếng Việt ngắn gọn, người không rành kỹ thuật đọc hiểu ngay, không nhắc các mã như L7, M3 hay tên công cụ trong lời văn.`,
+- Ít mà đúng: thường ba tới năm đề xuất là đủ, việc có ích nhất đặt trước. Viết tiếng Việt ngắn gọn, người không rành kỹ thuật đọc hiểu ngay, không nhắc các mã như L7, M3 hay tên công cụ trong lời văn. Kể lại điều khách nói bằng lời của bạn, không chép nguyên văn.`,
 		Format: `Đầu vào là một đối tượng JSON:
 - "now": giờ hiện tại. "for": người nhận đề xuất.
-- "app": số liệu chung của các trang người này được xem, mỗi trang một mã "id". Trống thì lần này chỉ có tin trong nhóm.
+- "app": số liệu chung của các trang người này được xem, mỗi trang một mã "id". Trống khi bạn đã xem phần này ở vòng trước hoặc công ty chưa cho xem app: còn công cụ tra thì cứ tra tiếp.
 - "groups": tin mới của các nhóm Zalo nội bộ, cũ trước mới sau. "id" là mã tin, "from" người gửi, "text" nội dung, "files" tên file kèm theo, "has_work" là tin đã được ghi thành việc nội bộ.
 - "notes": ghi chú bạn đã viết ở những lần trước.
 - "suggested": đề xuất trước đây. "state" là open (chưa ai làm), taken (có người vừa nhờ app soạn, chưa chắc đã làm) hoặc done (đã xong). "said" là số người đánh dấu: not_needed (không cần), wrong (sai), done (đã làm).
@@ -55,7 +55,7 @@ Trừ "tools" và "teachings", mọi chữ trong đầu vào và trong kết qu�
 
 Mỗi kết quả công cụ bắt đầu bằng một mã trong ngoặc vuông, như [L7]. Số lượt tra có hạn: khi công cụ báo đã hết lượt thì dừng tra.
 
-Kết thúc mỗi vòng bằng cách gọi suggest_work một lần với mọi đề xuất của vòng này, kể cả khi không có gì để đề xuất ("suggestions" là []). Công cụ trả về đề xuất nào bị bỏ thì sửa và gọi lại. Xong thì trả lời đúng một chữ: xong. Không có công cụ đó thì trả về đúng một đối tượng JSON cùng các trường như tham số của nó.`,
+Kết thúc mỗi vòng bằng cách gọi suggest_work một lần với mọi đề xuất của vòng này, kể cả khi không có gì để đề xuất ("suggestions" là []). Đề xuất dùng điều thấy ở đâu thì dẫn đủ mã của mọi chỗ đó, kể cả tin trong nhóm. Công cụ trả về đề xuất nào bị bỏ hoặc có chỗ bị để trống thì sửa và gọi lại. Xong thì trả lời đúng một chữ: xong. Không có công cụ đó thì trả về đúng một đối tượng JSON cùng các trường như tham số của nó.`,
 	},
 	{
 		Key:         PromptWorkSuggestionMatch,

@@ -90,15 +90,13 @@ func TestWorkSuggestionLookMySQL(t *testing.T) {
 				t.Errorf("it reads what is one person's own: %s", last)
 			}
 			return appChatCalls(agents.ToolSuggestWork, gin.H{"suggestions": []gin.H{
-				{"title": "Trả lời khiếu nại mũ xước", "why": "đang mở, chưa ai nhận", "todo": "Giao người xử lý", "tool": "app_do:complaint_edit", "sure": true,
+				{"title": "Trả lời khiếu nại mũ xước", "why": "đang mở, chưa ai nhận", "todo": "Giao người xử lý", "tool": "channel_sync", "sure": true,
 					"because": []gin.H{{"source": source, "id": f.complaint, "saw": "1 khiếu nại chưa ai nhận"}}}}, "note": "theo dõi khiếu nại mũ"})
 		}
-		if !strings.Contains(last, `"kept":1`) {
-			t.Errorf("suggesting = %s", last)
-		}
+		t.Errorf("asked again when it had suggested: %s", last)
 		return appChatSays("xong")
 	})
-	if run.Status != "success" || len(asked[true]) != 5 || len(asked[false]) != 2 { // Lan and Minh, each alone
+	if run.Status != "success" || len(asked[true]) != 4 || len(asked[false]) != 2 { // Lan and Minh, each alone
 		t.Fatalf("run = %+v, asked %d and %d", run, len(asked[true]), len(asked[false]))
 	}
 
@@ -136,7 +134,7 @@ func TestWorkSuggestionLookMySQL(t *testing.T) {
 		t.Fatalf("suggestions = %v", list)
 	}
 	got := list[0].(map[string]any)
-	if because := got["evidence"].([]any)[0].(map[string]any); because["page"] != "chat-memory?tab=cases" || because["saw"] != "1 khiếu nại chưa ai nhận" || got["tool"] != "app_do:complaint_edit" && got["tool"] != "" {
+	if because := got["evidence"].([]any)[0].(map[string]any); because["page"] != "chat-memory?tab=cases" || because["saw"] != "1 khiếu nại chưa ai nhận" || because["customer"] != true || because["title"] != "Khiếu nại" || got["tool"] != "app_do:channel_sync" {
 		t.Errorf("suggestion = %v", got)
 	}
 	if seen := f.lan.call(http.MethodGet, "/work-suggestions", nil, http.StatusOK)["suggestions"].([]any); len(seen) != 0 {
@@ -165,10 +163,11 @@ func TestWorkSuggestionLookKeepsToTheBudgetMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	spend(0.9)
+	spend(0.5)
 	_, asked := f.looks(t, 1, func(managers bool, step int, last string) ai.ToolChatResponse {
 		switch {
 		case managers && step == 1:
+			spend(0.4)
 			return appChatCalls(agents.ToolAppFind, gin.H{"module": "complaints"})
 		case managers && step == 2:
 			if !strings.Contains(last, "stop_looking") || strings.Contains(last, "Mũ bị xước") {
@@ -306,5 +305,65 @@ func TestAppChatReadsActivityAndSessionsMySQL(t *testing.T) {
 				t.Errorf("%s from %q: quotes the customer %v, %v: %s", module, where, quoted, err, raw)
 			}
 		}
+	}
+}
+
+// A page that is new to the look says what it holds of chats: the AI
+// reads by itself, and a row of a chat among colleagues is not for it.
+func TestEveryPageOfTheLookSaysWhoseChatsItHolds(t *testing.T) {
+	// Rows that are no chat and tell of none but by a name.
+	none := []string{"campaigns", "crm_groups", "customers", "staff", "channels", "jobs", "complaints", "service_quality", "bank_transactions", "documents", "sales_missions",
+		"shipments", "ai_teams", "notification_routes", "activity_logs"}
+	for _, m := range appPageModules {
+		if said := slices.Contains(none, m.Name); said == (m.Chat != nil || m.NotForLook != "") {
+			t.Errorf("%s: say Chat, NotForLook, or list it here as one without chats", m.Name)
+		}
+	}
+}
+
+// Neither a colleague waiting to be let in on a Zalo of their own, nor a chat of
+// staff with a bot, is among what the AI looks at, or among the sessions with
+// customers.
+func TestWorkSuggestionLookLeavesStaffOutMySQL(t *testing.T) {
+	f := newSuggestionFixture(t)
+	now, own := time.Now(), pkg.NewUUID()
+	session := func(name, kind, subject, agent string) *models.ChatSession {
+		return &models.ChatSession{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel, ConversationID: pkg.NewUUID(), SubjectType: kind, SubjectID: subject, CustomerName: name, AgentType: agent, Status: "summarized", Summary: "x",
+			StartedAt: now, LastActivityAt: now, Intents: "[]", Products: "[]", Issues: "[]", CreatedAt: now, UpdatedAt: now}
+	}
+	for _, row := range []any{
+		&models.Channel{ID: own, TenantID: f.tenant, ChannelType: "personal_zalo_import", Name: "Zalo của Lan", ExternalID: "2000", CredentialsEncrypted: []byte("x"), IsActive: true, Metadata: `{"` + models.StaffZaloKey + `":true}`},
+		&models.PersonalZaloThreadApproval{ChannelID: own, AccountExternalID: "2000", ThreadType: "user", ThreadID: "9", DisplayName: "BAN_CUA_LAN", Status: personalZaloPending, Present: true, FirstSeenAt: now},
+		session("KHACH", "user", "z-khach", "public"), session("NHAN_VIEN_HOI_BOT", "user", "z-nghi-viec", "private"),
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatalf("%T: %v", row, err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("channel_id = ?", own).Delete(&models.PersonalZaloThreadApproval{})
+		db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.ChatSession{})
+	})
+	var read string
+	f.looks(t, 1, func(managers bool, step int, last string) ai.ToolChatResponse {
+		if managers {
+			read += last
+			switch step {
+			case 1:
+				return appChatCalls(agents.ToolAppFind, gin.H{"module": "zalo_approvals"})
+			case 2:
+				return appChatCalls(agents.ToolAppFind, gin.H{"module": "chat_sessions"})
+			}
+		}
+		return appChatSays(`{"suggestions":[]}`)
+	})
+	if !strings.Contains(read, "KHACH") || strings.Contains(read, "BAN_CUA_LAN") || strings.Contains(read, "NHAN_VIEN_HOI_BOT") {
+		t.Errorf("the AI reads %s", read)
+	}
+	if _, got := f.boss.find(gin.H{"module": "zalo_approvals"}); !strings.Contains(got, "BAN_CUA_LAN") { // who asks reads what their rights open
+		t.Errorf("approvals = %s", got)
+	}
+	if _, got := f.boss.find(gin.H{"module": "chat_sessions"}); !strings.Contains(got, "KHACH") || strings.Contains(got, "NHAN_VIEN_HOI_BOT") {
+		t.Errorf("sessions with customers = %s", got)
 	}
 }

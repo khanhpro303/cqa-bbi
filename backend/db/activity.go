@@ -74,10 +74,12 @@ func ActivityUses(tx *gorm.DB, tenantID, action string, since time.Time, zone *t
 	return uses, err
 }
 
-// ActivityThings lists what one action was done to since a time.
+// ActivityThings lists what one action was done to since a time. What people did
+// about themselves, such as signing in, has nothing to list: the thing would say
+// who did it.
 func ActivityThings(tx *gorm.DB, tenantID, action string, since time.Time, zone *time.Location) ([]ActivityThing, error) {
 	things, shift := []ActivityThing{}, zoneShift(zone)
-	err := activityOf(tx, tenantID, since).Where("action = ?", action).
+	err := activityOf(tx, tenantID, since).Where("action = ? AND COALESCE(resource_id, '') <> user_id", action).
 		Select(`COALESCE(resource_type, '') AS resource_type, COALESCE(resource_id, '') AS resource_id, COUNT(*) AS times, COUNT(DISTINCT user_id) AS people,
 			COUNT(DISTINCT DATE(created_at + INTERVAL ? SECOND)) AS days, MIN(HOUR(created_at + INTERVAL ? SECOND)) AS from_hour,
 			MAX(HOUR(created_at + INTERVAL ? SECOND)) AS to_hour, MAX(created_at) AS last_at`, shift, shift, shift).

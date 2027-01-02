@@ -201,7 +201,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
 | Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach), gửi ngay hoặc [hẹn giờ](#hen-gio-gui-khach), đổi giờ và hủy tin đã hẹn (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
 | Đề xuất hôm nay | Xem đề xuất kèm chỗ AI đã thấy; đánh dấu đã làm, bỏ qua, đề xuất sai, mở lại; cho AI xem app ngay (Owner, Admin) |
-| Nhật ký hoạt động | Thao tác nào làm bao nhiêu lần, mấy người, mấy ngày, trên mục nào; không có tên người và chi tiết (cần Xem Nhật ký) |
+| Nhật ký hệ thống | Thao tác nào làm bao nhiêu lần, mấy người, mấy ngày, trên mục nào; không có tên người và chi tiết (cần Xem Nhật ký) |
 | Phiên chat của khách với bot | Tóm tắt, kết quả, ý định và vấn đề AI ghi sau mỗi phiên (cần Xem Hội thoại) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |

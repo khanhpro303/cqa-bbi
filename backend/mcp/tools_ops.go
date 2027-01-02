@@ -249,8 +249,12 @@ func listChatSessions(ctx context.Context, by caller, args arguments) (any, erro
 		return nil, err
 	}
 	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 50)
-	query := db.DB.WithContext(ctx).Model(&models.ChatSession{}).Joins("LEFT JOIN channels ON channels.id = chat_sessions.channel_id").
-		Where("chat_sessions.tenant_id = ? AND chat_sessions.agent_type <> 'private' AND chat_sessions.last_activity_at >= ?", by.TenantID, since)
+	query, err := db.SessionsWithCustomers(db.DB.WithContext(ctx).Model(&models.ChatSession{}), by.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	query = query.Joins("LEFT JOIN channels ON channels.id = chat_sessions.channel_id").
+		Where("chat_sessions.tenant_id = ? AND chat_sessions.last_activity_at >= ?", by.TenantID, since)
 	if text := args.text("query"); text != "" {
 		query = query.Where("(chat_sessions.customer_name LIKE ? ESCAPE '!' OR chat_sessions.customer_code LIKE ? ESCAPE '!')", containing(text), containing(text))
 	}

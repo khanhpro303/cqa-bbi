@@ -15,7 +15,7 @@
         <span class="suggestion__words">
           <strong>{{ s.title }}</strong>
           <small>
-            <span v-if="s.sources.length" :title="s.sources.join(', ')"><img v-if="logo" :src="logo" alt="" width="14" height="14" />{{ someOf(s.sources) }}</span>
+            <span v-if="s.sources?.length" :title="s.sources.join(', ')"><img v-if="logo" :src="logo" alt="" width="14" height="14" /><ProviderText :text="someOf(s.sources)" /></span>
             <span v-if="s.at" :class="{ 'cqa-state is-warning': s.past && !shut }">{{ t(s.past ? 'wsug_past' : 'wsug_at', { when: dayAndTime(s.at, locale) }) }}</span>
             <span v-if="shut">{{ outcome }}</span>
             <template v-else>
@@ -39,7 +39,7 @@
           <ul :aria-label="t('wsug_because')">
             <li v-for="(e, at) in s.evidence" :key="e.message_id ?? at" data-testid="suggestion-evidence">
               <div class="suggestion__where">
-                <component :is="canOpen(e) ? 'button' : 'span'" :type="canOpen(e) ? 'button' : undefined" @click="canOpen(e) && emit('go', `/${store.tenantId}/${e.page}`)"><img v-if="e.channel_type && channelLogoUrl(e.channel_type)" :src="channelLogoUrl(e.channel_type)" alt="" width="14" height="14" />{{ e.message_id ? e.group || e.channel : e.title }}<v-icon v-if="canOpen(e)" size="14" aria-hidden="true">mdi-arrow-top-right</v-icon></component>
+                <component :is="canOpen(e) ? 'button' : 'span'" :type="canOpen(e) ? 'button' : undefined" @click="canOpen(e) && emit('go', pathOf(e))"><img v-if="e.channel_type && channelLogoUrl(e.channel_type)" :src="channelLogoUrl(e.channel_type)" alt="" width="14" height="14" /><ProviderText :text="(e.message_id ? e.group || e.channel : e.title) ?? ''" /><v-icon v-if="canOpen(e)" size="14" aria-hidden="true">mdi-arrow-top-right</v-icon></component>
                 <span v-if="e.customer" class="cqa-pill is-quiet">{{ t('wsug_customer') }}</span>
               </div>
               <template v-if="e.message_id"><strong>{{ e.from }}</strong> <time v-if="e.at" :datetime="e.at">{{ dayAndTime(e.at, locale) }}</time><br />{{ e.text }}<template v-if="e.files?.length"> ({{ e.files.join(', ') }})</template></template>
@@ -64,6 +64,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import ProviderText from '../ProviderText.vue'
 import SmoothFold from '../agent-sessions/SmoothFold.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useWorkSuggestionsStore } from '../../stores/workSuggestions'
@@ -80,6 +82,7 @@ const emit = defineEmits<{ go: [path: string] }>()
 const { t, locale } = useI18n()
 const store = useWorkSuggestionsStore()
 const auth = useAuthStore()
+const router = useRouter()
 
 const more = ref(false)
 const starting = ref(false)
@@ -87,9 +90,15 @@ const gone = computed(() => store.leaving[props.s.id])
 const busy = computed(() => (starting.value ? 'start' : store.busy[props.s.id] ?? ''))
 const shut = computed(() => props.s.done || !!props.s.mark)
 const doable = computed(() => !shut.value && store.canDo(props.s))
-const logo = computed(() => channelLogoUrl(props.s.evidence.find(e => e.message_id)?.channel_type ?? ''))
-/** A page is shown to who may open it; a chat only to who may open chats. */
-const canOpen = (e: SuggestionEvidence) => !!e.page && (!e.message_id || auth.canView('messages'))
+/** Of the chat that is named first. */
+const logo = computed(() => channelLogoUrl(props.s.evidence[0]?.message_id ? props.s.evidence[0].channel_type : ''))
+const pathOf = (e: SuggestionEvidence) => `/${store.tenantId}/${e.page}`
+/** The page of a tool can ask for more than the tool does. */
+function canOpen(e: SuggestionEvidence): boolean {
+  if (!e.page) return false
+  const { perm, anyPerm } = router.resolve(pathOf(e)).meta as { perm?: string; anyPerm?: string[] }
+  return (!perm || auth.canView(perm)) && (!anyPerm || anyPerm.some(auth.canView))
+}
 const outcome = computed(() => props.s.done
   ? props.s.done_by ? t('wsug_done_by', { name: props.s.done_by }) : t('wsug_done_in_group')
   : t(`wsug_mark_${props.s.mark}`))
@@ -155,7 +164,7 @@ button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-o
   .suggestion__side { width: 40px; height: 44px; }
   .suggestion__side:last-of-type { margin-inline-end: 2px; }
   footer .v-btn, .suggestion__gone button { height: 40px; }
-  .suggestion__where > button { min-height: 36px; }
+  .suggestion__where > button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .suggestion, .suggestion__side .mdi-chevron-down { transition: none; } }
 </style>

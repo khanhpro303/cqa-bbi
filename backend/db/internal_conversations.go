@@ -184,6 +184,21 @@ func InternalConversations(tx *gorm.DB, tenantID string) ([]string, error) {
 	return chats.Conversations(tx, tenantID)
 }
 
+// SessionsWithCustomers keeps, of a query on chat_sessions, what a bot talked
+// about with customers: not a chat of staff with a bot of theirs, nor one in an
+// internal group.
+func SessionsWithCustomers(query *gorm.DB, tenantID string) (*gorm.DB, error) {
+	chats, err := LoadInternalChats(query, tenantID)
+	if err != nil {
+		return query, err
+	}
+	internal, err := chats.Conversations(query, tenantID)
+	if err != nil {
+		return query, err
+	}
+	return query.Where("chat_sessions.agent_type <> 'private' AND COALESCE(chat_sessions.conversation_id, '') NOT IN ?", append(internal, "-")), nil
+}
+
 // Conversations is InternalConversations of chats that are read already.
 func (c InternalChats) Conversations(tx *gorm.DB, tenantID string) ([]string, error) {
 	tx = tx.Session(&gorm.Session{NewDB: true})

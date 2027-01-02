@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -41,15 +42,17 @@ const (
 	lookReads = 14
 	// lookCalls is that with room for suggesting, and for doing it over.
 	lookCalls = lookReads + 8
-	// lookResult bounds what one tool gives: a round keeps all of them.
+	// lookResult bounds what one tool gives and lookText what all of them do: a
+	// round keeps every one, and sends them along with every call.
 	lookResult = 10_000
-	// lookLast is how long before its end, and lookShare how much of the day's
-	// budget from its end, a round stops to look and says what it has.
-	lookLast  = 75 * time.Second
-	lookShare = 0.85
+	lookText   = 80_000
+	// lookLast is how long before its end a round stops to look and says what it
+	// has.
+	lookLast = 75 * time.Second
 	// Of every page at the beginning.
 	glanceRows = "5"
 	glanceSize = 5_000
+	glanceLong = "too_long"
 )
 
 // workSuggestionExplore is worksuggest.Explore.
@@ -93,7 +96,7 @@ func (a *AppChatAPI) look(ctx context.Context, round worksuggest.Round, model na
 	}
 	usage := engine.AIUsageScope{Source: "job", AgentType: agents.TierPrivate}
 	// Every call is billed at once, so that the next one knows what is left.
-	model.Client = lookModel{ToolCaller: model.Client, provider: model.Provider, model: model.Model, tenantID: tenantID, usage: usage, budget: round.Budget}
+	model.Client = lookModel{ToolCaller: model.Client, provider: model.Provider, model: model.Model, tenantID: tenantID, usage: usage, budget: round.Budget, done: tools.done.Load}
 	agent := agents.AppChatAgent(tenantID, append(slices.Clone(tools.chat.scope.AgentTools), agents.ToolSuggestWork))
 	agent.Provider, agent.Model, agent.Options.MaxToolCalls = model.Provider, model.Model, lookCalls
 	for _, spec := range mcp.AppTools(models.UserTenant{Role: round.Person.Role, Permissions: round.Person.Permissions}, nil) {
@@ -107,9 +110,6 @@ func (a *AppChatAPI) look(ctx context.Context, round worksuggest.Round, model na
 		Agent: agent, Tier: agents.TierPrivate, SessionID: tools.chat.scope.TurnID, SenderID: round.Person.UserID,
 		Input: round.Input, SystemPrompt: round.System, PermissionToken: auth.PermissionToken, AgentToken: auth.AgentToken, Deadline: deadline,
 	})
-	if errors.Is(err, agents.ErrPermanent) {
-		err = fmt.Errorf("%w: %w", worksuggest.ErrNoAI, err)
-	}
 	return result.Text, err
 }
 
@@ -147,16 +147,21 @@ func lookPerson(p worksuggest.Person) workspacePerson {
 	return workspacePerson{agentTaskGrant: agentTaskGrant{role: p.Role, permissions: p.Permissions}, tenantID: p.TenantID, userID: p.UserID}
 }
 
-// lookModel is the model of a round: it answers while the day's budget lasts.
+// lookModel is the model of a round: it answers while the day's budget lasts,
+// and is not asked for a closing word once it has suggested.
 type lookModel struct {
 	ai.ToolCaller
 	provider, model string
 	tenantID        string
 	usage           engine.AIUsageScope
 	budget          func(ctx context.Context) (spent, budget float64, err error)
+	done            func() bool
 }
 
 func (m lookModel) ChatWithTools(ctx context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+	if m.done() {
+		return ai.ToolChatResponse{AIResponse: ai.AIResponse{Content: "xong"}, Message: ai.ToolChatMessage{Role: ai.RoleAssistant, Text: "xong"}}, nil
+	}
 	spent, budget, err := m.budget(ctx)
 	if err != nil {
 		return ai.ToolChatResponse{}, err
@@ -175,8 +180,10 @@ type lookTools struct {
 	chat  *appChatTools
 	round worksuggest.Round
 
-	mu    sync.Mutex
-	reads int
+	mu          sync.Mutex
+	reads, text int
+	// done: what it suggested is taken, and the round over.
+	done atomic.Bool
 }
 
 var _ native.ToolServer = (*lookTools)(nil)
@@ -207,13 +214,18 @@ func (l *lookTools) ListTools(ctx context.Context, tenantID string, auth native.
 				continue
 			}
 			spec = appPageFindTool(texts, modules)
-		case agents.ToolInternalWorkFind: // whose is "mine"? It looks for the managers together
-			spec.Parameters = withoutProperty(spec.Parameters, "mine")
+		case agents.ToolInternalWorkFind:
+			if l.together() {
+				spec.Parameters = withoutProperty(spec.Parameters, "mine")
+			}
 		}
 		out = append(out, spec)
 	}
 	return out, nil
 }
+
+// together: it looks for the managers, and nothing is one person's.
+func (l *lookTools) together() bool { return l.round.Person.Role == "admin" }
 
 // lookSuggestTool takes the suggestions: worksuggest.Round.Suggest reads them.
 func lookSuggestTool(texts engine.ToolTexts) ai.ToolSpec {
@@ -248,7 +260,8 @@ func lookSuggestTool(texts engine.ToolTexts) ai.ToolSpec {
 // CallTool takes the suggestions, or reads.
 func (l *lookTools) CallTool(ctx context.Context, tenantID string, auth native.Auth, name string, raw json.RawMessage) (native.ToolResult, error) {
 	if name == agents.ToolSuggestWork {
-		text, failed := l.round.Suggest(raw)
+		text, failed, done := l.round.Suggest(raw)
+		l.done.Store(done)
 		return native.ToolResult{Text: text, IsError: failed}, nil
 	}
 	if over, err := l.over(ctx); err != nil || over != "" {
@@ -268,6 +281,9 @@ func (l *lookTools) CallTool(ctx context.Context, tenantID string, auth native.A
 	if text := []rune(source.Text); len(text) > lookResult {
 		source.Text = string(text[:lookResult]) + "\n(còn nữa: lọc hẹp hơn để xem tiếp)"
 	}
+	l.mu.Lock()
+	l.text += len([]rune(source.Text))
+	l.mu.Unlock()
 	result.Text = "[" + l.round.Trail.Add(source) + "] " + source.Title + "\n" + source.Text
 	return result, nil
 }
@@ -276,16 +292,16 @@ func (l *lookTools) CallTool(ctx context.Context, tenantID string, auth native.A
 func (l *lookTools) over(ctx context.Context) (string, error) {
 	l.mu.Lock()
 	l.reads++
-	reads := l.reads
+	over := l.reads > lookReads || l.text > lookText
 	l.mu.Unlock()
-	if reads > lookReads {
+	if over {
 		return "Đã hết lượt tra của vòng này.", nil
 	}
 	if end, ok := ctx.Deadline(); ok && time.Until(end) < lookLast {
 		return "Sắp hết giờ của vòng này.", nil
 	}
 	spent, budget, err := l.round.Budget(ctx)
-	if err != nil || spent >= budget*lookShare {
+	if err != nil || spent >= budget*worksuggest.Near {
 		return "Sắp chạm mức chi của hôm nay.", err
 	}
 	return "", nil
@@ -295,7 +311,8 @@ func (l *lookTools) over(ctx context.Context) (string, error) {
 func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth, name string, args map[string]json.RawMessage) (worksuggest.Source, native.ToolResult, error) {
 	source := worksuggest.Source{Title: appChatToolWord(name)}
 	if mcp.IsAppTool(name) {
-		source.Title, source.Page = mcp.AppToolPage(name)
+		source.Title, source.Page, source.Customers = mcp.AppToolPage(name)
+		source.Title = appPageName(source.Page, source.Title)
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return source, native.ToolResult{}, err
@@ -324,16 +341,19 @@ func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth,
 		}
 		delete(body, "actions") // it presses nothing
 		if module, ok := findAppPageModule(fmt.Sprint(body["module"])); ok {
-			source.Title, source.Page = appChatWordOf(module.Name, "apc_m_"+module.Name), module.Page
+			source.Title, source.Page, source.Customers = appPageName(module.Page, module.Name), module.Page, module.Customers
 		}
 		return source, appChatResult(body, false), nil
 	case agents.ToolAppRead:
 		if m, ok := findAppReadModule(args["module"]); ok {
-			source.Title, source.Page = m.title, m.page
+			source.Title, source.Page = appPageName(m.page, m.title), m.page
 		}
 	case agents.ToolInternalWorkFind:
-		source.Title, source.Page = "Việc nội bộ", "chat-memory?tab=internal-work"
-		delete(args, "mine")
+		source.Page = "chat-memory?tab=internal-work"
+		source.Title = appPageName(source.Page, source.Title)
+		if l.together() {
+			delete(args, "mine")
+		}
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -344,6 +364,25 @@ func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth,
 		result, err = l.chat.erp.CallTool(ctx, tenantID, auth, name, raw)
 	}
 	return source, result, err
+}
+
+// appPageName is a page by the name people know it by, whichever tool read it:
+// as the in-app chat names it where it finds things, or reads its numbers.
+func appPageName(page, other string) string {
+	if page == "" {
+		return other
+	}
+	for _, m := range appPageModules {
+		if m.Page == page {
+			return appChatWordOf(other, "apc_m_"+m.Name)
+		}
+	}
+	for _, m := range appReadModules() {
+		if m.page == page {
+			return m.title
+		}
+	}
+	return other
 }
 
 func findAppReadModule(raw json.RawMessage) (appReadModule, bool) {
@@ -381,13 +420,16 @@ func workSuggestionGlance(ctx context.Context, p worksuggest.Person, trail *work
 		}
 		in.now = now
 		body, err := glanceAt(ctx, m, in)
+		if long := (*appReadRefusal)(nil); errors.As(err, &long) && long.code == glanceLong { // named, for it to open
+			body, err = json.Marshal(gin.H{"note": "Trang này dài: mở bằng app_read module=" + m.key})
+		}
 		if err != nil {
 			if refusal := (*appReadRefusal)(nil); !errors.As(err, &refusal) { // nothing there yet
 				log.Printf("[work-suggestions] %s: open %s: %v", p.TenantID, m.key, err)
 			}
 			continue
 		}
-		out = append(out, worksuggest.Page{Code: trail.Add(worksuggest.Source{Title: m.title, Page: m.page, Text: string(body)}), Page: m.title, Says: body})
+		out = append(out, worksuggest.Page{Code: trail.Add(worksuggest.Source{Title: appPageName(m.page, m.title), Page: m.page, Text: string(body)}), Page: m.title, Says: body})
 	}
 	return out
 }
@@ -407,7 +449,7 @@ func glanceAt(ctx context.Context, m appReadModule, in appReadInput) (json.RawMe
 	}
 	body, err := cleanAppRead(out)
 	if err == nil && len([]rune(string(body))) > glanceSize {
-		err = refuseAppRead("too_long", "%s is long: the AI can open it itself", m.key)
+		err = refuseAppRead(glanceLong, "%s is long: the AI can open it itself", m.key)
 	}
 	return body, err
 }

@@ -74,7 +74,12 @@ func ListWorkSuggestions(c *gin.Context) {
 		workSuggestionFail(c, err)
 		return
 	}
-	answer := gin.H{"suggestions": list}
+	mine, err := workSuggestionLook(ctx, person)
+	if err != nil {
+		workSuggestionFail(c, err)
+		return
+	}
+	answer := gin.H{"suggestions": list, "mine": mine}
 	if person.role == "owner" || person.role == "admin" { // who can do something about it
 		if answer["reading"], err = workSuggestionReading(ctx, person); err != nil {
 			workSuggestionFail(c, err)
@@ -82,6 +87,40 @@ func ListWorkSuggestions(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, answer)
+}
+
+// workSuggestionMine is how the looking stands for the person who asks: with
+// nothing in the list, they have to know whether the AI looked at all.
+type workSuggestionMine struct {
+	On       bool       `json:"on"`
+	LookedAt *time.Time `json:"looked_at"`
+	Problem  string     `json:"problem"`
+}
+
+func workSuggestionLook(ctx context.Context, person workspacePerson) (workSuggestionMine, error) {
+	var mine workSuggestionMine
+	conn := db.DB.WithContext(ctx)
+	var job models.Job
+	if err := conn.Select("is_active").Where("id = ? AND tenant_id = ?", workSuggestionJobID(person.tenantID), person.tenantID).Limit(1).Find(&job).Error; err != nil {
+		return mine, err
+	}
+	on, err := agentswitch.Enabled(conn, person.tenantID)
+	if err != nil {
+		return mine, err
+	}
+	mine.On = job.IsActive && on
+	looks, err := worksuggest.Looks(ctx, person.tenantID)
+	if err != nil {
+		return mine, err
+	}
+	audience := person.userID
+	if person.role == "owner" || person.role == "admin" {
+		audience = worksuggest.Managers
+	}
+	if at := slices.IndexFunc(looks, func(l models.WorkSuggestionLook) bool { return l.Audience == audience }); at >= 0 {
+		mine.LookedAt, mine.Problem = looks[at].LookedAt, looks[at].Problem
+	}
+	return mine, nil
 }
 
 // workSuggestionGroup is an internal group in the settings.

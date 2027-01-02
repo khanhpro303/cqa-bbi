@@ -531,7 +531,7 @@ export default {
   apc_m_my_assistants: 'Trợ lý của tôi',
   apc_m_my_schedules: 'Lịch của trợ lý',
   apc_m_work_suggestions: 'Đề xuất hôm nay',
-  apc_m_activity_logs: 'Nhật ký hoạt động',
+  apc_m_activity_logs: 'Nhật ký hệ thống',
   apc_m_chat_sessions: 'Phiên chat của khách',
   apc_m_company: 'Cập nhật dữ liệu',
 
@@ -568,6 +568,7 @@ export default {
   // Khả năng
   apc_can_text: 'Danh sách này đi theo quyền của bạn trong công ty. Cần thêm quyền, hãy nhờ quản trị viên ở mục Người dùng.',
   apc_can_read: 'Đọc và tra cứu',
+  apc_can_see: 'Xem {page}',
   apc_can_write: 'Làm thay bạn, sau khi bạn xác nhận',
   apc_can_pages: 'Thao tác trên các trang, sau khi bạn xác nhận',
   apc_can_blocked: 'Đơn hàng đang bị khóa',

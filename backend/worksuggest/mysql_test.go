@@ -696,10 +696,10 @@ func TestWorkSuggestionsLookThroughTheAppMySQL(t *testing.T) {
 		switch len(o.asked) {
 		case 1:
 			code := round.Trail.Add(Source{Title: "Tin nhắn", Page: "messages", Text: `{"messages":[{"id":"` + message + `"}]}`})
-			answer, failed := round.Suggest(json.RawMessage(`{"suggestions":[
+			answer, failed, done := round.Suggest(json.RawMessage(`{"suggestions":[
 				{"title":"Soát khâu đóng hàng","why":"4 khiếu nại giao thiếu","todo":"Thêm bước chụp ảnh khi đóng","because":[{"source":"L1","saw":"4 khiếu nại đang mở"},{"source":"` + code + `","id":"` + message + `","saw":"khách nói giao thiếu hoài"}]},
 				{"title":"Bịa","why":"x","todo":"x","because":[{"source":"L9","saw":"không có"}]}],"more":"xem đơn giao thiếu"}`))
-			if failed || !strings.Contains(answer, `"kept":1`) || !strings.Contains(answer, "Bịa") {
+			if failed || done || !strings.Contains(answer, `"kept":1`) || !strings.Contains(answer, "Bịa") {
 				t.Errorf("the AI hears %s", answer)
 			}
 			o.answers = []string{"xong"}
@@ -796,5 +796,185 @@ func TestWorkSuggestionSettingsKeepMySQL(t *testing.T) {
 	}
 	if run, err := o.runner.Run(ctx, o.job); err == nil || run.ErrorMessage != ErrNothing.Error() {
 		t.Errorf("with nothing to read = %+v, %v", run, err)
+	}
+}
+
+// Who was looked for in part gives their turn to the others, or a budget that
+// one look uses up would leave them waiting for ever.
+func TestWorkSuggestionsEveryoneHasATurnMySQL(t *testing.T) {
+	o := newOffice(t)
+	o.app(t, true)
+	o.lets(t, o.lan, `{"work_suggestions":"rw"}`)
+	o.looking = func(round Round) { o.answers = []string{`{"suggestions":[],"more":"xem tiếp"}`} }
+	explore := o.runner.Explore
+	o.runner.Explore = func(ctx context.Context, round Round) (string, error) {
+		if round.Person.Role == "admin" && len(o.asked)%2 == 1 { // the second round finds the money gone
+			return "", ErrSpent
+		}
+		return explore(ctx, round)
+	}
+	o.run(t)
+	looked := func(audience string) bool {
+		var row models.WorkSuggestionLook
+		db.DB.Where("tenant_id = ? AND audience = ?", o.tenant, audience).Limit(1).Find(&row)
+		return row.LookedAt != nil
+	}
+	if !looked(Managers) || looked(o.lan) {
+		t.Fatalf("after the first day: managers %v, Lan %v", looked(Managers), looked(o.lan))
+	}
+	o.now = o.now.AddDate(0, 0, 1)
+	if o.run(t); !looked(o.lan) {
+		t.Error("the managers go first again and Lan is never looked for")
+	}
+}
+
+// What is seen in the app by reading cannot end the server, nor the run.
+func TestWorkSuggestionsSurviveAPanicMySQL(t *testing.T) {
+	o := newOffice(t)
+	o.app(t, true)
+	o.lets(t, o.lan, `{"work_suggestions":"rw"}`)
+	o.looking = func(round Round) {
+		if round.Person.Role == "admin" {
+			panic("a page is broken")
+		}
+	}
+	if sum := o.run(t); sum.Looked != 1 || sum.Problems[ProblemApp] != 1 {
+		t.Errorf("summary = %+v", sum)
+	}
+}
+
+// Coming from when the AI read one group at a time, a member is not suggested
+// again what was: not the messages that were read, nor what came of them.
+func TestWorkSuggestionsGoOnForMembersMySQL(t *testing.T) {
+	o := newOffice(t)
+	message := o.writes(t, o.store, minhZalo, "Minh", "mai kiểm kho", "text")
+	if err := db.DB.Model(&models.WorkSuggestionGroup{}).Where("group_id = ?", o.store).Updates(map[string]any{"read_to": o.now, "read_to_id": "zz"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	old := models.WorkSuggestion{ID: pkg.NewUUID(), TenantID: o.tenant, GroupID: o.store, ConversationID: o.chats[o.store], Title: "Kiểm kho", Todo: "Kiểm", Evidence: []byte(`["` + message + `"]`), SeenAt: o.now, CreatedAt: o.now}
+	o.insert(t, &old)
+	o.lets(t, o.lan, `{"messages":"r","work_suggestions":"rw"}`)
+	o.now = o.now.Add(time.Hour)
+	o.writes(t, o.store, minhZalo, "Minh", "kiểm xong chưa mọi người", "text")
+	o.looking = func(round Round) { o.answers = []string{suggest("Kiểm kho", "s1", "", true, "[m1]")} }
+	o.runner.Explore = func(next Explore) Explore {
+		return func(ctx context.Context, round Round) (string, error) {
+			if round.Person.Role == "admin" { // the managers' look is not what this is about
+				return `{"suggestions":[]}`, nil
+			}
+			return next(ctx, round)
+		}
+	}(o.runner.Explore)
+	if sum := o.run(t); len(o.asked) != 1 || sum.New != 0 || sum.Again != 1 {
+		t.Fatalf("summary = %+v, asked %d", sum, len(o.asked))
+	}
+	if given := o.messages(0); strings.Contains(given, "mai kiểm kho") || !strings.Contains(given, "kiểm xong chưa") {
+		t.Errorf("Lan's first look reads %s", given)
+	}
+	if list := o.list(t, o.lan, StateOpen); len(list) != 1 || list[0].ID != old.ID {
+		t.Errorf("Lan sees %+v", list)
+	}
+}
+
+// A group's messages are for who may read messages, and what the AI wrote down
+// of a group goes when it is left out, also from a round that was cut off.
+func TestWorkSuggestionsKeepToTheGroupsMySQL(t *testing.T) {
+	o := newOffice(t)
+	o.app(t, true)
+	o.lets(t, o.lan, `{"work_suggestions":"rw"}`)
+	o.writes(t, o.books, lanZalo, "Lan", "chưa chốt công nợ", "text")
+	explore := o.runner.Explore
+	o.runner.Explore = func(ctx context.Context, round Round) (string, error) {
+		_, _ = explore(ctx, round)
+		if round.Person.UserID == o.lan {
+			return `{"suggestions":[]}`, nil
+		}
+		round.Suggest(json.RawMessage(`{"suggestions":[{"title":"Chốt nợ","why":"x","todo":"x","because":["M1"]}],"note":"sổ chưa chốt"}`))
+		return "", ErrSpent
+	}
+	o.run(t)
+	o.now = o.now.AddDate(0, 0, 1)
+	o.run(t)
+	for i, round := range o.rounds {
+		if round.Person.UserID == o.lan && strings.Contains(o.messages(i), "công nợ") {
+			t.Error("the group is read for somebody without the right to messages")
+		}
+	}
+	notes := func() string {
+		var row models.WorkSuggestionLook
+		db.DB.Where("tenant_id = ? AND audience = ?", o.tenant, Managers).Take(&row)
+		return string(row.Notes)
+	}
+	if !strings.Contains(notes(), "sổ chưa chốt") {
+		t.Fatalf("the note of a round that was cut off is lost: %s", notes())
+	}
+	if err := db.DB.Transaction(func(tx *gorm.DB) error { return Choose(tx, o.tenant, []string{o.store}) }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(notes(), "sổ chưa chốt") {
+		t.Error("the note outlives its group")
+	}
+}
+
+// Two who were suggested the same thing see that the other is at it. A chat that
+// is a colleague's by now is nothing to lead to, and what customers wrote is
+// said to be theirs, also when the page alone is cited.
+func TestWorkSuggestionsBesideEachOtherMySQL(t *testing.T) {
+	o := newOffice(t)
+	o.lets(t, o.lan, `{"messages":"r","work_suggestions":"rw"}`)
+	message, chat := o.writes(t, o.store, minhZalo, "Minh", "mai kiểm kho", "text"), pkg.NewUUID()
+	o.insert(t, &models.Conversation{ID: chat, TenantID: o.tenant, ChannelID: o.channel, ExternalConversationID: "user:555", ExternalUserID: "555", CustomerName: "Chị Hoa", Metadata: "{}", CreatedAt: o.now, UpdatedAt: o.now})
+	row := func(audience, title, evidence string) string {
+		id := pkg.NewUUID()
+		o.insert(t, &models.WorkSuggestion{ID: id, TenantID: o.tenant, Audience: audience, Title: title, Todo: "x", Tool: "internal_work_plan", GroupIDs: []byte(`["` + o.store + `"]`), Evidence: []byte(evidence), SeenAt: time.Now(), CreatedAt: o.now})
+		return id
+	}
+	same := `[{"message_id":"` + message + `","conversation_id":"` + o.chats[o.store] + `","group_id":"` + o.store + `"}]`
+	managers := row(Managers, "Kiểm kho", same)
+	row(o.lan, "Kiểm kho cho Lan", same)
+	if err := Take(db.DB, Viewer{o.tenant, o.boss}, managers); err != nil {
+		t.Fatal(err)
+	}
+	if list := o.list(t, o.lan, StateOpen); len(list) != 1 || list[0].TakenBy != "Sếp" || list[0].TakenByMe {
+		t.Errorf("Lan sees %+v", list)
+	}
+	row(Managers, "Gọi lại chị Hoa", `[{"title":"Tin nhắn","page":"messages","saw":"khách chờ","conversation_id":"`+chat+`","customer":true}]`)
+	at := func() int {
+		return slices.IndexFunc(o.list(t, o.boss, StateOpen), func(v View) bool { return v.Title == "Gọi lại chị Hoa" })
+	}
+	if i := at(); i < 0 || !o.list(t, o.boss, StateOpen)[i].Evidence[0].Customer {
+		t.Error("what a customer wrote is not said to be")
+	}
+	o.insert(t, &models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: o.tenant, ChannelID: o.channel, UserID: o.boss, ZaloUserID: "555", Name: "Hoa", Status: "active"})
+	if at() >= 0 {
+		t.Error("it leads to a chat between colleagues")
+	}
+}
+
+// What the AI means counts, and not how it writes it.
+func TestTakeReadsWhatIsMeant(t *testing.T) {
+	trail := &Trail{}
+	trail.Add(Source{Title: "Khiếu nại", Page: "chat-memory?tab=cases", Text: `{"id":"abcd-1"}`, Customers: true})
+	p := &pad{lines: map[string]Because{"M1": {MessageID: "m1"}}, trail: trail, earlier: map[string]string{"S1": "old"}, tools: []Tool{{Name: "app_do:channel_sync"}}, zone: time.UTC}
+	answer, failed, done := p.Suggest(json.RawMessage(`{"suggestions":[
+		{"same_as":"[S1]","title":"A","why":"4 khiếu nại","todo":"x","tool":"channel_sync","at":"2027-01-04T09:00","because":["[L1]",{"source":"m1"}]},
+		{"same_as":"s1","title":"B","why":"khác","todo":"x","because":[{"source":"L1","id":"abcd-1"}]}],"settled":["s1"]}`))
+	if failed || !done || !strings.Contains(answer, `"kept":2`) {
+		t.Fatalf("answer = %s", answer)
+	}
+	a, b := p.answer.found[0], p.answer.found[1]
+	if a.same != "old" || a.tool != "app_do:channel_sync" || a.at == nil || len(a.because) != 2 || a.because[0].Saw != "4 khiếu nại" || !a.because[0].Customer || a.because[1].MessageID != "m1" {
+		t.Errorf("A = %+v", a)
+	}
+	if b.same != "" || b.because[0].id != "abcd-1" {
+		t.Errorf("a second one that goes on with the same is lost: %+v", b)
+	}
+	if !slices.Equal(p.answer.settled, []string{"old"}) {
+		t.Errorf("settled = %v", p.answer.settled)
+	}
+	// What it has to leave empty it says, and the round goes on.
+	answer, _, done = p.Suggest(json.RawMessage(`{"suggestions":[{"title":"C","why":"y","todo":"x","tool":"bay_len_trang","at":"thứ hai","because":["L1"]},{"title":"D","why":"y","todo":"x","because":["L9"]}]}`))
+	if done || !strings.Contains(answer, "bay_len_trang") && !strings.Contains(answer, `\"tool\"`) || !strings.Contains(answer, "changed") || !strings.Contains(answer, "left_out") || len(p.answer.found) != 3 {
+		t.Errorf("answer = %s", answer)
 	}
 }

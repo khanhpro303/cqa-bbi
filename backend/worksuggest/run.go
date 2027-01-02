@@ -62,7 +62,7 @@ type Runner struct {
 }
 
 // ErrRunning: another run of the company is under way.
-var ErrRunning = errors.New("đang có một lượt đọc khác chạy")
+var ErrRunning = errors.New("đang có một lượt xem khác chạy")
 
 // ErrOff: the AI Agents switch is off, which stops this too.
 var ErrOff = errors.New("công tắc Agents AI đang tắt nên AI chưa xem gì")
@@ -189,8 +189,9 @@ type looker struct {
 	zalos     db.CompanyZalos
 	teachings []string
 	sum       summary
-	// fresh are the suggestions this run wrote.
+	// fresh are the suggestions this run wrote, shown the pages it opened.
 	fresh []string
+	shown map[string]bool
 }
 
 func (rn *Runner) lookAll(ctx context.Context, tenantID, runID string) (summary, error) {
@@ -213,14 +214,14 @@ func (rn *Runner) lookAll(ctx context.Context, tenantID, runID string) (summary,
 	if !settings.App && len(groups) == 0 {
 		return none, ErrNothing
 	}
-	r := &looker{Runner: rn, tenantID: tenantID, runID: runID, zone: zoneOf(tenantID), settings: settings, sum: summary{Problems: map[string]int{}}}
+	r := &looker{Runner: rn, tenantID: tenantID, runID: runID, zone: zoneOf(tenantID), settings: settings, sum: summary{Problems: map[string]int{}}, shown: map[string]bool{}}
 	if r.zalos, err = db.LoadCompanyZalos(conn, tenantID); err != nil {
 		return r.sum, err
 	}
 	if r.teachings, err = teachings(ctx, tenantID); err != nil {
 		return r.sum, err
 	}
-	audiences, err := r.audiences(ctx)
+	audiences, err := r.audiences(ctx, groups)
 	if err != nil {
 		return r.sum, err
 	}
@@ -266,6 +267,9 @@ func (rn *Runner) lookAll(ctx context.Context, tenantID, runID string) (summary,
 // stopped reports whether somebody stopped the run on the jobs page, or its
 // time is over. Runs by the schedule hear of a stop in no other way.
 func (r *looker) stopped(ctx context.Context) bool {
+	if on, err := agentswitch.Enabled(db.DB.WithContext(ctx), r.tenantID); err == nil && !on {
+		return true
+	}
 	var running int64
 	err := db.DB.WithContext(ctx).Model(&models.JobRun{}).Where("id = ? AND status = 'running'", r.runID).Count(&running).Error
 	return ctx.Err() != nil || err == nil && running == 0
@@ -286,14 +290,15 @@ func (r *looker) spent(ctx context.Context) (spent, budget float64, err error) {
 	return spent, r.settings.BudgetUSD, err
 }
 
-// affords says why the model is not to be asked now, "" when it is.
-func (r *looker) affords(ctx context.Context) string {
+// affords says why the model is not to be asked now, "" when it is: that share of
+// the day's budget is used.
+func (r *looker) affords(ctx context.Context, share float64) string {
 	spent, budget, err := r.spent(ctx)
 	if err != nil {
 		log.Printf("[work-suggestions] %s: read the cost of today: %v", r.tenantID, err)
 		return ProblemApp
 	}
-	if spent >= budget {
+	if spent >= budget*share {
 		return ProblemBudget
 	}
 	return problemNone
@@ -317,7 +322,7 @@ func (r *looker) problemOf(ctx context.Context, err error) string {
 
 // call is one call of the model without tools, within the day's budget.
 func (r *looker) call(ctx context.Context, task, system, in string) (string, string) {
-	if problem := r.affords(ctx); problem != problemNone {
+	if problem := r.affords(ctx, 1); problem != problemNone {
 		return "", problem
 	}
 	asking, cancel := context.WithTimeout(ctx, askTimeout)

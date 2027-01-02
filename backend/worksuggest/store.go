@@ -75,7 +75,8 @@ type Group struct {
 // what the AI saw on a page, in the AI's.
 type Evidence struct {
 	// MessageID, From, At, Text and Files are of a message. Group is the internal
-	// group it is from, Customer says that a customer wrote it.
+	// group it is from, Customer says that a customer wrote it, or what the page
+	// tells.
 	MessageID   string     `json:"message_id,omitempty"`
 	From        string     `json:"from,omitempty"`
 	At          *time.Time `json:"at,omitempty"`
@@ -208,7 +209,7 @@ func One(ctx context.Context, v Viewer, id string) (View, error) {
 func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGroupChat, rows []models.WorkSuggestion, now time.Time) ([]View, error) {
 	conn := db.DB.WithContext(ctx)
 	ids, works, people := []string{}, []string{}, []string{}
-	because, messages := make([][]Because, len(rows)), []string{}
+	because, messages, talks := make([][]Because, len(rows)), []string{}, []string{}
 	for i, row := range rows {
 		ids, works, people = append(ids, row.ID), append(works, row.WorkID), append(people, row.TakenBy, row.DoneBy)
 		_ = json.Unmarshal(row.Evidence, &because[i])
@@ -219,6 +220,8 @@ func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGrou
 					b.ConversationID, b.GroupID = row.ConversationID, row.GroupID
 				}
 				messages = append(messages, b.MessageID)
+			} else if b.ConversationID != "" {
+				talks = append(talks, b.ConversationID)
 			}
 		}
 	}
@@ -246,7 +249,11 @@ func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGrou
 	for _, user := range users {
 		names[user.ID] = user.Name
 	}
-	held, err := messagesOf(conn, v.TenantID, without(messages))
+	held, open, err := messagesOf(conn, v.TenantID, without(messages), without(talks))
+	if err != nil {
+		return nil, err
+	}
+	others, err := takenElsewhere(conn, v.TenantID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +263,7 @@ func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGrou
 			Evidence: []Evidence{}, Sources: []string{}, Shared: row.Audience != v.UserID, Mark: said[row.ID], Done: row.DoneAt != nil, DoneBy: names[row.DoneBy],
 			CreatedAt: row.CreatedAt, SeenAt: row.SeenAt}
 		for _, b := range because[i] {
-			e, ok := b.shown(held, chats)
+			e, ok := b.shown(held, open, chats)
 			if !ok {
 				continue
 			}
@@ -274,6 +281,8 @@ func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGrou
 		view.Sources = without(view.Sources)
 		if takenNow(row, now) {
 			view.TakenBy, view.TakenByMe = names[row.TakenBy], row.TakenBy == v.UserID
+		} else if name := others.of(row, because[i]); name != "" {
+			view.TakenBy = name
 		}
 		if slices.Contains(standing, row.ID) {
 			work := seen[row.WorkID]
@@ -284,6 +293,39 @@ func views(ctx context.Context, v Viewer, chats map[string]casework.InternalGrou
 	return out, nil
 }
 
+// takenRow is a suggestion somebody had the app prepare lately.
+type takenRow struct {
+	ID, Audience, Tool, Name string
+	Evidence                 []byte
+}
+
+type takenRows []takenRow
+
+// takenElsewhere are those, for everyone the AI looks for: two who were
+// suggested the same thing have a row each.
+func takenElsewhere(conn *gorm.DB, tenantID string, now time.Time) (takenRows, error) {
+	var rows takenRows
+	err := conn.Table("work_suggestions s").Select("s.id, s.audience, s.tool, s.evidence, u.name").Joins("JOIN users u ON u.id = s.taken_by").
+		Where("s.tenant_id = ? AND s.taken_at > ?", tenantID, now.Add(-takenFor)).Order("s.taken_at DESC").Limit(listed).Scan(&rows).Error
+	return rows, err
+}
+
+// of names who is at the same thing in the list of another: what does it is the
+// same, and so is a message it rests on.
+func (t takenRows) of(row models.WorkSuggestion, because []Because) string {
+	for _, other := range t {
+		if other.ID == row.ID || other.Audience == row.Audience || other.Tool != row.Tool {
+			continue
+		}
+		var on []Because
+		_ = json.Unmarshal(other.Evidence, &on)
+		if slices.ContainsFunc(because, func(b Because) bool { return b.MessageID != "" && slices.ContainsFunc(on, b.same) }) {
+			return other.Name
+		}
+	}
+	return ""
+}
+
 // heldMessage is a message with its chat.
 type heldMessage struct {
 	models.Message
@@ -292,46 +334,54 @@ type heldMessage struct {
 	open bool
 }
 
-func messagesOf(conn *gorm.DB, tenantID string, ids []string) (map[string]heldMessage, error) {
-	held := map[string]heldMessage{}
-	if len(ids) == 0 {
-		return held, nil
+// messagesOf reads messages with their chats, and which of the chats with IDs
+// talks an AI that looks through the app may still read.
+func messagesOf(conn *gorm.DB, tenantID string, ids, talks []string) (held map[string]heldMessage, open map[string]bool, err error) {
+	held, open = map[string]heldMessage{}, map[string]bool{}
+	if len(ids)+len(talks) == 0 {
+		return held, open, nil
 	}
 	var found []models.Message
 	if err := conn.Select("id", "conversation_id", "sender_type", "sender_name", "content", "content_type", "attachments", "sent_at").
-		Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&found).Error; err != nil || len(found) == 0 {
-		return held, err
+		Where("tenant_id = ? AND id IN ?", tenantID, append([]string{""}, ids...)).Find(&found).Error; err != nil {
+		return held, open, err
 	}
-	var in []string
+	in := slices.Clone(talks)
 	for _, m := range found {
 		in = append(in, m.ConversationID)
 	}
 	var chats []models.Conversation
-	if err := conn.Preload("Channel").Where("tenant_id = ? AND id IN ?", tenantID, without(in)).Find(&chats).Error; err != nil {
-		return held, err
+	if err := conn.Preload("Channel").Where("tenant_id = ? AND id IN ?", tenantID, append([]string{""}, without(in)...)).Find(&chats).Error; err != nil {
+		return held, open, err
 	}
 	reach, err := db.LoadReach(conn, tenantID)
 	if err != nil {
-		return held, err
+		return held, open, err
+	}
+	for _, chat := range chats {
+		open[chat.ID] = reach.Open(chat)
 	}
 	for _, m := range found {
 		if at := slices.IndexFunc(chats, func(c models.Conversation) bool { return c.ID == m.ConversationID }); at >= 0 {
-			held[m.ID] = heldMessage{m, chats[at], reach.Open(chats[at])}
+			held[m.ID] = heldMessage{m, chats[at], open[chats[at].ID]}
 		}
 	}
-	return held, nil
+	return held, open, nil
 }
 
 // shown is what people see of it, false when there is nothing to see any more.
 // A message of an internal group counts for who is in that group, one of any
 // other chat while that is one with customers.
-func (b Because) shown(held map[string]heldMessage, chats map[string]casework.InternalGroupChat) (Evidence, bool) {
+func (b Because) shown(held map[string]heldMessage, open map[string]bool, chats map[string]casework.InternalGroupChat) (Evidence, bool) {
 	if b.MessageID == "" {
 		page := b.Page
 		if b.ConversationID != "" {
+			if !open[b.ConversationID] {
+				return Evidence{}, false
+			}
 			page = chatPage(b.ConversationID)
 		}
-		return Evidence{Title: b.Title, Saw: b.Saw, Page: page}, b.Title != ""
+		return Evidence{Title: b.Title, Saw: b.Saw, Page: page, Customer: b.Customer}, b.Title != ""
 	}
 	m, ok := held[b.MessageID]
 	chat, in := chats[b.GroupID]

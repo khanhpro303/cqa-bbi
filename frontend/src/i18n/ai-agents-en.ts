@@ -514,7 +514,7 @@ export default {
   ag_tool_help_my_assistants: 'The bot reads the sender’s own assistants: names, current work, open questions and results. Granted automatically in the private chat of people with the Personal assistants right.',
   ag_tool_help_save_my_assistant: 'The sender has the bot create a personal assistant or change its instructions, tools, model or budget, with the checks and limits of the My assistants page.',
   ag_tool_help_give_agent_work: 'In Ask CQA and a private chat with the Zalo bot: people with the AI Agents permission give a company agent work, which starts once they confirm. The agent reports back in Ask CQA. It takes no files.',
-  ag_tool_help_app_find: 'In Ask CQA and a private chat with the Zalo bot: finds campaigns, groups, customers, channels, jobs, complaints, documents and more on the pages the person may open.',
+  ag_tool_help_app_find: 'In Ask CQA and a private chat with the Zalo bot: finds campaigns, groups, customers, channels, jobs, complaints, documents, chat sessions, the system log and more on the pages the person may open.',
   ag_tool_help_app_commit: 'The Zalo bot carries out or drops what it drafted, once the person has read it and answered in a later message. Ask CQA uses a card instead.',
   ag_tool_help_app_do: 'In Ask CQA and a private chat with the Zalo bot: does something on a page for the person, with their rights, after they confirm. Deleting and bulk sending stay in the app.',
   ag_tool_help_my_assistant_work: 'The sender gives work to a personal assistant, along with files they just sent in the chat, answers its question or stops it. Drafts (emails, orders, messages to customers) are still approved on the page.',

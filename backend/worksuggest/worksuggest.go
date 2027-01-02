@@ -108,7 +108,8 @@ type Round struct {
 	// Trail is where everything it is shown of the app goes, for a code to cite.
 	Trail *Trail
 	// Suggest takes what it suggests, and answers what of that cannot be used.
-	Suggest func(raw json.RawMessage) (answer string, failed bool)
+	// done: all of it can, and there is nothing more to ask the AI.
+	Suggest func(raw json.RawMessage) (answer string, failed, done bool)
 	// Budget is what is used of the day's, and the whole of it, in USD.
 	Budget func(ctx context.Context) (spent, budget float64, err error)
 }
@@ -116,6 +117,10 @@ type Round struct {
 // Explore runs a round and returns the AI's closing words. It fails with
 // ErrNoAI or ErrSpent when it is no use to ask again. Tests replace it.
 type Explore func(ctx context.Context, round Round) (string, error)
+
+// Near is how much of the day's budget is used when no more is looked up: the
+// rest is for what was found to be said.
+const Near = 0.85
 
 // ErrSpent: the day's budget is used up.
 var ErrSpent = errors.New("đã chạm mức chi của ngày")

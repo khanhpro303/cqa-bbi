@@ -1,6 +1,7 @@
 package worksuggest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,6 +33,8 @@ type Source struct {
 	// the address, "" when the app has none.
 	Title, Page string
 	Text        string
+	// Customers: what customers wrote is in it, or told from it.
+	Customers bool
 }
 
 // Trail is what the AI was shown in a round, by the code it cites it by.
@@ -65,13 +68,16 @@ func (t *Trail) fork() *Trail {
 	return &Trail{sources: slices.Clone(t.sources)}
 }
 
-// titles are the pages that were shown, each once.
+// titles are the pages that were shown, each once. A look-up that is no page of
+// the app is not among them.
 func (t *Trail) titles() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var titles []string
 	for _, s := range t.sources {
-		titles = append(titles, s.Title)
+		if s.Page != "" {
+			titles = append(titles, s.Title)
+		}
 	}
 	return without(titles)
 }
@@ -87,6 +93,8 @@ type Because struct {
 	Page    string     `json:"page,omitempty"`
 	Saw     string     `json:"saw,omitempty"`
 	At      *time.Time `json:"at,omitempty"`
+	// Customer: it comes from what customers wrote.
+	Customer bool `json:"customer,omitempty"`
 
 	id string // of a thing on the page, as the AI cites it, until it is looked up
 }
@@ -172,7 +180,11 @@ type answer struct {
 	found   []suggestion
 	settled []string // suggestion IDs
 	dropped []string // why others were left out the last time it suggested
+	changed []string // what was left empty then in one that was kept
 }
+
+// said reports whether there is anything in it to save.
+func (a answer) said() bool { return len(a.found)+len(a.settled) > 0 || a.note != "" }
 
 // pad takes what the AI suggests in a round, against what it was shown.
 type pad struct {
@@ -188,7 +200,7 @@ type pad struct {
 }
 
 // Suggest is Round.Suggest.
-func (p *pad) Suggest(raw json.RawMessage) (string, bool) {
+func (p *pad) Suggest(raw json.RawMessage) (text string, failed, done bool) {
 	err := p.take(string(raw))
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -196,16 +208,47 @@ func (p *pad) Suggest(raw json.RawMessage) (string, bool) {
 		Kept    int      `json:"kept"`
 		Problem string   `json:"problem,omitempty"`
 		LeftOut []string `json:"left_out,omitempty"`
+		Changed []string `json:"changed,omitempty"`
 		Next    string   `json:"next,omitempty"`
 	}{Kept: len(p.answer.found)}
 	switch {
 	case err != nil:
 		out.Problem, out.Next = err.Error(), "Gọi lại với đủ tham số."
-	case len(p.answer.dropped) > 0:
-		out.LeftOut, out.Next = p.answer.dropped, "Sửa các đề xuất này rồi gọi lại, chỉ cần gửi lại những đề xuất bị bỏ."
+	case len(p.answer.dropped)+len(p.answer.changed) > 0:
+		out.LeftOut, out.Changed = p.answer.dropped, p.answer.changed
+		out.Next = "Sửa các đề xuất này rồi gọi lại, chỉ cần gửi lại những đề xuất đó. Không sửa được thì trả lời: xong."
 	}
-	text, _ := json.Marshal(out)
-	return string(text), err != nil
+	said, _ := json.Marshal(out)
+	return string(said), err != nil, err == nil && out.Next == ""
+}
+
+// codeOf is a code as it was given out, however the AI writes it: "[L2]", "l2".
+func codeOf(said string) string { return strings.ToUpper(strings.Trim(said, "[]() \t\n")) }
+
+// toolOf is the tool of the list that the AI means: a button of a page may be
+// named without what it is pressed by.
+func (p *pad) toolOf(said string) string {
+	said = strings.TrimSpace(said)
+	at := slices.IndexFunc(p.tools, func(t Tool) bool {
+		_, button, _ := strings.Cut(t.Name, ":")
+		return said != "" && (strings.EqualFold(t.Name, said) || strings.EqualFold(button, said))
+	})
+	if at < 0 {
+		return ""
+	}
+	return p.tools[at].Name
+}
+
+// timeOf reads when something is due, in the ways a date is written. A day
+// without an hour is none: nobody said when.
+func timeOf(said string, zone *time.Location) *time.Time {
+	said = strings.TrimSpace(said)
+	for _, layout := range []string{whenLayout, "2006-01-02T15:04", time.DateTime, "2006-01-02T15:04:05", time.RFC3339} {
+		if at, err := time.ParseInLocation(layout, said, zone); err == nil {
+			return &at
+		}
+	}
+	return nil
 }
 
 // take reads an answer against what the AI was given and adds it to what it
@@ -225,16 +268,17 @@ func (p *pad) take(raw string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := &p.answer
-	p.used, out.dropped = true, nil
+	p.used, out.dropped, out.changed = true, nil, nil
+	before := len(out.found)
 	if note := clip(in.Note, noteRunes); note != "" {
 		out.note = note
 	}
 	out.more = clip(in.More, moreRunes)
 	for i, s := range in.Suggestions {
-		one := suggestion{same: p.earlier[strings.TrimSpace(s.SameAs)], title: clip(strings.Join(strings.Fields(s.Title), " "), maxTitle), why: clip(s.Why, maxText), todo: clip(s.Todo, maxText),
+		one := suggestion{same: p.earlier[codeOf(s.SameAs)], title: clip(strings.Join(strings.Fields(s.Title), " "), maxTitle), why: clip(s.Why, maxText), todo: clip(s.Todo, maxText),
 			unsure: s.Sure != nil && !*s.Sure}
 		for _, c := range s.Because {
-			if b, ok := p.cite(c); ok && !slices.ContainsFunc(one.because, b.same) && len(one.because) < maxEvidence {
+			if b, ok := p.cite(c, one.why); ok && !slices.ContainsFunc(one.because, b.same) && len(one.because) < maxEvidence {
 				one.because = append(one.because, b)
 			}
 		}
@@ -247,15 +291,20 @@ func (p *pad) take(raw string) error {
 			out.dropped = append(out.dropped, name+` không dẫn mã nào đã được xem trong "because"`)
 			continue
 		}
-		if tool := strings.TrimSpace(s.Tool); slices.ContainsFunc(p.tools, func(t Tool) bool { return t.Name == tool }) {
-			one.tool = tool
+		if one.tool = p.toolOf(s.Tool); one.tool == "" && strings.TrimSpace(s.Tool) != "" {
+			out.changed = append(out.changed, name+` nêu "tool" không có trong tools nên đang để trống`)
 		}
-		if at, err := time.ParseInLocation(whenLayout, strings.TrimSpace(s.At), p.zone); err == nil {
-			one.at = &at
+		if one.at = timeOf(s.At, p.zone); one.at == nil && strings.TrimSpace(s.At) != "" {
+			out.changed = append(out.changed, name+` có "at" không đúng dạng YYYY-MM-DD HH:MM nên đang để trống`)
 		}
-		again := slices.IndexFunc(out.found, func(o suggestion) bool {
-			return one.same != "" && o.same == one.same || customercode.Fold(o.title) == customercode.Fold(one.title)
-		})
+		again := slices.IndexFunc(out.found, func(o suggestion) bool { return customercode.Fold(o.title) == customercode.Fold(one.title) })
+		if goes := slices.IndexFunc(out.found, func(o suggestion) bool { return one.same != "" && o.same == one.same }); again < 0 && goes >= 0 {
+			if goes < before { // it says that one better now
+				again = goes
+			} else { // two go on with the same one: the second is a matter of its own
+				one.same = ""
+			}
+		}
 		switch {
 		case again >= 0:
 			out.found[again] = one
@@ -266,16 +315,17 @@ func (p *pad) take(raw string) error {
 		}
 	}
 	for _, code := range without(in.Settled) {
-		if id := p.earlier[code]; id != "" && !slices.Contains(out.settled, id) {
+		if id := p.earlier[codeOf(code)]; id != "" && !slices.Contains(out.settled, id) {
 			out.settled = append(out.settled, id)
 		}
 	}
 	return nil
 }
 
-// cite is what a code stands for.
-func (p *pad) cite(c cited) (Because, bool) {
-	code := strings.TrimSpace(c.Source)
+// cite is what a code stands for. What the AI saw on a page it says there, or in
+// why.
+func (p *pad) cite(c cited, why string) (Because, bool) {
+	code := codeOf(c.Source)
 	if b, ok := p.lines[code]; ok {
 		return b, true
 	}
@@ -283,7 +333,8 @@ func (p *pad) cite(c cited) (Because, bool) {
 	if !ok {
 		return Because{}, false
 	}
-	b := Because{Title: source.Title, Page: source.Page, Saw: clip(engine.RedactPersonalZaloSecrets(strings.Join(strings.Fields(c.Saw), " ")), maxSaw)}
+	saw := cmp.Or(strings.Join(strings.Fields(c.Saw), " "), strings.Join(strings.Fields(why), " "))
+	b := Because{Title: source.Title, Page: source.Page, Saw: clip(engine.RedactPersonalZaloSecrets(saw), maxSaw), Customer: source.Customers}
 	if id := strings.TrimSpace(c.ID); len(id) > 3 && strings.Contains(source.Text, id) {
 		b.id = id
 	}

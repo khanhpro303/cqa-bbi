@@ -6,7 +6,7 @@ import ChatReport from '../components/app-chat/ChatReport.vue'
 import SuggestionSettings from '../components/work-suggestions/SuggestionSettings.vue'
 import SuggestionsView from '../components/work-suggestions/SuggestionsView.vue'
 import WelcomeSuggestions from '../components/work-suggestions/WelcomeSuggestions.vue'
-import { cronOf, hoursOf, partOf, type Suggestion, type SuggestionReading } from '../components/work-suggestions/types'
+import { cronOf, hoursOf, partOf, type Suggestion, type SuggestionMine, type SuggestionReading } from '../components/work-suggestions/types'
 import i18n from '../i18n'
 import { useAppChatStore } from '../stores/appChat'
 import { useAuthStore } from '../stores/auth'
@@ -14,6 +14,8 @@ import { UNDO_FOR, useWorkSuggestionsStore } from '../stores/workSuggestions'
 
 const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
 vi.mock('../api', () => ({ default: mocks.api }))
+const routes = vi.hoisted(() => ({ resolve: (path: string) => ({ meta: path.includes('/messages') ? { perm: 'messages' } : path.includes('/crm') ? { anyPerm: ['crm', 'orders'] } : {} }) }))
+vi.mock('vue-router', async original => ({ ...await original<object>(), useRouter: () => routes }))
 vi.mock('../utils/eventStream', () => ({ readEventStream: () => new Promise(() => {}) }))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
@@ -30,7 +32,7 @@ const reading = (over: Partial<SuggestionReading> = {}): SuggestionReading => ({
   groups: [{ id: 'g1', name: 'Kho', channel: 'Zalo văn phòng', problem: '', chosen: true, read_at: at }, { id: 'g2', name: 'Khách sỉ', channel: 'OA', problem: 'has_customer_data', chosen: false, read_at: null }], ...over,
 })
 
-let server: { open: Suggestion[]; closed: Suggestion[]; reading?: SuggestionReading }
+let server: { open: Suggestion[]; closed: Suggestion[]; reading?: SuggestionReading; mine?: SuggestionMine }
 const find = (id: string) => `[data-testid=${id}]`
 const global = {
   plugins: [i18n],
@@ -57,7 +59,7 @@ beforeEach(() => {
   server = { open: [suggestion('s1')], closed: [] }
   Object.values(mocks.api).forEach(call => call.mockReset())
   mocks.api.get.mockImplementation((path: string, config?: { params?: { state?: string } }) => Promise.resolve({ data: path.endsWith('/work-suggestions')
-    ? { suggestions: config?.params?.state === 'closed' ? server.closed : server.open, ...(server.reading ? { reading: server.reading } : {}) } : {} }))
+    ? { suggestions: config?.params?.state === 'closed' ? server.closed : server.open, ...(server.reading ? { reading: server.reading } : {}), ...(server.mine ? { mine: server.mine } : {}) } : {} }))
   mocks.api.post.mockImplementation((path: string, body: { text?: string }) => Promise.resolve({ data: path.endsWith('/messages')
     ? { chat: { id: 'k1', title: '', created_at: at, updated_at: at }, question: { id: 'q1', chat_id: 'k1', role: 'user', status: 'done', text: body.text, created_at: at }, answer: { id: 'r1', chat_id: 'k1', role: 'assistant', status: 'running', text: '', created_at: at } } : {} }))
 })
@@ -181,7 +183,7 @@ describe('what is suggested in the empty chat', () => {
     expect(page!.text()).toContain('4 khiếu nại đang mở')
     await page!.find('button').trigger('click')
     expect(wrapper.emitted('go')).toEqual([['/t1/chat-memory?tab=cases']])
-    expect(said!.text()).toContain('Lời khách viết')
+    expect(said!.text()).toContain('Có lời khách')
     expect(said!.find('img').exists()).toBe(true)
     expect(said!.find('button').exists()).toBe(false) // they may not open chats
   })
@@ -255,8 +257,8 @@ describe('the view with all of them', () => {
     let wrapper = await view()
     expect(wrapper.find(find('suggestions-last')).text()).toContain('2 trang, 1 nhóm')
     const trouble = wrapper.find(find('suggestions-trouble')).text()
-    expect(trouble).toContain('Owner và Admin: Đã chạm mức chi')
-    expect(trouble).toContain('Lan: Chưa tới lượt')
+    expect(trouble).toContain('Xem cho Owner và Admin: Đã chạm mức chi')
+    expect(trouble).toContain('Xem cho Lan: Chưa tới lượt')
     expect(trouble).not.toContain('Kho') // the same reason once
     expect(wrapper.find(find('suggestions-wider')).exists()).toBe(false)
 
@@ -268,6 +270,20 @@ describe('the view with all of them', () => {
     await wrapper.find(find('suggestion-save')).trigger('click')
     await flushPromises()
     expect(mocks.api.put.mock.calls[0]![1]).toMatchObject({ on: true, app: true, groups: ['g1'] })
+  })
+
+  it('tells nothing to do from nothing looked at', async () => {
+    person()
+    const says = async (mine: SuggestionMine) => {
+      server = { open: [], closed: [], mine }
+      await useWorkSuggestionsStore().load()
+      return (await view()).find(find('suggestions-empty')).text()
+    }
+    useWorkSuggestionsStore().enter('t1')
+    expect(await says({ on: true, looked_at: at, problem: '' })).toContain('Chưa có gì cần làm thêm')
+    expect(await says({ on: true, looked_at: null, problem: '' })).toContain('AI chưa xem xong cho bạn')
+    expect(await says({ on: true, looked_at: at, problem: 'budget' })).toContain('AI chưa xem xong cho bạn')
+    expect(await says({ on: false, looked_at: at, problem: '' })).toContain('đang tắt')
   })
 
   it('reads now and follows until the run ended', async () => {
@@ -365,6 +381,13 @@ describe('setting it up', () => {
     const store = useWorkSuggestionsStore()
     store.enter('t1')
     await flushPromises()
+    store.saved(reading())
+    expect(mocks.api.post).toHaveBeenCalledWith('/tenants/t1/work-suggestion-settings/run')
+    // And again when it may look through the whole app from now on.
+    store.reading = reading({ app: false })
+    mocks.api.post.mockClear()
+    store.saved(reading({ app: false }))
+    expect(mocks.api.post).not.toHaveBeenCalled()
     store.saved(reading())
     expect(mocks.api.post).toHaveBeenCalledWith('/tenants/t1/work-suggestion-settings/run')
   })

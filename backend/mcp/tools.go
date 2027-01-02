@@ -57,6 +57,8 @@ type tool struct {
 	anyWorkspace bool
 	// page is where the app shows the same, after the company in its address.
 	page string
+	// customers: what customers wrote is in the answer, or told from it.
+	customers bool
 	// run returns fields picked one by one, never a database model: those
 	// hold keys, provider payloads and recipients.
 	run func(ctx context.Context, by caller, args arguments) (any, error)

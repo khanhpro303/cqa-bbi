@@ -92,11 +92,11 @@ func CallLookTool(ctx context.Context, tenantID, userID, name string, raw json.R
 	return callAppTool(ctx, taskRunning, caller{UserID: userID, TenantID: tenantID, reach: reach}, name, raw)
 }
 
-// AppToolPage is a tool of AppTools by the name of its page, and where that is
-// after the company in the address.
-func AppToolPage(name string) (title, page string) {
+// AppToolPage is a tool of AppTools by the name of its page, where that is after
+// the company in the address, and whether it tells what customers wrote.
+func AppToolPage(name string) (title, page string, customers bool) {
 	t, _ := findTool(name)
-	return t.title, t.page
+	return t.title, t.page, t.customers
 }
 
 func callAppTool(ctx context.Context, slots chan struct{}, by caller, name string, raw json.RawMessage) (text string, failed bool) {

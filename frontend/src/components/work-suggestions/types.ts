@@ -56,6 +56,9 @@ export interface ReadGroup { id: string; name: string; channel: string; problem:
 /** Somebody the AI looks for: the owners and admins together ('' for a name), and every member with the right alone. */
 export interface SuggestionLooker { name: string; looked_at: string | null; problem: string; pages: string[] }
 
+/** How the looking stands for the person: with nothing in the list they have to know whether the AI looked at all. */
+export interface SuggestionMine { on: boolean; looked_at: string | null; problem: string }
+
 /** How the looking stands; only for owners and admins. */
 export interface SuggestionReading {
   on: boolean

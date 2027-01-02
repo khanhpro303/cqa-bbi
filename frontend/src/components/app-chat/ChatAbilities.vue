@@ -53,11 +53,14 @@ import { chatToolLabel, chatToolLogo } from './words'
 
 const { t, te } = useI18n()
 const chat = useAppChatStore()
+/** Pages it only looks at; the others are listed with what it does there. */
+const looked = computed(() => (chat.abilities?.pages ?? []).filter(page => te(`apc_m_${page}`) && !chat.abilities?.actions?.some(a => a.module === page)))
 const groups = computed(() => [
   { key: 'apc_can_read', icon: 'mdi-magnify', writes: false },
   { key: 'apc_can_write', icon: 'mdi-hand-back-right-outline', writes: true },
 ].map(group => ({ ...group, tools: [...new Map((chat.abilities?.tools ?? []).filter(tool => tool.writes === group.writes && tool.name !== 'app_do')
-  .map(tool => [chatToolLabel(tool.name, { t, te }), chatToolLogo(tool.name) ?? group.icon]))].map(([name, icon]) => ({ name, icon })) }))
+  .map(tool => [chatToolLabel(tool.name, { t, te }), chatToolLogo(tool.name) ?? group.icon] as const)
+  .concat(group.writes ? [] : looked.value.map(page => [t('apc_can_see', { page: t(`apc_m_${page}`) }), group.icon] as const)))].map(([name, icon]) => ({ name, icon })) }))
   .filter(group => group.tools.length))
 
 /** Things under the same heading, in the order they come. */

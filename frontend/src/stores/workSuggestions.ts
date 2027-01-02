@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import api from '../api'
-import type { Suggestion, SuggestionMark, SuggestionReading } from '../components/work-suggestions/types'
+import type { Suggestion, SuggestionMark, SuggestionMine, SuggestionReading } from '../components/work-suggestions/types'
 import { useAppChatStore } from './appChat'
 import { useAuthStore } from './auth'
 
@@ -34,6 +34,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   const closed = ref<Suggestion[] | null>(null)
   /** Only owners and admins get it. */
   const reading = ref<SuggestionReading | null>(null)
+  const mine = ref<SuggestionMine | null>(null)
   const loading = ref(false)
   const failed = ref(false)
   /** Marked just now and still in its place, to be taken back. */
@@ -81,7 +82,7 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
       trouble.value = { id: '', key: '' }
       tenantId.value = tenant
       list.value = []
-      closed.value = reading.value = null
+      closed.value = reading.value = mine.value = null
       leaving.value = busy.value = {}
       failed.value = loading.value = false
       problem.value = ''
@@ -98,15 +99,16 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
   let asked = 0
   async function load() {
     if (!tenantId.value || !may.value) return
-    const mine = ++asked, tenant = tenantId.value, told = heard
+    const call = ++asked, tenant = tenantId.value, told = heard
     loading.value = true
     try {
-      const { data } = await api.get<{ suggestions?: Suggestion[] | null; reading?: SuggestionReading | null }>(`${base()}/work-suggestions`, { params: { state: 'open' } })
-      if (mine !== asked || tenant !== tenantId.value) return
+      const { data } = await api.get<{ suggestions?: Suggestion[] | null; reading?: SuggestionReading | null; mine?: SuggestionMine | null }>(`${base()}/work-suggestions`, { params: { state: 'open' } })
+      if (call !== asked || tenant !== tenantId.value) return
       // One that can still be taken back keeps its place.
       const fresh = data.suggestions ?? []
       list.value = [...fresh, ...list.value.filter(s => leaving.value[s.id] && !fresh.some(f => f.id === s.id))]
       reading.value = data.reading ?? null
+      mine.value = data.mine ?? null
       loadedAt.value = Date.now()
       readSince.value = told
       failed.value = false
@@ -114,9 +116,9 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
       if (running.value) follow()
       if (closed.value) void loadClosed()
     } catch {
-      if (mine === asked) failed.value = true
+      if (call === asked) failed.value = true
     } finally {
-      if (mine === asked) loading.value = false
+      if (call === asked) loading.value = false
     }
   }
   async function loadClosed() {
@@ -197,11 +199,11 @@ export const useWorkSuggestionsStore = defineStore('workSuggestions', () => {
     }, Date.now() - since < 60_000 ? SOON : LATER)
   }
   function saved(now: SuggestionReading) {
-    const first = !hasSight.value || !reading.value?.saved
+    const first = !hasSight.value || !reading.value?.saved || now.app && !reading.value.app
     reading.value = now
     if (first && isSetUp.value && now.agents_on) void readNow() // the first ones need not wait for tomorrow
     else void load()
   }
 
-  return { tenantId, list, closed, reading, loading, failed, leaving, busy, problem, trouble, said, started, readSince, may, canEdit, open, first, waiting, chosen, hasSight, isSetUp, running, canDo, enter, hear, load, loadClosed, mark, start, readNow, saved }
+  return { tenantId, list, closed, reading, mine, loading, failed, leaving, busy, problem, trouble, said, started, readSince, may, canEdit, open, first, waiting, chosen, hasSight, isSetUp, running, canDo, enter, hear, load, loadClosed, mark, start, readNow, saved }
 })

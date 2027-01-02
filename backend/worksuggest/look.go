@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -39,7 +40,7 @@ const (
 	noteDays  = 14
 	notesMax  = 30
 	pastDays  = 30
-	pastShown = 40
+	pastShown = 60
 	// pagesMax bounds the page names a look leaves for its settings.
 	pagesMax = 40
 )
@@ -102,6 +103,8 @@ type look struct {
 	behind  map[string]bool
 	trouble map[string]string
 	pages   []string
+	// saved: a round came to its end, so this counts as a look.
+	saved bool
 }
 
 // audience is somebody to look for, and when that was done last.
@@ -111,10 +114,13 @@ type audience struct {
 }
 
 // audiences are all there are, those who wait the longest first.
-func (r *looker) audiences(ctx context.Context) ([]audience, error) {
+func (r *looker) audiences(ctx context.Context, groups []models.WorkSuggestionGroup) ([]audience, error) {
 	conn := db.DB.WithContext(ctx)
 	var members []models.UserTenant
 	if err := conn.Where("tenant_id = ?", r.tenantID).Order("user_id").Find(&members).Error; err != nil {
+		return nil, err
+	}
+	if err := r.begin(conn, members, groups); err != nil {
 		return nil, err
 	}
 	var looks []models.WorkSuggestionLook
@@ -123,7 +129,7 @@ func (r *looker) audiences(ctx context.Context) ([]audience, error) {
 	}
 	out := []audience{{id: Managers}}
 	for _, m := range members {
-		if !isManager(m.Role) && models.HasMemberPermission(m.Role, m.Permissions, models.PermWorkSuggestions, "r") {
+		if looksAlone(m) {
 			out = append(out, audience{id: m.UserID})
 		}
 	}
@@ -140,6 +146,32 @@ func (r *looker) audiences(ctx context.Context) ([]audience, error) {
 		return a.last.Compare(*b.last)
 	})
 	return out, nil
+}
+
+// looksAlone reports whether the AI looks for the member alone.
+func looksAlone(m models.UserTenant) bool {
+	return !isManager(m.Role) && models.HasMemberPermission(m.Role, m.Permissions, models.PermWorkSuggestions, "r")
+}
+
+// begin notes where members who are new to it begin to read: after what was read
+// of the groups before, which was suggested from then. Groups nobody had read
+// yet they read from the beginning, as the managers do.
+func (r *looker) begin(conn *gorm.DB, members []models.UserTenant, groups []models.WorkSuggestionGroup) error {
+	places, rows := map[string]place{}, []models.WorkSuggestionLook{}
+	for _, g := range groups {
+		if g.ReadTo != nil {
+			places[g.GroupID] = place{g.ReadTo, g.ReadToID}
+		}
+	}
+	for _, m := range members {
+		if looksAlone(m) {
+			rows = append(rows, models.WorkSuggestionLook{TenantID: r.tenantID, Audience: m.UserID, Places: stored(places, len(places) == 0), CreatedAt: r.Now()})
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
 
 func boolInt(b bool) int {
@@ -198,7 +230,7 @@ func stored(v any, empty bool) []byte {
 // through.
 func (r *looker) look(ctx context.Context, a audience) string {
 	l := &look{looker: r, audience: a.id, behind: map[string]bool{}, trouble: map[string]string{}}
-	problem, err := l.all(ctx)
+	problem, err := l.guarded(ctx)
 	switch {
 	case ctx.Err() != nil:
 		problem = ProblemWaiting
@@ -214,6 +246,16 @@ func (r *looker) look(ctx context.Context, a audience) string {
 		return ProblemApp
 	}
 	return problem
+}
+
+// guarded is all, for which nothing it reads can end the server.
+func (l *look) guarded(ctx context.Context) (problem string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			problem, err = ProblemApp, fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return l.all(ctx)
 }
 
 func (l *look) all(ctx context.Context) (string, error) {
@@ -241,7 +283,7 @@ func (l *look) all(ctx context.Context) (string, error) {
 		if !app && len(readings) == 0 {
 			break
 		}
-		got, problem, err := l.round(ctx, app, !opened, more, readings, lines)
+		got, problem, err := l.round(ctx, ask{app: app, first: !opened, last: n == rounds-1, more: more}, readings, lines)
 		if err != nil || problem != problemNone {
 			return problem, err
 		}
@@ -276,9 +318,10 @@ func (l *look) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	began := len(l.notes) > 0 || l.state.LookedAt != nil
 	for _, g := range chosen {
 		l.places[g.GroupID] = place{g.ReadTo, g.ReadToID}
-		if len(rows) > 0 {
+		if began {
 			continue
 		}
 		// What it wrote down when it read one group at a time goes on here.
@@ -294,10 +337,13 @@ func (l *look) load(ctx context.Context) error {
 }
 
 // renew reads who is looked for, what they may see and which groups are chosen
-// now, and forgets the notes that go beyond it.
+// now, and how far the AI may look, and forgets the notes that go beyond it.
 func (l *look) renew(ctx context.Context) (bool, error) {
 	var ok bool
 	var err error
+	if l.settings, err = LoadSettings(ctx, db.DB.WithContext(ctx), l.tenantID); err != nil {
+		return false, err
+	}
 	if l.person, ok, err = who(ctx, l.tenantID, l.audience); err != nil || !ok {
 		return false, err
 	}
@@ -316,6 +362,9 @@ func (l *look) renew(ctx context.Context) (bool, error) {
 		return a.ReadAt.Compare(*b.ReadAt)
 	})
 	l.groups = l.groups[:0]
+	if !l.person.May(models.PermMessages, "r") {
+		chosen = nil
+	}
 	for _, g := range chosen {
 		// The managers are told why one cannot be read; others only have theirs.
 		if _, in := chats[g.GroupID]; in || l.audience == Managers {
@@ -360,20 +409,28 @@ func (l *look) messages(ctx context.Context) ([]reading, map[string]Because, err
 	return out, g.lines, nil
 }
 
+// ask is what a round is for.
+type ask struct {
+	app         bool // it may look around the app
+	first, last bool // of the rounds that do
+	more        string
+}
+
 // round has the AI look once, and saves what it found with how far it read.
-func (l *look) round(ctx context.Context, app, first bool, more string, readings []reading, lines map[string]Because) (answer, string, error) {
-	now := l.Now()
-	in := input{Now: now.In(l.zone).Format(whenLayout + " (Monday)"), App: []Page{}, Groups: []groupInput{}, Notes: l.notes, More: more, Teachings: l.teachings}
+func (l *look) round(ctx context.Context, what ask, readings []reading, lines map[string]Because) (answer, string, error) {
+	now, app := l.Now(), what.app
+	in := input{Now: now.In(l.zone).Format(whenLayout + " (Monday)"), App: []Page{}, Groups: []groupInput{}, Notes: l.notes, More: what.more, Teachings: l.teachings}
 	if in.Notes == nil {
 		in.Notes = []note{}
 	}
+	var read []string
 	for _, r := range readings {
 		if len(r.lines) > 0 {
-			in.Groups = append(in.Groups, groupInput{clip(r.group.Name, 160), r.lines})
+			in.Groups, read = append(in.Groups, groupInput{clip(r.group.Name, 160), r.lines}), append(read, r.group.ID)
 		}
 	}
 	if !app && len(in.Groups) == 0 { // nothing in them for anyone to read
-		return answer{}, problemNone, l.save(ctx, readings, answer{}, 0)
+		return answer{}, problemNone, l.save(ctx, readings, read, answer{}, 0)
 	}
 	var err error
 	if in.For, err = l.forWhom(ctx); err != nil {
@@ -389,7 +446,7 @@ func (l *look) round(ctx context.Context, app, first bool, more string, readings
 	}
 	in.Tools = l.Tools(ctx, l.person)
 	opened := &Trail{}
-	if app && first && l.Glance != nil {
+	if app && what.first && l.Glance != nil {
 		in.App = l.Glance(ctx, l.person, opened)
 	}
 	raw, err := json.Marshal(in)
@@ -399,16 +456,19 @@ func (l *look) round(ctx context.Context, app, first bool, more string, readings
 	got, problem := l.ask(ctx, app, string(raw), opened, func(t *Trail) *pad {
 		return &pad{lines: lines, trail: t, earlier: earlier, tools: in.Tools, zone: l.zone}
 	})
-	if problem != problemNone && len(got.found) == 0 {
-		return got, problem, nil
-	}
 	if problem != problemNone { // it was cut off: what it read of the groups is read again
-		readings = nil
+		if readings = nil; !got.said() {
+			return got, problem, nil
+		}
 	}
-	if err := lookUp(ctx, db.DB, l.tenantID, got.found); err != nil {
+	if what.last && got.more != "" { // for the next look
+		got.note = clip(strings.TrimSpace(got.note+" Còn định xem: "+got.more), noteRunes+moreRunes)
+	}
+	// What was found is kept, also when the run ends meanwhile.
+	if err := lookUp(context.WithoutCancel(ctx), db.DB, l.tenantID, got.found); err != nil {
 		return got, "", err
 	}
-	return got, problem, l.save(ctx, readings, got, len(lines))
+	return got, problem, l.save(ctx, readings, read, got, len(lines))
 }
 
 // forWhom says whose work the suggestions are to make easier.
@@ -440,7 +500,10 @@ func (l *look) ask(ctx context.Context, app bool, in string, opened *Trail, fres
 			unusable = p.take(closing)
 		}
 		l.pages = without(append(l.pages, trail.titles()...))
-		l.sum.Pages += len(trail.titles())
+		for _, title := range trail.titles() {
+			l.shown[title] = true
+		}
+		l.sum.Pages = len(l.shown)
 		if got := p.answer; p.used && (!used || len(got.found) >= len(best.found)) {
 			best, used = got, true
 		}
@@ -471,12 +534,12 @@ func (l *look) ask(ctx context.Context, app bool, in string, opened *Trail, fres
 
 // explore runs one round within the day's budget and its time.
 func (l *look) explore(ctx context.Context, app bool, round Round) (string, string) {
-	if problem := l.affords(ctx); problem != problemNone {
-		return "", problem
-	}
-	limit := roundTimeout
+	limit, share := roundTimeout, Near
 	if !app {
-		limit = askTimeout
+		limit, share = askTimeout, 1
+	}
+	if problem := l.affords(ctx, share); problem != problemNone {
+		return "", problem
 	}
 	asking, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -484,18 +547,15 @@ func (l *look) explore(ctx context.Context, app bool, round Round) (string, stri
 	return text, l.problemOf(ctx, err)
 }
 
-// past lists the audience's earlier suggestions with what became of them. The
-// managers go on with those from when the AI read one group at a time.
+// past lists the audience's earlier suggestions with what became of them, the
+// open ones first, and those of their groups from when the AI read one group at
+// a time.
 func (l *look) past(ctx context.Context, now time.Time) ([]past, []models.WorkSuggestion, error) {
 	conn := db.DB.WithContext(ctx)
 	query := conn.Where("tenant_id = ? AND seen_at > ?", l.tenantID, now.AddDate(0, 0, -pastDays))
-	if l.audience == Managers {
-		query = query.Where("audience = ? OR (audience = '' AND group_id IN ?)", Managers, append([]string{""}, l.groups...))
-	} else {
-		query = query.Where("audience = ?", l.audience)
-	}
+	query = query.Where("audience = ? OR (audience = '' AND group_id IN ?)", l.audience, append([]string{""}, l.groups...))
 	var rows []models.WorkSuggestion
-	if err := query.Order("seen_at DESC, rank_no, id").Limit(pastShown).Find(&rows).Error; err != nil {
+	if err := query.Order("done_at IS NOT NULL, seen_at DESC, rank_no, id").Limit(pastShown).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	rights := l.person.rights()
@@ -537,8 +597,8 @@ func (l *look) past(ctx context.Context, now time.Time) ([]past, []models.WorkSu
 
 // save writes what a round found together with how far it read the groups, so
 // that a message is either read and answered for or still to read.
-func (l *look) save(ctx context.Context, readings []reading, got answer, messages int) error {
-	now := l.Now()
+func (l *look) save(ctx context.Context, readings []reading, read []string, got answer, messages int) error {
+	now, seen := l.Now(), read
 	var fresh []string
 	var notes []note
 	var places map[string]place
@@ -552,12 +612,7 @@ func (l *look) save(ctx context.Context, readings []reading, got answer, message
 			Order("group_id").Pluck("group_id", &chosen).Error; err != nil {
 			return err
 		}
-		read := make([]string, 0, len(readings))
-		for _, r := range readings {
-			if len(r.lines) > 0 {
-				read = append(read, r.group.ID)
-			}
-		}
+		read := slices.Clone(seen)
 		notes = slices.DeleteFunc(slices.Clone(l.notes), func(n note) bool { return !covers(chosen, n.Groups) })
 		if got.note != "" && covers(chosen, read) {
 			// What it knew from earlier notes may be in this one too.
@@ -591,7 +646,7 @@ func (l *look) save(ctx context.Context, readings []reading, got answer, message
 			fresh = append(fresh, row.ID)
 		}
 		if len(got.settled) > 0 {
-			if err := tx.Model(&models.WorkSuggestion{}).Where("tenant_id = ? AND id IN ? AND done_at IS NULL", l.tenantID, got.settled).
+			if err := tx.Model(&models.WorkSuggestion{}).Where("tenant_id = ? AND id IN ? AND audience IN ? AND done_at IS NULL", l.tenantID, got.settled, l.own()).
 				Updates(map[string]any{"done_at": now, "done_by": ""}).Error; err != nil {
 				return err
 			}
@@ -620,7 +675,7 @@ func (l *look) save(ctx context.Context, readings []reading, got answer, message
 	if err != nil {
 		return err
 	}
-	l.notes, l.places = notes, places
+	l.notes, l.places, l.saved = notes, places, true
 	l.fresh = append(l.fresh, fresh...)
 	if len(readings) > 0 {
 		l.sum.Messages += messages
@@ -629,6 +684,15 @@ func (l *look) save(ctx context.Context, readings []reading, got answer, message
 	l.sum.Again += again
 	l.sum.Settled += len(got.settled)
 	return nil
+}
+
+// own are the audiences whose suggestions the look may change: its own, and for
+// the managers those of one group.
+func (l *look) own() []string {
+	if l.audience == Managers {
+		return []string{Managers, ""}
+	}
+	return []string{l.audience}
 }
 
 // stamp says on a suggestion who it is for and what it rests on.
@@ -654,8 +718,9 @@ func (l *look) record(tx *gorm.DB, notes []note, places map[string]place) error 
 func (l *look) end(ctx context.Context, problem string) error {
 	conn, now := db.DB.WithContext(ctx), l.Now()
 	// Who was not looked for keeps the place in the line that the last look
-	// gives, or the same ones would come last every day.
-	waits := slices.Contains([]string{ProblemQuota, ProblemBudget, ProblemWaiting}, problem)
+	// gives, or the same ones would come last every day. Who was looked for in
+	// part goes to its end, or others would never have their turn.
+	waits := !l.saved && slices.Contains([]string{ProblemQuota, ProblemBudget, ProblemWaiting}, problem)
 	row := models.WorkSuggestionLook{TenantID: l.tenantID, Audience: l.audience, Pages: stored(l.pages[:min(len(l.pages), pagesMax)], false), Problem: problem, CreatedAt: now}
 	columns := []string{"problem", "pages"}
 	if !waits {
@@ -710,6 +775,9 @@ func (l *look) goOn(tx *gorm.DB, s suggestion, rank int, now time.Time) (bool, e
 	var row models.WorkSuggestion
 	if err := tx.Where("id = ?", s.same).Take(&row).Error; err != nil || row.DoneAt != nil {
 		return false, err
+	}
+	if !slices.Contains(l.own(), row.Audience) { // the whole group has it, this member too
+		return true, nil
 	}
 	groups := append(list(row.GroupIDs), s.groups()...)
 	var because []Because

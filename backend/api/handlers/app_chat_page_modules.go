@@ -55,6 +55,8 @@ type appPageModule struct {
 
 	// Page is where the app shows it, after the company in the address.
 	Page string
+	// Customers: what customers wrote is in a row, or told from it.
+	Customers bool
 	// NotForLook says why the AI that looks through the app by itself
 	// (work_suggestion_look.go) leaves it out, "" when it does not.
 	NotForLook string
@@ -89,6 +91,9 @@ func appPagePeople(rows []appPageRow) []gin.H {
 	}
 	return out
 }
+
+// customersWords stands for what a customer wrote in a chat of staff on Zalo.
+const customersWords = "(lời khách: mở trong app để đọc)"
 
 var appPageModules = []appPageModule{
 	{
@@ -128,7 +133,7 @@ var appPageModules = []appPageModule{
 		Shows: []string{"name", "description", "job_type", "schedule_type", "schedule_cron", "is_active", "last_run_at", "last_run_status"},
 	},
 	{
-		Name: "complaints", Page: "chat-memory?tab=cases", What: "khiếu nại của khách", Path: "/customer-cases", Rows: "data", Title: "title", Finds: true, State: appPageAsked,
+		Name: "complaints", Page: "chat-memory?tab=cases", Customers: true, What: "khiếu nại của khách", Path: "/customer-cases", Rows: "data", Title: "title", Finds: true, State: appPageAsked,
 		Ask: func(look appPageLook) url.Values {
 			if look.ID != "" {
 				return url.Values{"q": {look.ID}, "status": {"all"}}
@@ -139,7 +144,7 @@ var appPageModules = []appPageModule{
 			"complaint_due_at", "customer_update", "resolution", "created_at"},
 	},
 	{
-		Name: "conversations", Page: "messages", NotForLook: "opening the page marks what it shows, and it lists what one person has not read; cqa_list_conversations reads the chats",
+		Name: "conversations", Page: "messages", Customers: true, NotForLook: "opening the page marks what it shows, and it lists what one person has not read; cqa_list_conversations reads the chats",
 		What: "hội thoại với khách ở trang Tin nhắn, mới nhất trước (query: tên khách hoặc tên nhóm; status: unread là chưa đọc, waiting là khách nhắn sau cùng và đang chờ trả lời, không tính sticker, lời cảm ơn và hội thoại đã xử lý, internal là nhóm Zalo nội bộ, crm là nhóm Zalo đã gắn mã khách trong CRM, other là nhóm Zalo chưa phân loại trong CRM)",
 		With: ". Đọc nội dung bằng công cụ tra cứu tin nhắn", Without: ". Không đọc được nội dung cuộc trò chuyện ở đây: cần đọc thì mời họ mở trang Tin nhắn hoặc nhờ Hỏi CQA trong ứng dụng",
 		Path: "/conversations", Rows: "data", Title: "customer_name", Finds: true, State: appPageAsked,
@@ -172,7 +177,7 @@ var appPageModules = []appPageModule{
 		Shows: []string{"customer_name", "channel_name", "status", "last_message_at", "waiting.started_at", "waiting.status", "waiting.customer_messages", "resolution_note"},
 	},
 	{
-		Name: "bank_transactions", Page: "ops-reports", What: "giao dịch ngân hàng SePay (status: confirmed, unconfirmed hoặc not_customer)", Path: "/ops-reports/sepay/transactions", Rows: "transactions",
+		Name: "bank_transactions", Page: "ops-reports?tab=journal", What: "giao dịch ngân hàng SePay (status: confirmed, unconfirmed hoặc not_customer)", Path: "/ops-reports/sepay/transactions", Rows: "transactions",
 		Title: "content", Finds: true, State: appPageAsked,
 		Ask: func(look appPageLook) url.Values {
 			return url.Values{"q": {look.Query}, "customer": {look.Status}}
@@ -202,16 +207,19 @@ var appPageModules = []appPageModule{
 		Shows: []string{"display_code", "order_code", "carrier_name", "phase", "status_label", "status_at", "customer_code"},
 	},
 	{
-		Name: "ai_teams", Page: "ai-agents", What: "đội agent trả lời khách", Path: "/ai-teams", Rows: "teams",
+		Name: "ai_teams", Page: "ai-agents?tab=teams", What: "đội agent trả lời khách", Path: "/ai-teams", Rows: "teams",
 		Shows: []string{"name", "kind", "is_default", "is_active"},
 	},
 	{
 		Name: "zalo_approvals", Page: "channels", What: "người và nhóm mới trên Zalo cá nhân chờ duyệt cho bot trả lời", Path: "/channels/:channelId/personal-zalo/approvals", Title: "display_name",
 		Read:  readAppPageApprovals,
 		Shows: []string{"display_name", "thread_type", "status", "channel_id", "channel_name"},
+		Chat: func(row appPageRow) (string, string, string) {
+			return row.text("channel_id"), row.text("thread_type"), row.text("thread_id")
+		},
 	},
 	{
-		Name: "notification_routes", Page: "settings", What: "nơi nhận thông báo (Telegram, email)", Path: "/settings/notification-routes", Rows: "routes",
+		Name: "notification_routes", Page: "settings?tab=notifications", What: "nơi nhận thông báo (Telegram, email)", Path: "/settings/notification-routes", Rows: "routes",
 		Shows: []string{"name", "provider", "enabled", "configured"},
 	},
 	{
@@ -241,24 +249,24 @@ var appPageModules = []appPageModule{
 			because, _ := item["evidence"].([]gin.H)
 			for _, e := range because {
 				if e["from_customer"] == true {
-					e["text"], e["files"] = "(lời khách: mở trong app để đọc)", nil
+					e["text"], e["saw"], e["files"] = customersWords, "", nil
 				}
 			}
 		},
 	},
 	{
 		Name: "activity_logs", Page: "activity-logs", Title: "action",
-		What: "nhật ký hoạt động: mọi người đã làm thao tác nào bao nhiêu lần trong 30 ngày gần nhất, mấy người, mấy ngày, trên mấy mục, để thấy việc phải làm tay lặp lại (id là mã thao tác, như job.trigger: xem thao tác đó làm trên những mục nào, trong khoảng giờ nào). Không có tên người và không có chi tiết",
+		What: "nhật ký hoạt động: mọi người đã làm thao tác nào bao nhiêu lần trong 30 ngày gần nhất, mấy người, mấy ngày, trên mấy mục, để thấy việc phải làm tay lặp lại (id là mã thao tác, như job.trigger: xem thao tác đó làm trên những mục nào, trong khoảng giờ nào; mục chỉ có loại và id, tra tên ở phân hệ của nó). Không có tên người và không có chi tiết",
 		Path: "/activity-logs", Read: readAppPageActivity, One: readAppPageActivity,
 		ID:    func(row appPageRow) string { return row.text("action") },
 		Shows: []string{"action", "times", "people", "days", "things", "last_at", "done_to"},
 	},
 	{
-		Name: "chat_sessions", Page: "chat-memory?tab=sessions", Title: "customer_name",
+		Name: "chat_sessions", Page: "chat-memory?tab=sessions", Customers: true, Title: "customer_name",
 		What: "phiên chat của khách với bot, mới nhất trước: tóm tắt, kết quả, ý định, vấn đề mà AI ghi sau mỗi phiên (query: tên, mã khách; status: any là có vấn đề, high là có vấn đề nặng)",
 		Path: "/chat-memory/sessions", Rows: "data", Finds: true, State: appPageAsked,
 		Ask: func(look appPageLook) url.Values {
-			return url.Values{"id": {look.ID}, "q": {look.Query}, "issues": {look.Status}}
+			return url.Values{"with": {"customers"}, "id": {look.ID}, "q": {look.Query}, "issues": {look.Status}}
 		},
 		Shows: []string{"customer_name", "customer_code", "channel_name", "subject_type", "started_at", "last_activity_at", "inbound_count", "outbound_count",
 			"status", "summary", "outcome", "sentiment", "intents", "issues", "conversation_id"},
@@ -271,7 +279,9 @@ var appPageModules = []appPageModule{
 			var issues []map[string]any
 			_ = json.Unmarshal([]byte(raw), &issues)
 			for _, issue := range issues {
-				delete(issue, "evidence")
+				if issue["evidence"] != nil && issue["evidence"] != "" {
+					issue["evidence"] = customersWords
+				}
 			}
 			item["issues"] = issues
 		},

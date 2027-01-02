@@ -2,12 +2,12 @@
 
 ## 03/01/2027 · Đề xuất hôm nay: AI tự xem cả app rồi đề xuất
 
-- **Một AI xem chung cả app, không chia theo từng loại việc.** Trước đây AI chỉ đọc nhóm Zalo nội bộ được chọn. Nay mỗi sáng AI tự tra khiếu nại, hội thoại với khách, phiên chat, đơn, chiến dịch, tác vụ, chi phí, nhật ký hoạt động và các trang khác, rồi [đề xuất việc giúp nhân viên đỡ phải làm](/usage/work-suggestions), kèm đúng chỗ nó đã thấy.
-- **Đúng quyền từng người.** Owner và Admin nhận chung một danh sách. Người được cấp quyền **Đề xuất hôm nay** có danh sách riêng, AI chỉ xem những gì người đó được xem. Quyền này không còn đòi thêm Xem Hội thoại.
-- **Không đọc** Zalo riêng của nhân viên, chat giữa đồng nghiệp hay nhóm Zalo chưa phân loại trong CRM. Đề xuất dựa vào lời khách có ghi **Lời khách viết**.
+- **Một AI xem chung cả app, không chia theo từng loại việc.** Trước đây AI chỉ đọc nhóm Zalo nội bộ được chọn. Nay mỗi ngày AI tự tra khiếu nại, hội thoại với khách, phiên chat, đơn, chiến dịch, tác vụ, chi phí, nhật ký hệ thống và các trang khác, rồi [đề xuất việc nên làm để nhân viên đỡ việc](/usage/work-suggestions), kèm đúng chỗ nó đã thấy.
+- **Đúng quyền từng người.** Owner và Admin nhận chung một danh sách. Người được cấp quyền **Đề xuất hôm nay** có danh sách riêng, AI chỉ xem những gì người đó được xem. Quyền này không còn đòi thêm Xem Hội thoại; riêng tin trong nhóm nội bộ thì vẫn cần.
+- **Không đọc** Zalo riêng của nhân viên, chat giữa đồng nghiệp hay nhóm Zalo chưa phân loại trong CRM. Đề xuất dựa vào điều khách viết có ghi **Có lời khách**.
 - **Nhiều việc app làm thay được hơn**: ngoài giao việc nội bộ, đề xuất nêu được vài nút trên trang như đồng bộ kênh, sửa tác vụ, cập nhật vận đơn. Vẫn phải bấm xác nhận.
-- **Công cụ đọc mới ở mọi kênh**: hỏi được nhật ký hoạt động (không có tên người) và phiên chat của khách ở Hỏi CQA, Telegram, nhắn riêng bot Zalo và MCP bên ngoài, theo quyền **Nhật ký** và **Hội thoại**.
-- **Công ty đã bật từ trước**: nhóm, giờ và đề xuất giữ nguyên, AI vẫn chỉ đọc nhóm cho tới khi Owner hoặc Admin bấm **Cho AI xem cả app**. Nơi chưa bật thì vẫn tắt.
+- **Công cụ đọc mới ở mọi kênh**: hỏi được nhật ký hệ thống (không có tên người) và phiên chat của khách ở Hỏi CQA, Telegram, nhắn riêng bot Zalo và MCP bên ngoài, theo quyền **Nhật ký** và **Hội thoại**.
+- **Công ty đã bật từ trước**: nhóm, giờ và đề xuất giữ nguyên, AI vẫn chỉ đọc nhóm cho tới khi Owner hoặc Admin bấm **Cho AI xem cả app**. Người đã được cấp quyền nay có lượt xem riêng, nên tốn thêm một ít. Nơi chưa bật thì vẫn tắt.
 - Chatbot trả lời khách không đổi.
 
 ## 03/01/2027 · Cách bot nhận tin chạy một kiểu ở mọi kênh

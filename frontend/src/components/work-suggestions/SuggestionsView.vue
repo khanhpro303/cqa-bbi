@@ -2,7 +2,7 @@
 <template>
   <div class="suggestions" tabindex="-1" data-testid="suggestions-view">
     <div v-if="store.reading" class="suggestions__bar">
-      <span v-if="store.running" class="cqa-pill is-info is-live" role="status">{{ t('wsug_running') }}</span>
+      <span v-if="store.running" role="status"><span class="cqa-pill is-info is-live">{{ t('wsug_running') }}</span> {{ t('wsug_running_hint') }}</span>
       <span v-else :title="seen.join(', ') || undefined" data-testid="suggestions-last">{{ lastLook }}</span>
       <v-btn v-if="store.reading.saved && store.hasSight" icon variant="text" size="small" :disabled="store.running || !store.reading.agents_on" :aria-label="t('wsug_run')" :title="t('wsug_run')" data-testid="suggestions-run" @click="store.readNow()"><v-icon size="20">mdi-refresh</v-icon></v-btn>
       <v-btn icon variant="text" size="small" :aria-label="t('wsug_settings')" :title="t('wsug_settings')" data-testid="suggestions-settings" @click="openSettings()"><v-icon size="20">mdi-cog-outline</v-icon></v-btn>
@@ -10,8 +10,9 @@
 
     <p v-if="store.reading && !store.reading.agents_on" class="suggestions__note cqa-state is-warning">{{ t('wsug_agents_off') }}</p>
     <ul v-else-if="troubled.length && !store.running" class="suggestions__note" data-testid="suggestions-trouble">
-      <li v-for="(one, at) in troubled" :key="at" class="cqa-state is-warning"><strong>{{ one.name }}</strong>: {{ problemText(one.problem) }}</li>
+      <li v-for="(one, at) in troubled" :key="at" class="cqa-state is-warning"><strong>{{ one.name }}</strong>: <ProviderText :text="problemText(one.problem)" /></li>
     </ul>
+    <p v-if="off" class="suggestions__note" data-testid="suggestions-off">{{ t('wsug_switched_off') }}</p>
     <button v-if="narrow" type="button" class="suggestions__wider" data-testid="suggestions-wider" @click="openSettings(true)"><v-icon size="18" color="primary" aria-hidden="true">mdi-creation-outline</v-icon><span>{{ t('wsug_wider') }}</span><v-icon size="18" aria-hidden="true">mdi-chevron-right</v-icon></button>
     <p v-if="store.problem" class="suggestions__note cqa-state is-error" role="alert">{{ t(store.problem) }}</p>
 
@@ -19,7 +20,7 @@
     <div v-else-if="store.failed && !store.list.length" class="cqa-empty" role="alert">{{ t('wsug_load_failed') }}<v-btn variant="tonal" size="small" @click="store.load()">{{ t('retry') }}</v-btn></div>
     <div v-else-if="!store.list.length && (!store.reading || store.reading.agents_on || !store.isSetUp)" class="cqa-empty" data-testid="suggestions-empty">
       <template v-if="store.reading && !store.isSetUp">{{ t('wsug_off') }}<v-btn color="primary" variant="flat" size="small" @click="openSettings()">{{ t('wsug_choose') }}</v-btn></template>
-      <template v-else>{{ t(store.running ? 'wsug_none_yet' : 'wsug_none') }}</template>
+      <template v-else>{{ t(nothing) }}</template>
     </div>
     <section v-for="part in parts" :key="part.key" :aria-label="part.title || undefined">
       <h3 v-if="part.title">{{ part.title }}</h3>
@@ -62,7 +63,18 @@ function openSettings(all = false) {
 /** Set up when the AI read the chosen groups alone. */
 const narrow = computed(() => !!store.reading?.saved && store.reading.on && !store.reading.app)
 
-const managers = computed(() => store.reading?.lookers.find(l => !l.name))
+/** Set up and switched off: what is listed is from before. */
+const off = computed(() => !!store.reading?.saved && !store.reading.on && store.list.length > 0)
+/** Nothing is listed: because there is nothing, or because the AI has not looked for this person. */
+const nothing = computed(() => {
+  if (store.running) return 'wsug_none_yet'
+  const mine = store.mine
+  if (!mine) return 'wsug_none'
+  if (!mine.on) return 'wsug_none_off'
+  return mine.looked_at && (!mine.problem || mine.problem === 'behind') ? 'wsug_none' : 'wsug_none_unseen'
+})
+
+const managers = computed(() => store.reading?.lookers?.find(l => !l.name))
 const seen = computed(() => managers.value?.pages ?? [])
 const lastLook = computed(() => {
   const at = store.reading?.last_run_at
@@ -73,8 +85,9 @@ const lastLook = computed(() => {
 /** Whom it did not look for to the end, and the groups with a reason of their own. */
 const troubled = computed(() => {
   const all = managers.value?.problem
-  return [...(store.reading?.lookers ?? []).filter(l => l.problem).map(l => ({ name: l.name || t('wsug_managers'), problem: l.problem })),
-    ...store.chosen.filter(g => g.problem && g.problem !== all)]
+  // That messages are left says the group itself.
+  return [...(store.reading?.lookers ?? []).filter(l => l.problem && l.problem !== 'behind').map(l => ({ name: t('wsug_for', { name: l.name || t('wsug_managers') }), problem: l.problem })),
+    ...store.chosen.filter(g => g.problem && (g.problem !== all || g.problem === 'behind'))]
 })
 const TITLES: Record<SuggestionPart, string> = { sure: '', unsure: 'wsug_part_unsure', same: 'wsug_part_same' }
 const parts = computed(() => (Object.keys(TITLES) as SuggestionPart[])

@@ -531,7 +531,7 @@ export default {
   apc_m_my_assistants: 'My assistants',
   apc_m_my_schedules: 'Assistant schedules',
   apc_m_work_suggestions: 'Suggestions for today',
-  apc_m_activity_logs: 'Activity log',
+  apc_m_activity_logs: 'Activity Logs',
   apc_m_chat_sessions: 'Customer chat sessions',
   apc_m_company: 'Data refresh',
 
@@ -568,6 +568,7 @@ export default {
   // Abilities
   apc_can_text: 'This list follows your permissions in the company. If you need more, ask an administrator under Users.',
   apc_can_read: 'Read and look up',
+  apc_can_see: 'See {page}',
   apc_can_write: 'Do for you, once you confirm',
   apc_can_pages: 'Work on the pages, once you confirm',
   apc_can_blocked: 'Orders that are closed to you',

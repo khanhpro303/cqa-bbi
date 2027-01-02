@@ -49,7 +49,7 @@ var tools = []tool{
 		run:         listChannels,
 	},
 	{
-		name: "cqa_list_conversations", title: "Cuộc hội thoại", needs: []string{"messages:r"},
+		name: "cqa_list_conversations", title: "Cuộc hội thoại", customers: true, needs: []string{"messages:r"},
 		description: "List conversations of every channel, latest first, optionally by channel, customer name or code, date of the last message, " +
 			"or only those waiting for an answer. kind is crm (a customer with a code in CRM), internal (colleagues) or other (not sorted in CRM, so a customer or a colleague).",
 		params: []param{channelParam, {"customer_name", "string", "Part of the customer's name"},
@@ -61,7 +61,7 @@ var tools = []tool{
 		run:  listConversations,
 	},
 	{
-		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", needs: []string{"messages:r"},
+		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", customers: true, needs: []string{"messages:r"},
 		description: "Read a conversation: its latest messages, oldest first, with their files by name. To read further back while has_older is true, " +
 			"pass the first message's id as before. Long messages make a page shorter than limit.",
 		params: []param{{"conversation_id", "string", "Conversation id"},
@@ -71,7 +71,7 @@ var tools = []tool{
 		run:      getMessages,
 	},
 	{
-		name: "cqa_search_messages", title: "Tìm trong tin nhắn", needs: []string{"messages:r"},
+		name: "cqa_search_messages", title: "Tìm trong tin nhắn", customers: true, needs: []string{"messages:r"},
 		description: "Find messages containing a text, latest first. Searches the last 30 days unless since says otherwise, at most 90 days back.",
 		params:      []param{{"query", "string", "Text to find, at least 3 characters"}, sinceParam, limitParam("20", "50")},
 		required:    []string{"query"},
@@ -85,7 +85,7 @@ var tools = []tool{
 		run:         listJobs,
 	},
 	{
-		name: "cqa_get_job_results", title: "Kết quả một lần chạy", needs: []string{"jobs:r", "messages:r"},
+		name: "cqa_get_job_results", title: "Kết quả một lần chạy", customers: true, needs: []string{"jobs:r", "messages:r"},
 		description: "Get the quality evaluations, violations and tags of one job run.",
 		params:      []param{{"job_run_id", "string", "Job run id, such as last_run_id of cqa_list_jobs"}, pageParam, limitParam("50", "200")},
 		required:    []string{"job_run_id"},
@@ -93,7 +93,7 @@ var tools = []tool{
 		run:         getJobResults,
 	},
 	{
-		name: "cqa_search_violations", title: "Vi phạm chất lượng", needs: []string{"jobs:r", "messages:r"},
+		name: "cqa_search_violations", title: "Vi phạm chất lượng", customers: true, needs: []string{"jobs:r", "messages:r"},
 		description: "Find quality violations, latest first, by severity, channel or date.",
 		params: []param{{"severity", "string", "NGHIEM_TRONG (serious) or CAN_CAI_THIEN (to improve)"},
 			channelParam, sinceParam, pageParam, limitParam("20", "200")},
@@ -114,7 +114,7 @@ var tools = []tool{
 		run:         getNotificationLogs,
 	},
 	{
-		name: "cqa_list_complaints", title: "Khiếu nại", needs: []string{"cases:r"},
+		name: "cqa_list_complaints", title: "Khiếu nại", customers: true, needs: []string{"cases:r"},
 		description: "List customer complaints with a count per status. Unresolved ones by default, most urgent first.",
 		params: []param{{"status", "string", "active (open and in_progress, the default), open, in_progress, resolved, cancelled or all"},
 			{"severity", "string", "high, medium or low"}, {"query", "string", "Part of the title, the customer's name or code"},
@@ -150,7 +150,7 @@ var tools = []tool{
 		run:    listActivity,
 	},
 	{
-		name: "cqa_list_chat_sessions", title: "Phiên chat", needs: []string{"messages:r"},
+		name: "cqa_list_chat_sessions", title: "Phiên chat", customers: true, needs: []string{"messages:r"},
 		page: "chat-memory?tab=sessions",
 		description: "List what the chatbots' sessions with customers came to, latest first: the summary, outcome, intents and issues the app's AI wrote after each one. " +
 			"The last 7 days unless since says otherwise.",
@@ -159,7 +159,7 @@ var tools = []tool{
 		run: listChatSessions,
 	},
 	{
-		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", needs: []string{"reports:r"},
+		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", customers: true, needs: []string{"reports:r"},
 		description: "Get the daily operations report: Zalo and Messenger volume, issues, complaints, confirmed orders and reply times. " +
 			"The latest one by default; available_dates lists the other days.",
 		params: []param{{"date", "string", "Report day, such as 2026-01-31"}},
