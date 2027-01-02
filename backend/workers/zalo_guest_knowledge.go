@@ -306,8 +306,10 @@ func handleZaloOAGuestKnowledge(
 				TenantID: channel.TenantID, ChannelID: channel.ID, Task: engine.PromptGuestKnowledge,
 				Provider: provider, Model: model, Err: err, Urgent: true, Customer: payload.Sender.ID,
 			})
-			if sendErr := adapter.SendMessage(ctx, payload.Sender.ID, botUnavailableMessage); sendErr != nil {
-				log.Printf("[worker] failed to send guest knowledge fallback: %v", sendErr)
+			if !zaloColleague(ctx, channel, creds, "", meta, payload).Answered() {
+				if sendErr := adapter.SendMessage(ctx, payload.Sender.ID, botUnavailableMessage); sendErr != nil {
+					log.Printf("[worker] failed to send guest knowledge fallback: %v", sendErr)
+				}
 			}
 			return fmt.Errorf("guest knowledge error: %w: %w", err, asynq.SkipRetry)
 		}

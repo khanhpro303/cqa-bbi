@@ -875,6 +875,9 @@ describe('session timeout message', () => {
     const dialog = await openSessionTab()
     expect(dialog.find(quiet).exists()).toBe(false)
     expect(dialog.find(minutes).exists()).toBe(false)
+    await dialog.get(field(en.session_keyword)).setValue('bot')
+    await save(dialog)
+    expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({ session_keyword: 'bot' })
   })
 
   it('keeps the minutes set, takes only whole ones, and turns off with 0', async () => {

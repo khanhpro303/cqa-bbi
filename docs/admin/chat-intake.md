@@ -85,15 +85,11 @@ Bật ở **Kênh chat › Cài đặt kênh › Chatbot & Session › Nhường
 - **Áp dụng cho mọi người nhắn**: nhân viên, khách và khách chưa xác thực.
 - **Trong nhóm không đổi**, vì nhóm đã có [chế độ trợ lý nhóm](/admin/group-assistant).
 - Nên bật [Đọc đủ tin cũ](#doc-du-tin-cu) trước, để khi trả lời bot biết nhân viên đã nói gì.
-- **Khách báo hàng lỗi** cũng chờ như tin khác, trên cả hai kênh Zalo.
+- **Khách báo hàng lỗi** thì khiếu nại luôn được ghi, kể cả khi nhân viên đã trả lời. Chỉ lời xác nhận gửi khách là chờ, và không gửi nữa nếu nhân viên đã trả lời. Zalo OA ghi ngay lúc khách nhắn, Zalo cá nhân ghi khi hết giờ chờ.
+- **Người nhắn là nhân viên** thì bot chờ xong vẫn trả lời, vì đó có thể là việc họ giao.
+- Nhân viên gõ tay trong vòng 5 giây sau tin của khách thì coi như đang trả lời tin trước đó, nên bot vẫn lo tin mới.
 
-Hai kênh Zalo khác nhau ở chỗ nhân viên đã trả lời trước bot:
-
-| | Zalo OA | Zalo cá nhân |
-|---|---|---|
-| Khách báo hàng lỗi | Vẫn ghi khiếu nại ngay, không gửi lời xác nhận | Không ghi ngay. Ghi khi [tóm tắt phiên](/usage/customer-insights), nếu bot cũng có trả lời trong đoạn chat đó |
-| Việc bot vừa làm xong lúc đang soạn, như lên đơn nháp | Vẫn báo lại | Bỏ cả câu, như trước giờ |
-| Người nhắn là nhân viên | Bot chờ, rồi vẫn trả lời, vì đó có thể là việc họ giao | Im như với khách |
+Hai kênh Zalo còn khác nhau khi nhân viên trả lời đúng lúc bot đang soạn: Zalo OA vẫn báo việc bot vừa làm xong, như lên đơn nháp, và vẫn trả lời nếu người nhắn là nhân viên. Zalo cá nhân bỏ cả câu, như trước giờ.
 
 ## Kiểm tra vì sao bot im {#vi-sao-bot-im}
 
@@ -107,7 +103,7 @@ Log của `cqa-app` ghi lý do bằng cùng một bộ mã ở mọi kênh: dòn
 | `expected_reply` | Bot đang chờ câu trả lời này nên không cần từ khóa |
 | `called` | Trong nhóm, tin gọi bot |
 | `no_session` | Phiên đã đóng và tin không có từ khóa |
-| `not_addressed` | Trong nhóm, tin không gọi bot |
+| `not_addressed` | Trong nhóm Zalo OA, tin không gọi bot |
 | `end_keyword` | Từ khóa đóng |
 
 Dòng có chữ `staff answered` nghĩa là bot im vì nhân viên đã trả lời tay.
