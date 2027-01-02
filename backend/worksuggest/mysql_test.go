@@ -978,3 +978,79 @@ func TestTakeReadsWhatIsMeant(t *testing.T) {
 		t.Errorf("answer = %s", answer)
 	}
 }
+
+// Who had the whole budget of a day and got nowhere lets the others go first
+// tomorrow; who came when it was nearly gone keeps their place.
+func TestWorkSuggestionsBudgetGoesRoundMySQL(t *testing.T) {
+	o := newOffice(t)
+	o.app(t, true)
+	o.lets(t, o.lan, `{"work_suggestions":"rw"}`)
+	o.runner.Explore = func(_ context.Context, round Round) (string, error) {
+		o.rounds = append(o.rounds, round)
+		o.insert(t, &models.AIUsageLog{ID: pkg.NewUUID(), TenantID: o.tenant, Task: engine.PromptWorkSuggestions, Provider: "openai", Model: "m", CostUSD: 0.6, CreatedAt: time.Now()})
+		if len(o.rounds) == 1 {
+			return `{"suggestions":[]}`, nil
+		}
+		return "", ErrSpent
+	}
+	waiting := func() (out []string) {
+		db.DB.Model(&models.WorkSuggestionLook{}).Where("tenant_id = ? AND looked_at IS NULL", o.tenant).Pluck("audience", &out)
+		return out
+	}
+	if o.run(t); len(o.rounds) != 2 || !slices.Equal(waiting(), []string{o.lan}) {
+		t.Fatalf("after %d rounds waiting: %v", len(o.rounds), waiting())
+	}
+	db.DB.Where("tenant_id = ?", o.tenant).Delete(&models.AIUsageLog{}) // a new day
+	o.now = o.now.AddDate(0, 0, 1)
+	if o.run(t); o.rounds[2].Person.UserID != o.lan || len(waiting()) != 0 {
+		t.Errorf("the next day begins with %s, waiting: %v", o.rounds[2].Person.UserID, waiting())
+	}
+}
+
+// Many open suggestions do not hide that something is done, and what goes on is
+// not settled.
+func TestWorkSuggestionsRemembersWhatIsDoneMySQL(t *testing.T) {
+	o := newOffice(t)
+	done := o.now.AddDate(0, 0, -1)
+	row := func(title string, seen time.Time, at *time.Time) {
+		o.insert(t, &models.WorkSuggestion{ID: pkg.NewUUID(), TenantID: o.tenant, Audience: Managers, Title: title, Todo: "x", Evidence: []byte(`[{"title":"Tác vụ","page":"jobs","saw":"x"}]`), SeenAt: seen, CreatedAt: seen, DoneAt: at})
+	}
+	for i := range pastOpen + pastDone {
+		row(fmt.Sprintf("Việc %d", i), o.now.AddDate(0, 0, -3), nil)
+	}
+	row("Đã làm hôm qua", o.now.AddDate(0, 0, -5), &done)
+	o.writes(t, o.store, lanZalo, "Lan", "mai kiểm kho", "text")
+	o.answers = []string{strings.Replace(suggest("Việc mới hơn", "S1", "", true, "M1"), `"settled":[]`, `"settled":["S1","S2"]`, 1)}
+	sum := o.run(t)
+	if given, _ := json.Marshal(o.asked[0]["suggested"]); !strings.Contains(string(given), "Đã làm hôm qua") {
+		t.Error("it is not told that something is done")
+	}
+	if sum.Again != 1 || sum.Settled != 1 || sum.New != 0 {
+		t.Errorf("summary = %+v", sum)
+	}
+}
+
+// Putting one right keeps what was said of it and is not said again.
+func TestTakePutsOneRight(t *testing.T) {
+	p := &pad{lines: map[string]Because{"M1": {MessageID: "m1"}}, trail: &Trail{}, earlier: map[string]string{"S1": "old"}, zone: time.UTC}
+	p.Suggest(json.RawMessage(`{"suggestions":[{"same_as":"S1","title":"A","why":"y","todo":"x","at":"mai","because":["M1"]}],"more":"xem đơn"}`))
+	if _, _, done := p.Suggest(json.RawMessage(`{"suggestions":[{"title":"A","why":"y","todo":"x","at":"2027-01-04 09:00","because":["M1"]}]}`)); !done {
+		t.Error("still not right")
+	}
+	if got := p.answer; len(got.found) != 1 || got.found[0].same != "old" || got.found[0].at == nil || got.more != "xem đơn" {
+		t.Errorf("answer = %+v", got)
+	}
+	if p.Suggest(json.RawMessage(`{"suggestions":[],"more":""}`)); p.answer.more != "" {
+		t.Error("it cannot say that it has seen enough")
+	}
+}
+
+// A customer's words are said to be theirs also where a message of staff is
+// what they were seen by.
+func TestEvidenceSaysWhoseWordsItHas(t *testing.T) {
+	m := models.Message{ID: "m1", ConversationID: "c1", SenderType: "agent", Content: "dạ em chuyển"}
+	e, ok := Because{MessageID: "m1", ConversationID: "c1", Saw: "khách viết: ...", Customer: true}.shown(map[string]heldMessage{"m1": {m, models.Conversation{ID: "c1"}, true}}, nil, nil)
+	if !ok || !e.Customer {
+		t.Errorf("evidence = %+v", e)
+	}
+}

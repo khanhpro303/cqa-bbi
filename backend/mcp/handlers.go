@@ -142,7 +142,7 @@ var tools = []tool{
 		run:    listWorkSuggestions,
 	},
 	{
-		name: "cqa_list_activity", title: "Nhật ký hoạt động", needs: []string{"logs:r"},
+		name: "cqa_list_activity", title: "Nhật ký hệ thống", needs: []string{"logs:r"},
 		page: "activity-logs",
 		description: "Count what people did in the app, to spot work repeated by hand: each action with how many times, people, days and things, without names or details. " +
 			"With action it lists the things that one action was done to, and between which hours. The last 30 days unless since says otherwise, at most 90 days back.",

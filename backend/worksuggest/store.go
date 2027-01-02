@@ -390,7 +390,8 @@ func (b Because) shown(held map[string]heldMessage, open map[string]bool, chats 
 	}
 	e := Evidence{MessageID: m.ID, From: m.SenderName, At: &m.SentAt, Text: clip(engine.RedactPersonalZaloSecrets(Words(m.Message)), evidenceRunes), Files: fileNames(m.Message),
 		Group: chat.Group.Name, Channel: m.chat.Channel.Name, ChannelType: m.chat.Channel.ChannelType, Title: b.Title, Saw: b.Saw, Page: chatPage(m.ConversationID)}
-	e.Customer = b.GroupID == "" && m.SenderType == "customer"
+	// What was seen there can be a customer's words also where staff wrote.
+	e.Customer = b.Customer || b.GroupID == "" && m.SenderType == "customer"
 	return e, true
 }
 

@@ -96,7 +96,7 @@ func (a *AppChatAPI) look(ctx context.Context, round worksuggest.Round, model na
 	}
 	usage := engine.AIUsageScope{Source: "job", AgentType: agents.TierPrivate}
 	// Every call is billed at once, so that the next one knows what is left.
-	model.Client = lookModel{ToolCaller: model.Client, provider: model.Provider, model: model.Model, tenantID: tenantID, usage: usage, budget: round.Budget, done: tools.done.Load}
+	model.Client = lookModel{ToolCaller: model.Client, provider: model.Provider, model: model.Model, tenantID: tenantID, usage: usage, budget: round.Budget, asked: tools.asked, done: tools.done.Load}
 	agent := agents.AppChatAgent(tenantID, append(slices.Clone(tools.chat.scope.AgentTools), agents.ToolSuggestWork))
 	agent.Provider, agent.Model, agent.Options.MaxToolCalls = model.Provider, model.Model, lookCalls
 	for _, spec := range mcp.AppTools(models.UserTenant{Role: round.Person.Role, Permissions: round.Person.Permissions}, nil) {
@@ -155,6 +155,7 @@ type lookModel struct {
 	tenantID        string
 	usage           engine.AIUsageScope
 	budget          func(ctx context.Context) (spent, budget float64, err error)
+	asked           func(spent float64)
 	done            func() bool
 }
 
@@ -169,6 +170,7 @@ func (m lookModel) ChatWithTools(ctx context.Context, req ai.ToolChatRequest) (a
 	if spent >= budget {
 		return ai.ToolChatResponse{}, worksuggest.ErrSpent
 	}
+	m.asked(spent)
 	resp, err := m.ToolCaller.ChatWithTools(ctx, req)
 	engine.LogAITaskUsage(m.tenantID, engine.PromptWorkSuggestions, m.usage, m.provider, m.model, resp.AIResponse)
 	return resp, err
@@ -182,11 +184,20 @@ type lookTools struct {
 
 	mu          sync.Mutex
 	reads, text int
+	// What was spent before the latest call of the model, and what the dearest
+	// call of the round came to.
+	before, dearest float64
 	// done: what it suggested is taken, and the round over.
 	done atomic.Bool
 }
 
 var _ native.ToolServer = (*lookTools)(nil)
+
+func (l *lookTools) asked(spent float64) {
+	l.mu.Lock()
+	l.before = spent
+	l.mu.Unlock()
+}
 
 // modules are the pages it finds things on.
 func (l *lookTools) modules() []appPageModule {
@@ -301,8 +312,18 @@ func (l *lookTools) over(ctx context.Context) (string, error) {
 		return "Sắp hết giờ của vòng này.", nil
 	}
 	spent, budget, err := l.round.Budget(ctx)
-	if err != nil || spent >= budget*worksuggest.Near {
-		return "Sắp chạm mức chi của hôm nay.", err
+	if err != nil {
+		return "", err
+	}
+	// Each call sends all it has read again. There has to be enough left for the
+	// one that suggests, and for putting that right, or the day's money is gone
+	// with nothing said.
+	l.mu.Lock()
+	l.dearest = max(l.dearest, spent-l.before)
+	left := budget - spent - 2*l.dearest
+	l.mu.Unlock()
+	if left <= 0 || spent >= budget*worksuggest.Near {
+		return "Sắp chạm mức chi của hôm nay.", nil
 	}
 	return "", nil
 }
@@ -312,7 +333,7 @@ func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth,
 	source := worksuggest.Source{Title: appChatToolWord(name)}
 	if mcp.IsAppTool(name) {
 		source.Title, source.Page, source.Customers = mcp.AppToolPage(name)
-		source.Title = appPageName(source.Page, source.Title)
+		source = appPageSource(source)
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return source, native.ToolResult{}, err
@@ -341,16 +362,16 @@ func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth,
 		}
 		delete(body, "actions") // it presses nothing
 		if module, ok := findAppPageModule(fmt.Sprint(body["module"])); ok {
-			source.Title, source.Page, source.Customers = appPageName(module.Page, module.Name), module.Page, module.Customers
+			source = appPageSource(worksuggest.Source{Title: module.Name, Page: module.Page})
 		}
 		return source, appChatResult(body, false), nil
 	case agents.ToolAppRead:
 		if m, ok := findAppReadModule(args["module"]); ok {
-			source.Title, source.Page = appPageName(m.page, m.title), m.page
+			source = appPageSource(worksuggest.Source{Title: m.title, Page: m.page})
 		}
 	case agents.ToolInternalWorkFind:
 		source.Page = "chat-memory?tab=internal-work"
-		source.Title = appPageName(source.Page, source.Title)
+		source = appPageSource(source)
 		if l.together() {
 			delete(args, "mine")
 		}
@@ -366,23 +387,26 @@ func (l *lookTools) read(ctx context.Context, tenantID string, auth native.Auth,
 	return source, result, err
 }
 
-// appPageName is a page by the name people know it by, whichever tool read it:
-// as the in-app chat names it where it finds things, or reads its numbers.
-func appPageName(page, other string) string {
-	if page == "" {
-		return other
+// appPageSource is the source as the page it is of, whichever tool read it: by
+// the name people know that page by, as the in-app chat names it where it finds
+// things or reads its numbers, and whether customers' words are on it.
+func appPageSource(s worksuggest.Source) worksuggest.Source {
+	if s.Page == "" {
+		return s
 	}
 	for _, m := range appPageModules {
-		if m.Page == page {
-			return appChatWordOf(other, "apc_m_"+m.Name)
+		if m.Page == s.Page {
+			s.Title, s.Customers = appChatWordOf(s.Title, "apc_m_"+m.Name), s.Customers || m.Customers
+			return s
 		}
 	}
 	for _, m := range appReadModules() {
-		if m.page == page {
-			return m.title
+		if m.page == s.Page {
+			s.Title = m.title
+			break
 		}
 	}
-	return other
+	return s
 }
 
 func findAppReadModule(raw json.RawMessage) (appReadModule, bool) {
@@ -429,7 +453,7 @@ func workSuggestionGlance(ctx context.Context, p worksuggest.Person, trail *work
 			}
 			continue
 		}
-		out = append(out, worksuggest.Page{Code: trail.Add(worksuggest.Source{Title: appPageName(m.page, m.title), Page: m.page, Text: string(body)}), Page: m.title, Says: body})
+		out = append(out, worksuggest.Page{Code: trail.Add(appPageSource(worksuggest.Source{Title: m.title, Page: m.page, Text: string(body)})), Page: m.title, Says: body})
 	}
 	return out
 }

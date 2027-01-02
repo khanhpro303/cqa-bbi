@@ -138,7 +138,7 @@ func (c *cited) UnmarshalJSON(data []byte) error {
 // found is what the AI suggests.
 type found struct {
 	Note        string   `json:"note"`
-	More        string   `json:"more"`
+	More        *string  `json:"more"`
 	Suggestions []asked  `json:"suggestions"`
 	Settled     []string `json:"settled"`
 }
@@ -273,7 +273,9 @@ func (p *pad) take(raw string) error {
 	if note := clip(in.Note, noteRunes); note != "" {
 		out.note = note
 	}
-	out.more = clip(in.More, moreRunes)
+	if in.More != nil { // who only puts one right does not say it again
+		out.more = clip(*in.More, moreRunes)
+	}
 	for i, s := range in.Suggestions {
 		one := suggestion{same: p.earlier[codeOf(s.SameAs)], title: clip(strings.Join(strings.Fields(s.Title), " "), maxTitle), why: clip(s.Why, maxText), todo: clip(s.Todo, maxText),
 			unsure: s.Sure != nil && !*s.Sure}
@@ -306,7 +308,8 @@ func (p *pad) take(raw string) error {
 			}
 		}
 		switch {
-		case again >= 0:
+		case again >= 0: // put right, and still the earlier one that it was said to be
+			one.same = cmp.Or(one.same, out.found[again].same)
 			out.found[again] = one
 		case len(out.found) < maxFound:
 			out.found = append(out.found, one)

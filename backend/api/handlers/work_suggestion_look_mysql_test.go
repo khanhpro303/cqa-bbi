@@ -187,6 +187,34 @@ func TestWorkSuggestionLookKeepsToTheBudgetMySQL(t *testing.T) {
 	}
 }
 
+// Calls that cost a good part of the day's budget leave enough of it to say what
+// they found, and what was opened says whose words it has.
+func TestWorkSuggestionLookSuggestsBeforeTheMoneyIsGoneMySQL(t *testing.T) {
+	f := newSuggestionFixture(t)
+	f.looks(t, 1, func(managers bool, step int, last string) ai.ToolChatResponse {
+		if err := db.DB.Create(&models.AIUsageLog{ID: pkg.NewUUID(), TenantID: f.tenant, Task: engine.PromptWorkSuggestions, Provider: "openai", Model: "gpt-5-mini", CostUSD: 0.28, CreatedAt: time.Now()}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(last, "stop_looking") {
+			return appChatCalls(agents.ToolAppRead, gin.H{"module": "complaints"})
+		}
+		return appChatCalls(agents.ToolSuggestWork, gin.H{"suggestions": []gin.H{{"title": "Xử lý khiếu nại", "why": "Còn khiếu nại mở", "todo": "Xem lại", "because": []string{"L1"}}}})
+	})
+	list := f.boss.call(http.MethodGet, "/work-suggestions", nil, http.StatusOK)["suggestions"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("the budget is gone with %d suggestions", len(list))
+	}
+}
+
+// The page of the complaints has customers' words, whichever tool opens it.
+func TestWorkSuggestionSourcesSayWhoseWordsTheyHave(t *testing.T) {
+	for page, customers := range map[string]bool{"chat-memory?tab=cases": true, "jobs": false} {
+		if got := appPageSource(worksuggest.Source{Title: "x", Page: page}); got.Customers != customers || got.Title == "x" {
+			t.Errorf("%s = %+v", page, got)
+		}
+	}
+}
+
 // A suggestion that a button of a page does is done in a chat whose first
 // answer prepares that button's card and no other.
 func TestWorkSuggestionWithAButtonMySQL(t *testing.T) {

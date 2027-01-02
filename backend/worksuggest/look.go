@@ -37,10 +37,10 @@ const (
 	roundTimeout = 4 * time.Minute
 	askTimeout   = 3 * time.Minute
 
-	noteDays  = 14
-	notesMax  = 30
-	pastDays  = 30
-	pastShown = 60
+	noteDays           = 14
+	notesMax           = 30
+	pastDays           = 30
+	pastOpen, pastDone = 40, 20
 	// pagesMax bounds the page names a look leaves for its settings.
 	pagesMax = 40
 )
@@ -105,6 +105,8 @@ type look struct {
 	pages   []string
 	// saved: a round came to its end, so this counts as a look.
 	saved bool
+	// first: nothing of the day's budget was spent before it.
+	first bool
 }
 
 // audience is somebody to look for, and when that was done last.
@@ -230,6 +232,9 @@ func stored(v any, empty bool) []byte {
 // through.
 func (r *looker) look(ctx context.Context, a audience) string {
 	l := &look{looker: r, audience: a.id, behind: map[string]bool{}, trouble: map[string]string{}}
+	if spent, _, err := r.spent(ctx); err == nil {
+		l.first = spent == 0
+	}
 	problem, err := l.guarded(ctx)
 	switch {
 	case ctx.Err() != nil:
@@ -548,16 +553,21 @@ func (l *look) explore(ctx context.Context, app bool, round Round) (string, stri
 }
 
 // past lists the audience's earlier suggestions with what became of them, the
-// open ones first, and those of their groups from when the AI read one group at
-// a time.
+// latest that are open and the latest that are done, or many open ones would hide
+// that something is done; and those of their groups from when the AI read one
+// group at a time.
 func (l *look) past(ctx context.Context, now time.Time) ([]past, []models.WorkSuggestion, error) {
 	conn := db.DB.WithContext(ctx)
-	query := conn.Where("tenant_id = ? AND seen_at > ?", l.tenantID, now.AddDate(0, 0, -pastDays))
-	query = query.Where("audience = ? OR (audience = '' AND group_id IN ?)", l.audience, append([]string{""}, l.groups...))
-	var rows []models.WorkSuggestion
-	if err := query.Order("done_at IS NOT NULL, seen_at DESC, rank_no, id").Limit(pastShown).Find(&rows).Error; err != nil {
+	query := conn.Where("tenant_id = ? AND seen_at > ?", l.tenantID, now.AddDate(0, 0, -pastDays)).
+		Where("audience = ? OR (audience = '' AND group_id IN ?)", l.audience, append([]string{""}, l.groups...)).Session(&gorm.Session{})
+	var rows, done []models.WorkSuggestion
+	if err := query.Where("done_at IS NULL").Order("seen_at DESC, rank_no, id").Limit(pastOpen).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
+	if err := query.Where("done_at IS NOT NULL").Order("done_at DESC, id").Limit(pastDone).Find(&done).Error; err != nil {
+		return nil, nil, err
+	}
+	rows = append(rows, done...)
 	rights := l.person.rights()
 	rows = slices.DeleteFunc(rows, func(row models.WorkSuggestion) bool {
 		return !covers(l.groups, list(row.GroupIDs)) || l.audience != Managers && !covers(rights, list(row.Rights))
@@ -599,6 +609,10 @@ func (l *look) past(ctx context.Context, now time.Time) ([]past, []models.WorkSu
 // that a message is either read and answered for or still to read.
 func (l *look) save(ctx context.Context, readings []reading, read []string, got answer, messages int) error {
 	now, seen := l.Now(), read
+	// What it suggests to go on with is not settled, whatever else it says.
+	settled := slices.DeleteFunc(slices.Clone(got.settled), func(id string) bool {
+		return slices.ContainsFunc(got.found, func(s suggestion) bool { return s.same == id })
+	})
 	var fresh []string
 	var notes []note
 	var places map[string]place
@@ -645,8 +659,8 @@ func (l *look) save(ctx context.Context, readings []reading, read []string, got 
 			}
 			fresh = append(fresh, row.ID)
 		}
-		if len(got.settled) > 0 {
-			if err := tx.Model(&models.WorkSuggestion{}).Where("tenant_id = ? AND id IN ? AND audience IN ? AND done_at IS NULL", l.tenantID, got.settled, l.own()).
+		if len(settled) > 0 {
+			if err := tx.Model(&models.WorkSuggestion{}).Where("tenant_id = ? AND id IN ? AND audience IN ? AND done_at IS NULL", l.tenantID, settled, l.own()).
 				Updates(map[string]any{"done_at": now, "done_by": ""}).Error; err != nil {
 				return err
 			}
@@ -682,7 +696,7 @@ func (l *look) save(ctx context.Context, readings []reading, read []string, got 
 	}
 	l.sum.New += len(fresh)
 	l.sum.Again += again
-	l.sum.Settled += len(got.settled)
+	l.sum.Settled += len(settled)
 	return nil
 }
 
@@ -719,8 +733,9 @@ func (l *look) end(ctx context.Context, problem string) error {
 	conn, now := db.DB.WithContext(ctx), l.Now()
 	// Who was not looked for keeps the place in the line that the last look
 	// gives, or the same ones would come last every day. Who was looked for in
-	// part goes to its end, or others would never have their turn.
-	waits := !l.saved && slices.Contains([]string{ProblemQuota, ProblemBudget, ProblemWaiting}, problem)
+	// part goes to its end, or others would never have their turn; and so does
+	// who had the whole budget of the day, as tomorrow's is no larger.
+	waits := !l.saved && !(problem == ProblemBudget && l.first) && slices.Contains([]string{ProblemQuota, ProblemBudget, ProblemWaiting}, problem)
 	row := models.WorkSuggestionLook{TenantID: l.tenantID, Audience: l.audience, Pages: stored(l.pages[:min(len(l.pages), pagesMax)], false), Problem: problem, CreatedAt: now}
 	columns := []string{"problem", "pages"}
 	if !waits {
