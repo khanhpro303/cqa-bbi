@@ -15,12 +15,12 @@ import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
 import { useTestChatStore } from '../stores/testChat'
 
-const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined, pop: (_to: string, _from: string, _how: { direction: string }): void => {} }))
-const route = reactive({ path: '/t1/crm', fullPath: '/t1/crm?tab=orders' })
+const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), replace: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined, pop: (_to: string, _from: string, _how: { direction: string }): void => {} }))
+const route = reactive({ path: '/t1/crm', fullPath: '/t1/crm?tab=orders', query: {} as Record<string, string> })
 const display = { width: ref(1440), mdAndUp: ref(true) }
 vi.mock('../api', () => ({ default: mocks.api }))
 vi.mock('../utils/eventStream', () => ({ readEventStream: mocks.stream }))
-vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, beforeEach: (guard: () => unknown) => { mocks.guard = guard; return () => {} }, afterEach: () => () => {},
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, replace: mocks.replace, beforeEach: (guard: () => unknown) => { mocks.guard = guard; return () => {} }, afterEach: () => () => {},
   options: { history: { listen: (tell: typeof mocks.pop) => { mocks.pop = tell; return () => {} } } } }) }))
 vi.mock('vuetify', () => ({
   useDisplay: () => display,
@@ -58,7 +58,7 @@ beforeEach(() => {
   i18n.global.locale.value = 'vi'
   display.width.value = 1440
   display.mdAndUp.value = true
-  Object.assign(route, { path: '/t1/crm', fullPath: '/t1/crm?tab=orders' })
+  Object.assign(route, { path: '/t1/crm', fullPath: '/t1/crm?tab=orders', query: {} })
   abilities = { ready: true, problem: '', max_text: 20, tools: [{ name: 'lookup_order', writes: false }] }
   mocks.push.mockReset()
   mocks.stream.mockReset().mockReturnValue(new Promise(() => {}))
@@ -163,6 +163,47 @@ describe('the chat beside the page', () => {
     await nextTick()
     expect(chat.visible).toBe(false)
     expect(document.activeElement).toBe(wrapper.get(find('chat-open')).element)
+  })
+
+  it('opens on the suggestions of the day from a link, which then leaves the address', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
+    route.query = { tab: 'orders', chat: 'suggestions' }
+    const wrapper = await app()
+    expect(wrapper.find(find('suggestions-view')).exists()).toBe(true)
+    expect(mocks.replace).toHaveBeenCalledWith({ query: { tab: 'orders' } })
+    await wrapper.find(find('chat-back')).trigger('click')
+    expect(wrapper.find(find('suggestions-view')).exists()).toBe(false)
+  })
+
+  it('takes the news of suggestions for read once the first ones stand in the empty chat', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
+    const suggestion = { id: 's1', title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], same_work: null, done: false, created_at: '', seen_at: '' }
+    const answers = mocks.api.get.getMockImplementation()!
+    mocks.api.get.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/work-suggestions') ? Promise.resolve({ data: { suggestions: [suggestion] } })
+      : path.endsWith('/news') ? Promise.resolve({ data: { chats: [{ id: 'k7', title: 'Đề xuất hôm nay', news_at: '2027-01-02T00:00:00Z', kind: 'suggestions', agent: '', work: 'Có 1 đề xuất mới' }], waiting: 0 } }) : answers(path, ...rest))
+    const wrapper = await app()
+    expect(mocks.api.post.mock.calls.filter(([path]) => String(path).endsWith('/seen'))).toEqual([]) // closed, nobody saw them
+    useAppChatStore().open()
+    await flushPromises()
+    expect(wrapper.findAll(find('suggestion'))).toHaveLength(1)
+    expect(wrapper.find(find('chat-news')).exists()).toBe(false)
+    expect(wrapper.findAll(find('chat-idea'))).toHaveLength(0)
+    expect(mocks.api.post.mock.calls.filter(([path]) => String(path).endsWith('/k7/seen'))).toHaveLength(1)
+  })
+
+  it('keeps the news while some of the suggestions do not stand in the empty chat', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { messages: 'r', work_suggestions: 'r' } } as never
+    const suggestion = { title: 'Kiểm kho', reason: '', todo: 'Kiểm kho', tool: '', at: null, past: false, unsure: false, group: { id: 'g', name: 'Kho', channel: '', channel_type: 'personal_zalo_import' }, conversation_id: 'c', evidence: [], same_work: null, done: false, created_at: '', seen_at: '' }
+    const answers = mocks.api.get.getMockImplementation()!
+    mocks.api.get.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/work-suggestions') ? Promise.resolve({ data: { suggestions: ['a', 'b', 'c', 'd'].map(id => ({ ...suggestion, id })) } })
+      : path.endsWith('/news') ? Promise.resolve({ data: { chats: [{ id: 'k7', title: 'Đề xuất hôm nay', news_at: '2027-01-02T00:00:00Z', kind: 'suggestions', agent: '', work: 'Có 4 đề xuất mới' }], waiting: 0 } }) : answers(path, ...rest))
+    const wrapper = await app()
+    useAppChatStore().open()
+    await flushPromises()
+    expect(wrapper.find(find('chat-news')).exists()).toBe(true)
+    await wrapper.find(find('suggestions-all')).trigger('click')
+    await flushPromises()
+    expect(mocks.api.post.mock.calls.filter(([path]) => String(path).endsWith('/k7/seen'))).toHaveLength(1)
   })
 
   it('makes room for an open file and for the guide', async () => {

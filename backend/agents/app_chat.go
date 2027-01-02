@@ -249,6 +249,17 @@ func AppChatTools(role string, may func(resource, action string) bool) []string 
 	return out
 }
 
+// SuggestedTools are the catalog tools a suggestion of the day may name.
+func SuggestedTools() []string {
+	var out []string
+	for _, tool := range toolCatalog {
+		if tool.Suggested {
+			out = append(out, tool.Name)
+		}
+	}
+	return out
+}
+
 // appChatPrompt says who the in-app chat talks to and how it writes. Business
 // rules stay in the shared guides (AI Engine).
 const appChatPrompt = `VAI TRÒ
