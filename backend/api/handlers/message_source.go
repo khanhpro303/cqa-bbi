@@ -119,23 +119,29 @@ func zaloSourceText(row models.Message) (text, why string) {
 	if personalZaloQuoteDeleted(row) {
 		return "", messageSourceTaken
 	}
+	return sourceWords(zaloMessageWords(row))
+}
+
+// zaloMessageWords are the words of a stored message, whole, "" when it has
+// none.
+func zaloMessageWords(row models.Message) string {
 	switch row.ContentType {
 	case "", "text":
-		text = row.Content
+		return row.Content
 	case "rich":
-		text, _ = zaloObjectText(row.Content)
+		text, _ := zaloObjectText(row.Content)
+		return text
 	case "link":
 		title, link := zaloObjectText(row.Content)
 		switch {
 		case title == "" && link == "" && !strings.HasPrefix(strings.TrimSpace(row.Content), "{"):
-			text = row.Content
+			return row.Content
 		case strings.Contains(title, link):
-			text = title
-		default:
-			text = title + "\n" + link
+			return title
 		}
+		return title + "\n" + link
 	}
-	return sourceWords(text)
+	return ""
 }
 
 // sourceWords is text to be sent on, unless something in it was hidden or has

@@ -19,6 +19,8 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -96,7 +98,7 @@ func newOAChat(t *testing.T, metadata string) *oaChat {
 			}
 			f.said = append(f.said, sent.Message.Text)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"sent"}}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"` + pkg.NewUUID() + `"}}`))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	f.cfg = &config.Config{EncryptionKey: f.key, ChatbotSessionKeyword: "chào bull", ChatbotSessionEndKeyword: "tạm biệt",
@@ -251,6 +253,80 @@ func TestZaloOAGroupKeepsTheDefaultKeywordMySQL(t *testing.T) {
 			if asked, said := f.deliver(t, p); len(asked) != 0 || !slices.Equal(said, want) {
 				t.Errorf("%s %q: the agent was asked %q, the OA said %q, want %q", mode, text, asked, said, want)
 			}
+		}
+	}
+}
+
+// Where the switch is on, a chat that was closed and opened again goes on from
+// what was said before: the bot's question, and what a staff member typed on
+// the OA. Who wrote is told apart, for staff, a customer and a guest alike.
+func TestZaloOAReadsTheChatAcrossSessionsMySQL(t *testing.T) {
+	const guestZalo = "30001"
+	for _, c := range []struct {
+		name, sender, who string
+		on                []string
+	}{
+		{"staff", intakeStaffZalo, chatmemory.SenderLabel(true), []string{"staff", "all"}},
+		{"customer", intakeCustomerZalo, chatmemory.SenderLabel(false), []string{"all"}},
+		{"guest", guestZalo, chatmemory.SenderLabel(false), []string{"all"}},
+	} {
+		for _, mode := range []string{"off", "staff", "all"} {
+			t.Run(c.name+" "+mode, func(t *testing.T) {
+				f := newOAChat(t, `{"session_keyword":"chào bull","guest_access_mode":"knowledge"}`)
+				if err := f.db.AutoMigrate(&models.ChatSession{}, &models.ChatSessionDeletion{}, &models.ChatCustomerProfile{}); err != nil {
+					t.Fatal(err)
+				}
+				observer := zalotoken.SentObserver
+				f.cfg.ChatMemory.Enabled, zalotoken.SentObserver = true, chatmemory.RecordOutbound
+				chatmemory.SetEnabled(true)
+				t.Cleanup(func() {
+					f.closeChat(c.sender)
+					chatmemory.SetEnabled(false)
+					zalotoken.SentObserver = observer
+					f.db.Where("tenant_id = ?", f.tenant).Delete(&models.ChatSession{})
+				})
+				f.set(t, intake.SessionSetting, "all")
+				f.set(t, intake.HistorySetting, mode)
+				long := "FF800 có màu nào?\n" + strings.Repeat("Mình cần cho 3 cửa hàng. ", 80) + "Giao trước thứ Sáu."
+				f.runtime.text = "Dạ bạn lấy màu nào ạ?"
+				opening := f.message(c.sender, "chào bull, "+long)
+				if asked, _ := f.deliver(t, opening); len(asked) != 1 {
+					t.Fatalf("the agent was asked %q", asked)
+				}
+				if err := chatmemory.RecordZaloOALine(t.Context(), chatmemory.GroupLine{TenantID: f.tenant, ChannelID: f.channel.ID, ZaloUserID: c.sender,
+					Staff: true, Outbound: true, Inbound: chatmemory.Inbound{MessageID: pkg.NewUUID(), Text: "Mẫu đen còn 2 nón nha", SentAt: time.Now()}}); err != nil {
+					t.Fatal(err)
+				}
+				f.closeChat(c.sender)
+				if asked, _ := f.deliver(t, f.message(c.sender, "chào bull, màu đen nha")); len(asked) != 1 {
+					t.Fatalf("then the agent was asked %q", asked)
+				}
+				got := f.runtime.inputs[0].History
+				if !slices.Contains(c.on, mode) {
+					// A guest's agent keeps its own record of their chat, as before:
+					// each message cut short, nothing of what staff typed.
+					var before []chatmemory.RecentTurn
+					if c.sender == guestZalo {
+						before = []chatmemory.RecentTurn{{Speaker: c.who, Text: string([]rune("chào bull, " + long)[:1200]) + "…"}, {Speaker: "Bot", Text: "Dạ bạn lấy màu nào ạ?"}}
+					}
+					if !slices.Equal(got, before) {
+						t.Errorf("read %q of the closed session, want %q", got, before)
+					}
+				} else if want := []chatmemory.RecentTurn{{Speaker: c.who, Text: "chào bull, " + long}, {Speaker: "Bot", Text: "Dạ bạn lấy màu nào ạ?"}, {Speaker: "Nhân viên", Text: "Mẫu đen còn 2 nón nha"}}; !slices.Equal(got, want) {
+					t.Errorf("read %q, want %q", got, want)
+				}
+				// A quote is whole for staff as before, for others with the switch.
+				quoting := f.message(c.sender, "như này nha")
+				quoting.Message.QuoteMsgID = opening.Message.MsgID
+				asked, _ := f.deliver(t, quoting)
+				if len(asked) != 1 {
+					t.Fatalf("with a quote the agent was asked %q", asked)
+				}
+				prompt := f.runtime.inputs[0].SystemPrompt + asked[0]
+				if whole := strings.Contains(prompt, "Giao trước thứ Sáu."); whole != (c.sender == intakeStaffZalo || mode == "all") {
+					t.Errorf("the whole quote was read: %v", whole)
+				}
+			})
 		}
 	}
 }

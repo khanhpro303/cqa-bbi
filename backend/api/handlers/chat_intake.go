@@ -17,11 +17,14 @@ import (
 )
 
 // The switches of the shared intake (package intake): how every chat channel
-// opens a chat before an agent reads it. They sit beside the AI Agents switch
-// and ask for the same rights.
+// opens a chat, and what it gives the agent to read. They sit beside the AI
+// Agents switch and ask for the same rights.
 
-type chatIntakeModes struct {
-	Session intake.Mode `json:"session"`
+// chatIntakeParts are the switches by the name the app gives them: where each is
+// kept, and what the activity log calls it.
+var chatIntakeParts = []struct{ name, setting, label string }{
+	{"session", intake.SessionSetting, "Opening a chat"},
+	{"history", intake.HistorySetting, "Reading the chat"},
 }
 
 // chatIntakeChannel is a channel that anyone who writes 1:1 gets an answer
@@ -32,9 +35,17 @@ type chatIntakeChannel struct {
 	Type string `json:"channel_type"`
 }
 
-func readChatIntake(ctx context.Context, tenantID string) (chatIntakeModes, error) {
-	settings, err := loadPersonalZaloChatbotSettings(ctx, tenantID, intake.SessionSetting)
-	return chatIntakeModes{Session: intake.ParseMode(settings[intake.SessionSetting].ValuePlain)}, err
+func readChatIntake(ctx context.Context, tenantID string) (map[string]intake.Mode, error) {
+	var keys []string
+	for _, part := range chatIntakeParts {
+		keys = append(keys, part.setting)
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, tenantID, keys...)
+	modes := map[string]intake.Mode{}
+	for _, part := range chatIntakeParts {
+		modes[part.name] = intake.ParseMode(settings[part.setting].ValuePlain)
+	}
+	return modes, err
 }
 
 func chatIntakeOpenChannels(ctx context.Context, tenantID string) ([]chatIntakeChannel, error) {
@@ -68,28 +79,41 @@ func writeChatIntake(c *gin.Context) {
 		agentServerError(c, "read the channels without a keyword", err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"session": modes.Session, "channels_without_keyword": open})
+	state := gin.H{"channels_without_keyword": open}
+	for name, mode := range modes {
+		state[name] = mode
+	}
+	c.JSON(http.StatusOK, state)
 }
 
 // GetChatIntake returns the switches and the channels they would open.
 func GetChatIntake(c *gin.Context) { writeChatIntake(c) }
 
-// SaveChatIntake changes the switches that the request names.
+// SaveChatIntake changes the one switch that the request names.
 func SaveChatIntake(c *gin.Context) {
-	var req struct {
-		Session *intake.Mode `json:"session"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Session == nil || intake.ParseMode(string(*req.Session)) != *req.Session {
+	var req map[string]intake.Mode
+	if err := c.ShouldBindJSON(&req); err != nil || len(req) != 1 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if err := setChatIntake(c.Request.Context(), middleware.GetTenantID(c), intake.SessionSetting, string(*req.Session)); err != nil {
-		agentServerError(c, "save chat intake", err)
+	for _, part := range chatIntakeParts {
+		mode, named := req[part.name]
+		if !named {
+			continue
+		}
+		if intake.ParseMode(string(mode)) != mode {
+			break
+		}
+		if err := setChatIntake(c.Request.Context(), middleware.GetTenantID(c), part.setting, string(mode)); err != nil {
+			agentServerError(c, "save chat intake", err)
+			return
+		}
+		log.Printf("[intake] tenant %s: %s is now %s", middleware.GetTenantID(c), part.setting, mode)
+		logAgentActivity(c, "ai.chat_intake_changed", "settings", part.setting, part.label+": "+string(mode))
+		writeChatIntake(c)
 		return
 	}
-	log.Printf("[intake] tenant %s: %s is now %s", middleware.GetTenantID(c), intake.SessionSetting, *req.Session)
-	logAgentActivity(c, "ai.chat_intake_changed", "settings", intake.SessionSetting, "Opening a chat: "+string(*req.Session))
-	writeChatIntake(c)
+	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 }
 
 func setChatIntake(ctx context.Context, tenantID, key, value string) error {

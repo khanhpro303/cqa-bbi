@@ -45,6 +45,7 @@ type idleChat struct {
 	gateway   string // what the gateway answers to a goodbye
 	working   func() // runs while the agent answers
 	runs      int
+	read      agents.RunInput // what the agent was given last
 }
 
 const idleChatGoodbye = "Em xin phép đóng phiên ạ."
@@ -107,8 +108,9 @@ func newIdleChat(t *testing.T, metadata string) *idleChat {
 		return transport.RoundTrip(r)
 	})
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
-	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(context.Context, agents.RunInput) (agents.RunResult, error) {
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(_ context.Context, in agents.RunInput) (agents.RunResult, error) {
 		chat.runs++
+		chat.read = in
 		if chat.working != nil {
 			chat.working()
 		}

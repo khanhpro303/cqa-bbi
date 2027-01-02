@@ -284,6 +284,9 @@ func record(ctx context.Context, t Turn, m recordedMessage, inbound bool) error 
 	if db.DB == nil {
 		return errors.New("database not initialised")
 	}
+	if m.Raw != nil {
+		m.Raw["cqa_scope"] = scopeKey(t.AgentType, t.CustomerCode, t.CustomerCodes) // see OAHistory
+	}
 	tx := db.DB.WithContext(ctx)
 	convID, err := ensureConversation(tx, t, m.SentAt)
 	if err != nil {

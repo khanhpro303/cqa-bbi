@@ -1,5 +1,13 @@
 # Lịch sử cập nhật
 
+## 03/01/2027 · Bot đọc đủ tin cũ trước khi trả lời
+
+- **Một mức chung cho chat riêng ở mọi kênh**: 20 tin gần nhất trong 24 giờ, mỗi tin tới 4.000 ký tự. Trước đây Zalo OA cắt còn 1.200 ký tự, Zalo cá nhân còn 500.
+- **Mở lại phiên thì bot nhớ câu đang nói dở.** Bot hỏi màu, phiên đóng, khách gõ “chào bull, màu đen nha” thì bot làm tiếp đúng sản phẩm đó. Trước đây Zalo OA quên tin của phiên trước.
+- **Bot đọc được tin nhân viên trả lời tay**, trên cả Zalo OA và Zalo cá nhân, và biết đó không phải lời mình.
+- **Mặc định tắt.** Bật ở [Agents AI › Kênh › Cách bot nhận tin](/admin/chat-intake#doc-du-tin-cu): chọn **Nhân viên** trước, xem tiền AI tăng bao nhiêu rồi chọn **Mọi người**.
+- Không đổi: đóng phiên là đóng hẳn, hồ sơ khách, tóm tắt phiên, quyền xem dữ liệu. Hỏi CQA và Telegram đã đọc ở mức này từ trước. Không có quyền mới.
+
 ## 02/01/2027 · Lỗi nhà cung cấp AI được báo rõ ngay trong app
 
 - **[Tình trạng nhà cung cấp AI](/usage/ai-settings#tinh-trang-nha-cung-cap)** ở Cài đặt › Cấu hình AI: nhà cung cấp nào đang lỗi, vì sao, cần làm gì, lỗi từ lúc nào. Tính cả việc chạy nền. Khi có lỗi, người có quyền **Cấu hình AI** thấy một dòng báo trên mọi trang, trên điện thoại là biểu tượng ở thanh trên cùng.
@@ -14,6 +22,7 @@
 - **Gõ từ khóa kèm câu hỏi trong một tin**: “chào bull ơi, còn size L không” mở phiên và được trả lời luôn. Trước đây phải gửi đúng y “chào bull” rồi mới hỏi. Dùng cho chat riêng trên Zalo OA và Zalo cá nhân, cả nhân viên lẫn khách.
 - **Mặc định tắt.** Bật ở [Agents AI › Kênh › Cách bot nhận tin](/admin/chat-intake): chọn **Nhân viên** trước, ổn rồi chọn **Mọi người**. Tắt là về như cũ từ tin nhắn tiếp theo.
 - **Ô từ khóa mở để trống nay có một nghĩa**: khi chọn Mọi người, Zalo OA để trống cũng không cần từ khóa, như Zalo cá nhân. App điền sẵn từ khóa mặc định vào các Zalo OA đang để trống nên không kênh nào tự đổi cách trả lời.
+- **Nhận cả chữ có dấu gõ kiểu tách rời** của vài bàn phím: nhìn đúng “chào bull” hay “tạm biệt” là bot nhận. Trước đây có máy gõ đúng mà bot không nhận. Phần này chạy ngay, không cần bật.
 - Không đổi: kênh có từ khóa thì ai cũng phải gõ, từ khóa đóng, cách gọi bot trong nhóm, tóm tắt phiên và hồ sơ khách. Không có quyền mới.
 
 ## 02/01/2027 · Đề xuất hôm nay: AI đọc nhóm nội bộ và gợi ý việc nên làm

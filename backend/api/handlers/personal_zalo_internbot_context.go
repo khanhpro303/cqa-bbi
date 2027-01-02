@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -206,71 +205,19 @@ func internbotConversation(tenantID, key string, lines []string) string {
 	})
 }
 
+// internbotConversationLines are the chat's newest messages, the start of each:
+// enough for a model that sorts a turn.
 func internbotConversationLines(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) []string {
-	location := time.FixedZone("ICT", 7*60*60)
-	since := req.SentAt.Add(-internbotRecentWindow)
-	through := req.SentAt.Add(time.Minute)
-	if len(req.InternbotTurnMessages) > 0 {
-		through = req.SentAt.Add(8 * time.Minute)
-		if future := time.Now().Add(30 * time.Second); through.After(future) {
-			through = future
-		}
-	}
 	messages := req.RecentMessages
 	if len(messages) > internbotRecentTurns {
 		messages = messages[len(messages)-internbotRecentTurns:]
 	}
-	staff := map[string]bool{}
-	turnMessages := make(map[string]struct{}, len(req.InternbotTurnMessages))
-	for _, message := range req.InternbotTurnMessages {
-		turnMessages[message.MessageID] = struct{}{}
-	}
-	// Photos show what an earlier turn, or this one, read from them.
-	imageReads := req.RecentImageReads
-	if imageReads == nil {
-		imageReads = cachedPersonalZaloImageReads(ctx, req, personalZaloRecentImageMessages(req))
+	start := func(text string) string {
+		return clipPersonalZaloInternbotText(strings.Join(strings.Fields(text), " "), internbotRecentChars)
 	}
 	lines := make([]string, 0, len(messages))
-	shown := make(map[string]string, len(messages))
-	for _, m := range messages {
-		_, inCurrentTurn := turnMessages[m.MessageID]
-		if m.MessageID == req.MessageID || inCurrentTurn || m.SentAt.Before(since) || m.SentAt.After(through) {
-			continue
-		}
-		text := clipPersonalZaloInternbotText(strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(m.Text)), " "), internbotRecentChars)
-		text = personalZaloRecentLineText(text, imageReads[m.MessageID])
-		if text == "" {
-			continue
-		}
-		name := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(m.SenderName)), " ")
-		var speaker string
-		switch {
-		case m.FromAccount || (m.SenderID != "" && m.SenderID == req.AccountExternalID):
-			speaker = "Nhân viên"
-		case req.ThreadType == personalZaloThreadGroup && m.SenderID != "":
-			isStaff, seen := staff[m.SenderID]
-			if !seen {
-				isStaff, _ = isInternbotGroupStaff(ctx, channel, m.SenderID)
-				staff[m.SenderID] = isStaff
-			}
-			speaker = "Khách"
-			if isStaff {
-				speaker = "Nhân viên"
-			}
-		default:
-			speaker = chatmemory.SenderLabel(req.staffSender)
-		}
-		if name != "" {
-			speaker += " " + name
-		}
-		at := m.SentAt.In(location).Format("15:04")
-		// A Zalo reply names the message it answers, so the agent can follow
-		// who replied to what (a photo, a staff question) between people.
-		if parent, ok := shown[m.ReplyTo]; ok && m.ReplyTo != "" {
-			text = "(trả lời tin " + parent + ") " + text
-		}
-		shown[m.MessageID] = at + " của " + speaker
-		lines = append(lines, fmt.Sprintf("%s %s: %s", at, speaker, text))
+	for _, line := range personalZaloChatLines(ctx, channel, req, messages, req.SentAt.Add(-internbotRecentWindow), start, nil) {
+		lines = append(lines, line.String())
 	}
 	return lines
 }

@@ -2,6 +2,7 @@ package personalzaloalerts
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -188,6 +189,11 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	if err != nil {
 		return "", err
 	}
+	chat := Chat{TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ThreadType: "user", ThreadID: recipient}
+	if isGroup {
+		chat.ThreadType = "group"
+	}
+	RememberSaid(ctx, chat, cmp.Or(part.Text, part.Caption))
 	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+route+kind, secret, bytes.NewReader(payload))
 	if err != nil {
 		// A transport error can occur after the gateway has accepted the notice.

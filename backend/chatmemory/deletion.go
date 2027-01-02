@@ -91,10 +91,8 @@ func DeleteClosedSession(ctx context.Context, tenantID, sessionID string, vector
 
 		receipt := models.ChatSessionDeletion{
 			Key: deletionKey(tenantID, sess.ID), TenantID: tenantID,
-		}
-		if IsPersonal(sess) {
-			receipt.SubjectKey = chatSubjectKey(tenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
-			receipt.StartedAt, receipt.LastActivityAt, receipt.SessionCreatedAt = &sess.StartedAt, &sess.LastActivityAt, &sess.CreatedAt
+			SubjectKey: chatSubjectKey(tenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID),
+			StartedAt:  &sess.StartedAt, LastActivityAt: &sess.LastActivityAt, SessionCreatedAt: &sess.CreatedAt,
 		}
 		if (vectorConfigured && hadSummary) || sess.VectorID != "" {
 			// An upsert that timed out can exist even without indexed_at.

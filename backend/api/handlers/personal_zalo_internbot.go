@@ -14,11 +14,13 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
@@ -109,6 +111,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusServiceUnavailable
 	}
 	req.staffSender = staff && req.ThreadType == personalZaloThreadUser
+	req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(staff)
 	if staff {
 		// Staff replying to a private work alert are noted and acknowledged
 		// here too.
@@ -231,7 +234,8 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	plan := personalZaloAgentPlan(ctx, req, identity)
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	// Mark the collected customer turn even when it needs no draft.
-	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
+	history := readPersonalZaloHistory(ctx, channel, req, identity)
+	memory := personalZaloChatMemory(chatmemory.WithHistorySince(ctx, history.Since), ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, originalRequest) {
 		// Uncaptioned photos that a complaint recorded from another
 		// member's message already carries: that draft covered them.
@@ -310,7 +314,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 		defer settle()
-		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, lines))
+		recent := lines // enough to sort the turn by; the draft reads them whole
+		if req.sharedHistory {
+			recent = history.Lines
+		}
+		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, recent))
 		if !req.SentAt.IsZero() {
 			conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
 		}

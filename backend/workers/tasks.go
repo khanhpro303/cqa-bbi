@@ -128,8 +128,11 @@ type ZaloWebhookPayload struct {
 	ResolvedReplies       []engine.ZaloReply            `json:"-"`
 	ResolvedReplyChain    []engine.ZaloReply            `json:"-"`
 	ResolvedReplyMedia    []zaloOAReplyMedia            `json:"-"`
-	// WholeQuotes: this is a staff member's own chat, where they ask for things
-	// to be done with what they quote (engine.ZaloReply.Whole).
+	// StaffChat: this is a staff member's own chat with the bot.
+	StaffChat bool `json:"-"`
+	// WholeQuotes: what the message quotes is given whole
+	// (engine.ZaloReply.Whole). Staff in their own chat ask for things to be
+	// done with it; for customers it is part of intake.HistorySetting.
 	WholeQuotes bool `json:"-"`
 }
 
@@ -211,6 +214,8 @@ type ChannelMetadata struct {
 	// IntakeSession is the tenant's switch for the shared session rules
 	// (package intake), read with each turn.
 	IntakeSession intake.Mode `json:"-"`
+	// IntakeHistory: the same for what the agent reads (intake.HistorySetting).
+	IntakeHistory intake.Mode `json:"-"`
 	// GroupAssistant makes the bot a quiet member of customer groups: no
 	// trigger word, it reads the whole group and answers only when needed.
 	// See group_assistant.go.
@@ -813,7 +818,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// for "off" and drop the message: the turn is retried.
 		tenantSettings, err := readTenantSettings(ctx, matchedChannel.TenantID,
 			agentswitch.SettingKey,
-			intake.SessionSetting,
+			intake.SessionSetting, intake.HistorySetting,
 			"ai_engine_langflow_url",
 			"ai_engine_langflow_token",
 			"ai_engine_langflow_flow_id",
@@ -843,6 +848,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// that a 1:1 chat needs none, as on personal Zalo. Groups keep it: there
 		// it is one more way to call the bot.
 		meta.IntakeSession = intake.ParseMode(tenantSettings[intake.SessionSetting].ValuePlain)
+		meta.IntakeHistory = intake.ParseMode(tenantSettings[intake.HistorySetting].ValuePlain)
 		if meta.SessionKeyword == "" && (meta.IntakeSession != intake.All || groupEvent) {
 			meta.SessionKeyword = cfg.ChatbotSessionKeyword
 		}
@@ -1031,7 +1037,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if matchedGroup.ZaloGroupID == "" || (hasGroup && groupMember) {
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
-		payload.WholeQuotes = isWhitelisted && !groupEvent
+		payload.StaffChat = isWhitelisted && !groupEvent
+		payload.WholeQuotes = !groupEvent && (isWhitelisted || meta.IntakeHistory.For(false))
 		replyContext := zaloOAReplyContext(payload)
 
 		// sessionKey is the ACTIVATION/base key: it stores the active session UUID
@@ -2802,7 +2809,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The answering agent's prompt. Empty leaves the flow's own
 		// SYSTEM_PROMPT global in place.
 		systemPromptToUse := basePrompt
-		systemPromptToUse = appendChatMemoryContext(ctx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)
+		// What was said before. Read ahead of the customer's profile, which
+		// does not repeat it.
+		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
+		var agentHistory []chatmemory.RecentTurn
+		memoryCtx := ctx
+		if nativeTurn && meta.IntakeHistory.For(isWhitelisted) {
+			// A collected turn has an ID of its own: its messages come last.
+			chat := chatmemory.OAChat{Turn: memTurn, MessageIDs: append([]string{msgID}, payload.CollectedMsgIDs...)}
+			if matchedGroup.ZaloGroupID != "" && groupAccess.GroupUpdatedMillis > 0 {
+				chat.Since = time.UnixMilli(groupAccess.GroupUpdatedMillis)
+			}
+			var since time.Time
+			if agentHistory, since = chatmemory.OAHistory(ctx, chat); matchedGroup.ZaloGroupID == "" {
+				memoryCtx = chatmemory.WithHistorySince(ctx, since)
+			}
+		}
+		systemPromptToUse = appendChatMemoryContext(memoryCtx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)
 		if canWaitForStaff && !complaintHandover && strings.TrimSpace(systemPromptToUse) != "" {
 			systemPromptToUse += "\n\n" + engine.ZaloScopeWaitGuide
 		}
@@ -2832,7 +2855,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				zaloCreds, matchedGroup.ZaloGroupID, whitelistRec)
 		}
 		permCtx.GroupChat = groupEvent
-		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)
 		if payload.SignatureVerified && agentType == agents.TierPublic && matchedChannel.ChannelType == "zalo_oa" &&
 			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.KiotVietBranchID > 0 &&
@@ -3778,13 +3800,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if nativeTurn {
 			flowIDToUse, flowSource = "", "native:"+agentPlan.Selection.Agent.Key
-			// A group's conversation is this sender's thread in it, as for
-			// the classifier.
-			historySender := ""
-			if matchedGroup.ZaloGroupID != "" {
-				historySender = payload.Sender.ID
+			if agentInput.History = agentHistory; agentHistory == nil {
+				// A group's conversation is this sender's thread in it, as for
+				// the classifier.
+				historySender := ""
+				if matchedGroup.ZaloGroupID != "" {
+					historySender = payload.Sender.ID
+				}
+				agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender, turnTier == agents.TierPrivate)
 			}
-			agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender, turnTier == agents.TierPrivate)
 			// The run may outlast the lock's lease (native.DefaultTurnTimeout).
 			keepLock, lockErr := engine.KeepSessionLock(ctx, lockKey, lockToken)
 			if lockErr != nil && !isLastAttempt(ctx) {

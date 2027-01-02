@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 )
 
@@ -43,6 +44,8 @@ func sendSalesPersonalZaloText(ctx context.Context, channel models.Channel, thre
 	if account == nil || account.AccountExternalID != channel.ExternalID {
 		return "", errors.New("no gateway account for this channel")
 	}
+	personalzaloalerts.RememberSaid(ctx, personalzaloalerts.Chat{TenantID: channel.TenantID, ChannelID: channel.ID,
+		AccountExternalID: channel.ExternalID, ThreadType: threadType, ThreadID: threadID}, text)
 	var resp struct {
 		Status string `json:"status"`
 	}

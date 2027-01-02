@@ -16,6 +16,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 type PersonalZaloInternalWorkMessage struct {
@@ -96,6 +97,15 @@ func SendPersonalZaloInternalWork(ctx context.Context, cfg *config.Config, chann
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("X-CQA-Internal-Work-Signature", payload.signature(secret))
+	chat := personalzaloalerts.Chat{TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ThreadType: "user", ThreadID: input.RecipientID}
+	said := input.Text
+	if input.MentionID != "" || len(input.MemberIDs) > 0 {
+		chat.ThreadType = "group"
+		if said != "" {
+			said = "@Đồng nghiệp " + said // as the gateway sends it
+		}
+	}
+	personalzaloalerts.RememberSaid(ctx, chat, said)
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {

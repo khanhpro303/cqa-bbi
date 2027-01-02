@@ -28,9 +28,28 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	if cfg == nil || !cfg.ChatMemory.Enabled {
 		return ""
 	}
-	code, sharedCodes, err := personalZaloChatScope(ctx, channel, req, identity)
+	turn, err := personalZaloMemoryTurn(ctx, channel, req, identity, source)
 	if err != nil {
 		return ""
+	}
+	chatmemory.TouchPersonalSession(ctx, turn)
+	if turn.AgentType == "private" || (source != models.ChatSessionSourceInternbot && !chatmemory.ChannelSettingsFrom(channel.Metadata).ProfileInPrompt) {
+		return ""
+	}
+	subjectType := "user"
+	if req.ThreadType == personalZaloThreadGroup {
+		subjectType = "group"
+	}
+	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, turn.CustomerCode, turn.CustomerCodes...)
+}
+
+// personalZaloMemoryTurn is the turn as chat memory keeps it: whose chat it is,
+// and in which role.
+func personalZaloMemoryTurn(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
+	identity personalZaloERPIdentity, source string) (chatmemory.PersonalTurn, error) {
+	code, sharedCodes, err := personalZaloChatScope(ctx, channel, req, identity)
+	if err != nil {
+		return chatmemory.PersonalTurn{}, err
 	}
 	name := strings.TrimSpace(req.SenderName)
 	if req.ThreadType == personalZaloThreadGroup {
@@ -42,19 +61,11 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		agentType = "private"
 	}
-	chatmemory.TouchPersonalSession(ctx, chatmemory.PersonalTurn{
+	return chatmemory.PersonalTurn{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, Source: source,
 		ThreadType: req.ThreadType, ThreadID: req.ThreadID, SenderID: req.SenderID,
 		Name: name, CustomerCode: code, CustomerCodes: sharedCodes, AgentType: agentType, At: req.SentAt,
-	})
-	if agentType == "private" || (source != models.ChatSessionSourceInternbot && !chatmemory.ChannelSettingsFrom(channel.Metadata).ProfileInPrompt) {
-		return ""
-	}
-	subjectType := "user"
-	if req.ThreadType == personalZaloThreadGroup {
-		subjectType = "group"
-	}
-	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, code, sharedCodes...)
+	}, nil
 }
 
 func bindPersonalGroupHistory(req *personalZaloChatbotRequest, access *engine.ZaloGroupAccess) {

@@ -4,21 +4,13 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-const (
-	historyMessages = 20
-	// historyRunes bounds the whole excerpt, messageRunes one message of it:
-	// a long table is asked for again rather than paid for on every question.
-	historyRunes = 24_000
-	messageRunes = 4_000
-	// messageNotes are the actions told of in one message, the last ones.
-	messageNotes = 10
-)
+// messageNotes are the actions told of in one message, the last ones.
+const messageNotes = 10
 
 // actionOutcome is how the model reads what became of an action.
 var actionOutcome = map[string]string{
@@ -47,17 +39,15 @@ func Notes(actions []models.AppChatAction, messageID string, title func(models.A
 	return strings.Join(notes, "\n")
 }
 
-// Turns are the messages as the model reads them, newest kept within the
-// budget.
+// Turns are the messages as the model reads them, within the limits that every
+// channel has (chatmemory.History).
 func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, title func(models.AppChatAction) string, now time.Time) []chatmemory.RecentTurn {
-	var out []chatmemory.RecentTurn
-	left := historyRunes
-	for i := len(messages) - 1; i >= 0 && left > 0; i-- {
-		message := messages[i]
+	var lines []chatmemory.Line
+	for _, message := range messages {
 		if message.Role == RoleReport {
 			continue // see Reports
 		}
-		speaker, text := "Khách", clip(message.Text, messageRunes)
+		speaker, text := "Khách", clip(message.Text, chatmemory.HistoryMessageRunes)
 		if message.Role == RoleUser && text == "" {
 			text = "(Chỉ gửi file, không nói gì.)"
 		}
@@ -74,18 +64,9 @@ func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, tit
 				text += "\n" + notes
 			}
 		}
-		if text == "" {
-			continue
-		}
-		left -= utf8.RuneCountInString(text)
-		if left < 0 && len(out) > 0 {
-			break
-		}
-		out = append(out, chatmemory.RecentTurn{Speaker: speaker, Text: text})
+		lines = append(lines, chatmemory.Line{Speaker: speaker, Text: text, At: message.CreatedAt})
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	out, _ := chatmemory.History(lines)
 	// The excerpt opens with the member: an answer whose question was cut
 	// off says little on its own.
 	for len(out) > 0 && out[0].Speaker == "Bot" {

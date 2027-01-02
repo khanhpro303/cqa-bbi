@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -176,8 +177,14 @@ func sendPersonalReply(ctx context.Context, cfg *config.Config, id string, g tur
 	}
 	receipt := deliveryUnavailable
 	defer func() { finish(receipt) }()
+	target := g.personalTarget(id)
+	chat := personalzaloalerts.Chat{TenantID: target.TenantID, ChannelID: target.ChannelID, AccountExternalID: target.AccountExternalID, ThreadType: "user", ThreadID: target.ThreadID}
+	if target.IsGroup {
+		chat.ThreadType = "group"
+	}
+	personalzaloalerts.RememberSaid(ctx, chat, reply)
 	if _, err := channels.SendPersonalZaloReconciliationReply(ctx, cfg.PersonalZaloGatewayBaseURL,
-		strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET")), g.personalTarget(id), reply); err == nil {
+		strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET")), target, reply); err == nil {
 		receipt = deliverySent
 	} else if errors.Is(err, channels.ErrZaloReconciliationNotConfirmed) {
 		receipt = deliveryUnconfirmed

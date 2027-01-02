@@ -151,15 +151,15 @@ func TestPersonalZaloDirectGrantForNativeAgent(t *testing.T) {
 	// The runner follows the agent's runtime; an Internbot draft is not
 	// kept in the session transcript.
 	ai := newPersonalZaloAI(cfg)
-	runner, ok := ai.runner(req, customer, nativePlan(), true).(agents.NativeTurn)
+	runner, ok := ai.runner(req, customer, nativePlan(), true, nil).(agents.NativeTurn)
 	if !ok || !runner.Forget || runner.Tier != agents.TierPublic || runner.Agent.Key != "kho" {
 		t.Fatalf("native runner = %+v", runner)
 	}
 	staff := personalZaloERPIdentity{ID: "s1", AgentType: "private"}
-	if runner, _ := ai.runner(req, staff, nativePlan(), false).(agents.NativeTurn); runner.Tier != agents.TierPrivate || runner.Forget {
+	if runner, _ := ai.runner(req, staff, nativePlan(), false, nil).(agents.NativeTurn); runner.Tier != agents.TierPrivate || runner.Forget {
 		t.Fatalf("staff native runner = %+v", runner)
 	}
-	if _, ok := ai.runner(req, customer, agentstest.Plan("Tư vấn."), false).(*engine.LangflowClient); !ok {
+	if _, ok := ai.runner(req, customer, agentstest.Plan("Tư vấn."), false, nil).(*engine.LangflowClient); !ok {
 		t.Fatal("an agent on Langflow must run on Langflow")
 	}
 }
