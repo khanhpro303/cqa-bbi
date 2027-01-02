@@ -11,6 +11,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 const openingKeywordMigrationKey = "migration_zalo_oa_opening_keyword_v1"
@@ -26,7 +27,7 @@ func WithOpeningKeyword(metadata, keyword string) (string, bool) {
 	if raw, ok := fields["session_keyword"]; ok && string(raw) != "null" && json.Unmarshal(raw, &current) != nil {
 		return metadata, false
 	}
-	if keyword = strings.TrimSpace(keyword); current != "" || keyword == "" {
+	if keyword = strings.TrimSpace(keyword); intake.HasKeyword(current) || keyword == "" {
 		return metadata, false
 	}
 	fields["session_keyword"], _ = json.Marshal(keyword)
