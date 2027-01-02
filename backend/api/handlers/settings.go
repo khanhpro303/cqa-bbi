@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -360,6 +362,13 @@ func SaveAISettings(c *gin.Context) {
 		return
 	}
 
+	if !req.ModelOnly {
+		// What the old key ran into says nothing about the new one.
+		engine.ForgetAIProviderFailures(c.Request.Context(), tenantID, req.Provider)
+	}
+	if !req.CredentialsOnly && (defaultModelChanged || req.Provider != oldProvider) {
+		engine.ForgetAIModelFailures(c.Request.Context(), tenantID, engine.DefaultAITaskModel(engine.AITaskModel{Provider: oldProvider, Model: oldModel}))
+	}
 	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()
 	if !req.CredentialsOnly && req.Provider != oldProvider {
 		db.LogActivity(tenantID, uid, uemail, "ai.provider_changed", "settings", "ai_provider",
@@ -767,7 +776,8 @@ func TestAIKey(c *gin.Context) {
 		provider = req.Provider
 	}
 	var apiKey []byte
-	if req.APIKey != "" && !isMaskedSecret(req.APIKey) {
+	testedSavedKey := req.APIKey == "" || isMaskedSecret(req.APIKey)
+	if !testedSavedKey {
 		apiKey = []byte(req.APIKey)
 	} else {
 		var setting *models.AppSetting
@@ -836,15 +846,30 @@ func TestAIKey(c *gin.Context) {
 	defer cancel()
 	_, err = providerClient.AnalyzeChat(testCtx, "Respond with valid JSON only: {\"ok\": true}", "Ping")
 	if err != nil {
-		details := err.Error()
-		if provider == "openrouter" {
-			details = fmt.Sprintf("OpenRouter (%s): %s", model, details)
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "api_test_failed", "details": details})
+		log.Printf("[ai-test] tenant %s, %s/%s: %v", tenantID, provider, model, err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "api_test_failed", "details": aiTestFailure(err, provider, model)})
 		return
+	}
+	if testedSavedKey {
+		engine.ForgetAIProviderFailures(c.Request.Context(), tenantID, provider)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "provider": provider, "message": "API key works"})
+}
+
+// aiTestFailure tells whoever set up a provider why its test call failed,
+// what to do, what the provider itself wrote, and the short code support
+// asks for.
+func aiTestFailure(err error, provider, model string) string {
+	found := plainerr.Diagnose(err.Error(), provider, model, ai.HTTPStatus(err))
+	text := plainerr.Sentence(strings.Join(found.Causes, "; ")) + ". "
+	if len(found.Fixes) > 0 {
+		text += "Cần làm: " + strings.Join(found.Fixes, ", ") + ". "
+	}
+	if words := plainerr.ProviderWords(err.Error()); words != "" {
+		text += "Nhà cung cấp báo: “" + words + "”. "
+	}
+	return text + "Mã lỗi: " + strings.Join(found.Codes, "; ")
 }
 
 func loadNineRouterTestCredentials(ctx context.Context, tenantID string) (*models.AppSetting, string, error) {

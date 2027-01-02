@@ -34,6 +34,25 @@ func (k Kind) NeedsPerson() bool {
 	return k == Refused || k == Quota || k == Model || k == NoKey
 }
 
+// kindKeys are the names of the kinds in the database and the API.
+var kindKeys = map[Kind]string{
+	Refused: "refused", Quota: "quota", Busy: "busy", Model: "model", NoKey: "no_key",
+	Timeout: "timeout", Down: "down", Network: "network",
+}
+
+// Key is k's name in the database and the API, "" when k is Unknown.
+func (k Kind) Key() string { return kindKeys[k] }
+
+// KindOf is the kind Key names, or Unknown.
+func KindOf(key string) Kind {
+	for kind, name := range kindKeys {
+		if name == key {
+			return kind
+		}
+	}
+	return Unknown
+}
+
 var statusPattern = regexp.MustCompile(`(?i)\b(?:error|status|returned|http)(?: code)?[ :]+([45]\d\d)\b|": ([45]\d\d) [A-Z]`)
 
 // Status is the HTTP status text names, or 0.
@@ -62,8 +81,17 @@ func Classify(text string, status int) Kind {
 		status = Status(text)
 	}
 	text = strings.ToLower(text)
+	quota := hasAny(text, "exceeded your current quota", "billing", "credit balance", "insufficient credit")
 	switch {
-	case status == 402, hasAny(text, "insufficient_quota", "exceeded your current quota", "billing", "credit balance", "insufficient credit"):
+	case status == 402, hasAny(text, "insufficient_quota", "billing_not_active", "billing_hard_limit"),
+		(status == 429 || quota) && hasAny(text, "perday", "per-day"):
+		return Quota
+	case (status == 429 || quota) && hasAny(text, "rate_limit_exceeded", "perminute", "please retry in", "try again in"):
+		// Gemini writes "exceeded your current quota" and OpenAI links its
+		// billing page for a limit that passes within a minute too. Langflow
+		// wraps either in a status of its own.
+		return Busy
+	case quota:
 		return Quota
 	case status == 429, hasAny(text, "rate limit", "rate_limit", "resource_exhausted", "too many requests"):
 		return Busy
@@ -196,6 +224,31 @@ func parts(text string) []part {
 	return out
 }
 
+// toolServer marks an error of the app's own tool server, not the AI provider.
+const toolServer = "mcp tools/"
+
+// Lasting reports whether the error text of a call stays until someone
+// changes a setting, so that calling again is useless. A call with backup
+// models is lasting when every one of its models is. status is as in Diagnose.
+func Lasting(text string, status int) bool {
+	chain := parts(text)
+	if len(chain) > 0 {
+		status = 0
+	} else {
+		chain = []part{{text: text}}
+	}
+	for _, p := range chain {
+		if strings.Contains(p.text, toolServer) || !Classify(p.text, status).NeedsPerson() {
+			return false
+		}
+	}
+	return true
+}
+
+// SeveralModels reports whether text holds the errors of a model and its
+// backups, each of which may have failed for its own reason.
+func SeveralModels(text string) bool { return len(parts(text)) > 1 }
+
 const codeLimit = 120
 
 // Diagnose explains the error text of a call. provider and model, which may
@@ -225,8 +278,7 @@ func Diagnose(text, provider, model string, status int) Diagnosis {
 		}
 		kind := Classify(p.text, at)
 		switch {
-		case strings.Contains(p.text, "mcp tools/"):
-			// The app's own tool server, not the AI provider.
+		case strings.Contains(p.text, toolServer):
 			service = "máy chủ công cụ của app"
 			if kind.NeedsPerson() {
 				kind = Down
@@ -297,6 +349,22 @@ func slug(text string) string {
 		return ""
 	}
 	return code
+}
+
+var messagePattern = regexp.MustCompile(`"message"\s*:\s*("(?:[^"\\]|\\.)*")`)
+
+// ProviderWords is what a provider itself wrote in its JSON error body, with
+// secrets hidden, or "". For who sets the provider up, never for a chat.
+func ProviderWords(text string) string {
+	match := messagePattern.FindStringSubmatch(text)
+	if match == nil {
+		return ""
+	}
+	var words string
+	if json.Unmarshal([]byte(match[1]), &words) != nil {
+		return ""
+	}
+	return Clean(words, 200)
 }
 
 // Code is the short reference to text for support: "HTTP 403

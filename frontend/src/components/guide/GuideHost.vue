@@ -174,6 +174,7 @@ const text = computed(() => {
   }
   if (step.value?.key === 'chat_history') return t('guide_chat_history_text', { abilities: t('apc_abilities') })
   if (step.value?.key === 'chat_telegram') return t('guide_chat_telegram_text', { telegram: t('apc_tg') })
+  if (step.value?.key === 'chat_suggestions' && !auth.canEdit('work_suggestions')) return t('guide_chat_suggestions_read')
   if (step.value?.key === 'chat_brain') return t('guide_chat_brain_text', { save: t('apc_do_second_brain_draft') })
   const key = `guide_${step.value?.key}_text`
   return t(phone.value && te(`${key}_phone`) ? `${key}_phone` : key)

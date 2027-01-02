@@ -15,6 +15,7 @@ type ClaudeProvider struct {
 	model     string
 	maxTokens int
 	baseURL   string
+	callWatch
 }
 
 func NewClaudeProvider(apiKey, model string, maxTokens int, baseURL string) *ClaudeProvider {
@@ -33,7 +34,7 @@ func NewClaudeProvider(apiKey, model string, maxTokens int, baseURL string) *Cla
 }
 
 func (c *ClaudeProvider) AnalyzeChat(ctx context.Context, systemPrompt string, chatTranscript string) (AIResponse, error) {
-	return withRetry(ctx, "claude", func() (AIResponse, error) {
+	return c.withRetry(ctx, "claude", func() (AIResponse, error) {
 		opts := []option.RequestOption{
 			option.WithAPIKey(c.apiKey),
 			option.WithHTTPClient(claudeHTTPClient),

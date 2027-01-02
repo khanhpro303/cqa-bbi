@@ -1,5 +1,6 @@
 <template>
   <SectionPage scene="settings" :title="t('settings')" :description="t('settings_desc')" :groups="groups" :active="activeTab" param="tab">
+    <AIProviderStatusCard v-if="activeTab === 'ai'" :key="tenantId" :tenant-id="tenantId" />
     <v-card v-if="activeTab === 'ai'" class="pa-4 pa-sm-6" data-testid="ai-provider-settings">
       <div class="text-subtitle-1 font-weight-bold mb-1">
         <v-icon start size="small">mdi-robot-outline</v-icon>
@@ -300,12 +301,14 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import SectionPage, { type SectionGroup } from '../components/SectionPage.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIProviderStatusCard from '../components/AIProviderStatusCard.vue'
 import LinkedAccountManager from '../components/LinkedAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import WorkDeadlineSettings from '../components/settings/WorkDeadlineSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
+import { useAIStatusStore } from '../stores/aiStatus'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
 import {
@@ -385,6 +388,7 @@ function focusProviderPriorities() {
 type ProviderDraft = { apiKey: string; baseUrl: string; model: string; customUrl: boolean; showKey: boolean; saving: boolean; testing: boolean }
 
 const catalog = useAIModelCatalog()
+const aiStatus = useAIStatusStore()
 const creds = reactive(parseProviderCredentials({}))
 const drafts = reactive(Object.fromEntries(providerOptions.map(({ value }) => [value, {
   apiKey: '', baseUrl: '', model: value === 'openrouter' ? creds.openRouterModel : '', customUrl: false, showKey: false, saving: false, testing: false,
@@ -506,6 +510,7 @@ async function saveProvider(provider: AIProvider) {
     request.saveFailed(failureDetail(err))
   } finally {
     draft.saving = false
+    void aiStatus.refresh(tenantId.value)
   }
 }
 
@@ -528,6 +533,7 @@ async function testProvider(provider: AIProvider) {
         return
       }
       await loadNineRouterModels(tenantId.value, true)
+      void aiStatus.refresh(tenantId.value)
       if (catalog.nineRouterStatus === 'loaded') {
         request.passed(t('nine_router_models_count', { count: catalog.nineRouter.length }))
       } else {
@@ -544,6 +550,7 @@ async function testProvider(provider: AIProvider) {
       model,
     })
     request.passed()
+    void aiStatus.refresh(tenantId.value)
   } catch (err: any) {
     request.testFailed(failureDetail(err))
   } finally {

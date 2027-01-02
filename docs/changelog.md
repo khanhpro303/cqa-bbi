@@ -1,6 +1,6 @@
 # Lịch sử cập nhật
 
-## 02/01/2027 · Bot nhường nhân viên vừa trả lời tay
+## 03/01/2027 · Bot nhường nhân viên vừa trả lời tay
 
 - **Trong chat riêng, nhân viên vừa gõ tay thì bot chờ 3 phút 30** cho nhân viên trả lời tiếp. Không ai trả lời thì bot trả lời hết các tin khách vừa gửi, nên không sót khách.
 - **Zalo OA nay cũng dừng bot khi nhân viên trả lời**, cả lúc bot đang soạn. Trước đây chỉ Zalo cá nhân làm được.
@@ -9,13 +9,22 @@
 - **Thông báo đơn do app gửi vào chat riêng trên Zalo cá nhân** không còn bị hiểu nhầm là nhân viên gõ tay, nên không làm bot bỏ câu đang soạn. Phần này chạy ngay, không cần bật.
 - Không đổi: trong nhóm, khách gọi tên bot hoặc xin gặp nhân viên, Internbot, Telegram, Hỏi CQA. Không có quyền mới.
 
-## 02/01/2027 · Bot đọc đủ tin cũ trước khi trả lời
+## 03/01/2027 · Bot đọc đủ tin cũ trước khi trả lời
 
 - **Một mức chung cho chat riêng ở mọi kênh**: 20 tin gần nhất trong 24 giờ, mỗi tin tới 4.000 ký tự. Trước đây Zalo OA cắt còn 1.200 ký tự, Zalo cá nhân còn 500.
 - **Mở lại phiên thì bot nhớ câu đang nói dở.** Bot hỏi màu, phiên đóng, khách gõ “chào bull, màu đen nha” thì bot làm tiếp đúng sản phẩm đó. Trước đây Zalo OA quên tin của phiên trước.
 - **Bot đọc được tin nhân viên trả lời tay**, trên cả Zalo OA và Zalo cá nhân, và biết đó không phải lời mình.
 - **Mặc định tắt.** Bật ở [Agents AI › Kênh › Cách bot nhận tin](/admin/chat-intake#doc-du-tin-cu): chọn **Nhân viên** trước, xem tiền AI tăng bao nhiêu rồi chọn **Mọi người**.
 - Không đổi: đóng phiên là đóng hẳn, hồ sơ khách, tóm tắt phiên, quyền xem dữ liệu. Hỏi CQA và Telegram đã đọc ở mức này từ trước. Không có quyền mới.
+
+## 02/01/2027 · Lỗi nhà cung cấp AI được báo rõ ngay trong app
+
+- **[Tình trạng nhà cung cấp AI](/usage/ai-settings#tinh-trang-nha-cung-cap)** ở Cài đặt › Cấu hình AI: nhà cung cấp nào đang lỗi, vì sao, cần làm gì, lỗi từ lúc nào. Tính cả việc chạy nền. Khi có lỗi, người có quyền **Cấu hình AI** thấy một dòng báo trên mọi trang, trên điện thoại là biểu tượng ở thanh trên cùng.
+- **[Phiên agent](/admin/agent-sessions), Hỏi CQA, Telegram và nút kiểm tra khóa** nói đúng lý do: hết hạn mức hoặc chưa kích hoạt thanh toán, sai khóa API, sai model, quá tải. Trước đây lỗi thanh toán bị ghi thành “Agent trả lời quá lâu”.
+- **Lỗi cần người xử lý không còn bị gọi lại** nhiều lần: khách nhận câu xin lỗi hoặc được chuyển nhân viên sớm hơn.
+- **[Model dự phòng cho agent](/usage/ai-settings#model-du-phong-agent)**: model của agent lỗi thì nhà cung cấp khác trả lời thay. Mặc định tắt.
+- **[Tin báo nhân viên](/admin/staff-alerts)** có thêm lỗi của việc chạy nền, mỗi lỗi tối đa một tin mỗi 6 giờ.
+- Khách không bao giờ thấy lý do lỗi. Không có quyền mới.
 
 ## 02/01/2027 · Mở phiên chat theo một luật chung cho mọi kênh Zalo
 
@@ -24,6 +33,14 @@
 - **Ô từ khóa mở để trống nay có một nghĩa**: khi chọn Mọi người, Zalo OA để trống cũng không cần từ khóa, như Zalo cá nhân. App điền sẵn từ khóa mặc định vào các Zalo OA đang để trống nên không kênh nào tự đổi cách trả lời.
 - **Nhận cả chữ có dấu gõ kiểu tách rời** của vài bàn phím: nhìn đúng “chào bull” hay “tạm biệt” là bot nhận. Trước đây có máy gõ đúng mà bot không nhận. Phần này chạy ngay, không cần bật.
 - Không đổi: kênh có từ khóa thì ai cũng phải gõ, từ khóa đóng, cách gọi bot trong nhóm, tóm tắt phiên và hồ sơ khách. Không có quyền mới.
+
+## 02/01/2027 · Đề xuất hôm nay: AI đọc nhóm nội bộ và gợi ý việc nên làm
+
+- **[Đề xuất hôm nay](/usage/work-suggestions) nằm ngay trong Hỏi CQA**: mỗi ngày AI đọc tin mới trong các nhóm Zalo nội bộ được chọn, kể cả thẻ nhắc hẹn của Zalo, rồi gợi ý việc nên làm kèm tin gốc, ví dụ giao việc theo một nhắc hẹn chưa ai nhận.
+- **Bấm một đề xuất là Hỏi CQA soạn sẵn thẻ giao việc**; bạn xác nhận thì app mới làm. Không cần thì bỏ qua, AI rút kinh nghiệm. Việc app chưa làm thay được thì đề xuất nói rõ.
+- **Mặc định tắt.** Owner hoặc Admin chọn nhóm, giờ đọc và mức chi mỗi ngày ở **⋮ → Đề xuất hôm nay**. Chỉ chọn được nhóm toàn nhân viên đã liên kết. AI không đọc chat với khách và Zalo riêng của nhân viên.
+- **Quyền mới Đề xuất hôm nay**: Owner và Admin có sẵn, người khác do Owner cấp và chỉ thấy đề xuất từ nhóm mình là thành viên.
+- Hỏi được ở Telegram và nhắn riêng bot Zalo; [MCP bên ngoài](/admin/mcp) chỉ xem. Cách các bot trả lời khách và nhóm không đổi.
 
 ## 02/01/2027 · Nhắc hẹn Zalo hiện đủ tên việc và giờ
 

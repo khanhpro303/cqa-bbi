@@ -150,6 +150,19 @@ func TestErrorTextKeepsUpstreamBodiesOut(t *testing.T) {
 	if got := errorText(err); got != "upstream HTTP 502" || errorName(err) != "upstream_error" {
 		t.Fatalf("upstream error = %q (%s)", got, errorName(err))
 	}
+	for text, want := range map[string][2]string{
+		`openai api error 429: {"error":{"message":"Your account is not active, please check your billing details","code":"billing_not_active"}}`: {"ai_quota", "upstream HTTP 429 billing_not_active"},
+		`agent runtime error is permanent: openai api error 401: {"error":{"message":"Incorrect API key sk-123","code":"invalid_api_key"}}`:       {"ai_key", "upstream HTTP 401 invalid_api_key"},
+		`openai api error 429: {"error":{"code":"rate_limit_exceeded"}}`:                                                                          {"ai_busy", "upstream HTTP 429 rate_limit_exceeded"},
+		"openai request failed: Post \"https://api.openai.com\": context deadline exceeded":                                                       {"timeout", ""},
+		"openai retry cancelled: context canceled (last error: openai api error 429: {})":                                                         {"canceled", "upstream HTTP 429"},
+		"list agent tools: mcp tools/list: http 403: forbidden":                                                                                   {"runtime_error", "list agent tools: mcp tools/list: http 403: forbidden"},
+	} {
+		err := errors.New(text)
+		if errorName(err) != want[0] || (want[1] != "" && errorText(err) != want[1]) {
+			t.Errorf("%s: %q, %q", text, errorName(err), errorText(err))
+		}
+	}
 	if got := errorText(errors.New(strings.Repeat("x", 900))); len([]rune(got)) != maxError {
 		t.Fatalf("own error kept %d runes", len([]rune(got)))
 	}

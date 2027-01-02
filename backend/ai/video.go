@@ -52,7 +52,8 @@ func (v VideoInput) read() ([]byte, error) {
 
 // AnalyzeVideo sends a video_url content part to an OpenAI-compatible provider
 // that accepts native video, such as a video-enabled route on OpenRouter.
-func (o *OpenAIProvider) AnalyzeVideo(ctx context.Context, system, text string, video VideoInput) (AIResponse, error) {
+func (o *OpenAIProvider) AnalyzeVideo(ctx context.Context, system, text string, video VideoInput) (answer AIResponse, err error) {
+	defer func() { o.ended(ctx, err) }()
 	endpoint, err := url.Parse(o.chatCompletionsURL())
 	if err != nil || strings.EqualFold(endpoint.Hostname(), "api.openai.com") {
 		return AIResponse{}, errVideoUnavailable
@@ -89,7 +90,8 @@ func (o *OpenAIProvider) AnalyzeVideo(ctx context.Context, system, text string, 
 	return response, nil
 }
 
-func (g *GeminiProvider) AnalyzeVideo(ctx context.Context, system, text string, video VideoInput) (AIResponse, error) {
+func (g *GeminiProvider) AnalyzeVideo(ctx context.Context, system, text string, video VideoInput) (answer AIResponse, err error) {
+	defer func() { g.ended(ctx, err) }()
 	cfg := &genai.ClientConfig{APIKey: g.apiKey, Backend: genai.BackendGeminiAPI, HTTPClient: NewHTTPClientWithTimeout()}
 	if g.baseURL != "" {
 		cfg.HTTPOptions = genai.HTTPOptions{BaseURL: g.baseURL}

@@ -35,9 +35,13 @@ export interface ChatMention { id: string; name: string; personal: boolean }
 /** An agent the person can tag. */
 export interface ChatAgent extends ChatMention { description: string }
 
-export type ReportKind = 'done' | 'failed' | 'cancelled' | 'question' | 'approval' | 'budget' | 'unsent' | 'unsure'
+export type ReportKind = 'done' | 'failed' | 'cancelled' | 'question' | 'approval' | 'budget' | 'unsent' | 'unsure' | 'suggestions'
 /** Of a message to a customer that was scheduled here, not of an agent's work. */
 export const ofScheduled = (kind?: ReportKind): boolean => kind === 'unsent' || kind === 'unsure'
+/** What the app itself reports, not an agent: under which name, and with which icon. */
+export const appNotice = (kind?: ReportKind): { from: string; icon: string } | null =>
+  ofScheduled(kind) ? { from: 'apc_report_scheduled', icon: 'mdi-clock-alert-outline' }
+    : kind === 'suggestions' ? { from: 'apc_report_from_suggestions', icon: 'mdi-calendar-star' } : null
 /** What an agent tells of work it was given in the chat (backend/appchat/reports.go); the message has the text. */
 export interface ChatReport {
   kind: ReportKind

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -115,7 +114,7 @@ func newQuotedWorkChat(t *testing.T, channelType string) *quotedWorkChat {
 		}
 		chat.agents, chat.prompt = append(chat.agents, in.Agent.Key), in.SystemPrompt
 		if chat.down {
-			return agents.RunResult{}, fmt.Errorf("the model is down: %w", agents.ErrPermanent)
+			return agents.RunResult{}, errAIAccountRefused
 		}
 		text := "Dạ em nghe ạ."
 		if chat.answer != nil {

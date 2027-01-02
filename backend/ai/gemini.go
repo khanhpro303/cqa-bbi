@@ -11,6 +11,7 @@ type GeminiProvider struct {
 	apiKey  string
 	model   string
 	baseURL string
+	callWatch
 }
 
 func NewGeminiProvider(apiKey, model string, baseURL string) *GeminiProvider {
@@ -25,7 +26,7 @@ func NewGeminiProvider(apiKey, model string, baseURL string) *GeminiProvider {
 }
 
 func (g *GeminiProvider) AnalyzeChat(ctx context.Context, systemPrompt string, chatTranscript string) (AIResponse, error) {
-	return withRetry(ctx, "gemini", func() (AIResponse, error) {
+	return g.withRetry(ctx, "gemini", func() (AIResponse, error) {
 		clientCfg := &genai.ClientConfig{
 			APIKey:     g.apiKey,
 			Backend:    genai.BackendGeminiAPI,

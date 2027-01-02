@@ -37,6 +37,9 @@ const (
 	// go out, or nobody knows whether it did. No agent has a part in these.
 	ReportUnsent = "unsent"
 	ReportUnsure = "unsure"
+	// Of work suggestions: there are new ones. It says how many and no more:
+	// what they say is asked for on their page, with the rights of then.
+	ReportSuggestions = "suggestions"
 )
 
 const (
@@ -486,6 +489,7 @@ var reportOutcome = map[string]string{
 	ReportDone: "đã xong", ReportFailed: "không làm được", ReportCancelled: "đã dừng",
 	ReportQuestion: "đang hỏi người dùng", ReportApproval: "chờ người dùng duyệt ngay trên báo cáo", ReportBudget: "xin thêm ngân sách",
 	ReportUnsent: "không gửi được", ReportUnsure: "chưa rõ khách đã nhận hay chưa",
+	ReportSuggestions: "xem bằng app_find module=work_suggestions",
 }
 
 // Reports tell the model of the last reports among messages. They stay out of
@@ -509,6 +513,9 @@ func Reports(messages []models.AppChatMessage, open map[string]bool, zone *time.
 		if report.Kind == ReportUnsent || report.Kind == ReportUnsure {
 			line = fmt.Sprintf("- Lúc %s, ứng dụng báo: %s (conversation_id %s): %s.", message.CreatedAt.In(zone).Format("15:04 02/01"),
 				engine.UntrustedText(report.Title), report.ConversationID, outcome)
+		}
+		if report.Kind == ReportSuggestions {
+			line = fmt.Sprintf("- Lúc %s, ứng dụng báo: %s (%s).", message.CreatedAt.In(zone).Format("15:04 02/01"), engine.UntrustedText(report.Title), outcome)
 		}
 		if text := engine.UntrustedText(clip(message.Text, chatmemory.HistoryMessageRunes)); text != "" {
 			line += " Nội dung: " + text

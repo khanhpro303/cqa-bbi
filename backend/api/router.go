@@ -570,6 +570,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PATCH("/settings/notification-routes/:routeId", middleware.RequireRole("owner", "admin"), handlers.SetNotificationRouteEnabled)
 			tenant.POST("/settings/notification-routes/:routeId/test", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.TestNotificationRoute)
 			tenant.PUT("/settings/ai", middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.SaveAISettings)
+			tenant.GET("/settings/ai/status", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.GetAIProviderStatus)
 			tenant.GET("/settings/ai/tasks", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.ListAITaskModels)
 			tenant.PUT("/settings/ai/tasks", middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.SaveAITaskModels)
 			tenant.GET("/settings/ai/flows", middleware.RequirePermission(models.PermAIConfiguration, "r"), handlers.ListAIFlowModels)
@@ -592,6 +593,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/settings/chat-intake", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.SaveChatIntake)
 			tenant.POST("/settings/ai-agents/migrate", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.MigrateAIAgents)
 			tenant.GET("/ai-agent-tools", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListAIAgentTools)
+			handlers.RegisterWorkSuggestions(tenant)
+
 			// Product recommendations (package recommend): settings, nightly refresh status, test console.
 			tenant.GET("/recommendations/settings", middleware.RequirePermission("ai_agents", "r"), handlers.GetRecommendSettings)
 			tenant.PUT("/recommendations/settings", middleware.RequirePermission("ai_agents", "w"), handlers.SaveRecommendSettings)

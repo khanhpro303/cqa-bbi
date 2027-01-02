@@ -73,6 +73,22 @@ describe('Task models panel (Agents AI)', () => {
     mocks.post.mockReset().mockResolvedValue({ data: {} })
   })
 
+  it('gives the agents backup models only: each keeps its own first', async () => {
+    const row = { key: 'agent_reply', label: 'Agent trả lời: model dự phòng', group: 'Chatbot', capability: 'agent', provider: '', model: '', fallbacks: [] }
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai/tasks': { ...structuredClone(taskResponse), tasks: [row] } }))
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as any
+    const task = vm.taskAISettings[0]
+    expect(vm.priorityProviderOptions(task, 0)).toEqual([{ title: 'tm_agent_own', value: '' }])
+    vm.addTaskFallback(task)
+    // The company's default provider is allowed: an agent may run on another.
+    expect(task.fallbacks.map((choice: any) => choice.provider)).toEqual(['claude'])
+    expect(vm.hasDuplicateTaskProvider(task)).toBe(false)
+    expect(vm.canMovePriority(task, 1, 0)).toBe(false)
+    await vm.saveTaskAISettings()
+    expect(mocks.put.mock.calls[0][1].tasks).toEqual([{ key: 'agent_reply', provider: '', model: '', fallbacks: [{ provider: 'claude', model: expect.any(String) }] }])
+  })
+
   it('splits chatbot tasks from other business tasks', async () => {
     const wrapper = await mountPanel()
     const vm = wrapper.vm as any

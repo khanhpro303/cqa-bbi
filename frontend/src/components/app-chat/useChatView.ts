@@ -1,7 +1,7 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppChatStore } from '../../stores/appChat'
-import { ofScheduled } from './types'
+import { appNotice } from './types'
 
 /**
  * Reading a chat with an agent, in the panel and beside a customer's conversation:
@@ -26,6 +26,7 @@ export function useChatView(chat: AppChatStore, list: Readonly<Ref<HTMLElement |
   }
   /** To the newest message. An answer longer than the view is read from its question on. */
   function toNewest() {
+    if (!chat.messages.length) return // the greeting is read from its top
     const box = list.value, shown = box?.querySelectorAll<HTMLElement>('.chat-message')
     // A report is asked by nobody just before it: it is read from its own top.
     const answer = shown?.[shown.length - 1], question = newest()?.role === 'report' ? answer : shown?.[shown.length - 2]
@@ -55,7 +56,7 @@ export function useChatView(chat: AppChatStore, list: Readonly<Ref<HTMLElement |
   watch(() => newest()?.id, (_, before) => {
     const report = newest()?.report
     // Not in a chat that is just being opened.
-    if (report && before) said.value = ofScheduled(report.kind) ? t(`apc_news_${report.kind}`, { work: report.title }) : t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
+    if (report && before) said.value = appNotice(report.kind) ? t(`apc_news_${report.kind}`, { work: report.title }) : t('apc_report_said', { agent: report.agent || t('apc_f_agent') })
   })
 
   /** The number of the newest answer: it alone can be asked for again. */

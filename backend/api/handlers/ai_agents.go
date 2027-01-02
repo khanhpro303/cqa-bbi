@@ -287,6 +287,7 @@ func saveAIAgent(c *gin.Context, id string) {
 	ctx := c.Request.Context()
 	kind := strings.TrimSpace(in.Kind)
 	runtime := "" // the saved agent's
+	var oldModel engine.AITaskModel
 	if id != "" {
 		current, err := agents.GetAgent(ctx, tenantID, id)
 		if err != nil {
@@ -294,6 +295,7 @@ func saveAIAgent(c *gin.Context, id string) {
 			return
 		}
 		kind, runtime = current.Kind, current.Runtime
+		oldModel = engine.AITaskModel{Provider: current.Provider, Model: current.Model}
 		// SaveAgent keeps both; the guide tool mapping reads the agent as saved.
 		in.Key, in.Kind = current.Key, current.Kind
 	}
@@ -320,6 +322,9 @@ func saveAIAgent(c *gin.Context, id string) {
 	if err != nil {
 		agentError(c, "save", err)
 		return
+	}
+	if oldModel != (engine.AITaskModel{Provider: saved.Provider, Model: saved.Model}) {
+		engine.ForgetAIModelFailures(ctx, tenantID, oldModel)
 	}
 	action := "ai.agent_updated"
 	if id == "" {

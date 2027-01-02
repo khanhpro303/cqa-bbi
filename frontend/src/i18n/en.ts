@@ -3,6 +3,7 @@ import qualityMeta from './quality-meta-en'
 import qualityInsight from './quality-insight-en'
 import aiAgents from './ai-agents-en'
 import taskModels from './task-models-en'
+import aiStatus from './ai-status-en'
 import customerDebt from './customer-debt-en'
 import agentSessions from './agent-sessions-en'
 import agentTasks from './agent-tasks-en'
@@ -19,12 +20,14 @@ import activityLogs from './activity-logs-en'
 import appChat from './app-chat-en'
 import testChat from './test-chat-en'
 import aiCost from './ai-cost-en'
+import workSuggestions from './work-suggestions-en'
 
 export default {
   ...serviceQuality,
   ...qualityMeta,
   ...aiAgents,
   ...taskModels,
+  ...aiStatus,
   ...customerDebt,
   ...agentSessions,
   ...agentTasks,
@@ -41,6 +44,7 @@ export default {
   ...appChat,
   ...testChat,
   ...aiCost,
+  ...workSuggestions,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

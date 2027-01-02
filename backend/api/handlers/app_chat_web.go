@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/knowledge"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 )
 
 // The in-app chat searches the web with the company's Firecrawl account, when
@@ -142,6 +143,13 @@ func (a *AppChatAPI) noteOwnLinks(ctx context.Context, t appChatTurn, scope *eng
 	if err != nil { // the pages can still be found by a search
 		log.Printf("[app-chat] %s: read what the chat showed: %v", t.chat.ID, err)
 		return
+	}
+	if t.chat.SuggestionID != "" { // its first question quotes what a model wrote
+		quoted, err := worksuggest.Written(ctx, t.person.tenantID, t.chat.SuggestionID)
+		if err != nil {
+			return
+		}
+		shown = append(shown, quoted...)
 	}
 	agents.NoteOwnLinks(ctx, t.person.tenantID, t.person.userID, text, shown...)
 }
