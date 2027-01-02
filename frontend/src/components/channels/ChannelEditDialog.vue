@@ -176,7 +176,7 @@
                 {{ $t('personal_zalo_session_hint') }}
               </v-alert>
               <div class="field-pair">
-                <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="$t('session_keyword_hint')" :placeholder="sessionPlaceholder('session_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+                <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="sessionKeywordHint" :placeholder="sessionPlaceholder('session_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_end_keyword" :label="$t('session_end_keyword')" :hint="$t('session_end_keyword_hint')" :placeholder="sessionPlaceholder('session_end_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_welcome_message" :label="$t('session_welcome')" :hint="$t('session_welcome_hint')" :placeholder="sessionPlaceholder('session_welcome_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_goodbye_message" :label="$t('session_goodbye')" :hint="$t('session_goodbye_hint')" :placeholder="sessionPlaceholder('session_goodbye_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
@@ -435,6 +435,13 @@ function sessionPlaceholder(key: Exclude<keyof SessionDefaults, 'session_timeout
   const value = sessionDefaults.value[key]
   return typeof value === 'string' && value ? value : undefined
 }
+// What an empty opening keyword does, once it is known for this channel.
+const sessionKeywordHint = computed(() => {
+  const empty = editChannelType.value === 'personal_zalo_import' ? 'session_keyword_empty_personal'
+    : sessionDefaults.value.session_keyword === '' ? 'session_keyword_empty_open'
+      : sessionPlaceholder('session_keyword') ? 'session_keyword_empty_default' : ''
+  return empty ? `${t('session_keyword_hint')} ${t(empty)}` : t('session_keyword_hint')
+})
 const sessionTimeoutHint = computed(() => {
   const minutes = sessionDefaults.value.session_timeout_minutes
   return typeof minutes === 'number' && minutes > 0 ? t('session_timeout_default_hint', { minutes }) : undefined

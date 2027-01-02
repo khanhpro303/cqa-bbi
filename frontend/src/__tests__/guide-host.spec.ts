@@ -82,7 +82,7 @@ describe('guide for new users', () => {
     expect(api.put).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['owner', 'admin', 'member'])('offers the five chat steps to %s without a menu chapter', async role => {
+  it.each(['owner', 'admin', 'member'])('offers the chat steps to %s without a menu chapter', async role => {
     const { auth, guide, router, wrapper, press, target } = await open(true)
     auth.tenantPerms = { role, permissions: {} }
     await wrapper.setProps({ menu: [{ route: '/c1', icon: 'mdi-home', label: 'nav_home' }] })
@@ -118,6 +118,11 @@ describe('guide for new users', () => {
     expect(guide.chatPanel).toBe('abilities')
     await press('guide-next')
     await press('guide-next')
+    if (role !== 'member') { // who may see the suggestions of the day hears of them; here there are none yet
+      expect(target()).toBe('chat-suggestions')
+      expect(wrapper.text()).toContain(vi_.guide_chat_suggestions_text)
+      await press('guide-next')
+    }
     expect(guide.view).toBe('closed')
     expect(guide.chatPanel).toBeNull()
     expect(chat.isOpen).toBe(false)

@@ -449,8 +449,11 @@ func (l telegramLine) report(ctx context.Context, message models.AppChatMessage,
 	}
 	scheduled := report.Kind == appchat.ReportUnsent || report.Kind == appchat.ReportUnsure
 	from := cmp.Or(report.Agent, appChatWord("apc_f_agent"))
-	if scheduled {
+	switch {
+	case scheduled:
 		from = appChatWord("apc_report_scheduled")
+	case report.Kind == appchat.ReportSuggestions:
+		from = appChatWord("apc_report_from_suggestions")
 	}
 	head := "<b>" + telegrambot.Escape(from) + "</b> · " + telegrambot.Escape(appChatWord("apc_report_"+state))
 	if report.Title != "" {
@@ -489,7 +492,10 @@ func (l telegramLine) report(ctx context.Context, message models.AppChatMessage,
 			page = fmt.Sprintf("/%s/my-assistants?task=%s", url.PathEscape(l.link.TenantID), url.QueryEscape(message.TaskRootID))
 		}
 		label := appChatWord("apc_report_open")
-		if scheduled {
+		switch {
+		case report.Kind == appchat.ReportSuggestions:
+			page, label = fmt.Sprintf("/%s?chat=suggestions", url.PathEscape(l.link.TenantID)), appChatWord("apc_report_suggestions_open")
+		case scheduled:
 			page, label = fmt.Sprintf("/%s/messages?conv=%s", url.PathEscape(l.link.TenantID), url.QueryEscape(report.ConversationID)), appChatWord("apc_report_conversation")
 		}
 		if waits {

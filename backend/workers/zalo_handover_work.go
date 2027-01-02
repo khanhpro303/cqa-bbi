@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 var prepareZaloOAHandoverWork = engine.PrepareZaloHandoverWork
@@ -363,7 +364,7 @@ func zaloOALiveWorkEligible(signed, isCustomer, isWhitelisted bool, groupID stri
 func zaloOAStaffTalksToGroup(ctx context.Context, payload ZaloWebhookPayload, meta ChannelMetadata, sessionKey, groupID, text string,
 	isWhitelisted, botMentioned, botListening, staffGated bool) bool {
 	if !payload.SignatureVerified || !isWhitelisted || strings.TrimSpace(groupID) == "" || botMentioned ||
-		callsGroupBot(text, groupBotNames(meta), meta.SessionKeyword) {
+		intake.Is(text, meta.SessionKeyword) || intake.CallsBot(text, meta.GroupBotNames) {
 		return false
 	}
 	return !botListening || (staffGated && !staffEngaged(ctx, sessionKey, payload.Sender.ID))

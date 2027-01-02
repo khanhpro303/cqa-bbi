@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -35,7 +36,7 @@ type personalZaloAI struct {
 
 func newPersonalZaloAI(cfg *config.Config) personalZaloAI {
 	keys := append([]string{
-		agentswitch.SettingKey,
+		agentswitch.SettingKey, intake.SessionSetting,
 		"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token",
 	}, engine.LangflowSettingKeys...)
 	return personalZaloAI{

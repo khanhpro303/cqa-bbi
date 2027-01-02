@@ -18,7 +18,7 @@ func TestEveryToolNamesItsPermission(t *testing.T) {
 		"cqa_get_tenant",         // the name and two counts
 		"cqa_list_internal_work", // casework itself limits the rows to the person's
 	}
-	resources := []string{models.PermChannels, models.PermMessages, models.PermJobs, models.PermLogs, models.PermCases, models.PermReports}
+	resources := []string{models.PermChannels, models.PermMessages, models.PermJobs, models.PermLogs, models.PermCases, models.PermReports, models.PermWorkSuggestions}
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		if seen[tool.name] || tool.title == "" || tool.description == "" || tool.run == nil {

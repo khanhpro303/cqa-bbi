@@ -38,6 +38,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/vietbui/chat-quality-agent/workers"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 	"gorm.io/gorm"
 )
 
@@ -85,6 +86,10 @@ func main() {
 	}
 	if err := agents.MigrateSingleSwitch(context.Background()); err != nil {
 		log.Fatalf("Failed to move tenants to the AI Agents switch: %v", err)
+	}
+	// Nothing depends on it yet: an OA without a keyword still uses the default.
+	if err := engine.FillZaloOAOpeningKeywords(context.Background(), cfg.ChatbotSessionKeyword); err != nil {
+		log.Printf("[migration] opening keywords of Zalo OA channels not filled, will try again at the next start: %v", err)
 	}
 	if err := engine.MigrateNamingModel(context.Background()); err != nil {
 		log.Fatalf("Failed to give naming its own AI model: %v", err)
@@ -274,6 +279,9 @@ func main() {
 	recRunner := recommend.NewRunner(cfg)
 	engine.RegisterJobRunner(recommend.JobType, recRunner.Run)
 	handlers.SetRecommendRunner(recRunner)
+
+	// "Đề xuất hôm nay": the AI reads the internal groups and suggests work.
+	engine.RegisterJobRunner(worksuggest.JobType, handlers.NewWorkSuggestionRunner(cfg).Run)
 
 	// Start worker pool (Asynq server)
 	workerPool := workers.NewWorkerPoolWithHandoverOrder(cfg, handlers.HandleZaloHandoverOrderAction,

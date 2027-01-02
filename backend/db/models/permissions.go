@@ -52,12 +52,16 @@ const (
 	// the vault's own rules, so the Owner grants it to each person, admins
 	// included.
 	PermSecondBrain = "second_brain"
+	// PermWorkSuggestions: what the AI suggests from the internal Zalo groups
+	// (r = see those of one's own groups, w = have them done or put aside).
+	// PermMessages:r goes with it: a suggestion quotes the group's messages.
+	PermWorkSuggestions = "work_suggestions"
 )
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermCompanyZalo, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
-	PermOrders, PermDropship, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
+	PermOrders, PermDropship, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermWorkSuggestions, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement, PermPersonalAssistants,
 	PermAppChatTelegram, PermSecondBrain,
 }

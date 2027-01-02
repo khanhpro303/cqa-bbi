@@ -23,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
@@ -414,6 +415,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 			req.staffSender = identity.AgentType == agents.TierPrivate
+			sessionConfig.KeywordWithText = intake.ParseMode(settings[intake.SessionSetting].ValuePlain).For(req.staffSender)
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
@@ -527,11 +529,20 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		canCheckDefect := !groupAccess.Internal && !groupStaff && identity.AgentType != agents.TierPrivate &&
 			!personalZaloLegacyOrderCommand.MatchString(currentText) &&
 			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
-			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
-			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+			!intake.Is(req.Text, sessionConfig.SessionKeyword) &&
+			!intake.Is(req.Text, sessionConfig.SessionEndKeyword)
 		deferDefectCheck := req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !personalZaloHasQuotedWorkCandidate(req) &&
 			!conversationturn.HumanRequested(req.Text) && personalZaloCanCollectTurn(ctx, sessionConfig, req)
 		if canCheckDefect && !deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
+			// A complaint after the keyword opens the chat like any other
+			// question: what the customer adds next needs no keyword.
+			if req.ThreadType == personalZaloThreadUser && sessionConfig.KeywordWithText && intake.HasKeyword(sessionConfig.SessionKeyword) {
+				if turn, err := planPersonalZaloTurn(ctx, sessionConfig, req, false); err != nil {
+					log.Printf("[personal-zalo] channel %s: cannot open the session of a complaint: %v", channel.ID, err)
+				} else {
+					sessionHold.use(ctx, turn)
+				}
+			}
 			return
 		}
 		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
@@ -542,8 +553,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		staffRequestCandidate := (hasStaffRequestRecipient || taggedStaffRequest) && !guest && !groupStaff &&
 			identity.AgentType != agents.TierPrivate && (taggedStaffRequest || addressed || sessionConfig.GroupAssistantMode) &&
 			(personalZaloHandoverRequested(req.Text) || taggedStaffRequest) &&
-			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
-			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+			!intake.Is(req.Text, sessionConfig.SessionKeyword) &&
+			!intake.Is(req.Text, sessionConfig.SessionEndKeyword)
 		if !staffRequestCandidate && len(req.quotedWorks) == 0 && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
@@ -588,8 +599,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if req.ThreadType == personalZaloThreadGroup {
 				staffCalled := groupStaff && req.Text != "" &&
 					personalZaloGroupMessageAddressed(req, sessionConfig) &&
-					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
-					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+					!intake.Is(req.Text, sessionConfig.SessionKeyword) &&
+					!intake.Is(req.Text, sessionConfig.SessionEndKeyword)
 				required := staffCalled && personalZaloHandoverRequested(req.Text)
 				useHandover := staffCalled && (required || !engine.ParseInternalWorkAlertSettings(channel.Metadata).Enabled)
 				outcome, workErr := recordPersonalZaloInternalWork(ctx, channel, req, "personal_zalo", "",
@@ -762,8 +773,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			(identity.SecondBrain == nil && len(req.quotedWorks) == 0 && personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
 		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
-		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
-			strings.TrimSpace(strings.ReplaceAll(sessionConfig.SessionKeyword, ";", "")) != ""
+		directSessionRequired := req.ThreadType == personalZaloThreadUser && intake.HasKeyword(sessionConfig.SessionKeyword)
 		var turn personalZaloTurn
 		// A customer in a sales negotiation: a bare counter-offer is part of
 		// the deal, and it opens the 1:1 session without the keyword, as on
@@ -773,7 +783,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
-			if directSessionRequired && personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) {
+			if directSessionRequired && intake.Is(req.Text, sessionConfig.SessionEndKeyword) {
 				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
@@ -807,7 +817,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		smallTalkHandled := smallTalk.Quiet || smallTalk.Reply != ""
 		promoteComplaint := !existingWork.Matched && !explicitStaffRequest && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
-			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) &&
+			!intake.Is(req.Text, sessionConfig.SessionEndKeyword) &&
 			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text, senderRule))
 		if addressed && canRouteGuest && !handover && !smallTalkHandled && (turn.RunFlow || promoteComplaint) {
 			agentPlan = routePersonalZaloAgent(ctx, cfg, req, identity.AgentType, agentPlan, sessionConfig.SessionTimeoutMinutes)
@@ -1335,7 +1345,7 @@ func personalZaloCanCollectTurn(ctx context.Context, session personalZaloSession
 	if _, numeric, _ := engine.ResolveNumericSelection(req.Text, nil); numeric {
 		return false
 	}
-	if personalZaloMatchesKeyword(req.Text, session.SessionKeyword) || personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword) {
+	if intake.Is(req.Text, session.SessionKeyword) || intake.Is(req.Text, session.SessionEndKeyword) {
 		return false
 	}
 	return personalZaloWorkReplyHasNoPendingInteraction(ctx, req)

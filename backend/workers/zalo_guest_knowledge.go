@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 func zaloOAGuestSessionKey(channelID, zaloUserID string) string {
@@ -71,14 +72,16 @@ func handleZaloOAGuestKnowledge(
 	if err != nil {
 		return err
 	}
-	command := strings.TrimSpace(payload.Message.Text)
-	opening := matchesSessionKeyword(command, meta.SessionKeyword)
-	ending := matchesSessionKeyword(command, meta.SessionEndKeyword)
+	rules := meta.sessionRules(false)
+	rules.KeywordInSession, rules.OpensFirst = intake.KeywordIgnored, false
+	decision := intake.Decide(intake.Turn{Text: payload.Message.Text, SessionOpen: sessionID != ""}, rules)
+	ending := decision.Reason == intake.ReasonEndKeyword
 	sentAtMS := sentAt.UnixMilli()
 	if sentAtMS < changedAt || (sessionID == "" && sentAtMS == changedAt) {
 		return nil
 	}
-	if !ending && ((sessionID == "" && !opening) || (sessionID != "" && opening)) {
+	if !ending && decision.Action == intake.Silent {
+		log.Printf("[zalo-drop] reason=%s sender=%s channel=%s guest", decision.Reason, payload.Sender.ID, channel.ID)
 		return nil
 	}
 	minutes := meta.SessionTimeout
@@ -105,14 +108,15 @@ func handleZaloOAGuestKnowledge(
 	if plan.Mode == agents.ModeSilent {
 		return nil
 	}
-	switch {
-	case opening && !ending:
-		sessionID = uuid.NewString()
-		value := sessionID + ":" + strconv.FormatInt(sentAtMS, 10)
+	if decision.Opens {
+		sessionID, changedAt = uuid.NewString(), sentAtMS
+		value := sessionID + ":" + strconv.FormatInt(changedAt, 10)
 		if err := db.RedisClient.Set(ctx, key, value, ttl).Err(); err != nil {
 			return fmt.Errorf("open Zalo OA guest session: %w", err)
 		}
-	case !ending:
+		log.Printf("[intake] guest session %s opened on channel %s: %s", sessionID, channel.ID, decision.Reason)
+	}
+	if decision.Action == intake.Answer {
 		// The session stays open while the bot works on the answer; its
 		// silence starts after that, or after the last try.
 		value := sessionID + ":" + strconv.FormatInt(changedAt, 10)
@@ -134,7 +138,7 @@ func handleZaloOAGuestKnowledge(
 		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
 	}
 	ctx, memTurn, memoryEnabled := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, text)
-	if opening || ending {
+	if decision.Action != intake.Answer {
 		message := meta.SessionWelcomeMessage
 		if ending {
 			message = meta.SessionGoodbyeMessage

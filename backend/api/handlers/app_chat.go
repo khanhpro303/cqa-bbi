@@ -148,6 +148,8 @@ func appChatErrorCode(err error) (status int, code string) {
 		return http.StatusConflict, "files_full"
 	case errors.Is(err, appchat.ErrNotFound):
 		return http.StatusNotFound, "not_found"
+	case errors.Is(err, errSuggestionGone):
+		return http.StatusConflict, "suggestion_gone"
 	case errors.Is(err, appchat.ErrInvalid):
 		return http.StatusBadRequest, "invalid_message"
 	case errors.Is(err, appchat.ErrBusy):
@@ -366,15 +368,15 @@ func (a *AppChatAPI) start(ctx context.Context, person workspacePerson, in appCh
 		return appChatTurn{}, err
 	}
 	if in.ChatID != "" {
-		in.ConversationID, in.AnchorMessageID = "", "" // an existing chat stays where it is
-	} else if err := in.checkConversation(ctx, person); err != nil {
+		in.ConversationID, in.AnchorMessageID, in.SuggestionID = "", "", "" // an existing chat stays where it is
+	} else if err := cmp.Or(in.checkConversation(ctx, person), in.checkSuggestion(ctx, person)); err != nil {
 		return appChatTurn{}, err
 	}
 	var turn appChatTurn
 	err = a.hub.Start(appChatOwner(person), func() (string, error) {
 		chat, question, answer, err := a.store().Ask(ctx, appChatOwner(person),
 			appchat.Question{ChatID: in.ChatID, Replaces: in.Replace, Text: in.Text, Page: engine.UntrustedText(in.Page),
-				ConversationID: in.ConversationID, AnchorMessageID: in.AnchorMessageID, Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.onTelegram})
+				ConversationID: in.ConversationID, AnchorMessageID: in.AnchorMessageID, SuggestionID: in.SuggestionID, Mentions: mentions, Files: files, Keep: in.KeepFiles, Then: in.suggestionTaken(person)})
 		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer, telegram: in.onTelegram != nil, heard: in.heard}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
@@ -540,8 +542,12 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	if err != nil {
 		return none, err
 	}
+	suggestion, err := appChatSuggestionNote(ctx, person, t.chat)
+	if err != nil {
+		return none, err
+	}
 	with := slices.DeleteFunc([]string{appChatFileNote(files, t.question.ID), appChatMentionNote(t.question.Mentions),
-		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID)), beside}, func(note string) bool { return note == "" })
+		appchat.Reports(earlier, open, agenttask.ScheduleZone(tenantID)), beside, suggestion}, func(note string) bool { return note == "" })
 	a.noteOwnLinks(ctx, t, &scope)
 	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
@@ -554,6 +560,9 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	}
 	if beside != "" {
 		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatConversation)))
+	}
+	if suggestion != "" {
+		known = append(known, strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptAppChatSuggestion)))
 	}
 	if asked, err := tools.askedOfCustomers(ctx, person); err != nil {
 		return none, err
@@ -776,6 +785,11 @@ func (a *AppChatAPI) confirmAction(ctx context.Context, person workspacePerson, 
 	if rule.Mode != agents.AppChatConfirm || !rule.Allows(person.role, person.may) {
 		return action, appChatEnd{status: http.StatusForbidden, code: "permission_denied"}, nil
 	}
+	if done, err := suggestionDoneByOther(ctx, person, action); err != nil {
+		return action, appChatEnd{}, err
+	} else if done {
+		return action, appChatEnd{status: http.StatusConflict, code: "suggestion_gone"}, nil
+	}
 	// Once started it finishes, whatever the page does.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appChatRunTime(action))
 	defer cancel()
@@ -794,6 +808,7 @@ func (a *AppChatAPI) confirmAction(ctx context.Context, person workspacePerson, 
 	// Colleagues read the log, and the card may quote a private memory or task.
 	person.log("app_chat."+outcome.Status, "app_chat_action", id, action.Tool)
 	action, err = a.store().Close(save, owner, id, outcome.Status, outcome.Text)
+	suggestionDone(save, person, action)
 	appChatBesideChangedBy(ctx, action.TenantID, action.ChatID)
 	return action, appChatEnd{status: http.StatusOK}, err
 }

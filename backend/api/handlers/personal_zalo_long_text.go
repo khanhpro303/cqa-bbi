@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 // answerPersonalZaloLongText tells a person who trains the vault that their
@@ -68,6 +68,7 @@ func (ai personalZaloAI) answerPersonalZaloLongText(c *gin.Context, ctx context.
 		if err != nil {
 			return fail("session", err)
 		}
+		session.KeywordWithText = intake.ParseMode(settings[intake.SessionSetting].ValuePlain).For(true)
 		defer ai.holdPersonalZaloSession(ctx, session, req, personalZaloLongTextHolder, true).release(ctx)
 		// A colleague may write to this account without the bot: it stays out of
 		// a chat that nobody opened, as with any other message.
@@ -93,7 +94,8 @@ func (ai personalZaloAI) answerPersonalZaloLongText(c *gin.Context, ctx context.
 // now: always without an opening keyword, else while a session runs or when the
 // message opens one.
 func personalZaloChatOpen(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest) (bool, error) {
-	if strings.TrimSpace(strings.ReplaceAll(session.SessionKeyword, ";", "")) == "" || personalZaloMatchesKeyword(req.Text, session.SessionKeyword) {
+	turn := intake.Turn{Text: req.Text}
+	if !intake.HasKeyword(session.SessionKeyword) || intake.Decide(turn, session.rules()).Action != intake.Silent {
 		return true, nil
 	}
 	if db.RedisClient == nil {

@@ -20,6 +20,7 @@ import activityLogs from './activity-logs-en'
 import appChat from './app-chat-en'
 import testChat from './test-chat-en'
 import aiCost from './ai-cost-en'
+import workSuggestions from './work-suggestions-en'
 
 export default {
   ...serviceQuality,
@@ -43,6 +44,7 @@ export default {
   ...appChat,
   ...testChat,
   ...aiCost,
+  ...workSuggestions,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -1020,6 +1022,9 @@ export default {
   session_config: 'Session Configuration',
   session_keyword: 'Session start keyword',
   session_keyword_hint: "Separate multiple keywords with a semicolon (;). Example: 'hello; hi; start'",
+  session_keyword_empty_default: 'Leave empty to use the default keyword.',
+  session_keyword_empty_open: 'Leave empty and the bot answers everyone who messages it directly, strangers included. Groups still have to call the bot.',
+  session_keyword_empty_personal: 'Leave empty and the bot answers everyone whose chat was approved. Groups still have to call the bot.',
   session_end_keyword: 'Session end keyword',
   session_end_keyword_hint: "Separate multiple keywords with a semicolon (;). Example: 'goodbye; bye; end'",
   session_welcome: 'Welcome message',
@@ -1033,7 +1038,7 @@ export default {
   personal_zalo_session_timeout_notice_hint: 'Sent when a session closes after the inactivity timeout, separate from the goodbye message. Applies to 1:1 chats and customer sessions in groups (at most one message per group); never for staff sessions, in group assistant mode, or after staff replied by hand. Turning this on turns on sessions for 1:1 chats.',
   session_timeout_message: 'Session timeout message',
   session_timeout_message_hint: 'Leave empty to use the default message.',
-  personal_zalo_session_hint: 'If you set a start keyword, everyone who messages the bot directly must send it to start chatting, including unverified guests. Guests can look up public information only. An open session closes after the inactivity timeout.',
+  personal_zalo_session_hint: 'If you set a start keyword, everyone who messages the bot directly must type it to start chatting, including unverified guests. To allow the keyword and a question in one message, see AI Agents › Channels › How the bot takes messages. Guests can look up public information only. An open session closes after the inactivity timeout.',
   personal_zalo_identity_title: 'Staff and customers on personal Zalo',
   personal_zalo_identity_description: 'Personal Zalo and Zalo OA use different IDs. Link staff profiles so bots recognize staff in private chats and skip drafting replies when they talk to customers in groups.',
   personal_zalo_unlinked_title: 'Not linked on this bot yet ({count})',

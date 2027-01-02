@@ -41,7 +41,7 @@ Xem hướng dẫn riêng cho [báo cáo vận hành](/usage/ops-reports), [gử
 Với **Phân tích chất lượng CSKH** và **Phân loại chat**, quy trình gồm sáu bước.
 
 1. Nhập tên, mô tả và chọn loại tác vụ.
-2. Chọn một hoặc nhiều kênh đầu vào. Chat của nhân viên với bot và nhóm nội bộ trên các kênh này không được phân tích.
+2. Chọn một hoặc nhiều kênh đầu vào. Chat của nhân viên với bot và nhóm nội bộ trên các kênh này không được phân tích. Muốn AI đọc nhóm nội bộ để gợi ý việc nên làm thì dùng [Đề xuất hôm nay](/usage/work-suggestions).
 3. Nhập quy tắc QC và điều kiện bỏ qua, hoặc tạo các nhãn phân loại kèm mô tả rõ ràng.
 4. Chọn nơi nhận kết quả. Có thể chọn nhiều đường gửi đã cấu hình.
 5. Chọn lịch phân tích và lịch gửi kết quả.

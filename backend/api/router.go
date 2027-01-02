@@ -588,8 +588,13 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			// switch and the prompt copy move every chat at once: owner/admin.
 			tenant.GET("/settings/ai-agents", middleware.RequirePermission(models.PermAIAgentManagement, "r"), handlers.GetAIAgentSettings)
 			tenant.PUT("/settings/ai-agents", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.SaveAIAgentSettings)
+			// How every chat channel opens a chat (package intake): same rights.
+			tenant.GET("/settings/chat-intake", middleware.RequirePermission(models.PermAIAgentManagement, "r"), handlers.GetChatIntake)
+			tenant.PUT("/settings/chat-intake", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.SaveChatIntake)
 			tenant.POST("/settings/ai-agents/migrate", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.MigrateAIAgents)
 			tenant.GET("/ai-agent-tools", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListAIAgentTools)
+			handlers.RegisterWorkSuggestions(tenant)
+
 			// Product recommendations (package recommend): settings, nightly refresh status, test console.
 			tenant.GET("/recommendations/settings", middleware.RequirePermission("ai_agents", "r"), handlers.GetRecommendSettings)
 			tenant.PUT("/recommendations/settings", middleware.RequirePermission("ai_agents", "w"), handlers.SaveRecommendSettings)

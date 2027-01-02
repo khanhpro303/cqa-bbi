@@ -67,7 +67,7 @@ Có sẵn với mọi agent Nhân viên trong chat riêng đã xác thực, trê
 
 ## Nhờ bot làm việc trong ứng dụng {#nho-lam-tren-app}
 
-Nhắn riêng bot để tìm và thao tác trên [các trang mà Hỏi CQA làm được](./app-chat.md#thao-tac-tren-cac-trang): chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, giao dịch SePay, trợ lý riêng... và để giao việc cho agent của công ty.
+Nhắn riêng bot để tìm và thao tác trên [các trang mà Hỏi CQA làm được](./app-chat.md#thao-tac-tren-cac-trang): chiến dịch, nhóm, khách, kênh, tác vụ, khiếu nại, tài liệu, giao dịch SePay, trợ lý riêng, [Đề xuất hôm nay](/usage/work-suggestions)... và để giao việc cho agent của công ty.
 
 - **Quyền** là quyền của bạn trên chính trang đó, kiểm tra lúc soạn và lần nữa lúc làm. Giao việc cho agent cần quyền **Agents AI**.
 - **Duyệt trước khi làm.** App hiện tên thao tác, mục và từng thay đổi ngay dưới câu trả lời. Bạn đồng ý ở tin nhắn sau thì bot mới làm, một lần. Bản nháp hết hạn sau 30 phút; mục đã bị người khác đổi trong lúc chờ thì bot không làm và báo soạn lại.

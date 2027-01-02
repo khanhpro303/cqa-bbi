@@ -23,6 +23,7 @@
 - **Mở luồng cạnh một hội thoại khách** ở trang **Tin nhắn**: xem [Nhờ agent ngay cạnh hội thoại](/usage/messages#luong-tro-ly).
 - **Vẽ biểu đồ**: xem mục [Biểu đồ](#bieu-đo) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
+- **Đề xuất hôm nay**: cuộc chat trống hiện việc nên làm AI thấy trong nhóm Zalo nội bộ, thay cho các câu hỏi mẫu. Bấm một việc để trợ lý soạn sẵn. Xem [Đề xuất hôm nay](/usage/work-suggestions).
 - **Nhờ thao tác thay**: xem mục [Thao tác trên các trang](#thao-tac-tren-cac-trang).
 - **Chat qua Telegram**: xem mục [Dùng qua Telegram](#telegram).
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ và thao tác của người đang xem. Thao tác đơn hàng nào đang bị khóa thì ở đó ghi rõ lý do và nơi mở.
@@ -156,6 +157,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Vận đơn | Xem Giao hàng Dropship; soạn sẵn vận đơn cần Sửa |
 | Tài khoản nhận chuyển khoản | Xem Đơn hàng |
 | Lập, sửa, hủy đơn nháp | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn. Ngoài Owner và Admin, người đó phải là nhân viên đã liên kết Zalo |
+| Đề xuất hôm nay | Xem Đề xuất hôm nay và Xem Hội thoại; làm và đánh dấu cần Sửa; chọn nhóm, đọc ngay: Owner, Admin. Xem [Đề xuất hôm nay](/usage/work-suggestions) |
 | Thao tác trên các trang | Đúng quyền mà trang đó đòi hỏi, xem [Thao tác trên các trang](#thao-tac-tren-cac-trang) |
 | Gán vận đơn cho khách | Sửa Giao hàng Dropship, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
@@ -198,6 +200,7 @@ Bạn nhờ bằng lời, ví dụ “tạm dừng chiến dịch Hàng mới th
 | Kênh chat | Đổi tên, bật tắt kênh, bật tắt bot trả lời, đồng bộ, chọn đội agent |
 | Tác vụ AI | Chạy ngay, dừng, sửa tên và lịch, bật tắt, xóa; chạy báo cáo công nợ và gửi đối soát (gửi lại phần lỗi vẫn làm trên trang) |
 | Tin nhắn | Tìm hội thoại chưa đọc, đang chờ trả lời, hoặc theo loại nhóm (nội bộ, khách CRM, khác); [gửi tin cho khách](/usage/messages#tra-loi-khach), gửi ngay hoặc [hẹn giờ](#hen-gio-gui-khach), đổi giờ và hủy tin đã hẹn (cần Sửa Hội thoại; bằng Zalo công ty cần thêm **Nhắn bằng Zalo công ty**, thẻ ghi rõ gửi bằng Zalo nào) |
+| Đề xuất hôm nay | Xem đề xuất kèm tin gốc; đánh dấu đã làm, bỏ qua, đề xuất sai, mở lại; cho AI đọc nhóm ngay (Owner, Admin) |
 | Khiếu nại, Chất lượng CSKH | Cập nhật hoặc xóa khiếu nại; đánh dấu hội thoại đã xử lý, phân tích lại |
 | Giao dịch SePay | Gắn khách cho khoản tiền, ghi khoản không phải của khách |
 | Kho tri thức | Thêm bằng chữ hoặc trang web, sửa, bật tắt, lưu trữ, khôi phục, lập lại chỉ mục |
@@ -238,6 +241,7 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 - **Lời dặn của công cụ** (khi nào dùng, trả lời ra sao) là một mục `toolText` trong `backend/engine/task_prompts_tools_*.go`, công ty sửa được ở AI Engines. Công cụ chưa có mục này thì test không đạt.
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Lời dặn mặc định trong app phải giống mô tả ở `backend/mcp`. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
 - **Thao tác trên trang**: `app_find` và `app_do` không giữ danh sách quyền nào. `middleware.RouteOpen` hỏi chính các chốt chặn của route xem người đó có qua được không, rồi `appPages.do` gọi route đó dưới tên họ. Bot Zalo của nhân viên dùng chung phần này (`staff_app_mcp.go`), trừ thao tác có `InApp`. Thêm thao tác ở `backend/api/handlers/app_chat_page_actions.go`, thêm trang ở `app_chat_page_modules.go`, nhãn `apc_a_`, `apc_f_`, `apc_v_` ở `frontend/src/i18n/app-chat-*.ts`. Route ghi mới mà không có thao tác thì phải ghi lý do vào `appPageNotHere` (`app_chat_pages_routes_test.go`), nếu không test sẽ không đạt. Chốt chặn mới của route phải có tên trong `guardNames` (`backend/api/middleware/probe.go`), nếu không route được coi là đóng.
+- **Đề xuất hôm nay**: `backend/worksuggest` đọc từng nhóm nội bộ và chỉ ghi đề xuất; quyền xem hỏi lại `casework.InternalGroupChatsOf` ở mỗi lần đọc. Công cụ nào đề xuất được phép nêu thì đánh dấu `Suggested` trong `agents.Catalog`, không liệt kê trong prompt. Cuộc chat mở từ một đề xuất giữ `suggestion_id` và luôn đóng với web; thẻ của đúng công cụ đó chạy xong thì đề xuất đóng (`suggestionDone`). Giao diện ở `frontend/src/components/work-suggestions`, chỉ nằm trong khung chat.
 - **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **Nói thay vì gõ**: một cách nhập câu hỏi, không phải công cụ của trợ lý, nên không có trong danh mục công cụ hay `appChatRules`: trợ lý chỉ nhận chữ. `POST /app-chat/voice` nhận WAV 16 kHz một kênh và trả về chữ, không ghi gì vào database. `backend/voice` chạy `voice-recognizer` ([TinyASR](https://github.com/dkaraush/tinyasr) và model tiếng Việt, chạy bằng CPU) trong `backend/sandbox` như `pdftotext`: một tiến trình cho mỗi đoạn, tối đa 2 đoạn cùng lúc, mỗi đoạn 2 luồng CPU ở mức ưu tiên thấp. Trang web tự đổi âm thanh sang WAV (`frontend/src/utils/recording.ts`), nên máy chủ không cần ffmpeg; tin thoại Telegram được mở bằng `opusdec`. Ô soạn tin khác muốn có micro thì dùng `stores/voice.ts`. Đặt `VOICE_DIR=` (trống) trong `.env` rồi chạy `docker compose up -d app` để tắt cả hai nơi.
 - **File**: `read_file` của chat dùng chung bộ đọc với trợ lý riêng (`agenttask.FileReader`), chỉ khác nơi lưu file (`backend/appchat/files.go`).

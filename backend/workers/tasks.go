@@ -37,6 +37,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -207,6 +208,9 @@ type ChannelMetadata struct {
 	// SessionTimeoutNotice turns the idle-timeout message on or off. Unset
 	// means on for Zalo OA (the long-standing behaviour).
 	SessionTimeoutNotice *bool `json:"session_timeout_notice"`
+	// IntakeSession is the tenant's switch for the shared session rules
+	// (package intake), read with each turn.
+	IntakeSession intake.Mode `json:"-"`
 	// GroupAssistant makes the bot a quiet member of customer groups: no
 	// trigger word, it reads the whole group and answers only when needed.
 	// See group_assistant.go.
@@ -809,6 +813,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// for "off" and drop the message: the turn is retried.
 		tenantSettings, err := readTenantSettings(ctx, matchedChannel.TenantID,
 			agentswitch.SettingKey,
+			intake.SessionSetting,
 			"ai_engine_langflow_url",
 			"ai_engine_langflow_token",
 			"ai_engine_langflow_flow_id",
@@ -833,8 +838,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			_ = json.Unmarshal([]byte(matchedChannel.Metadata), &meta)
 		}
 
-		// Fallback to global config
-		if meta.SessionKeyword == "" {
+		// Fallback to global config. An empty opening keyword keeps its default
+		// until the shared session rules are on for everyone; then it means
+		// that a 1:1 chat needs none, as on personal Zalo. Groups keep it: there
+		// it is one more way to call the bot.
+		meta.IntakeSession = intake.ParseMode(tenantSettings[intake.SessionSetting].ValuePlain)
+		if meta.SessionKeyword == "" && (meta.IntakeSession != intake.All || groupEvent) {
 			meta.SessionKeyword = cfg.ChatbotSessionKeyword
 		}
 		if meta.SessionEndKeyword == "" {
@@ -1304,10 +1313,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// Staff reporting on the group's work, in an internal group that takes it.
 		if handleGroupWork != nil && groupMember && groupAccess.Internal && isWhitelisted && payload.SignatureVerified && !payload.CollectedTurn &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) {
 			turn := zaloOAGroupWorkTurn(ctx, *matchedChannel, groupAccess, payload, workAttachments)
 			turn.SenderName, turn.TurnID, turn.Text, turn.Quotes = memSenderName, turnID, staffRequestText, replyContext
-			turn.Called = botAccountMentioned || callsGroupBot(staffRequestText, groupBotNames(meta), "")
+			turn.Called = botAccountMentioned || intake.CallsBot(staffRequestText, meta.GroupBotNames)
 			// Its native agent's run may outlast the lock's lease.
 			keepLock, err := engine.KeepSessionLock(ctx, lockKey, lockToken)
 			if err != nil && !isLastAttempt(ctx) {
@@ -1502,7 +1511,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		handleExistingWork := func(history string) (bool, error) {
 			if !liveHandoverEligible || strings.TrimSpace(userText) == "" ||
-				matchesSessionKeyword(userText, meta.SessionKeyword) || matchesSessionKeyword(userText, meta.SessionEndKeyword) ||
+				intake.Is(userText, meta.SessionKeyword) || intake.Is(userText, meta.SessionEndKeyword) ||
 				zaloTurnHasInteractiveState(ctx, workKey, userText) {
 				return false, nil
 			}
@@ -1659,7 +1668,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 		if isCustomer && !isWhitelisted && (matchedGroup.ZaloGroupID == "" || (groupMember && matchedGroup.ChannelID == matchedChannel.ID)) &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) {
 			chat := orderactions.PaymentReportChat{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, WorkKey: workKey,
 				SenderID: payload.Sender.ID, GroupID: matchedGroup.ZaloGroupID, CRMGroupID: matchedGroup.ID, CustomerCodes: customerCodes,
@@ -1687,7 +1696,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		isDefect := false
 		if (matchedGroup.ZaloGroupID == "" || customercases.EnabledFor(matchedChannel.Metadata)) &&
 			payload.SignatureVerified && isCustomer && !isWhitelisted && strings.TrimSpace(userText) != "" &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) {
 			var defectErr error
 			isDefect, defectErr = customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
 				customercases.ArchivedChatText(ctx, photoChat))
@@ -1696,6 +1705,20 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 		if isDefect {
+			// A complaint that opens the chat by itself, with the keyword before
+			// it, opens it here: the customer hears that it was recorded and can
+			// go on.
+			if activeSessionID == "" && matchedGroup.ZaloGroupID == "" &&
+				intake.Decide(intake.Turn{Text: userText}, meta.sessionRules(false)).Action == intake.Answer {
+				sessionID, _, err := openZaloSession(ctx, sessionKey, workKey, "", sessionTTL)
+				if err != nil {
+					return err
+				}
+				activeSessionID = sessionID
+				if _, err := session.hold(ctx, activeSessionID); err != nil {
+					return err
+				}
+			}
 			report := customercases.Report{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
 				SubjectType: "user", SubjectID: payload.Sender.ID, ZaloUserID: payload.Sender.ID,
@@ -1789,7 +1812,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		staffGroupReply := groupMember && zaloOAStaffTalksToGroup(ctx, payload, meta, sessionKey, matchedGroup.ZaloGroupID, userText,
 			isWhitelisted, botAccountMentioned, activeSessionID != "" || groupAssistant, staffGated)
 		durableReply := (liveHandoverEligible || staffGroupReply) && !explicitCustomerStaffRequest && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if durableReply {
 			// A reply to the chat's order draft is not durable work. Whether
@@ -1840,7 +1863,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// elsewhere the reply is noted on the work.
 		var quotedWorks []engine.QuotedWork
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified && !payload.CollectedTurn && payload.Message.QuoteMsgID != "" &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) {
 			messageID := firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID)
 			workReply := casework.AlertReply{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, SenderID: payload.Sender.ID,
@@ -1909,7 +1932,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
-		saysGoodbye := matchesSessionKeyword(userText, meta.SessionEndKeyword)
+		saysGoodbye := intake.Is(userText, meta.SessionEndKeyword)
 		if saysGoodbye && isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			agenttask.EndChat(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser))
 		}
@@ -1918,7 +1941,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// conversational session. The signed reply can settle it without
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && len(quotedWorks) == 0 && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
-				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+				!intake.Is(userText, meta.SessionEndKeyword) {
 				// An error before the draft was read (handled false) retries the turn.
 				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled || err != nil {
 					if err == nil {
@@ -1927,39 +1950,36 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return err
 				}
 			}
-			start := zaloSessionStartFor(meta, userText, botAccountMentioned, staffGated, groupAssistant)
-			// A customer in a sales negotiation replies to the bot's offer
-			// or follow-up without saying the opening keyword.
-			if start == zaloSessionStayClosed && isCustomer && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified &&
-				salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
-				start = zaloSessionSalesMission
-			}
-			// So does a staff member who replies to a message about their work.
-			if len(quotedWorks) > 0 {
-				start = zaloSessionNotice
-			}
-			// And one whose assistant wrote to them here, or who was asked to
-			// approve an email to a customer.
-			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
-				(customerEmails.Asked(ctx) ||
-					agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL)) {
-				start = zaloSessionNotice
-			}
-			// And their answer to the note draft that the bot showed them here.
-			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
-				answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser) {
-				start = zaloSessionNotice
-			}
+			inGroup := matchedGroup.ZaloGroupID != ""
+			decision := intake.Decide(intake.Turn{
+				Group: inGroup, Text: userText, Engaged: groupAssistant,
+				Addressed: zaloGroupCallsBot(meta, userText, botAccountMentioned, staffGated),
+				Reopen: func() bool {
+					// A customer in a sales negotiation replies to the bot's offer
+					// or follow-up without saying the opening keyword.
+					if isCustomer && payload.SignatureVerified && salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
+						return true
+					}
+					// So does a staff member who replies to a message about their
+					// work, one whose assistant wrote to them here, who was asked to
+					// approve an email to a customer, or who was shown a note draft.
+					return len(quotedWorks) > 0 || (isWhitelisted && !saysGoodbye &&
+						(customerEmails.Asked(ctx) ||
+							agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL) ||
+							answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser)))
+				},
+			}, meta.sessionRules(isWhitelisted))
+			closed := decision.Action == intake.Silent
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
 			// again. Handle only an evidence-backed update to existing handoff work
 			// here; do not reopen the general AI session or expose protected tools.
-			if start == zaloSessionStayClosed && liveHandoverEligible && !explicitCustomerStaffRequest {
+			if closed && liveHandoverEligible && !explicitCustomerStaffRequest {
 				if err := appendVideoContext(); err != nil {
 					return err
 				}
 				var history string
-				if matchedGroup.ZaloGroupID != "" {
+				if inGroup {
 					history = renderGroupLines(recentGroupLines(ctx, sessionKey))
 				}
 				if handled, err := handleExistingWork(history + replyContext); handled || err != nil {
@@ -1969,12 +1989,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return err
 				}
 			}
-			if start == zaloSessionStayClosed {
-				if !explicitCustomerStaffRequest && !matchesSessionKeyword(userText, meta.SessionEndKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
+			if closed {
+				if !explicitCustomerStaffRequest && !intake.Is(userText, meta.SessionEndKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
 					trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "", zaloOAInternalWorkOptions{evaluateNew: groupMessageEvent})
 				}
 				archiveClosedTurn()
-				log.Printf("[zalo-drop] reason=no_session sender=%s key=%s", payload.Sender.ID, sessionKey)
+				log.Printf("[zalo-drop] reason=%s sender=%s key=%s", decision.Reason, payload.Sender.ID, sessionKey)
 				return nil
 			}
 			sessionID, opened, err := openZaloSession(ctx, sessionKey, workKey, matchedGroup.ZaloGroupID, sessionTTL)
@@ -1985,8 +2005,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if _, err := session.hold(ctx, activeSessionID); err != nil {
 				return err
 			}
-			switch {
-			case opened && start == zaloSessionManual:
+			if opened {
+				log.Printf("[intake] session %s opened for key %s: %s", activeSessionID, sessionKey, decision.Reason)
+			}
+			if opened && decision.Action == intake.Welcome {
 				// Record the trigger message; the welcome sent with this ctx
 				// lands in the same chat-memory session.
 				ctx = startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
@@ -2005,16 +2027,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if staffGated {
 					markStaffEngaged(ctx, sessionKey, payload.Sender.ID)
 				}
-				log.Printf("[worker] opened new session %s for key %s", activeSessionID, sessionKey)
 				return nil
-			case opened && start == zaloSessionStaffCall:
-				log.Printf("[group-staff] opened session %s for group %s", activeSessionID, matchedGroup.ZaloGroupID)
-			case opened && start == zaloSessionAccountMention:
-				log.Printf("[group-mention] opened session %s for group %s", activeSessionID, matchedGroup.ZaloGroupID)
-			case opened && start == zaloSessionAssistant:
-				log.Printf("[group-assistant] opened session %s for group %s", activeSessionID, matchedGroup.ZaloGroupID)
 			}
-			// Automatic starts process this same turn.
+			// Any other start answers this same turn.
 		}
 
 		// Images: the tenant's AI model reads what the customer sent, and the
@@ -2037,7 +2052,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		canCollect := !payload.CollectedTurn && len(quotedWorks) == 0 && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
+			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if len(workAttachments) > 0 && canCollect {
 			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, savesNote)
@@ -2100,7 +2115,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		// Has session. Check for end word.
-		if matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+		if intake.Is(userText, meta.SessionEndKeyword) {
 			teardownSession(ctx, sessionKey, matchedGroup.ZaloGroupID)
 			if staffGated {
 				clearStaffEngaged(ctx, sessionKey, payload.Sender.ID)

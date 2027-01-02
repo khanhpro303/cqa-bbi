@@ -199,6 +199,24 @@ var appPageModules = []appPageModule{
 		Shows: []string{"name", "provider", "enabled", "configured"},
 	},
 	{
+		Name: "work_suggestions", What: "đề xuất hôm nay: việc nên làm AI thấy trong nhóm Zalo nội bộ, kèm tin làm căn cứ (status: open là còn mở, mặc định; closed là đã xong hoặc đã bỏ). " +
+			"Người dùng muốn làm một đề xuất thì dùng đúng công cụ ghi ở tool với nội dung ở todo; không có tool thì nói rõ ở đây chưa làm thay được. Làm xong thì work_suggestion_mark mark=done",
+		Path: "/work-suggestions", Rows: "suggestions", Title: "title", State: appPageAsked,
+		Ask:   func(look appPageLook) url.Values { return url.Values{"state": {look.Status}, "id": {look.ID}} },
+		Shows: []string{"title", "todo", "reason", "tool", "at", "past", "unsure", "group.name", "conversation_id", "same_work.title", "taken_by", "mark", "done", "done_by", "seen_at"},
+		More: func(row appPageRow) gin.H {
+			because := []gin.H{}
+			for _, e := range row.rows("evidence") {
+				because = append(because, gin.H{"from": e.text("from"), "at": e.at("at"), "text": e.text("text"), "files": e.at("files")})
+			}
+			more := gin.H{"evidence": because}
+			if row.at("same_work") != nil { // also of work the person may not see
+				more["may_be_done_already"] = true
+			}
+			return more
+		},
+	},
+	{
 		Name: "my_assistants", What: "trợ lý riêng của người dùng", Path: "/my-assistants", Rows: "assistants",
 		Shows: []string{"name", "description"},
 	},

@@ -252,7 +252,7 @@ Menu **Agents AI** (quyền settings) có công tắc ở đầu trang và ba ta
   - Bộ điều phối bán hàng có **Người phụ trách** và **Hồ sơ khách** thay cho phần Cách chọn agent.
 
   Một nút **Lưu** lưu mọi phần. Dòng cạnh nút ghi phần nào chưa lưu, và lỗi khi lưu mở đúng phần cần sửa. Nút **Thử** trên thẻ mở khung **Chat thử**.
-- **Kênh**: chọn Bộ điều phối cho từng kênh Zalo OA và Zalo cá nhân (hoặc theo mặc định), kèm agent sẽ trả lời khách và nhân viên trên kênh đó.
+- **Kênh**: chọn Bộ điều phối cho từng kênh Zalo OA và Zalo cá nhân (hoặc theo mặc định), kèm agent sẽ trả lời khách và nhân viên trên kênh đó. Đầu thẻ là [Cách bot nhận tin](/admin/chat-intake), luật chung trước khi agent đọc tin.
 
 ### Cửa sổ cấu hình agent {#cua-so-cau-hinh-agent}
 
@@ -287,6 +287,8 @@ gọi tên cạnh nút.
 |---|---|---|---|
 | GET | `/settings/ai-agents` | settings:r | `{enabled, has_agents}` |
 | PUT | `/settings/ai-agents` | owner/admin | `{enabled}`; bật lần đầu thì tạo hai agent đầu tiên |
+| GET | `/settings/chat-intake` | settings:r | `{session, channels_without_keyword}`: mức đang bật và các Zalo OA để trống từ khóa mở |
+| PUT | `/settings/chat-intake` | owner/admin | `{session: off\|staff\|all}`, xem [Cách bot nhận tin](/admin/chat-intake) |
 | GET | `/chatbot/status` | xem kênh, cài đặt, AI Engines hoặc AI Agents | `{active, channels}`: công tắc và các kênh đang bật bot |
 | POST | `/settings/ai-agents/migrate` | owner/admin | tạo hai agent đầu tiên mà chưa bật |
 | GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không, `tasks` chạy được khi giao việc, `tasks_only` chỉ chạy khi giao việc, `hidden` không chọn được, `comes` lúc nào tự có), runtime cài được và `new_agent` (runtime, nhà cung cấp, model mà agent mới bắt đầu) |
