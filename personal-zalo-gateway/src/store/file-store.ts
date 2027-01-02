@@ -460,7 +460,7 @@ export class GatewayStore {
           continue;
         }
         addInternbotMember(turn, message);
-        turn.manuallyAnswered ||= captured.manuallyAnswered;
+        if (!staffGoFirst(turn)) turn.manuallyAnswered ||= captured.manuallyAnswered;
         const collectUntil = endsChatbotCollection(turn, message) ? now :
           Math.min(now + idleMs, Date.parse(turn.internbotCollectBy));
         turn.internbotCollectUntil = new Date(collectUntil).toISOString();
@@ -494,6 +494,7 @@ export class GatewayStore {
       turn.turnCollectionMode = mode;
       turn.turnImmediateKeywords = immediateKeywords;
       turn.turnCallNames = callNames;
+      if (staffGoFirst(turn)) delete turn.manuallyAnswered;
       turn.internbotTurnMessages = [turn.message];
       let flush = false;
       for (const [candidateKey, candidate] of Object.entries(turns)) {
@@ -506,7 +507,7 @@ export class GatewayStore {
           break;
         }
         addInternbotMember(turn, candidate.message);
-        turn.manuallyAnswered ||= candidate.manuallyAnswered;
+        if (!staffGoFirst(turn)) turn.manuallyAnswered ||= candidate.manuallyAnswered;
         delete turns[candidateKey];
         if (endsChatbotCollection(turn, candidate.message)) {
           flush = true;
@@ -686,6 +687,7 @@ export class GatewayStore {
       if (!turns) return;
       for (const [messageId, turn] of Object.entries(turns)) {
         if (turn.message.threadType !== threadType || turn.message.threadId !== threadId) continue;
+        if (staffGoFirst(turn) && (turn.status === 'collecting' || turn.status === 'pending')) continue;
         if (turn.status === 'collecting' && turn.turnCollectionMode === 'chatbot') {
           delete turns[messageId];
         } else if (turn.status === 'captured' || turn.status === 'pending' || turn.status === 'processing' || turn.status === 'collecting') {
@@ -946,6 +948,13 @@ function isImmediateTurnMessage(turn: GatewayChatbotTurnRecord, message: Incomin
 
 // A message that joins the turn and has it answered now: it asks for a person,
 // or calls the bot that waits for staff to go first.
+// Where the bot lets staff go first, CQA weighs what they wrote by hand
+// (manual_reply_at) once the turn has been waited for: nothing of it is dropped
+// here.
+export function staffGoFirst(turn: GatewayChatbotTurnRecord): boolean {
+  return turn.turnCallNames !== undefined;
+}
+
 function endsChatbotCollection(turn: GatewayChatbotTurnRecord, message: IncomingGatewayMessage): boolean {
   return turn.turnCollectionMode === 'chatbot' &&
     (requestsPersonalZaloStaff(message.content) || mentionsName(message.content, turn.turnCallNames));

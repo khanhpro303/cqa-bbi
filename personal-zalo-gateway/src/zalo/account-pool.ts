@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
-import type { GatewayStore } from '../store/file-store.js';
+import { staffGoFirst, type GatewayStore } from '../store/file-store.js';
 import type {
   GatewayAccountRecord,
   GatewayChatbotReply,
@@ -842,7 +842,7 @@ export class ZaloAccountPool {
     }
     // A notice of ours can echo before sendMessage returns its id.
     const notice = message.contentType === 'image' ? message.description ?? '' : message.contentType === 'text' ? message.text : '';
-    if (!active && notice && chatbot.guards.noticeEchoes.isEcho(threadKey, notice)) return;
+    if (notice && chatbot.guards.noticeEchoes.isEcho(threadKey, notice)) return;
     const activityAt = Date.now();
     noteManualActivity(chatbot.guards, threadKey, activityAt);
     if (active) noteManualReply(active);
@@ -1069,7 +1069,8 @@ export class ZaloAccountPool {
       const requestTurn = (current: GatewayAccountRecord) => requestPersonalZaloChatbotTurn(
         current,
         message,
-        initial.turnCollectionMode === 'internbot' || Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered),
+        initial.turnCollectionMode === 'internbot' || (!staffGoFirst(initial) &&
+          Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered)),
         collectedMessages,
         collectedMessages.length > 0,
         initial.turnCollectionMode,
@@ -1090,10 +1091,7 @@ export class ZaloAccountPool {
         result = await requestTurn(retryAccount);
       }
       if (active.cancelled ||
-          (result.outcome !== 'internbot_reply' && active.manuallyAnswered &&
-            // Where the bot lets staff go first, a turn they just answered must
-            // not wait on: what the person writes next would go down with it.
-            (result.outcome !== 'conversation_defer' || result.callNames !== undefined))) {
+          (result.outcome !== 'internbot_reply' && result.outcome !== 'conversation_defer' && active.manuallyAnswered)) {
         await this.store.completeChatbotTurn(accountId, messageId);
         return;
       }

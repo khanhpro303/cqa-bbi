@@ -1116,7 +1116,8 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		customerVerified.Store(false)
 		staffVerified.Store(false)
 		channel.Metadata = `{"session_keyword":"chào bull; bắt đầu","session_end_keyword":"kết thúc","session_welcome_message":"Mời anh/chị đặt câu hỏi","session_goodbye_message":"Hẹn gặp lại"}`
-		send("partial-keyword", "chào bull, tư vấn giúp em", http.StatusNoContent, "", 0)
+		send("keyword-with-question", "chào bull, "+gobyQuestion, http.StatusOK, gobyAnswer, 1)
+		send("close-after-question", "kết thúc", http.StatusOK, "Hẹn gặp lại", 0)
 		send("verify-before-opening", "verify", http.StatusOK, personalZaloInvalidPairingReply, 0)
 		send("open", " CHÀO BULL ", http.StatusOK, "Mời anh/chị đặt câu hỏi", 0)
 		send("follow-up", gobyQuestion, http.StatusOK, gobyAnswer, 1)

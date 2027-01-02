@@ -124,21 +124,19 @@ func TestTelegramQuotes(t *testing.T) {
 	}
 }
 
-// In their own chat staff ask for things to be done with what they quote, so
-// the bot reads all of it. Nobody else's quote gets longer.
-func TestStaffQuoteIsReadWhole(t *testing.T) {
+// The bot reads all of what is quoted in a 1:1 chat. In a group it does not.
+func TestQuoteIsReadWholeInPrivateChats(t *testing.T) {
 	long := strings.Repeat("Mũ đạt chuẩn va đập. ", 95) + "Hết tin."
 	req := personalZaloChatbotRequest{ThreadType: personalZaloThreadUser, MessageID: "82", Text: "gửi tin này cho Huy",
 		ResolvedQuoteSources: []personalZaloResolvedQuote{
 			{ZaloReply: engine.ZaloReply{MessageID: "71", ReplyMessageID: "82", Text: long}},
 			{ZaloReply: engine.ZaloReply{MessageID: "60", ReplyMessageID: "71", Text: strings.Replace(long, "Hết tin", "Hết tin trước", 1)}},
 		}}
-	if got := personalZaloQuotedContext(req); strings.Contains(got, "Hết tin") {
-		t.Errorf("a customer's quote = %s", got)
-	}
-	req.staffSender = true
-	if got := personalZaloQuotedContext(req); !strings.Contains(got, "Hết tin.") || strings.Contains(got, "Hết tin trước") {
-		t.Errorf("a staff member's quote = %s", got)
+	for _, staff := range []bool{false, true} {
+		req.staffSender = staff
+		if got := personalZaloQuotedContext(req); !strings.Contains(got, "Hết tin.") || strings.Contains(got, "Hết tin trước") {
+			t.Errorf("a quote in a 1:1 chat, staff %v = %s", staff, got)
+		}
 	}
 	req.ThreadType = personalZaloThreadGroup
 	if got := personalZaloQuotedContext(req); strings.Contains(got, "Hết tin") {

@@ -254,12 +254,13 @@ func TestZaloOAGuestLinkedWhileWaitingMySQL(t *testing.T) {
 	}
 }
 
-// A complaint waits for staff too. It is recorded either way, and acknowledged
-// when nobody answered the customer by hand.
+// A complaint is recorded as it comes, whoever is writing. What the customer is
+// told of it waits for staff, and is not told when they answered by hand.
 func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 	f := newWaitingChat(t, `{"colleague_quiet_minutes":30}`)
 	t.Cleanup(func() { f.closeChat(intakeCustomerZalo) })
-	f.classifies(t, func(string) string { return engine.ZaloProductDefectLabel })
+	label := func(string) string { return engine.ZaloProductDefectLabel }
+	f.classifies(t, func(input string) string { return label(input) })
 	recorded := func() (n int64) {
 		f.db.Model(&models.CustomerCaseEvent{}).Where("tenant_id = ?", f.tenant).Count(&n)
 		return n
@@ -270,20 +271,75 @@ func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 		f.redis.Del(t.Context(), zaloStaffReplyKey("app", f.oa, "direct", intakeCustomerZalo))
 		f.staffWrites(t, intakeCustomerZalo, "Dạ em nghe ạ", time.Now().Add(-time.Minute))
 		before := recorded()
-		if asked, said := f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị bung kính")); len(asked)+len(said) != 0 || recorded() != before {
+		if asked, said := f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị bung kính")); len(asked)+len(said) != 0 || recorded() <= before {
 			t.Fatalf("answered %v: asked %q, said %q, %d events before staff had time", answered, asked, said, recorded()-before)
 		}
+		before = recorded()
 		if answered {
 			f.staffWrites(t, intakeCustomerZalo, "Dạ anh gửi lại giúp em", time.Now().Add(time.Minute))
 		}
 		asked, said := f.comes(t)
-		if recorded() <= before || len(asked) != 0 {
-			t.Fatalf("answered %v: %d events, asked %q", answered, recorded()-before, asked)
+		if recorded() != before || len(asked) != 0 {
+			t.Fatalf("answered %v: %d more events, asked %q", answered, recorded()-before, asked)
 		}
 		if told := len(said) == 1 && strings.Contains(said[0], "em đã ghi nhận"); told == answered || (answered && len(said) != 0) {
 			t.Fatalf("answered %v: said %q", answered, said)
 		}
 	}
+
+	again := func(t *testing.T) int64 {
+		t.Helper()
+		f.closeChat(intakeCustomerZalo)
+		f.emptyQueue()
+		f.redis.Del(t.Context(), zaloStaffReplyKey("app", f.oa, "direct", intakeCustomerZalo))
+		f.staffWrites(t, intakeCustomerZalo, "Dạ em nghe ạ", time.Now().Add(-time.Minute))
+		return recorded()
+	}
+	t.Run("the customer leaves before staff had time", func(t *testing.T) {
+		before := again(t)
+		if err := f.db.Model(&f.channel).Update("metadata", `{"colleague_quiet_minutes":30,"session_end_keyword":"tạm biệt"}`).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
+		f.deliver(t, f.message(intakeCustomerZalo, "tạm biệt"))
+		if recorded() <= before {
+			t.Fatal("the complaint is lost")
+		}
+	})
+	t.Run("with a question", func(t *testing.T) {
+		before := again(t)
+		defect := label
+		t.Cleanup(func() { label = defect })
+		label = func(input string) string {
+			if strings.Contains(input, "Tin của khách: ") && strings.Contains(input[strings.LastIndex(input, "Tin của khách: "):], "nứt") {
+				return engine.ZaloProductDefectLabel
+			}
+			return "general"
+		}
+		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
+		recordedOnce := recorded()
+		f.deliver(t, f.message(intakeCustomerZalo, "với lại còn size L không"))
+		asked, said := f.comes(t)
+		if recordedOnce <= before || recorded() != recordedOnce {
+			t.Fatalf("%d events, then %d", recordedOnce-before, recorded()-before)
+		}
+		if len(asked) != 1 || strings.Contains(asked[0], "bị nứt") || !strings.Contains(asked[0], "còn size L không") || len(said) != 2 || !strings.Contains(said[0], "em đã ghi nhận") {
+			t.Fatalf("asked %q, said %q", asked, said)
+		}
+	})
+	t.Run("calls the bot with one more", func(t *testing.T) {
+		again(t)
+		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
+		if asked, said := f.deliver(t, f.message(intakeCustomerZalo, "bot ơi nón nứt xử lý sao")); len(asked)+len(said) != 0 {
+			t.Fatalf("asked %q, said %q beside the turn that waits", asked, said)
+		}
+		if _, _, left := f.waits(t); left > 0 {
+			t.Fatalf("the turn still waits %v", left)
+		}
+		if asked, said := f.comes(t); len(asked) != 0 || len(said) != 1 || !strings.Contains(said[0], "em đã ghi nhận") {
+			t.Fatalf("asked %q, said %q", asked, said)
+		}
+	})
 }
 
 // A turn that quotes a message waits too, and is answered with what it quotes.

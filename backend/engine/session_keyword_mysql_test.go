@@ -19,10 +19,12 @@ func TestWithOpeningKeyword(t *testing.T) {
 		``:                       `{"session_keyword":"chào bull"}`,
 		`{}`:                     `{"session_keyword":"chào bull"}`,
 		`{"session_keyword":""}`: `{"session_keyword":"chào bull"}`,
+		// Nobody can type these, so they name no keyword either.
+		`{"session_keyword":" "}`:                           `{"session_keyword":"chào bull"}`,
+		`{"session_keyword":" ;"}`:                          `{"session_keyword":"chào bull"}`,
 		`{"session_keyword":null,"n":12345678901234567890}`: `{"n":12345678901234567890,"session_keyword":"chào bull"}`,
 		// What someone set stays, and so does what cannot be read.
 		`{"session_keyword":"hello"}`: `{"session_keyword":"hello"}`,
-		`{"session_keyword":" "}`:     `{"session_keyword":" "}`,
 		`{"session_keyword":5}`:       `{"session_keyword":5}`,
 		`null`:                        `null`,
 		`[]`:                          `[]`,
@@ -129,7 +131,7 @@ func TestFillZaloOAOpeningKeywordsMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := conn.Delete(&models.DataMigration{}, "`key` = ?", openingKeywordSwitchMigrationKey).Error; err != nil {
+	if err := conn.Delete(&models.DataMigration{}, "`key` = ?", openingKeywordMigrationKey).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := FillZaloOAOpeningKeywords(t.Context(), "alo bull"); err != nil {

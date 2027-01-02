@@ -550,7 +550,8 @@ function settingsMetadata(): Record<string, unknown> {
     session_timeout_minutes: Number(editForm.session_timeout_minutes),
     session_timeout_notice: editForm.session_timeout_notice,
     session_timeout_message: editForm.session_timeout_message,
-    colleague_quiet_minutes: editForm.colleague_quiet ? editForm.colleague_quiet_minutes : 0,
+    // Internbot has no such setting, and its field is not shown to be corrected.
+    ...(repliesInChats.value ? { colleague_quiet_minutes: editForm.colleague_quiet ? editForm.colleague_quiet_minutes : 0 } : {}),
   }
   if (editChannelType.value === 'personal_zalo_import') {
     return {

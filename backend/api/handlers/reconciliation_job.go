@@ -807,6 +807,7 @@ func sendPersonalZaloScheduledFile(ctx context.Context, cfg *config.Config, d pe
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+adminSecret)
+	rememberPersonalZaloSaid(ctx, channel, threadType, d.destination.ThreadID, message)
 	resp, err := personalZaloScheduledHTTPClient.Do(req)
 	if err != nil {
 		// The gateway may have sent it before the connection dropped.
