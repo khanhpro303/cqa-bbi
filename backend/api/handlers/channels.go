@@ -308,6 +308,11 @@ func CreateChannel(c *gin.Context) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if channel.ChannelType == "zalo_oa" {
+		// The form that connects an OA has no keyword field: start with the
+		// system's, so that a new OA never answers strangers unasked.
+		channel.Metadata, _ = engine.WithOpeningKeyword(channel.Metadata, cfg.ChatbotSessionKeyword)
+	}
 	if channel.ChannelType == "personal_zalo_import" {
 		reserved, err := containsPersonalZaloSalesAssignmentMetadata(channel.Metadata)
 		if err != nil {

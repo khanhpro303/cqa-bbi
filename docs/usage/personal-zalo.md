@@ -95,6 +95,10 @@ Owner/admin xử lý các mục chờ trong tab **Duyệt truy cập**. Hãy ki�
 - Từ chối một mục đang chờ sẽ giữ bot không xử lý mục đó.
 - Chatbot thường và Internbot có chính sách, công cụ và nơi chuyển tiếp riêng. Việc duyệt không tự bật bot toàn hệ thống.
 
+## Từ khóa mở phiên {#tu-khoa-mo-phien}
+
+Dành cho chế độ Chatbot. Ô **Từ khóa mở session** để trống thì ai đã được duyệt chat nhắn riêng là bot trả lời. Có đặt thì nhân viên và khách đều phải gõ khi phiên đang đóng. Muốn gõ từ khóa và câu hỏi trong cùng một tin, bật [Cách bot nhận tin](/admin/chat-intake).
+
 ## Bot đọc ảnh và file người nhắn gửi {#bot-doc-file}
 
 Mục này áp dụng như nhau cho bot trên Zalo OA, Chatbot và Internbot trên Zalo cá nhân. Bot tự đọc file để hiểu người nhắn đang nói về việc gì, không cần trích dẫn tin có file.

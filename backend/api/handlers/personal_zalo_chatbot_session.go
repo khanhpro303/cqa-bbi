@@ -7,10 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -18,7 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"golang.org/x/text/unicode/norm"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 const (
@@ -41,6 +40,10 @@ type personalZaloSessionConfig struct {
 	GroupBotNames        string `json:"group_bot_names"`
 	GroupAssistantMode   bool   `json:"group_assistant_mode"`
 	GroupStaffCallOnly   bool   `json:"group_staff_call_only"`
+	// KeywordWithText: a 1:1 message that starts with the opening keyword opens
+	// the session and is answered. It follows the tenant's switch and the
+	// sender (package intake).
+	KeywordWithText bool `json:"-"`
 }
 
 type personalZaloTurn struct {
@@ -50,6 +53,13 @@ type personalZaloTurn struct {
 	// SessionKey and SessionID name the session this turn kept open, if any.
 	SessionKey string
 	SessionID  string
+}
+
+// rules is how this channel opens and closes a chat. The opening keyword alone
+// starts over an open session.
+func (session personalZaloSessionConfig) rules() intake.Rules {
+	return intake.Rules{OpenKeywords: session.SessionKeyword, EndKeywords: session.SessionEndKeyword,
+		KeywordWithText: session.KeywordWithText, KeywordInSession: intake.KeywordRestarts}
 }
 
 func (session personalZaloSessionConfig) timeoutNoticeOn() bool {
@@ -122,41 +132,16 @@ func parsePersonalZaloSessionConfig(channel models.Channel, cfg *config.Config) 
 	return session, nil
 }
 
-func personalZaloMatchesKeyword(text, keywords string) bool {
-	text = norm.NFC.String(strings.TrimSpace(text))
-	for _, keyword := range strings.Split(keywords, ";") {
-		if keyword = norm.NFC.String(strings.TrimSpace(keyword)); keyword != "" && strings.EqualFold(text, keyword) {
-			return true
-		}
-	}
-	return false
-}
-
-func personalZaloCallsBot(text, configuredNames string) bool {
-	names := strings.Split(configuredNames, ";")
-	if strings.Trim(configuredNames, "; \t\n\r") == "" {
-		names = []string{"bot"}
-	}
-	lower := strings.ToLower(norm.NFC.String(strings.TrimSpace(text)))
-	for _, name := range names {
-		name = strings.ToLower(norm.NFC.String(strings.TrimSpace(name)))
-		if name != "" && personalZaloContainsWholePhrase(lower, name) {
-			return true
-		}
-	}
-	return false
-}
-
 func personalZaloGroupMessageAddressed(req personalZaloChatbotRequest, session personalZaloSessionConfig) bool {
-	if req.BotMentioned || personalZaloMatchesKeyword(req.Text, session.SessionKeyword) ||
-		personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword) {
+	if req.BotMentioned || intake.Is(req.Text, session.SessionKeyword) ||
+		intake.Is(req.Text, session.SessionEndKeyword) {
 		return true
 	}
 	text := req.Text
 	if req.GroupWakeText != nil {
 		text = *req.GroupWakeText
 	}
-	return personalZaloCallsBot(text, session.GroupBotNames)
+	return intake.CallsBot(text, session.GroupBotNames)
 }
 
 func personalZaloHasHandoverDestination(channel models.Channel) bool {
@@ -182,45 +167,6 @@ func personalZaloStripHandoverMarker(text string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, personalZaloAIHandoverMarker, ""))
 }
 
-func personalZaloContainsWholePhrase(text, phrase string) bool {
-	for offset := 0; offset <= len(text)-len(phrase); {
-		index := strings.Index(text[offset:], phrase)
-		if index < 0 {
-			return false
-		}
-		start := offset + index
-		end := start + len(phrase)
-		if !personalZaloWordBefore(text, start) && !personalZaloWordAfter(text, end) {
-			return true
-		}
-		_, size := utf8.DecodeRuneInString(text[start:])
-		offset = start + size
-	}
-	return false
-}
-
-func personalZaloWordBefore(text string, index int) bool {
-	if index == 0 {
-		return false
-	}
-	r, _ := utf8.DecodeLastRuneInString(text[:index])
-	return personalZaloWordRune(r)
-}
-
-func personalZaloWordAfter(text string, index int) bool {
-	if index >= len(text) {
-		return false
-	}
-	for _, r := range text[index:] {
-		return personalZaloWordRune(r)
-	}
-	return false
-}
-
-func personalZaloWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r)
-}
-
 func personalZaloLegacyFlowScope(req personalZaloChatbotRequest) string {
 	digest := sha256.Sum256([]byte(personalZaloHistoryKey(req, []string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadID})))
 	return "personal-zalo-" + hex.EncodeToString(digest[:])
@@ -243,10 +189,15 @@ func planPersonalZaloTurn(ctx context.Context, session personalZaloSessionConfig
 // planPersonalZaloTurnFor is planPersonalZaloTurn. openWithoutKeyword, asked
 // when the 1:1 session is closed, opens it without the opening keyword: a
 // customer answering a sales mission's offer or a staff member answering their
-// assistant, as on the OA (zaloSessionSalesMission, zaloSessionNotice).
+// assistant, as on the OA.
 func planPersonalZaloTurnFor(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest, groupAssistantReply bool, openWithoutKeyword func() bool) (personalZaloTurn, error) {
 	group := req.ThreadType == personalZaloThreadGroup
-	if group && !groupAssistantReply && !personalZaloGroupMessageAddressed(req, session) {
+	turn := intake.Turn{Group: group, Text: req.Text, Engaged: groupAssistantReply, Reopen: openWithoutKeyword,
+		Addressed: group && personalZaloGroupMessageAddressed(req, session)}
+	for _, message := range req.InternbotTurnMessages {
+		turn.Parts = append(turn.Parts, message.Text)
+	}
+	if !turn.ForBot() {
 		return personalZaloTurn{}, nil
 	}
 	if !group && !session.Managed {
@@ -258,7 +209,17 @@ func planPersonalZaloTurnFor(ctx context.Context, session personalZaloSessionCon
 
 	key := personalZaloSessionKey(req)
 	ttl := session.sessionTTL()
-	if personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword) {
+	active, err := db.RedisClient.GetEx(ctx, key, ttl).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return personalZaloTurn{}, err
+	}
+	turn.SessionOpen = active != ""
+	decision := intake.Decide(turn, session.rules())
+	switch decision.Action {
+	case intake.Silent:
+		log.Printf("[intake] personal Zalo channel %s stays silent on message %s: %s", req.ChannelID, req.MessageID, decision.Reason)
+		return personalZaloTurn{}, nil
+	case intake.Goodbye:
 		_, err := db.RedisClient.GetDel(ctx, key).Result()
 		if errors.Is(err, redis.Nil) {
 			return personalZaloTurn{}, nil
@@ -268,29 +229,14 @@ func planPersonalZaloTurnFor(ctx context.Context, session personalZaloSessionCon
 		}
 		return personalZaloTurn{Reply: session.SessionGoodbyeMessage}, nil
 	}
-	if personalZaloMatchesKeyword(req.Text, session.SessionKeyword) {
-		sessionID, err := replacePersonalZaloSession(ctx, key, ttl)
-		if err != nil {
+	if decision.Opens {
+		if active, err = replacePersonalZaloSession(ctx, key, ttl); err != nil {
 			return personalZaloTurn{}, err
 		}
-		return personalZaloTurn{FlowScope: personalZaloSessionFlowScope(req, sessionID), Reply: session.SessionWelcomeMessage,
-			SessionKey: key, SessionID: sessionID}, nil
-	}
-	active, err := db.RedisClient.GetEx(ctx, key, ttl).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return personalZaloTurn{}, err
-	}
-	if active == "" {
-		if !group && strings.Trim(session.SessionKeyword, "; \t\n\r") != "" && !openWithoutKeyword() {
-			return personalZaloTurn{}, nil
-		}
-		active, err = replacePersonalZaloSession(ctx, key, ttl)
-		if err != nil {
-			return personalZaloTurn{}, err
-		}
+		log.Printf("[intake] personal Zalo channel %s opened session %s on message %s: %s", req.ChannelID, active, req.MessageID, decision.Reason)
 	}
 	flowScope := personalZaloSessionFlowScope(req, active)
-	if group && req.BotMentioned && req.Text == "" && !personalZaloTurnHasPhoto(req) {
+	if decision.Action == intake.Welcome || (group && req.BotMentioned && req.Text == "" && !personalZaloTurnHasPhoto(req)) {
 		return personalZaloTurn{FlowScope: flowScope, Reply: session.SessionWelcomeMessage, SessionKey: key, SessionID: active}, nil
 	}
 	return personalZaloTurn{FlowScope: flowScope, RunFlow: true, SessionKey: key, SessionID: active}, nil

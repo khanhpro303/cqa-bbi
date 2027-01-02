@@ -167,6 +167,7 @@ export default {
   al_ev_ai_agent_deleted: 'Deleted an agent',
   al_ev_ai_agents_migrated: 'Created the first two agents',
   al_ev_ai_agents_switched: 'Switched AI agents on or off',
+  al_ev_ai_chat_intake_changed: 'Changed how the bot takes messages',
   al_ev_ai_team_created: 'Created a coordinator team',
   al_ev_ai_team_updated: 'Edited a coordinator team',
   al_ev_ai_team_deleted: 'Deleted a coordinator team',

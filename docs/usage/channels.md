@@ -158,6 +158,7 @@ Quyền **"Quản lý tin nhắn người dùng"** là **bắt buộc** để CQ
 
 ### Lưu ý về Zalo OA
 
+- Kênh mới có sẵn từ khóa mở phiên mặc định: người nhắn riêng phải gõ từ khóa thì bot mới trả lời. Đổi trong **Cài đặt kênh chat**, tab **Chatbot & Session**. Xem [Cách bot nhận tin](/admin/chat-intake) trước khi để trống ô này.
 - Bot tự đọc ảnh và file người nhắn gửi để hiểu ngữ cảnh. File của khách chưa xác thực mặc định không được tự đọc; bật bằng công tắc **Đọc file của khách chưa xác thực** trong **Cài đặt kênh chat**, tab **Nhóm Zalo**. Xem [loại file và giới hạn](./personal-zalo.md#bot-doc-file).
 
 ::: tip Khi thiếu tin nhắn

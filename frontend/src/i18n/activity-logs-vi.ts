@@ -167,6 +167,7 @@ export default {
   al_ev_ai_agent_deleted: 'Xoá agent',
   al_ev_ai_agents_migrated: 'Tạo hai agent đầu tiên',
   al_ev_ai_agents_switched: 'Bật hoặc tắt Agents AI',
+  al_ev_ai_chat_intake_changed: 'Đổi cách bot nhận tin',
   al_ev_ai_team_created: 'Tạo Bộ điều phối',
   al_ev_ai_team_updated: 'Sửa Bộ điều phối',
   al_ev_ai_team_deleted: 'Xoá Bộ điều phối',

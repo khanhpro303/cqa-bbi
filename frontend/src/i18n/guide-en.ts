@@ -74,7 +74,7 @@ export default {
   guide_settings_sections_title: 'Shared company settings',
   guide_settings_sections_text: 'Each item is one group of settings. You only see the ones you may open.',
   guide_agents_teams_title: 'How the bot answers customers',
-  guide_agents_teams_text: 'Each agent is an AI assistant for one job. Only agents in the team of a channel answer there, on Zalo for now. Turn on AI Agents at the top of this page, and the Chatbot mode switch of the channel under Channels.',
+  guide_agents_teams_text: 'Each agent is an AI assistant for one job. Only agents in the team of a channel answer there, on Zalo for now. Turn on AI Agents at the top of this page, and the Chatbot mode switch of the channel under Channels. How the bot takes messages is set in the Channels tab here: turn it on for staff first.',
   guide_agents_view_title: 'How the bot answers customers',
   guide_agents_view_text: 'Each agent is an AI assistant for one job. Only agents in the team of a channel answer there, on Zalo for now.',
   guide_agents_create_title: 'Create an agent',
