@@ -123,6 +123,14 @@ var tools = []tool{
 		run: listInternalWork,
 	},
 	{
+		name: "cqa_list_work_suggestions", title: "Đề xuất hôm nay", needs: []string{"work_suggestions:r", "messages:r"},
+		description: "List what the app's AI suggests doing, from the internal Zalo groups this person may read: the reason, the messages it rests on, " +
+			"and may_be_done_already=true when there is internal work that looks the same. unsure=true means the AI was not certain. " +
+			"Read only: to do one or to put it aside, the person opens Đề xuất hôm nay in the app's own chat (Hỏi CQA).",
+		params: []param{{"status", "string", "open (default) or closed (done or put aside)"}, pageParam, limitParam("20", "50")},
+		run:    listWorkSuggestions,
+	},
+	{
 		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", needs: []string{"reports:r"},
 		description: "Get the daily operations report: Zalo and Messenger volume, issues, complaints, confirmed orders and reply times. " +
 			"The latest one by default; available_dates lists the other days.",

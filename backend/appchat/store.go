@@ -185,6 +185,9 @@ type Question struct {
 	// ConversationID starts the chat beside a customer conversation, on its
 	// message AnchorMessageID. The caller has checked both.
 	ConversationID, AnchorMessageID string
+	// SuggestionID starts the chat to do a work suggestion, which the caller
+	// has checked too.
+	SuggestionID string
 	// Files come with the question; Keep names the files of the replaced one
 	// that stay with it, nil for all of them.
 	Files []models.AppChatFile
@@ -247,9 +250,10 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 			if title == "" {
 				title = TitleOf(q.Files[0].Name)
 			}
-			// Beside a conversation the model reads what a customer wrote.
+			// Beside a conversation the model reads what a customer wrote, and
+			// with a suggestion what colleagues did.
 			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: title, CreatedAt: now, UpdatedAt: now,
-				ConversationID: q.ConversationID, AnchorMessageID: q.AnchorMessageID, Private: q.ConversationID != ""}
+				ConversationID: q.ConversationID, AnchorMessageID: q.AnchorMessageID, SuggestionID: q.SuggestionID, Private: q.ConversationID != "" || q.SuggestionID != ""}
 			if err := tx.Create(&chat).Error; err != nil {
 				return err
 			}

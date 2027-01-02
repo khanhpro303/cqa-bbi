@@ -44,7 +44,7 @@ function changedFields(raw: string, { t }: Speech): string {
 const JOB_TYPE: Record<string, string> = {
   qc_analysis: 'job_qc', classification: 'job_classification', chatbot_toggle: 'job_chatbot_toggle',
   erp_product_cache: 'job_erp_product_cache', erp_customer_cache: 'job_erp_customer_cache',
-  ops_daily_report: 'nav_ops_reports', product_recommendations: 'nav_recommendations',
+  ops_daily_report: 'nav_ops_reports', product_recommendations: 'nav_recommendations', work_suggestions: 'wsug_name',
 }
 
 function device(agent: string, { t }: Speech): string {

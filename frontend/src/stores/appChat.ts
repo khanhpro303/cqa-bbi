@@ -14,7 +14,7 @@ const CHAT_WIDTH = 420
 
 /** What this browser remembers for one person in one company. */
 interface Remembered { open?: boolean; chat?: string; plain?: boolean; greeted?: string }
-type View = 'chat' | 'history' | 'abilities' | 'telegram'
+type View = 'chat' | 'history' | 'abilities' | 'telegram' | 'suggestions'
 
 /** What goes along with a text. */
 interface Along { files: File[]; mentions: ChatMention[] }
@@ -88,6 +88,10 @@ const chatSetup = (keeps: boolean) => () => {
   const unread = ref(false)
   /** Chats in which an agent reported something the person has not seen, newest first. */
   const news = ref<ChatNews[]>([])
+  /** When the last suggestions were told of, for the list to be read again. */
+  const suggestionsAt = ref('')
+  /** All of them are on screen, as read since this news of them; '' when they are not. */
+  const suggestionsRead = ref('')
   /** News up to this moment were waved away: a dot is enough for them. */
   const hushed = ref(0)
   /** News to tell of in words. */
@@ -359,9 +363,10 @@ const chatSetup = (keeps: boolean) => () => {
    * may be another by now. While an answer is being written it waits for its
    * turn. `replaces` is an earlier message, asked again: it and what followed
    * it go, but for the reports of agents; `keep` are those of its files that
-   * stay with it, all of them when it is left out.
+   * stay with it, all of them when it is left out. `suggestion` is what a new
+   * chat is to do (startSuggestion).
    */
-  async function send(text: string, from = '', replaces = '', waited = '', { files = [], mentions = [], keep }: Partial<Along> & { keep?: ChatFile[] } = {}): Promise<boolean> {
+  async function send(text: string, from = '', replaces = '', waited = '', { files = [], mentions = [], keep, suggestion = '' }: Partial<Along> & { keep?: ChatFile[]; suggestion?: string } = {}): Promise<boolean> {
     text = text.trim()
     const chatId = waited || shownId.value
     const key = draftKey(chatId)
@@ -378,6 +383,7 @@ const chatSetup = (keeps: boolean) => () => {
     const written: ChatDraft = { text, files, mentions }
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
+      if (suggestion) return // it still stands among the suggestions
       if (!replaces) addDraft(key, written)
       else if (asked?.text === text && !files.length && kept.length === (asked.files?.length ?? 0)) return
       else if (asked && here()) editing.value ??= { id: replaces, page: from, ...written, keep: kept }
@@ -408,6 +414,7 @@ const chatSetup = (keeps: boolean) => () => {
       const ask = {
         chat_id: chatId, replace: replaces, text, page: from,
         ...(!chatId && place.value ? place.value : {}),
+        ...(!chatId && suggestion ? { suggestion_id: suggestion } : {}),
         ...(mentions.length ? { mentions: mentions.map(m => m.id) } : {}),
         ...(keep && asked?.files?.length ? { keep_files: keep.map(f => f.id) } : {}),
       }
@@ -473,6 +480,13 @@ const chatSetup = (keeps: boolean) => () => {
     } finally {
       if (sending === way) sending = null
     }
+  }
+  /** Opens a new chat that does a suggestion (stores/workSuggestions). False when it was not sent. */
+  async function startSuggestion(id: string, text: string): Promise<boolean> {
+    if (busy.value) return false
+    newChat()
+    open()
+    return send(text, '', '', '', { suggestion: id })
   }
   /** Takes back what waits for its turn, to write on. */
   function unqueue() {
@@ -648,6 +662,7 @@ const chatSetup = (keeps: boolean) => () => {
       const { data } = await api.get<{ chats?: ChatNews[] | null; waiting?: number }>(`${base.value}/news`)
       if (now !== visit) return
       news.value = data.chats ?? []
+      suggestionsAt.value = news.value.find(n => n.kind === 'suggestions')?.news_at ?? suggestionsAt.value
       awaited.value = data.waiting ?? 0
       brought = ''
       // A question that was answered elsewhere waits no more: its report says so once read again.
@@ -661,6 +676,8 @@ const chatSetup = (keeps: boolean) => () => {
   const looksAt = (id: string) => shownId.value === id && visible.value && view.value === 'chat' && !document.hidden && !running.value && !loading.value
   /** News of the chat the person looks at is shown to them, then it is none any more. True when it read the chat for that. */
   async function lookAtNews(): Promise<boolean> {
+    // That there are new suggestions is told in a chat; who reads the suggestions themselves knows.
+    if (suggestionsRead.value && visible.value && !document.hidden) news.value.filter(n => n.kind === 'suggestions' && n.news_at === suggestionsRead.value).forEach(seen)
     const item = news.value.find(n => n.id === shownId.value)
     if (!item || !looksAt(item.id)) return false
     if (!messages.value.some(m => m.role === 'report' && Date.parse(m.created_at) >= Date.parse(item.news_at))) {
@@ -671,9 +688,17 @@ const chatSetup = (keeps: boolean) => () => {
     }
     // It came below what they are reading.
     if (!atEnd.value) return false
+    await seen(item)
+    return false
+  }
+  async function seen(item: ChatNews) {
     news.value = news.value.filter(n => n !== item)
     await api.post(`${base.value}/chats/${encodeURIComponent(item.id)}/seen`, { until: item.news_at }).catch(() => { /* The next look at the news brings it back. */ })
-    return false
+  }
+  /** Goes to what the news are about. */
+  async function openNews(id: string) {
+    if (news.value.find(n => n.id === id)?.kind === 'suggestions') view.value = 'suggestions'
+    else await openChat(id)
   }
 
   /** Reads whom the person can tag. */
@@ -698,8 +723,8 @@ const chatSetup = (keeps: boolean) => () => {
 
   return {
     tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, writing, problem, problemFile, turn, queued, waiting,
-    unread, news, tidings, awaited, alert, atEnd, called, agents, place, pulse, busy, running,
-    enter, open, close, write, checkNews, lookAtNews, hush, loadAgents, holdPlace, letGo, isHere, fill, hear, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
+    unread, news, suggestionsAt, suggestionsRead, tidings, awaited, alert, atEnd, called, agents, place, pulse, busy, running,
+    enter, open, close, write, checkNews, lookAtNews, openNews, hush, loadAgents, holdPlace, letGo, isHere, fill, hear, unqueue, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, startSuggestion, stop, confirm, dismiss, findChats, feel,
     telegramStatus, connectTelegram, renewTelegram, disconnectTelegram,
   }
 }

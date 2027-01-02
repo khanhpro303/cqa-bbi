@@ -93,7 +93,7 @@ func (p TaskPrompt) AllowsCustomRules() bool {
 	case PromptOrderApproval, PromptIntentClassifier, PromptStaffSenderIntent, PromptAgentRouter, PromptAgentGuideToolMapper, PromptGroupClassifier, PromptBusinessScope, PromptMyAssistantsIntent, PromptSecondBrainIntent, PromptStaffDriveIntent,
 		PromptInventoryKeyword, PromptComplaintMatch, PromptProductCodeMatch, PromptAttributeMatch, PromptCRMGroupCustomerMatch,
 		PromptInternalWork, PromptInternalWorkStream, PromptZaloHandoverContext, PromptPZInternbotCollection, PromptPZInternbotHandoverDraft, PromptPZInternbotWork,
-		PromptChatMemorySummary, PromptChatMemoryProfile, PromptChatMemoryIssues, PromptCasualReply, PromptOpsReportDigest, PromptAgentMemoryGuard, PromptAgentRunReview:
+		PromptChatMemorySummary, PromptChatMemoryProfile, PromptChatMemoryIssues, PromptCasualReply, PromptOpsReportDigest, PromptAgentMemoryGuard, PromptAgentRunReview, PromptWorkSuggestions, PromptWorkSuggestionMatch:
 		return false
 	}
 	return true

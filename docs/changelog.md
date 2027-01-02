@@ -7,6 +7,14 @@
 - **Ô từ khóa mở để trống nay có một nghĩa**: khi chọn Mọi người, Zalo OA để trống cũng không cần từ khóa, như Zalo cá nhân. App điền sẵn từ khóa mặc định vào các Zalo OA đang để trống nên không kênh nào tự đổi cách trả lời.
 - Không đổi: kênh có từ khóa thì ai cũng phải gõ, từ khóa đóng, cách gọi bot trong nhóm, tóm tắt phiên và hồ sơ khách. Không có quyền mới.
 
+## 02/01/2027 · Đề xuất hôm nay: AI đọc nhóm nội bộ và gợi ý việc nên làm
+
+- **[Đề xuất hôm nay](/usage/work-suggestions) nằm ngay trong Hỏi CQA**: mỗi ngày AI đọc tin mới trong các nhóm Zalo nội bộ được chọn, kể cả thẻ nhắc hẹn của Zalo, rồi gợi ý việc nên làm kèm tin gốc, ví dụ giao việc theo một nhắc hẹn chưa ai nhận.
+- **Bấm một đề xuất là Hỏi CQA soạn sẵn thẻ giao việc**; bạn xác nhận thì app mới làm. Không cần thì bỏ qua, AI rút kinh nghiệm. Việc app chưa làm thay được thì đề xuất nói rõ.
+- **Mặc định tắt.** Owner hoặc Admin chọn nhóm, giờ đọc và mức chi mỗi ngày ở **⋮ → Đề xuất hôm nay**. Chỉ chọn được nhóm toàn nhân viên đã liên kết. AI không đọc chat với khách và Zalo riêng của nhân viên.
+- **Quyền mới Đề xuất hôm nay**: Owner và Admin có sẵn, người khác do Owner cấp và chỉ thấy đề xuất từ nhóm mình là thành viên.
+- Hỏi được ở Telegram và nhắn riêng bot Zalo; [MCP bên ngoài](/admin/mcp) chỉ xem. Cách các bot trả lời khách và nhóm không đổi.
+
 ## 02/01/2027 · Nhắc hẹn Zalo hiện đủ tên việc và giờ
 
 - **Thẻ Nhắc hẹn trong [Tin nhắn](/usage/messages#doc-mot-hoi-thoai)** nay hiện việc cần nhắc và giờ hẹn. Trước đây chỉ hiện giờ. Danh sách hội thoại, tin trích dẫn và nút **Tải hội thoại** cũng vậy, trên cả web và điện thoại.

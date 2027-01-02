@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -299,6 +300,11 @@ func DeleteTenant(c *gin.Context) {
 			&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{},
 			&models.AppChatTelegram{}, &models.AppChatTelegramItem{}, &models.InboxOutgoing{}, &models.InboxRead{},
 		} {
+			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
+				return err
+			}
+		}
+		for _, model := range worksuggest.Models() {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err
 			}

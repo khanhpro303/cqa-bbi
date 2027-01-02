@@ -126,6 +126,8 @@ var sharedRules = []string{
 	engine.PromptAppChatAbilities,
 	// The customer conversation a chat was opened beside, there alone.
 	engine.PromptAppChatConversation,
+	// The suggestion a chat was opened to do, there alone.
+	engine.PromptAppChatSuggestion,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
@@ -214,6 +216,8 @@ var standalonePrompts = []string{
 	engine.PromptInternalWorkStream,
 	engine.PromptInternalWorkTitle,
 	engine.PromptInternalWorkDueLevel,
+	engine.PromptWorkSuggestions,
+	engine.PromptWorkSuggestionMatch,
 	engine.PromptCasualReply,
 	engine.PromptInventoryKeyword,
 	engine.PromptImageReader,

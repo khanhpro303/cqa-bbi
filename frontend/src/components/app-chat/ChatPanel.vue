@@ -14,6 +14,9 @@
           <v-btn v-bind="menu" icon variant="text" size="small" :aria-label="t('apc_menu')" :title="t('apc_menu')" data-guide="chat-menu" data-testid="chat-menu"><v-icon size="20">mdi-dots-vertical</v-icon></v-btn>
         </template>
         <v-list density="compact" min-width="240">
+          <v-list-item v-if="suggestions.may" prepend-icon="mdi-calendar-star" :title="t('wsug_name')" data-testid="chat-suggestions-open" @click="chat.view = 'suggestions'">
+            <template v-if="suggestions.open.length" #append><span class="cqa-pill is-info">{{ suggestions.open.length }}</span></template>
+          </v-list-item>
           <v-list-item prepend-icon="mdi-star-four-points-outline" :title="t('apc_abilities')" data-testid="chat-abilities-open" @click="chat.view = 'abilities'" />
           <v-list-item v-if="chat.abilities?.telegram" :title="t('apc_tg')" data-testid="chat-telegram-open" @click="chat.view = 'telegram'">
             <template #prepend><v-icon class="opacity-100"><img :src="TELEGRAM_LOGO_URL" alt="" width="22" height="22" /></v-icon></template>
@@ -27,13 +30,14 @@
       <v-btn icon variant="text" size="small" :aria-label="t('apc_close')" :title="t('apc_close')" data-testid="chat-close" @click="emit('close')"><v-icon size="20">{{ full ? 'mdi-close' : 'mdi-chevron-double-right' }}</v-icon></v-btn>
     </header>
 
-    <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
+    <ChatNews v-if="chat.tidings[0] && !tourView && view !== 'history' && view !== 'suggestions'" class="chat-told" :news="chat.tidings[0]" :others="chat.tidings.length - 1" @open="openNews" @close="chat.hush()" />
     <button v-if="chat.chat?.conversation_id && view === 'chat'" type="button" class="chat-beside" data-testid="chat-conversation" @click="emit('go', `/${chat.tenantId}/messages?conv=${chat.chat.conversation_id}&thread=${chat.chat.id}`)">
       <v-icon size="16" aria-hidden="true">mdi-source-branch</v-icon><span>{{ t('apc_beside', { name: chat.chat.conversation_name || t('msg_unknown_customer') }) }}</span><strong>{{ t('apc_beside_open') }}</strong>
     </button>
     <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
     <ChatAbilities v-else-if="view === 'abilities'" />
     <ChatTelegram v-else-if="view === 'telegram'" />
+    <SuggestionsView v-else-if="view === 'suggestions'" @go="emit('go', $event)" />
 
     <template v-else>
       <div ref="list" class="chat-list" tabindex="-1" @scroll.passive="onScroll">
@@ -44,10 +48,11 @@
         </div>
 
         <div v-else-if="!chat.messages.length" class="chat-welcome">
-          <MascotStage :key="`welcome-${chat.plain}`" ref="stage" class="chat-welcome__stage" :name="mascot" :plain="chat.plain" :first="fresh ? ['enter', 'greet'] : []" @click="pet" />
+          <MascotStage :key="`welcome-${chat.plain}`" ref="stage" class="chat-welcome__stage" :class="{ 'is-small': suggested.length }" :name="mascot" :plain="chat.plain" :first="fresh ? ['enter', 'greet'] : []" @click="pet" />
           <h3>{{ person ? t('apc_welcome', { name: person }) : t('apc_welcome_plain') }}</h3>
-          <p v-if="!tourView">{{ t('apc_welcome_text') }}</p>
-          <div v-if="canAsk && ideas.length" class="chat-welcome__ideas" role="group" :aria-label="t('apc_try')">
+          <p v-if="!tourView">{{ t(!suggested.length ? 'apc_welcome_text' : suggested.some(suggestions.canDo) ? 'wsug_welcome' : 'wsug_welcome_read') }}</p>
+          <WelcomeSuggestions @go="emit('go', $event)" @all="chat.view = 'suggestions'" />
+          <div v-if="canAsk && ideas.length && !suggested.length && !suggestions.waiting" class="chat-welcome__ideas" role="group" :aria-label="t('apc_try')">
             <button v-for="key in ideas" :key="key" type="button" class="cqa-glow" data-testid="chat-idea" @pointermove="glow" @click="suggest(key)">{{ t(key) }}</button>
           </div>
         </div>
@@ -80,6 +85,7 @@
       </ChatComposer>
     </template>
     <span class="chat-hidden" role="status">{{ said }}</span>
+    <span class="chat-hidden" role="status">{{ suggestions.said && t(suggestions.said) }}</span>
 
     <v-dialog :model-value="!!removing" max-width="420" @update:model-value="removing = null">
       <v-card class="cqa-dialog" :title="t('apc_delete_ask')">
@@ -99,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ChatAbilities from './ChatAbilities.vue'
@@ -113,6 +119,9 @@ import BotWaiting from '../BotWaiting.vue'
 import { chatErrorCode, useAppChatStore } from '../../stores/appChat'
 import { glow } from '../../utils/glow'
 import { TELEGRAM_LOGO_URL } from '../../utils/notificationProvider'
+import { useWorkSuggestionsStore } from '../../stores/workSuggestions'
+import SuggestionsView from '../work-suggestions/SuggestionsView.vue'
+import WelcomeSuggestions from '../work-suggestions/WelcomeSuggestions.vue'
 import { suggestionsFor } from './suggestions'
 import { useChatView } from './useChatView'
 import type { Chat } from './types'
@@ -135,6 +144,7 @@ const emit = defineEmits<{ close: []; go: [path: string] }>()
 
 const { t, te } = useI18n()
 const chat = useAppChatStore()
+const suggestions = useWorkSuggestionsStore()
 const list = useTemplateRef('list')
 const composer = useTemplateRef('composer')
 const stage = useTemplateRef('stage')
@@ -147,11 +157,31 @@ const heading = computed(() => {
   if (view.value === 'history') return t('apc_history')
   if (view.value === 'abilities') return t('apc_abilities')
   if (view.value === 'telegram') return 'Telegram'
+  if (view.value === 'suggestions') return t('wsug_name')
   return chat.chat?.title || t('apc_name')
 })
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 const canAsk = computed(() => !chat.abilities || chat.abilities.ready)
+// ---------- What the AI suggests doing today ----------
+/** They take the place of the example questions. */
+const suggested = computed(() => (suggestions.may ? suggestions.first : []))
+watch(() => [chat.tenantId, suggestions.may], () => suggestions.enter(chat.tenantId), { immediate: true })
+watch(() => chat.view, now => { if (now === 'suggestions') suggestions.enter(chat.tenantId) })
+// Those that are told of are not in a list that was read before.
+watch(() => chat.suggestionsAt, at => suggestions.hear(at), { immediate: true })
+const allShown = computed(() => view.value === 'suggestions'
+  || view.value === 'chat' && !chat.loading && !chat.messages.length && suggested.value.length > 0 && suggested.value.length === suggestions.list.length)
+watch(() => (allShown.value ? suggestions.readSince : ''), since => {
+  chat.suggestionsRead = since
+  void chat.lookAtNews()
+}, { immediate: true })
+onBeforeUnmount(() => { chat.suggestionsRead = '' })
+// The card that was pressed went with the empty chat.
+watch(() => suggestions.started, refocus)
+// A card that was confirmed may have been one of them.
+watch(() => chat.actions.filter(a => a.status === 'done').length, (now, before) => { if (now > before && suggestions.list.length) void suggestions.load() })
+
 /** The open page goes along with a question. */
 const withPage = ref(true)
 watch(() => props.page.text, () => { withPage.value = true })
@@ -193,7 +223,7 @@ function startNew() {
   focus()
 }
 function openNews(id: string) {
-  void chat.openChat(id)
+  void chat.openNews(id)
   refocus() // the notice that was pressed is gone
 }
 
@@ -268,6 +298,7 @@ onMounted(() => {
 
 .chat-welcome { display: grid; justify-items: center; margin-block: auto; padding: 4px 4px 12px; text-align: center; }
 .chat-welcome__stage { width: 220px; height: 220px; cursor: pointer; }
+.chat-welcome__stage.is-small { width: 112px; height: 112px; }
 .chat-welcome h3 { margin: 4px 0 0; font-size: 1.1875rem; font-weight: 650; line-height: 1.35; }
 .chat-welcome p { max-width: 44ch; margin: 8px 0 0; color: var(--cqa-muted); font-size: 0.875rem; }
 .chat-welcome__ideas { display: grid; gap: 8px; width: 100%; max-width: 460px; margin-top: 20px; }

@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/workdeadline"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 	"gorm.io/gorm"
 )
 
@@ -143,6 +144,52 @@ func listInternalWork(ctx context.Context, by caller, args arguments) (any, erro
 	total, start := len(matching), min((page-1)*limit, len(matching))
 	rows, more := firstPage(matching[start:], limit)
 	return gin.H{"total": total, "work": rows, "page": page, "has_more": more, "incomplete": len(items) == boardSize}, nil
+}
+
+func listWorkSuggestions(ctx context.Context, by caller, args arguments) (any, error) {
+	state := args.text("status")
+	if state != "" && state != worksuggest.StateOpen && state != worksuggest.StateClosed {
+		return nil, refusal("status must be open or closed")
+	}
+	all, err := worksuggest.List(ctx, worksuggest.Viewer{TenantID: by.TenantID, UserID: by.UserID}, state, "")
+	if err != nil {
+		return nil, err
+	}
+	type because struct {
+		From string    `json:"from"`
+		At   time.Time `json:"at"`
+		Text string    `json:"text"`
+	}
+	type suggestion struct {
+		ID             string     `json:"id"`
+		Title          string     `json:"title"`
+		Todo           string     `json:"todo"`
+		Reason         string     `json:"reason"`
+		At             *time.Time `json:"at,omitempty"`
+		Past           bool       `json:"past,omitempty"`
+		Unsure         bool       `json:"unsure,omitempty"`
+		Group          string     `json:"group"`
+		ConversationID string     `json:"conversation_id"`
+		Evidence       []because  `json:"evidence"`
+		MayBeDone      bool       `json:"may_be_done_already,omitempty"`
+		TakenBy        string     `json:"taken_by,omitempty"`
+		Done           bool       `json:"done"`
+		SeenAt         time.Time  `json:"seen_at"`
+	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 50)
+	part, more := firstPage(all[min((page-1)*limit, len(all)):], limit)
+	rows := make([]suggestion, len(part))
+	for i, s := range part {
+		row := suggestion{ID: s.ID, Title: quote(s.Title, 255), Todo: quote(s.Todo, 1000), Reason: quote(s.Reason, 1000), At: s.At, Past: s.Past, Unsure: s.Unsure, Group: s.Group.Name,
+			ConversationID: s.ConversationID, Evidence: make([]because, len(s.Evidence)), MayBeDone: s.SameWork != nil, TakenBy: s.TakenBy, Done: s.Done, SeenAt: s.SeenAt}
+		for j, e := range s.Evidence {
+			row.Evidence[j] = because{e.From, e.At, quote(e.Text, 300)}
+			inVN(&row.Evidence[j].At)
+		}
+		inVN(row.At, &row.SeenAt)
+		rows[i] = row
+	}
+	return gin.H{"total": len(all), "suggestions": rows, "page": page, "has_more": more}, nil
 }
 
 func getOpsReport(ctx context.Context, by caller, args arguments) (any, error) {
