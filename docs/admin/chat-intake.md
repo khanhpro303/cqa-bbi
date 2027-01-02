@@ -85,7 +85,7 @@ Bật ở **Kênh chat › Cài đặt kênh › Chatbot & Session › Nhường
 - **Áp dụng cho mọi người nhắn**: nhân viên, khách và khách chưa xác thực.
 - **Trong nhóm không đổi**, vì nhóm đã có [chế độ trợ lý nhóm](/admin/group-assistant).
 - Nên bật [Đọc đủ tin cũ](#doc-du-tin-cu) trước, để khi trả lời bot biết nhân viên đã nói gì.
-- **Khách báo hàng lỗi** thì khiếu nại luôn được ghi, kể cả khi nhân viên đã trả lời. Chỉ lời xác nhận gửi khách là chờ, và không gửi nữa nếu nhân viên đã trả lời. Zalo OA ghi ngay lúc khách nhắn, Zalo cá nhân ghi khi hết giờ chờ.
+- **Khách báo hàng lỗi** thì khiếu nại luôn được ghi, kể cả khi nhân viên đã trả lời. Chỉ lời xác nhận gửi khách là chờ, và không gửi nữa nếu nhân viên đã trả lời. Zalo OA ghi ngay lúc khách nhắn, Zalo cá nhân ghi khi hết giờ chờ. Trên Zalo cá nhân, nhân viên trả lời rồi khách nhắn thêm câu nữa thì lời xác nhận vẫn được gửi.
 - **Người nhắn là nhân viên** thì bot chờ xong vẫn trả lời, vì đó có thể là việc họ giao.
 - Nhân viên gõ tay trong vòng 5 giây sau tin của khách thì coi như đang trả lời tin trước đó, nên bot vẫn lo tin mới.
 

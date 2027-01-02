@@ -5,6 +5,8 @@
 - **Trong chat riêng, nhân viên vừa gõ tay thì bot chờ 3 phút 30** cho nhân viên trả lời tiếp. Không ai trả lời thì bot trả lời hết các tin khách vừa gửi, nên không sót khách.
 - **Zalo OA nay cũng dừng bot khi nhân viên trả lời**, cả lúc bot đang soạn. Trước đây chỉ Zalo cá nhân làm được.
 - **Mặc định tắt, bật riêng từng kênh** ở [Cài đặt kênh › Chatbot & Session](/admin/chat-intake#nhuong-nhan-vien), kèm ô chỉnh số phút coi là “vừa trả lời” (mặc định 30).
+- **Khách báo hàng lỗi thì vẫn luôn được ghi**, kể cả khi nhân viên đã trả lời. Chỉ lời xác nhận gửi khách là chờ.
+- **Thông báo đơn do app gửi vào chat riêng trên Zalo cá nhân** không còn bị hiểu nhầm là nhân viên gõ tay, nên không làm bot bỏ câu đang soạn. Phần này chạy ngay, không cần bật.
 - Không đổi: trong nhóm, khách gọi tên bot hoặc xin gặp nhân viên, Internbot, Telegram, Hỏi CQA. Không có quyền mới.
 
 ## 02/01/2027 · Bot đọc đủ tin cũ trước khi trả lời

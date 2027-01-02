@@ -318,6 +318,7 @@ func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 			}
 			return "general"
 		}
+		f.set(t, intake.HistorySetting, "all")
 		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
 		recordedOnce := recorded()
 		f.deliver(t, f.message(intakeCustomerZalo, "với lại còn size L không"))
@@ -327,6 +328,24 @@ func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 		}
 		if len(asked) != 1 || strings.Contains(asked[0], "bị nứt") || !strings.Contains(asked[0], "còn size L không") || len(said) != 2 || !strings.Contains(said[0], "em đã ghi nhận") {
 			t.Fatalf("asked %q, said %q", asked, said)
+		}
+		read := f.runtime.inputs[0].History
+		if len(read) == 0 || read[len(read)-1].Speaker != "Bot" || !strings.Contains(read[len(read)-1].Text, "em đã ghi nhận") {
+			t.Fatalf("the agent does not know what the customer was just told: %+v", read)
+		}
+	})
+	t.Run("staff answer, and the customer thanks them", func(t *testing.T) {
+		again(t)
+		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
+		f.staffWrites(t, intakeCustomerZalo, "Dạ anh gửi lại giúp em", time.Now().Add(10*time.Second))
+		defect := label
+		label = func(string) string { return "general" }
+		defer func() { label = defect }()
+		thanks := f.message(intakeCustomerZalo, "ok em")
+		thanks.Timestamp = strconv.FormatInt(time.Now().Add(20*time.Second).UnixMilli(), 10)
+		f.deliver(t, thanks)
+		if _, said := f.comes(t); strings.Contains(strings.Join(said, " "), "em đã ghi nhận") {
+			t.Fatalf("said %q after staff had answered", said)
 		}
 	})
 	t.Run("calls the bot with one more", func(t *testing.T) {
