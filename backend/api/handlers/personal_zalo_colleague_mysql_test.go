@@ -40,10 +40,11 @@ func TestPersonalZaloLetsStaffGoFirstMySQL(t *testing.T) {
 				}
 			}
 			var callNames []string
+			schema := chat.message().SchemaVersion
 			send := func(text string, wrote time.Duration, collected bool) (code int, wait time.Duration, reply string) {
 				t.Helper()
 				req := chat.message()
-				req.Text, req.SenderID, req.ThreadID = text, sender, sender
+				req.Text, req.SenderID, req.ThreadID, req.SchemaVersion = text, sender, sender, schema
 				if wrote != 0 {
 					req.ManualReplyAt = req.SentAt.Add(-wrote)
 				}
@@ -102,11 +103,25 @@ func TestPersonalZaloLetsStaffGoFirstMySQL(t *testing.T) {
 			if code, _, reply := send(question, -2*time.Second, true); code != http.StatusOK || reply == "" {
 				t.Errorf("staff wrote at the same moment: %d %q", code, reply)
 			}
+			// Staff wrote before CQA saw the message: the gateway asks for an
+			// Internbot draft alone, and is told to wait as for any other.
+			schema = personalZaloInternbotProtocol
+			if code, wait, _ := send(question, -10*time.Second, false); code != http.StatusAccepted || wait != conversationturn.ContinuationWait || !slices.Equal(callNames, []string{"bot"}) {
+				t.Errorf("staff wrote first: %d, %v, %q", code, wait, callNames)
+			}
+			if code, _, _ := send("cho gặp nhân viên", -10*time.Second, false); code != http.StatusNoContent {
+				t.Errorf("asks for the staff who just wrote: %d", code)
+			}
+			schema = chat.message().SchemaVersion
 			if err := db.DB.Model(&models.Channel{}).Where("id = ?", sample.ChannelID).Update("metadata", `{"casual_full_agent_turns":5}`).Error; err != nil {
 				t.Fatal(err)
 			}
 			if code, wait, _ := send(question, time.Minute, false); code != http.StatusAccepted || wait == conversationturn.ContinuationWait || callNames != nil {
 				t.Errorf("the channel does not wait: %d, %v, %q", code, wait, callNames)
+			}
+			schema = personalZaloInternbotProtocol
+			if code, _, _ := send(question, -10*time.Second, false); code != http.StatusNoContent {
+				t.Errorf("the channel does not wait, staff wrote first: %d", code)
 			}
 		})
 	}

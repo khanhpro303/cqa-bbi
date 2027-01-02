@@ -137,6 +137,9 @@ type ZaloWebhookPayload struct {
 	// What the customer is told waits with it for staff to go first. On a
 	// collected turn it is what to tell them, before the rest is answered.
 	ComplaintReply string `json:"cqa_complaint_reply,omitempty"`
+	// ComplaintAt is when the last complaint of a collected turn was sent, as
+	// Timestamp.
+	ComplaintAt string `json:"cqa_complaint_at,omitempty"`
 	// OnlyComplaints: a collected turn has nothing else to answer.
 	OnlyComplaints bool `json:"cqa_only_complaints,omitempty"`
 }
@@ -173,7 +176,7 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedWorkMedia = nil
 	payload.CollectedReplyRefs = nil
 	payload.CollectedCaseMessages = nil
-	payload.ComplaintReply, payload.OnlyComplaints = "", false
+	payload.ComplaintReply, payload.ComplaintAt, payload.OnlyComplaints = "", "", false
 	payload.ResolvedReplies = nil
 	payload.ResolvedReplyChain = nil
 	payload.ResolvedReplyMedia = nil
@@ -1613,11 +1616,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
 		}
+		complaintReply := ""
 		if payload.CollectedTurn && payload.ComplaintReply != "" {
-			// Staff who have answered the customer by hand say what comes next.
-			if !zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, payload).Answered() &&
-				firstZaloComplaintReply(ctx, turnID) {
-				if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, payload.ComplaintReply); err != nil {
+			// Staff who have answered the complaint by hand say what comes next,
+			// whatever the customer wrote after that.
+			complaint := payload
+			complaint.Timestamp, complaint.Message.Text = payload.ComplaintAt, ""
+			if !zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, complaint).Answered() {
+				complaintReply = payload.ComplaintReply
+			}
+			if complaintReply != "" && firstZaloComplaintReply(ctx, turnID) {
+				memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes, false)
+				if err := sendChatReply(chatmemory.WithTurn(ctx, memTurn), adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, complaintReply); err != nil {
 					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
 				}
 			}
@@ -2867,6 +2878,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			var since time.Time
 			if agentHistory, since = chatmemory.OAHistory(ctx, chat); matchedGroup.ZaloGroupID == "" {
 				memoryCtx = chatmemory.WithHistorySince(ctx, since)
+			}
+			if agentHistory != nil && complaintReply != "" {
+				// Told just now, before the rest of the turn is answered.
+				agentHistory = append(agentHistory, chatmemory.RecentTurn{Speaker: "Bot", Text: complaintReply})
 			}
 		}
 		systemPromptToUse = appendChatMemoryContext(memoryCtx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)

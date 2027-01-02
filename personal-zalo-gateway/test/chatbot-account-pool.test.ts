@@ -1154,6 +1154,49 @@ test('where staff go first CQA weighs what they wrote by hand, and no message is
   }
 });
 
+test('a message staff wrote after, before CQA saw it, still waits for CQA to weigh it', async (t) => {
+  configureTestChatbot(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date() });
+  const calls: Array<{ schema_version: string; text: string; manual_reply_at?: string; turn_messages?: unknown[] }> = [];
+  let release = () => {};
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
+    const payload = JSON.parse(String(request.body));
+    calls.push(payload);
+    if (calls.length === 1) {
+      await first;
+      return new Response(null, { status: 204 });
+    }
+    if (payload.turn_messages) return new Response(null, { status: 204 });
+    return Response.json({ conversation_defer: { mode: 'chatbot', idle_ms: 210_000, max_wait_ms: 420_000, call_names: ['bot'] } }, { status: 202 });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001' });
+  const until = async (count: number) => {
+    for (const deadline = performance.now() + 3_000; calls.length < count && performance.now() < deadline;) {
+      t.mock.timers.tick(0);
+      await new Promise(setImmediate);
+    }
+    assert.equal(calls.length, count);
+  };
+  const answering = listener.message(directMessage('541'));
+  await until(1);
+  const event = directMessage('542');
+  event.data.content = 'Nón bị nứt rồi';
+  await listener.message(event);
+  await listener.message(selfMessage('7400001', 'Dạ còn ạ'));
+  release();
+  await answering;
+  await until(2);
+  assert.equal(calls[1]!.schema_version, 'personal-zalo-internbot-v1');
+  for (let i = 0; i < 200; i++) await new Promise(setImmediate);
+  t.mock.timers.tick(212_000);
+  await until(3);
+  assert.equal(calls[2]!.schema_version, 'personal-zalo-chatbot-v3');
+  assert.equal(calls[2]!.text, 'Nón bị nứt rồi');
+  assert.ok(calls[2]!.manual_reply_at);
+});
+
 test('a direct text that is too long is a turn of its own and leaves the collected one alone', async (t) => {
   configureTestChatbot(t);
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date() });

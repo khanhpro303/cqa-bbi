@@ -255,8 +255,12 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 			line.Speaker, line.FromAccount = "Nhân viên", true
 			// A picture or a file has no words to know the bot by: one that comes
 			// right after what the bot said is a part of its answer.
-			if said != nil && (said(m.Text) || personalZaloMediaOnly(m.Text) && m.SentAt.Sub(botSaidAt) < botMediaGap) {
+			switch {
+			case said == nil:
+			case said(m.Text):
 				line.Speaker, line.Name, botSaidAt = "Bot", "", m.SentAt
+			case personalZaloMediaOnly(m.Text) && m.SentAt.Sub(botSaidAt) < botMediaGap:
+				line.Speaker, line.Name = "Bot", ""
 			}
 		case req.ThreadType == personalZaloThreadGroup && m.SenderID != "":
 			isStaff, seen := staff[m.SenderID]
@@ -275,6 +279,9 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 		// who replied to what (a photo, a staff question) between people.
 		if parent, ok := shown[m.ReplyTo]; ok && m.ReplyTo != "" {
 			line.Said = "(trả lời tin " + parent + ") " + line.Said
+		}
+		if line.Speaker != "Bot" {
+			botSaidAt = time.Time{} // somebody else spoke since
 		}
 		shown[m.MessageID] = m.SentAt.In(personalZaloChatZone).Format("15:04") + " của " + line.who()
 		lines = append(lines, line)
