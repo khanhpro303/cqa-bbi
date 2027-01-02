@@ -260,6 +260,7 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 	if len([]rune(text)) > personalZaloNoticeMaxChars {
 		text = string([]rune(text)[:personalZaloNoticeMaxChars])
 	}
+	rememberPersonalZaloSaid(ctx, channel, personalZaloThreadUser, userID, text)
 	if err := postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, base+"notice", map[string]string{
 		"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
 		"userId": userID, "deliveryId": ownerStepID(notice.DeliveryID, "pz", channel.ID, 0), "text": strings.TrimSpace(text),
@@ -267,11 +268,13 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 		return err
 	}
 	for i, page := range notice.Pages {
+		caption := ownerPageCaption(notice, i+1, len(notice.Pages))
+		rememberPersonalZaloSaid(ctx, channel, personalZaloThreadUser, userID, caption)
 		if err := postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, base+"receipt", map[string]string{
 			"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
 			"userId": userID, "deliveryId": ownerStepID(notice.DeliveryID, "pz", channel.ID, i+1),
 			"filename": page.Filename, "imageBase64": base64.StdEncoding.EncodeToString(page.PNG),
-			"caption": ownerPageCaption(notice, i+1, len(notice.Pages)),
+			"caption": caption,
 		}); err != nil {
 			// The owner has the text; staff send the receipt by hand.
 			s.alertMissingPages(ctx, channel, notice, "Zalo cá nhân chưa gửi được phiếu QR", err)

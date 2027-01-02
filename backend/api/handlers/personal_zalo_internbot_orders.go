@@ -148,6 +148,7 @@ func (s *personalZaloOrderDraftSender) SendPage(ctx context.Context, tenantID, c
 		ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption,
 	}
 	path := "/api/v1/accounts/" + url.PathEscape(account) + "/orders/receipt"
+	rememberPersonalZaloSaid(ctx, channel, personalZaloThreadGroup, to.GroupID, caption)
 	return postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, path, payload)
 }
 
@@ -174,6 +175,7 @@ func (s *personalZaloOrderDraftSender) SendNotice(ctx context.Context, tenantID,
 		GroupID: to.GroupID, DeliveryID: deliveryID, Text: text,
 	}
 	path := "/api/v1/accounts/" + url.PathEscape(account) + "/orders/notice"
+	rememberPersonalZaloSaid(ctx, channel, personalZaloThreadGroup, to.GroupID, text)
 	return postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, path, payload)
 }
 

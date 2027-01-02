@@ -172,6 +172,18 @@ var personalZaloMediaLabels = map[string]string{
 	"gif": "[ảnh động]", "file": "[tệp]", "location": "[vị trí]", "contact_card": "[danh thiếp]",
 }
 
+const botMediaGap = 30 * time.Second
+
+// personalZaloMediaOnly reports whether text only names what was sent.
+func personalZaloMediaOnly(text string) bool {
+	for _, label := range personalZaloMediaLabels {
+		if text == label {
+			return true
+		}
+	}
+	return false
+}
+
 // personalZaloStoredText is a stored message as a line of a chat.
 func personalZaloStoredText(row models.Message) (text string, fromText bool) {
 	if label := personalZaloMediaLabels[row.ContentType]; label != "" {
@@ -230,6 +242,7 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 		imageReads = cachedPersonalZaloImageReads(ctx, req, personalZaloRecentImageMessages(req))
 	}
 	lines := make([]personalZaloChatLine, 0, len(messages))
+	var botSaidAt time.Time
 	shown := make(map[string]string, len(messages))
 	for _, m := range messages {
 		_, inCurrentTurn := turnMessages[m.MessageID]
@@ -244,8 +257,10 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 		switch {
 		case m.FromAccount || (m.SenderID != "" && m.SenderID == req.AccountExternalID):
 			line.Speaker, line.FromAccount = "Nhân viên", true
-			if said != nil && said(m.Text) {
-				line.Speaker, line.Name = "Bot", ""
+			// A picture or a file has no words to know the bot by: one that comes
+			// right after what the bot said is a part of its answer.
+			if said != nil && (said(m.Text) || personalZaloMediaOnly(m.Text) && m.SentAt.Sub(botSaidAt) < botMediaGap) {
+				line.Speaker, line.Name, botSaidAt = "Bot", "", m.SentAt
 			}
 		case req.ThreadType == personalZaloThreadGroup && m.SenderID != "":
 			isStaff, seen := staff[m.SenderID]
@@ -269,6 +284,13 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// rememberPersonalZaloSaid keeps that the app itself sends text to a chat of the
+// channel's account, so that no agent reads it as what staff typed there.
+func rememberPersonalZaloSaid(ctx context.Context, channel models.Channel, threadType, threadID, text string) {
+	personalzaloalerts.RememberSaid(ctx, personalzaloalerts.Chat{TenantID: channel.TenantID, ChannelID: channel.ID,
+		AccountExternalID: channel.ExternalID, ThreadType: threadType, ThreadID: threadID}, text)
 }
 
 func (req personalZaloChatbotRequest) zaloChat() personalzaloalerts.Chat {

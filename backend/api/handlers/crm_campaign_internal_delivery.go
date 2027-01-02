@@ -332,6 +332,7 @@ func sendCampaignInternalPersonalZalo(ctx context.Context, cfg *config.Config, c
 		Text              string `json:"text"`
 	}{TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID, GroupID: groupID, DeliveryID: deliveryID, Text: text}
 	path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/orders/notice"
+	rememberPersonalZaloSaid(ctx, channel, personalZaloThreadGroup, groupID, text)
 	err = postPersonalZaloOrderDraft(ctx, cfg.PersonalZaloGatewayBaseURL, path, payload)
 	if errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged) {
 		return cloudifyorders.ErrInternalDeliveryDestination
