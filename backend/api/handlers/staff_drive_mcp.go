@@ -32,8 +32,13 @@ import (
 // with an agent that has search_drive. An Internbot draft is one too: it only
 // reads, and the draft goes to staff.
 func staffDriveTurn(tenantID, agentType string, p *engine.GroupPermissionContext) bool {
+	return staffChatTurn(tenantID, agentType, p, agents.ToolSearchDrive)
+}
+
+// staffChatTurn reports so for an agent that has tool.
+func staffChatTurn(tenantID, agentType string, p *engine.GroupPermissionContext, tool string) bool {
 	if p == nil || p.TenantID != tenantID || agentType != agents.TierPrivate || p.AgentType != agents.TierPrivate || p.AgentKey == "" ||
-		p.NoChat() || p.GroupChat || p.ZaloGroupID != "" || !p.ToolAllowed(agents.ToolSearchDrive) {
+		p.NoChat() || p.GroupChat || p.ZaloGroupID != "" || !p.ToolAllowed(tool) {
 		return false
 	}
 	switch {

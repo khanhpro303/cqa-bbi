@@ -90,7 +90,7 @@ func (p TaskPrompt) AllowsCustomRules() bool {
 		return false
 	}
 	switch p.Key {
-	case PromptOrderApproval, PromptIntentClassifier, PromptStaffSenderIntent, PromptAgentRouter, PromptAgentGuideToolMapper, PromptGroupClassifier, PromptBusinessScope, PromptMyAssistantsIntent, PromptSecondBrainIntent, PromptStaffDriveIntent,
+	case PromptOrderApproval, PromptIntentClassifier, PromptStaffSenderIntent, PromptAgentRouter, PromptAgentGuideToolMapper, PromptGroupClassifier, PromptBusinessScope, PromptMyAssistantsIntent, PromptSecondBrainIntent, PromptStaffDriveIntent, PromptStaffLawIntent,
 		PromptInventoryKeyword, PromptComplaintMatch, PromptProductCodeMatch, PromptAttributeMatch, PromptCRMGroupCustomerMatch,
 		PromptInternalWork, PromptInternalWorkStream, PromptZaloHandoverContext, PromptPZInternbotCollection, PromptPZInternbotHandoverDraft, PromptPZInternbotWork,
 		PromptChatMemorySummary, PromptChatMemoryProfile, PromptChatMemoryIssues, PromptCasualReply, PromptOpsReportDigest, PromptAgentMemoryGuard, PromptAgentRunReview, PromptWorkSuggestions, PromptWorkSuggestionMatch:

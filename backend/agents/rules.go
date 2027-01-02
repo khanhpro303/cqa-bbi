@@ -204,6 +204,7 @@ var standalonePrompts = []string{
 	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
 	engine.PromptSecondBrainIntent,  // likewise
 	engine.PromptStaffDriveIntent,   // likewise
+	engine.PromptStaffLawIntent,     // likewise
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,

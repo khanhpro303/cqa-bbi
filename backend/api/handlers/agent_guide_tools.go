@@ -33,7 +33,7 @@ func mcpToolDescriptions(tenantID, tier string) map[string]string {
 	tools = append(tools, salesMissionMCPTools()...)
 	tools = append(tools, dongNghiepMCPTools()...)
 	if tier == agents.TierPrivate {
-		tools = append(tools, staffDriveMCPTool())
+		tools = append(tools, staffDriveMCPTool(), lawMCPTool())
 	}
 	for _, spec := range agenttask.Specs() {
 		tools = append(tools, agentTaskMCPTool(spec))

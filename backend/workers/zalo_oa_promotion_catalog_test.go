@@ -87,4 +87,11 @@ func TestVaultTurnNeedsCredential(t *testing.T) {
 			t.Errorf("%s = %t", name, got)
 		}
 	}
+	for _, url := range []string{"", "http://legal-rag:8000"} {
+		t.Setenv("LEGAL_RAG_URL", url)
+		t.Setenv("LEGAL_RAG_KEY", "khoa")
+		if got := vaultTurnNeedsCredential(&staff, plan(agents.ToolSearchLaw), true, true); got != (url != "") {
+			t.Errorf("the law, with the store at %q = %t", url, got)
+		}
+	}
 }

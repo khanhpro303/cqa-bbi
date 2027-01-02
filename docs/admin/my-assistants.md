@@ -141,6 +141,10 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
 
+## Tra cứu pháp luật
+
+Tick công cụ **Tra cứu pháp luật** (`search_law`) thì trợ lý tra được [kho văn bản pháp luật](./legal-search.md) và trả lời kèm số hiệu, điều, khoản. Cần máy chủ đã nối kho luật.
+
 ## Tìm trên web
 
 Tick công cụ **Tìm trên web** (`search_web`) thì trợ lý tìm trên web và đọc được trang web công khai, ví dụ

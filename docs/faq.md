@@ -56,6 +56,10 @@ Kiểm tra công tắc **Agents AI**, trạng thái kênh, bộ điều phối g
 
 Xem tài liệu đã sẵn sàng, đang bật và đúng đối tượng chưa. Thử tìm bằng từ khóa, kiểm tra nhãn của agent rồi hỏi cùng câu trong **Chat thử** (robot nhỏ ở góc màn hình), chế độ **Tài liệu**. Xem [Tài liệu chatbot](/admin/knowledge-base). Với [kho Google Drive](/admin/drive-knowledge), kiểm tra thêm quyền đọc của nhân viên; hỏi qua trợ lý riêng thì kiểm tra cả công cụ của trợ lý, hỏi bot trên Zalo thì kiểm tra [agent nội bộ đã tick công cụ](/admin/drive-knowledge#hoi-tren-zalo) và ghi chú có mở cho mọi nhân viên không.
 
+### Hỏi bot về pháp luật được không?
+
+Nhân viên hỏi được ở Hỏi CQA, chat Zalo riêng với agent nội bộ có tick **Tra cứu pháp luật**, hoặc giao việc. Bot trả lời khách không có công cụ này. Xem [Tra cứu pháp luật](/admin/legal-search).
+
 ### Đổi model mặc định mà kết quả vẫn dùng model cũ?
 
 Xem tác vụ có chọn model riêng hay dùng dự phòng. Với agent, kiểm tra mục **Model AI** trong cửa sổ sửa. Đối chiếu [Cấu hình AI](/usage/ai-settings), [Phiên agent](/admin/agent-sessions) và [Nhật ký chi phí](/usage/cost-logs) theo cùng thời điểm.

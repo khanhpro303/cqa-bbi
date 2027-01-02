@@ -331,7 +331,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 	}
 	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock", ToolB2BPromotions,
 		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolDraftShipment, ToolLookupPaymentAccount, ToolLookupCustomerDebt, ToolDraftDebtReminder,
-		"search_knowledge", ToolSearchDrive, ToolSearchWeb, ToolReadAgentPlaybook,
+		"search_knowledge", ToolSearchDrive, ToolSearchLaw, ToolSearchWeb, ToolReadAgentPlaybook,
 		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage, ToolEmailCustomer,
 		ToolReadConversations, ToolProposeReply, ToolRecommendProducts, ToolPurchaseHistory, ToolAppRead}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -478,11 +478,11 @@ func TestConversationToolsAreTicked(t *testing.T) {
 	}
 }
 
-// The Drive store and the web are ticked on an agent, the company's or a
+// The Drive store, the law and the web are ticked on an agent, the company's or a
 // person's own. They only read, for whoever gave the task: no agent starts
 // with them, and no run log keeps what they read.
 func TestDriveAndWebAreTicked(t *testing.T) {
-	for _, tool := range []string{ToolSearchDrive, ToolSearchWeb} {
+	for _, tool := range []string{ToolSearchDrive, ToolSearchLaw, ToolSearchWeb} {
 		for name, draft := range map[string]Agent{
 			"assistant": {Key: "rieng-1", Kind: KindPersonal, OwnerUserID: "user", Audience: AudienceStaff},
 			"company":   {Key: "kho", Audience: AudienceStaff},
@@ -501,6 +501,37 @@ func TestDriveAndWebAreTicked(t *testing.T) {
 		if slices.Contains(AllToolNames(), tool) || slices.Contains(Agent{}.TaskTools(), tool) {
 			t.Errorf("%s comes without being ticked", tool)
 		}
+	}
+}
+
+// The law is for staff too, and the classifier of Zalo OA hears of it only while
+// this server has the store.
+func TestLawSearchIsForStaff(t *testing.T) {
+	draft := personalDraft("Luật")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "luat", "", "", []string{ToolSearchLaw}
+	for _, audience := range []string{AudienceCustomer, AudienceAll} {
+		draft.Audience = audience
+		var refused *ValidationError
+		if _, err := Normalize(draft); !errors.As(err, &refused) || refused.Field != "tools" {
+			t.Errorf("an agent for %s was saved with it: %v", audience, err)
+		}
+	}
+	if slices.ContainsFunc(sectionGuideTools("tenant"), func(tool guideTool) bool { return tool.Name == ToolSearchLaw }) {
+		t.Error("section rules may be attached to it")
+	}
+	with := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: []string{ToolSearchLaw}}}}
+	without := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "b", Tools: []string{ToolSearchDrive}}}}
+	t.Setenv("LEGAL_RAG_URL", "")
+	if got := with.StaffLawIntentRule("", "cũ"); got != "cũ" {
+		t.Errorf("without the store: %q", got)
+	}
+	t.Setenv("LEGAL_RAG_URL", "http://legal-rag:8000")
+	t.Setenv("LEGAL_RAG_KEY", "khoa")
+	if got := with.StaffLawIntentRule("", "cũ"); !strings.HasPrefix(got, "cũ\n\n") || !strings.Contains(got, "nghị định") {
+		t.Errorf("with it: %q", got)
+	}
+	if got := without.StaffLawIntentRule("", "cũ"); got != "cũ" {
+		t.Errorf("an agent without the tool: %q", got)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/legalrag"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -375,9 +376,22 @@ func SecondBrainIntentRule(tenantID, rule string, grant *engine.SecondBrainGrant
 // company are for an agent of theirs that searches the vault. No agent that
 // serves customers has that tool, so their turns keep rule as it is.
 func (p Plan) StaffDriveIntentRule(tenantID, rule string) string {
-	searches := func(a Agent) bool { return a.HasTool(ToolSearchDrive) }
-	if p.Mode != ModeAgent || !searches(p.Selection.Agent) && !slices.ContainsFunc(p.Selection.Candidates, searches) {
+	return p.staffToolIntentRule(tenantID, rule, ToolSearchDrive, engine.PromptStaffDriveIntent)
+}
+
+// StaffLawIntentRule does so for their questions about the law, while this
+// server has the store of it.
+func (p Plan) StaffLawIntentRule(tenantID, rule string) string {
+	if !legalrag.Configured() {
 		return rule
 	}
-	return strings.TrimSpace(rule + "\n\n" + engine.TaskPromptText(tenantID, engine.PromptStaffDriveIntent))
+	return p.staffToolIntentRule(tenantID, rule, ToolSearchLaw, engine.PromptStaffLawIntent)
+}
+
+func (p Plan) staffToolIntentRule(tenantID, rule, tool, prompt string) string {
+	has := func(a Agent) bool { return a.HasTool(tool) }
+	if p.Mode != ModeAgent || !has(p.Selection.Agent) && !slices.ContainsFunc(p.Selection.Candidates, has) {
+		return rule
+	}
+	return strings.TrimSpace(rule + "\n\n" + engine.TaskPromptText(tenantID, prompt))
 }

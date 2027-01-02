@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 03/01/2027 · Nhân viên tra cứu pháp luật ngay trong app
+
+- **[Tra cứu pháp luật](/admin/legal-search)**: hỏi về luật, thuế, hóa đơn, lao động... ở Hỏi CQA (cả Telegram), bot trả lời kèm số hiệu, điều, khoản và tình trạng hiệu lực.
+- **Zalo và việc được giao**: tick công cụ **Tra cứu pháp luật** cho agent nội bộ hoặc trợ lý riêng. Khách và nhóm Zalo không dùng được.
+- **Dùng chính nhà cung cấp AI đã cấu hình** (9router, Gemini, OpenAI, Claude, OpenRouter), không cần khóa riêng để trả lời. Kho luật chạy ẩn trong máy chủ, không có địa chỉ ra ngoài.
+- Chỉ có sau khi quản trị máy chủ nối kho luật. Chưa nối thì mọi thứ như cũ. Không có quyền mới.
+
 ## 02/01/2027 · Lỗi nhà cung cấp AI được báo rõ ngay trong app
 
 - **[Tình trạng nhà cung cấp AI](/usage/ai-settings#tinh-trang-nha-cung-cap)** ở Cài đặt › Cấu hình AI: nhà cung cấp nào đang lỗi, vì sao, cần làm gì, lỗi từ lúc nào. Tính cả việc chạy nền. Khi có lỗi, người có quyền **Cấu hình AI** thấy một dòng báo trên mọi trang, trên điện thoại là biểu tượng ở thanh trên cùng.

@@ -144,6 +144,7 @@
    "sales_mission_offer",
    "search_drive",
    "search_knowledge",
+   "search_law",
    "search_product_by_image",
    "search_product_variants",
    "search_products",
@@ -237,6 +238,7 @@
    "forget_memory",
    "app_read",
    "draw_chart",
+   "search_law",
    "my_assistants",
    "save_my_assistant",
    "my_assistant_work",
@@ -280,6 +282,9 @@
   "internal-work/group": [
    "internal_work_find",
    "internal_work_progress"
+  ],
+  "law": [
+   "search_law"
   ],
   "memory": [
    "remember",
@@ -2076,6 +2081,22 @@
    "read_by": [
     "in-app-chat",
     "staff-drive"
+   ]
+  },
+  {
+   "name": "search_law",
+   "description": "Tra kho văn bản pháp luật Việt Nam (luật, nghị định, thông tư...: thuế, hóa đơn, kế toán, lao động, bảo hiểm, doanh nghiệp, xử phạt...). Hỏi về quy định của nhà nước thì tra ở đây trước, không trả lời bằng trí nhớ, và chỉ tìm trên web khi kho chưa có; quy định riêng của công ty thì dùng công cụ khác. Kết quả là tối đa 8 đoạn gần nghĩa nhất, chưa chắc có câu trả lời: so_hieu, ten, dieu, khoan, tinh_trang, hieu_luc_tu. Có luu_y thì phải theo và nói lại cho người hỏi; văn bản hết hiệu lực chỉ dùng cho thời gian nó còn hiệu lực. bi_cat: đoạn chỉ có phần đầu. kho là ngày cập nhật của kho, nói ra khi có kho_cu hoặc khi người hỏi cần quy định mới nhất. Đoạn nhắc tới điều khác, văn bản khác hoặc chưa đủ ý thì gọi lại với document là số hiệu văn bản, thêm article, clause nếu biết; xem dieu, khoan của đoạn trả về, không có đúng điều đó thì công cụ trả đoạn khác của văn bản. Chỉ kết luận từ các đoạn tìm được và ghi số hiệu, điều, khoản cho từng ý. Câu trả lời phụ thuộc điều kiện (thời điểm, loại hình, mức doanh thu...) mà người hỏi chưa nói thì nêu từng trường hợp. Không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. Việc hệ trọng thì nhắc kiểm tra lại văn bản gốc hoặc hỏi người phụ trách pháp lý, kế toán. query được gửi tới dịch vụ AI bên ngoài để tìm theo nghĩa: không đưa vào đó tên, số điện thoại, công nợ của khách hay nội dung file.",
+   "read_by": [
+    "guide-mapping/private"
+   ]
+  },
+  {
+   "name": "search_law",
+   "description": "Tra kho văn bản pháp luật Việt Nam (luật, nghị định, thông tư...: thuế, hóa đơn, kế toán, lao động, bảo hiểm, doanh nghiệp, xử phạt...). Hỏi về quy định của nhà nước thì tra ở đây trước, không trả lời bằng trí nhớ, và chỉ tìm trên web khi kho chưa có; quy định riêng của công ty thì dùng công cụ khác. Kết quả là tối đa 8 đoạn gần nghĩa nhất, chưa chắc có câu trả lời: so_hieu, ten, dieu, khoan, tinh_trang, hieu_luc_tu. Có luu_y thì phải theo và nói lại cho người hỏi; văn bản hết hiệu lực chỉ dùng cho thời gian nó còn hiệu lực. bi_cat: đoạn chỉ có phần đầu. kho là ngày cập nhật của kho, nói ra khi có kho_cu hoặc khi người hỏi cần quy định mới nhất. Đoạn nhắc tới điều khác, văn bản khác hoặc chưa đủ ý thì gọi lại với document là số hiệu văn bản, thêm article, clause nếu biết; xem dieu, khoan của đoạn trả về, không có đúng điều đó thì công cụ trả đoạn khác của văn bản. Chỉ kết luận từ các đoạn tìm được và ghi số hiệu, điều, khoản cho từng ý. Câu trả lời phụ thuộc điều kiện (thời điểm, loại hình, mức doanh thu...) mà người hỏi chưa nói thì nêu từng trường hợp. Không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. Việc hệ trọng thì nhắc kiểm tra lại văn bản gốc hoặc hỏi người phụ trách pháp lý, kế toán. query được gửi tới dịch vụ AI bên ngoài để tìm theo nghĩa: không đưa vào đó tên, số điện thoại, công nợ của khách hay nội dung file.",
+   "schema": "3c42006caa909d3a",
+   "read_by": [
+    "in-app-chat",
+    "law"
    ]
   },
   {

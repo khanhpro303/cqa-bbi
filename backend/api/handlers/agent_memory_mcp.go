@@ -360,9 +360,9 @@ func jitMemories(ctx context.Context, permissionToken string, p *engine.GroupPer
 		return ""
 	}
 	// app_read counts over every customer, a chart shows numbers already read,
-	// a note or a web page quotes any number: one in them is nobody's code.
+	// a note, a web page or a law quotes any number: one in them is nobody's code.
 	if _, _, ok := p.MemoryOwner(); !ok || agents.IsMemoryTool(tool) || agents.IsSecondBrainTool(tool) || tool == agents.ToolAppRead ||
-		tool == agents.ToolDrawChart || tool == agents.ToolSearchWeb || (tool == agents.ToolSearchDrive && p.AgentTaskID == "") {
+		tool == agents.ToolDrawChart || tool == agents.ToolSearchWeb || tool == agents.ToolSearchLaw || (tool == agents.ToolSearchDrive && p.AgentTaskID == "") {
 		return ""
 	}
 	var fresh []models.AgentMemory
