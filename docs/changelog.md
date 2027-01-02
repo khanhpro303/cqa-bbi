@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 02/01/2027 · Bot nhường nhân viên vừa trả lời tay
+
+- **Trong chat riêng, nhân viên vừa gõ tay thì bot chờ 3 phút 30** cho nhân viên trả lời tiếp. Không ai trả lời thì bot trả lời hết các tin khách vừa gửi, nên không sót khách.
+- **Zalo OA nay cũng dừng bot khi nhân viên trả lời**, cả lúc bot đang soạn. Trước đây chỉ Zalo cá nhân làm được.
+- **Mặc định tắt, bật riêng từng kênh** ở [Cài đặt kênh › Chatbot & Session](/admin/chat-intake#nhuong-nhan-vien), kèm ô chỉnh số phút coi là “vừa trả lời” (mặc định 30).
+- Không đổi: trong nhóm, khách gọi tên bot hoặc xin gặp nhân viên, Internbot, Telegram, Hỏi CQA. Không có quyền mới.
+
 ## 02/01/2027 · Bot đọc đủ tin cũ trước khi trả lời
 
 - **Một mức chung cho chat riêng ở mọi kênh**: 20 tin gần nhất trong 24 giờ, mỗi tin tới 4.000 ký tự. Trước đây Zalo OA cắt còn 1.200 ký tự, Zalo cá nhân còn 500.

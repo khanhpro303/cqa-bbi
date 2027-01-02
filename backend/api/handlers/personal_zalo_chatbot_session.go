@@ -40,6 +40,8 @@ type personalZaloSessionConfig struct {
 	GroupBotNames        string `json:"group_bot_names"`
 	GroupAssistantMode   bool   `json:"group_assistant_mode"`
 	GroupStaffCallOnly   bool   `json:"group_staff_call_only"`
+	// ColleagueQuietMinutes is intake.ColleagueSetting.
+	ColleagueQuietMinutes int `json:"colleague_quiet_minutes"`
 	// KeywordWithText: a 1:1 message that starts with the opening keyword opens
 	// the session and is answered. It follows the tenant's switch and the
 	// sender (package intake).
@@ -60,6 +62,19 @@ type personalZaloTurn struct {
 func (session personalZaloSessionConfig) rules() intake.Rules {
 	return intake.Rules{OpenKeywords: session.SessionKeyword, EndKeywords: session.SessionEndKeyword,
 		KeywordWithText: session.KeywordWithText, KeywordInSession: intake.KeywordRestarts}
+}
+
+// colleague is what a staff member who writes by hand in this 1:1 chat means for
+// the turn. One who answers while the turn waits, or while the bot writes, ends
+// it in the gateway (ZaloAccountPool.handleSelfMessage).
+func (req personalZaloChatbotRequest) colleague(session personalZaloSessionConfig) intake.Colleague {
+	if req.ThreadType != personalZaloThreadUser {
+		return intake.Colleague{}
+	}
+	return intake.Colleague{
+		Minutes: session.ColleagueQuietMinutes, WroteAt: req.ManualReplyAt, LastAt: req.SentAt, Waited: len(req.TurnMessages) > 0,
+		Called: intake.CallsBot(req.Text, session.GroupBotNames) || intake.StartsWith(req.Text, session.SessionKeyword),
+	}
 }
 
 func (session personalZaloSessionConfig) timeoutNoticeOn() bool {

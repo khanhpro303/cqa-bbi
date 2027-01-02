@@ -68,7 +68,7 @@ export default {
   guide_channels_connect_title: 'Connect a chat channel first',
   guide_channels_connect_text: 'Use this button to connect a Facebook Page, Zalo OA, personal Zalo, Instagram or Shopee. Conversations then arrive by themselves. To answer Messenger from here, the owner also saves a Pancake token under Service Quality.',
   guide_channels_view_title: 'Connected channels',
-  guide_channels_view_text: 'Each channel shows when it last synced. If one reports an error, tell an admin.',
+  guide_channels_view_text: 'Each channel shows when it last synced. If one reports an error, tell an admin. If staff often reply by hand on Zalo, turn on Let staff go first in the channel settings so the bot does not cut in.',
   guide_settings_ai_title: 'Save an AI key',
   guide_settings_ai_text: 'Pick a provider, paste its API key and save. AI features need this key to run.',
   guide_settings_sections_title: 'Shared company settings',

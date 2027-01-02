@@ -158,6 +158,28 @@ test('owner notices go 1:1 to one person without a group roster check', async (t
   assert.deepEqual(chatSend.mock.calls[0]?.arguments, [input.caption, '70007', 0]);
 });
 
+test('the echo of a 1:1 order notice does not pass for a staff member typing', async (t) => {
+  configureTestChatbot(t);
+  const receipts = [{ message: { msgId: '7100001' } }, { message: null, attachment: [{ msgId: '7100002' }] }];
+  const sendMessage = t.mock.fn(async () => receipts.shift());
+  const { account, listener, pool, store } = await connectFixture(t, { ownId: '10001', sendMessage });
+  const notice = (deliveryId: string, caption: string) => ({
+    tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '20002', threadType: 'user' as const,
+    deliveryId: deliveryId.repeat(64), caption, digest: '2'.repeat(64),
+  });
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, notice('1', 'Đơn DH900001')), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id,
+    { ...notice('3', 'Đơn DH900002'), image: Buffer.from('ảnh'), filename: 'don.png', width: 1, height: 1 }), 'sent');
+  // By the id of its receipt, and by its words when the echo comes first.
+  await listener.message(selfMessage('7100001', 'Đã sửa chữ'));
+  await listener.message(selfMessage('7100002', { href: 'https://photo.test/don.png', description: '' }, 'chat.photo'));
+  await listener.message(selfMessage('7100003', 'Đơn DH900001'));
+  await listener.message(selfMessage('7100004', { href: 'https://photo.test/don.png', description: 'Đơn DH900002' }, 'chat.photo'));
+  assert.equal(await store.manualChatbotReplyAt(account.id, 'user', '20002'), undefined);
+  await listener.message(selfMessage('7100005', 'Anh chờ em chút nha'));
+  assert.ok(await store.manualChatbotReplyAt(account.id, 'user', '20002'));
+});
+
 test('order notices without an image are sent as plain group text once per delivery id', async (t) => {
   configureTestChatbot(t);
   const chatSend = t.mock.fn(async () => ({ message: { msgId: 90001 }, attachment: [] }));
@@ -1028,6 +1050,67 @@ test('Chatbot collects direct fragments and sends a configured command as its ow
   ]);
   assert.equal(calls.find((call) => call.turn_messages)?.turn_collection_mode, 'chatbot');
   assert.ok(calls.some((call) => call.text === 'dừng tư vấn' && !call.turn_messages));
+});
+
+test('calling the bot by name ends the wait for staff to go first', async (t) => {
+  configureTestChatbot(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date() });
+  const calls: Array<{ turn_messages?: Array<{ text: string }> }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
+    const payload = JSON.parse(String(request.body));
+    calls.push(payload);
+    if (payload.turn_messages) return new Response(null, { status: 204 });
+    return Response.json({ conversation_defer: {
+      mode: 'chatbot', idle_ms: 210_000, max_wait_ms: 420_000, immediate_keywords: ['chào bull'], call_names: ['bull', 'chào bull'],
+    } }, { status: 202 });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001' });
+  const send = (id: string, content: string) => {
+    const event = directMessage(id);
+    event.data.content = content;
+    return listener.message(event);
+  };
+  await send('511', 'Còn size 43 không');
+  t.mock.timers.tick(2_000);
+  await send('512', 'Màu bullet nha');
+  assert.equal(calls.length, 1);
+  await send('513', 'Bull ơi trả lời em với');
+  for (const deadline = performance.now() + 3_000; calls.length < 2 && performance.now() < deadline;) {
+    t.mock.timers.tick(0);
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(calls.find((call) => call.turn_messages)?.turn_messages?.map((member) => member.text), [
+    'Còn size 43 không', 'Màu bullet nha', 'Bull ơi trả lời em với',
+  ]);
+});
+
+test('a message staff answered while CQA looked at it takes no later one down with it', async (t) => {
+  for (const staffFirst of [true, false]) {
+    await t.test(staffFirst ? 'where staff go first' : 'elsewhere the turn waits on as before', async (t) => {
+      configureTestChatbot(t);
+      const calls: string[] = [];
+      let answerByHand = async () => {};
+      t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+        if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
+        const payload = JSON.parse(String(request.body));
+        calls.push(payload.text);
+        if (calls.length > 1) return new Response(null, { status: 204 });
+        await answerByHand();
+        return Response.json({ conversation_defer: {
+          mode: 'chatbot', idle_ms: 20_000, max_wait_ms: 420_000, ...(staffFirst ? { call_names: [] } : {}),
+        } }, { status: 202 });
+      });
+      const { listener, store, account } = await connectFixture(t, { ownId: '10001' });
+      answerByHand = () => listener.message(selfMessage('7200001', 'Dạ còn ạ'));
+      await listener.message(directMessage('521'));
+      assert.deepEqual(Object.keys((await store.getAccount(account.id))?.chatbotTurns ?? {}).length, staffFirst ? 0 : 1);
+      const event = directMessage('522');
+      event.data.content = 'Ship về quận 7 nha';
+      await listener.message(event);
+      assert.equal(calls.includes('Ship về quận 7 nha'), staffFirst);
+    });
+  }
 });
 
 test('a direct text that is too long is a turn of its own and leaves the collected one alone', async (t) => {

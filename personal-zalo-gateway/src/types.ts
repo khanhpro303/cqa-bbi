@@ -163,6 +163,8 @@ export interface GatewayChatbotTurnRecord {
   internbotCollectBy?: string;
   turnCollectionMode?: 'chatbot' | 'internbot';
   turnImmediateKeywords?: string[];
+  // What the bot answers to: saying it ends the wait for staff to go first.
+  turnCallNames?: string[];
   tenantId: string;
   channelId: string;
   accountExternalId: string;

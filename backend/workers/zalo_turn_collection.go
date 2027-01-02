@@ -56,6 +56,15 @@ func zaloTurnCollectionKey(tenantID, channelID, groupID, senderID, sessionID str
 	return "zalo_turn:" + hex.EncodeToString(sum[:])
 }
 
+// zaloTurnCollecting reports whether more of the sender's turn is awaited.
+func zaloTurnCollecting(ctx context.Context, channel models.Channel, groupID, senderID, sessionID string) bool {
+	if db.RedisClient == nil {
+		return false
+	}
+	n, err := db.RedisClient.Exists(ctx, zaloTurnCollectionKey(channel.TenantID, channel.ID, groupID, senderID, sessionID)).Result()
+	return err == nil && n > 0
+}
+
 func newZaloTurnFlushTask(payload zaloTurnFlushPayload) (*asynq.Task, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {

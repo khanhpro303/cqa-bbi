@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -25,6 +26,17 @@ import (
 
 func zaloOAGuestSessionKey(channelID, zaloUserID string) string {
 	return "zalo_oa_guest_session:" + channelID + ":" + zaloUserID
+}
+
+// zaloOAGuestCollected reports whether the payload is a turn collected in the
+// guest session this person still has open. It is answered there, also when they
+// were linked to a customer or to staff while it waited.
+func zaloOAGuestCollected(ctx context.Context, channelID string, payload ZaloWebhookPayload) (bool, error) {
+	if !payload.CollectedTurn || payload.CollectedSessionID == "" || db.RedisClient == nil {
+		return false, nil
+	}
+	sessionID, _, err := readZaloOAGuestSession(ctx, zaloOAGuestSessionKey(channelID, payload.Sender.ID))
+	return sessionID == payload.CollectedSessionID, err
 }
 
 // A session stores the opening event time. A closed session keeps just the
@@ -73,6 +85,9 @@ func handleZaloOAGuestKnowledge(
 	if err != nil {
 		return err
 	}
+	if payload.CollectedTurn && payload.CollectedSessionID != sessionID {
+		return nil // the session it was collected in has ended
+	}
 	rules := meta.sessionRules(false)
 	rules.KeywordInSession, rules.OpensFirst = intake.KeywordIgnored, false
 	decision := intake.Decide(intake.Turn{Text: payload.Message.Text, SessionOpen: sessionID != ""}, rules)
@@ -117,6 +132,8 @@ func handleZaloOAGuestKnowledge(
 		}
 		log.Printf("[intake] guest session %s opened on channel %s: %s", sessionID, channel.ID, decision.Reason)
 	}
+	collecting := false
+	colleague := intake.Speak
 	if decision.Action == intake.Answer {
 		// The session stays open while the bot works on the answer; its
 		// silence starts after that, or after the last try.
@@ -126,7 +143,7 @@ func handleZaloOAGuestKnowledge(
 			return err
 		}
 		defer func() {
-			if turnRunsAgain(ctx, turnErr) {
+			if collecting || turnRunsAgain(ctx, turnErr) || zaloTurnCollecting(ctx, channel, "", payload.Sender.ID, sessionID) {
 				return
 			}
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), zaloSessionReleaseTimeout)
@@ -137,9 +154,29 @@ func handleZaloOAGuestKnowledge(
 		}()
 		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
 		payload.WholeQuotes = meta.IntakeHistory.For(false)
-		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
+		colleague = zaloColleague(ctx, channel, creds, "", meta, payload).Yield()
+		if !payload.CollectedTurn && colleague == intake.Speak && zaloTurnCollecting(ctx, channel, "", payload.Sender.ID, sessionID) {
+			colleague = intake.Wait // the rest of a turn that already waits
+		}
+		if colleague == intake.Speak {
+			describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
+		}
 	}
 	ctx, memTurn, memoryEnabled := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, text)
+	switch colleague {
+	case intake.Wait, intake.Now:
+		if collecting, err = collectZaloTextTurn(ctx, queue, payload, channel.TenantID, channel.ID, "", sessionID,
+			func() time.Duration { return conversationturn.ContinuationWait }, func() bool { return colleague == intake.Now }); err != nil {
+			return fmt.Errorf("collect a guest's Zalo OA turn: %w", err)
+		}
+		if collecting {
+			return nil
+		}
+		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload, false)
+	case intake.Leave:
+		log.Printf("[intake] channel %s stays silent on a guest's message %s: staff answered it", channel.ID, payload.Message.MsgID)
+		return nil
+	}
 	if decision.Action != intake.Answer {
 		message := meta.SessionWelcomeMessage
 		if ending {
@@ -224,7 +261,7 @@ func handleZaloOAGuestKnowledge(
 		turn := agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
 		if memoryEnabled && meta.IntakeHistory.For(false) {
 			var since time.Time
-			turn.History, since = chatmemory.OAHistory(ctx, chatmemory.OAChat{Turn: memTurn, Guest: true, MessageIDs: []string{payload.Message.MsgID}})
+			turn.History, since = chatmemory.OAHistory(ctx, chatmemory.OAChat{Turn: memTurn, Guest: true, MessageIDs: append([]string{payload.Message.MsgID}, payload.CollectedMsgIDs...)})
 			memoryCtx = chatmemory.WithHistorySince(ctx, since)
 		}
 		runner = turn
@@ -323,6 +360,10 @@ func handleZaloOAGuestKnowledge(
 	}
 	if on, err := stillOn(ctx); err != nil || !on {
 		return err
+	}
+	if !wantsHandover && zaloColleague(ctx, channel, creds, "", meta, payload).Answered() {
+		log.Printf("[intake] channel %s keeps its answer to a guest's message %s back: staff answered it", channel.ID, payload.Message.MsgID)
+		return nil
 	}
 	if err := adapter.SendTextMessage(ctx, payload.Sender.ID, reply); errors.Is(err, channels.ErrSendNoLongerAllowed) {
 		return nil

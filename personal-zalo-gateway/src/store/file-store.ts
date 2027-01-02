@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { fitsInternbotTurn, isOversizedChatbotText, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
+import { fitsInternbotTurn, isOversizedChatbotText, mentionsName, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
 import { logger } from '../logger.js';
 import { isAccountOwner } from '../zalo/global-id.js';
 import type {
@@ -461,7 +461,7 @@ export class GatewayStore {
         }
         addInternbotMember(turn, message);
         turn.manuallyAnswered ||= captured.manuallyAnswered;
-        const collectUntil = turn.turnCollectionMode === 'chatbot' && requestsPersonalZaloStaff(message.content) ? now :
+        const collectUntil = endsChatbotCollection(turn, message) ? now :
           Math.min(now + idleMs, Date.parse(turn.internbotCollectBy));
         turn.internbotCollectUntil = new Date(collectUntil).toISOString();
         turn.updatedAt = nowISO();
@@ -482,6 +482,7 @@ export class GatewayStore {
     continuationIdleMs: number,
     mode: 'chatbot' | 'internbot',
     immediateKeywords?: string[],
+    callNames?: string[],
   ): Promise<string | null> {
     return this.updateState((state) => {
       const turns = state.accounts[accountId]?.chatbotTurns;
@@ -492,6 +493,7 @@ export class GatewayStore {
       turn.status = 'collecting';
       turn.turnCollectionMode = mode;
       turn.turnImmediateKeywords = immediateKeywords;
+      turn.turnCallNames = callNames;
       turn.internbotTurnMessages = [turn.message];
       let flush = false;
       for (const [candidateKey, candidate] of Object.entries(turns)) {
@@ -506,7 +508,7 @@ export class GatewayStore {
         addInternbotMember(turn, candidate.message);
         turn.manuallyAnswered ||= candidate.manuallyAnswered;
         delete turns[candidateKey];
-        if (mode === 'chatbot' && requestsPersonalZaloStaff(candidate.message.content)) {
+        if (endsChatbotCollection(turn, candidate.message)) {
           flush = true;
           break;
         }
@@ -940,6 +942,13 @@ function isImmediateTurnMessage(turn: GatewayChatbotTurnRecord, message: Incomin
   if (turn.turnCollectionMode !== 'chatbot') return false;
   return /^\d+$/.test(text) || Boolean(turn.turnImmediateKeywords?.some((keyword) =>
     keyword.trim().normalize('NFC').toLowerCase() === text));
+}
+
+// A message that joins the turn and has it answered now: it asks for a person,
+// or calls the bot that waits for staff to go first.
+function endsChatbotCollection(turn: GatewayChatbotTurnRecord, message: IncomingGatewayMessage): boolean {
+  return turn.turnCollectionMode === 'chatbot' &&
+    (requestsPersonalZaloStaff(message.content) || mentionsName(message.content, turn.turnCallNames));
 }
 
 function nextInternbotCollection(turns?: Record<string, GatewayChatbotTurnRecord>): string | null {

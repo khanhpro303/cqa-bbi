@@ -690,6 +690,17 @@ test('abandons a CQA response above the wire size limit', async (t) => {
   assert.equal(cancelled, true);
 });
 
+test('buildChatbotRequest says when staff last wrote by hand in a 1:1 chat', () => {
+  const now = Date.now();
+  const manualReplyAt = new Date(now - 60_000).toISOString();
+  const answered = { ...account, manualChatbotRepliesAt: { 'user:20002': manualReplyAt, 'group:50005': manualReplyAt } };
+  const read = (record: GatewayAccountRecord, incoming = message(now)) => JSON.parse(buildChatbotRequest(record, incoming, deployment, now)!.body);
+  assert.equal(read(answered).manual_reply_at, manualReplyAt);
+  assert.equal(read(account).manual_reply_at, undefined);
+  assert.equal(read({ ...answered, manualChatbotRepliesAt: { 'user:90009': manualReplyAt } }).manual_reply_at, undefined);
+  assert.equal(read(answered, { ...message(now), threadType: 'group', threadId: '50005' }).manual_reply_at, undefined);
+});
+
 test('buildChatbotRequest sends the thread so far, staff replies included', () => {
   const now = Date.parse('2026-11-26T06:00:00.000Z');
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();

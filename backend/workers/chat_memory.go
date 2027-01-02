@@ -141,6 +141,9 @@ func startZaloOAGuestMemory(ctx context.Context, cfg *config.Config, channel mod
 		return ctx, chatmemory.Turn{}, false
 	}
 	turn := chatMemoryTurn(channel.TenantID, channel.ID, sessionID, payload.Sender.ID, "", "", "", "", nil, false)
+	if payload.CollectedTurn { // its messages were recorded as they came
+		return chatmemory.WithTurn(ctx, turn), turn, true
+	}
 	return startChatMemoryTurn(ctx, turn, payload, text, ""), turn, true
 }
 

@@ -185,23 +185,30 @@ func TestZaloOAOpensByTheSharedRulesMySQL(t *testing.T) {
 	}
 }
 
-// A complaint written after the keyword is recorded as before; where the switch
-// is on it also opens the chat, so the customer hears about it and can go on.
-func TestZaloOAComplaintAfterTheKeywordOpensMySQL(t *testing.T) {
-	f := newOAChat(t, `{"session_keyword":"chào bull"}`)
-	t.Cleanup(func() { f.closeChat(intakeCustomerZalo) })
+// classifies answers the classifier's calls with what label makes of each.
+func (f *oaChat) classifies(t *testing.T, label func(request string) string) {
+	t.Helper()
 	t.Setenv("ENCRYPTION_KEY", f.key)
 	t.Setenv("JWT_SECRET", f.key)
 	t.Setenv("DB_PASSWORD", "test-db-password")
-	label := engine.ZaloProductDefectLabel
-	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"model":"classifier","choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`, label)
+		_, _ = fmt.Fprintf(w, `{"model":"classifier","choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`, label(string(request)))
 	}))
 	t.Cleanup(classifier.Close)
 	f.set(t, ai.ProviderAPIKeySettingKey("openrouter"), "key")
 	f.set(t, ai.ProviderBaseURLSettingKey("openrouter"), classifier.URL+"/v1")
 	f.set(t, engine.AITaskModelSettingPrefix+engine.PromptIntentClassifier, `{"provider":"openrouter","model":"classifier"}`)
+}
+
+// A complaint written after the keyword is recorded as before; where the switch
+// is on it also opens the chat, so the customer hears about it and can go on.
+func TestZaloOAComplaintAfterTheKeywordOpensMySQL(t *testing.T) {
+	f := newOAChat(t, `{"session_keyword":"chào bull"}`)
+	t.Cleanup(func() { f.closeChat(intakeCustomerZalo) })
+	label := engine.ZaloProductDefectLabel
+	f.classifies(t, func(string) string { return label })
 	for _, c := range []struct {
 		mode, text string
 		heard      bool

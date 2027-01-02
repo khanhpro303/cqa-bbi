@@ -27,7 +27,7 @@ export default {
 
   // Moving agents off Langflow (NativeMoveCard)
   ci_title: 'How the bot takes messages',
-  ci_intro: 'One set of rules for Zalo OA and personal Zalo, before an agent reads a message. Turn it on for staff first, and for everyone once it works well. Off brings back the old way from the next message.',
+  ci_intro: 'One set of rules for Zalo OA and personal Zalo, before an agent reads a message. Turn it on for staff first, and for everyone once it works well. Off brings back the old way from the next message. To let staff who just replied by hand go first, turn it on per channel in the chat channel settings.',
   ci_mode_off: 'Off',
   ci_mode_staff: 'Staff',
   ci_mode_all: 'Everyone',

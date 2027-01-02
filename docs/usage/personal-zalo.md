@@ -99,6 +99,8 @@ Owner/admin xử lý các mục chờ trong tab **Duyệt truy cập**. Hãy ki�
 
 Dành cho chế độ Chatbot. Ô **Từ khóa mở session** để trống thì ai đã được duyệt chat nhắn riêng là bot trả lời. Có đặt thì nhân viên và khách đều phải gõ khi phiên đang đóng. Muốn gõ từ khóa và câu hỏi trong cùng một tin, bật [Cách bot nhận tin](/admin/chat-intake).
 
+Nhân viên vừa gõ tay trên Zalo này thì bot có thể chờ họ trả lời tiếp thay vì chen ngang: bật **Nhường nhân viên vừa trả lời tay** trong **Cài đặt kênh chat**, tab **Chatbot & Session**. Xem [cách hoạt động](/admin/chat-intake#nhuong-nhan-vien).
+
 ## Bot đọc ảnh và file người nhắn gửi {#bot-doc-file}
 
 Mục này áp dụng như nhau cho bot trên Zalo OA, Chatbot và Internbot trên Zalo cá nhân. Bot tự đọc file để hiểu người nhắn đang nói về việc gì, không cần trích dẫn tin có file.

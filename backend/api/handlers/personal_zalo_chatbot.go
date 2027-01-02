@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -120,6 +121,9 @@ type personalZaloChatbotRequest struct {
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
 	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
+	// ManualReplyAt is when a staff member last wrote by hand in this 1:1 chat,
+	// on Zalo or on the Tin nhắn page; zero when the gateway knows of none.
+	ManualReplyAt time.Time `json:"manual_reply_at,omitempty"`
 
 	SupportsInternbotCollection bool                        `json:"supports_internbot_collection,omitempty"`
 	SupportsTurnCollection      bool                        `json:"supports_turn_collection,omitempty"`
@@ -686,7 +690,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && len(req.quotedWorks) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) && !personalZaloSavesNoteNow(ctx, req, identity) {
 			var wait time.Duration
-			if !groupStaff && usageAgentType == "public" {
+			if req.colleague(sessionConfig).Yield() == intake.Wait {
+				wait = conversationturn.ContinuationWait
+			} else if !groupStaff && usageAgentType == "public" {
 				wait = personalZaloCollectionWait(ctx, channel, req)
 			} else {
 				continues := personalZaloTurnContinues(req)
@@ -698,12 +704,17 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				wait = conversationturn.Wait(req.Text, continues)
 			}
 			sessionHold.collecting = true
-			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
+			deferral := gin.H{
 				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
 				"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
 				"immediate_keywords": append(strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
 					agents.SaveOrders(ctx, req.TenantID, personalZaloSecondBrain(ctx, req, identity))...),
-			}})
+			}
+			if sessionConfig.ColleagueQuietMinutes > 0 && req.ThreadType == personalZaloThreadUser {
+				// Who calls the bot while it waits has it answer now.
+				deferral["call_names"] = slices.Concat(intake.BotNames(sessionConfig.GroupBotNames), intake.Words(sessionConfig.SessionKeyword))
+			}
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": deferral})
 			return
 		}
 		if usageAgentType == agents.TierPrivate {

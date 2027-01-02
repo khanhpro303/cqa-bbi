@@ -856,6 +856,41 @@ describe('session timeout message', () => {
     await save(dialog)
     expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({ session_timeout_notice: true })
   })
+
+  const quiet = '[data-testid="colleague-quiet"]', minutes = '[data-testid="colleague-quiet-minutes"]'
+
+  it.each(['zalo_oa', 'personal_zalo_import'])('is off until the channel turns it on: %s', async (channelType) => {
+    storedChannel = { ...personal, channel_type: channelType, metadata: '{}' }
+    const dialog = await openSessionTab()
+    expect(dialog.get<HTMLInputElement>(quiet).element.checked).toBe(false)
+    expect(dialog.find(minutes).exists()).toBe(false)
+    await dialog.get(quiet).setValue(true)
+    expect(dialog.get<HTMLInputElement>(minutes).element.value).toBe('30')
+    await save(dialog)
+    expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({ colleague_quiet_minutes: 30 })
+  })
+
+  it('has no place in an Internbot channel, which answers no customer itself', async () => {
+    storedChannel = { ...personal, metadata: JSON.stringify({ chatbot_mode: 'internbot', colleague_quiet_minutes: 15 }) }
+    const dialog = await openSessionTab()
+    expect(dialog.find(quiet).exists()).toBe(false)
+    expect(dialog.find(minutes).exists()).toBe(false)
+  })
+
+  it('keeps the minutes set, takes only whole ones, and turns off with 0', async () => {
+    storedChannel = { ...personal, channel_type: 'zalo_oa', metadata: JSON.stringify({ colleague_quiet_minutes: 15 }) }
+    const dialog = await openSessionTab()
+    expect(dialog.get<HTMLInputElement>(minutes).element.value).toBe('15')
+    for (const wrong of ['0', '1.5', '181', '']) {
+      await dialog.get(minutes).setValue(wrong)
+      await save(dialog)
+      expect(api.put).not.toHaveBeenCalled()
+      expect(dialog.text()).toContain('Enter a whole number from 1 to')
+    }
+    await dialog.get(quiet).setValue(false)
+    await save(dialog)
+    expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({ colleague_quiet_minutes: 0 })
+  })
 })
 
 it('creates an Internbot channel in setup mode before connecting Zalo', async () => {
