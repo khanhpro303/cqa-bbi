@@ -19,7 +19,7 @@ import (
 // closed, without any of the replies the bot waits for.
 func startFor(meta ChannelMetadata, text string, accountMentioned, staffGated, assistant bool) intake.Decision {
 	return intake.Decide(intake.Turn{Group: true, Text: text, Engaged: assistant,
-		Addressed: zaloGroupCallsBot(meta, text, accountMentioned, staffGated)}, meta.sessionRules(true))
+		Addressed: zaloGroupCallsBot(meta, text, accountMentioned, staffGated)}, meta.sessionRules())
 }
 
 func TestZaloSessionStartForStaffCall(t *testing.T) {
@@ -69,8 +69,8 @@ func TestZaloSessionStartForAccountMention(t *testing.T) {
 	}
 }
 
-// oldZaloStart is how the worker decided before package intake, kept to prove
-// that nothing changes while the switch is off.
+// oldZaloStart is how the worker decided before package intake. What it did in a
+// group, and with whom the bot waits for, is still so.
 func oldZaloStart(meta ChannelMetadata, text string, group, accountMentioned, staffGated, assistant, goodbye, mission, notice bool) (opens, welcome bool) {
 	is := func(text, keywords string) bool {
 		for _, kw := range strings.Split(keywords, ";") {
@@ -92,14 +92,13 @@ func oldZaloStart(meta ChannelMetadata, text string, group, accountMentioned, st
 	return false, false
 }
 
-func TestZaloSessionStartIsUnchangedWhileTheSwitchIsOff(t *testing.T) {
+func TestZaloSessionStartChangedOnlyInPrivateChats(t *testing.T) {
 	meta := ChannelMetadata{SessionKeyword: "Chào Bull; Hi Bull", SessionEndKeyword: "Tạm biệt Bull; bye", GroupBotNames: "Bull"}
 	texts := []string{"Chào Bull", "chào bull", "hi bull", "chào bull ơi, còn size L không", "bull ơi còn hàng không",
 		"tạm biệt bull", "bye", "bye nha", "còn size L không", "1", ""}
 	flag := []bool{false, true}
 	for _, keywords := range []string{meta.SessionKeyword, " ; ", "bye; chào bull"} { // one word in both lists
 		meta.SessionKeyword = keywords
-		mode := intake.Off
 		for _, text := range texts {
 			for _, group := range flag {
 				for _, mentioned := range flag {
@@ -115,10 +114,13 @@ func TestZaloSessionStartIsUnchangedWhileTheSwitchIsOff(t *testing.T) {
 									got := intake.Decide(intake.Turn{Group: group, Text: text, Engaged: assistant,
 										Addressed: zaloGroupCallsBot(meta, text, mentioned, gated),
 										Reopen:    func() bool { return mission || (notice && !goodbye) },
-									}, meta.sessionRules(false))
+									}, meta.sessionRules())
+									if !group && !goodbye && (!intake.HasKeyword(keywords) || intake.StartsWith(text, keywords)) {
+										wantOpens = true // no keyword to say, or a question after it
+									}
 									if opens, welcome := got.Action != intake.Silent, got.Action == intake.Welcome; opens != wantOpens || welcome != wantWelcome {
-										t.Fatalf("%q group=%v mentioned=%v gated=%v assistant=%v mission=%v notice=%v (%s): %+v, want opens=%v welcome=%v",
-											text, group, mentioned, gated, assistant, mission, notice, mode, got, wantOpens, wantWelcome)
+										t.Fatalf("%q group=%v mentioned=%v gated=%v assistant=%v mission=%v notice=%v: %+v, want opens=%v welcome=%v",
+											text, group, mentioned, gated, assistant, mission, notice, got, wantOpens, wantWelcome)
 									}
 								}
 							}

@@ -6,7 +6,6 @@ import AIAgents from '../views/AIAgents.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import NativeMoveCard from '../components/ai-agents/NativeMoveCard.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
-import ChatIntakeCard from '../components/ai-agents/ChatIntakeCard.vue'
 import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
@@ -171,23 +170,6 @@ describe('Agents AI page', () => {
     expect(wrapper.find('[data-testid="team-silent-alert-t2"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="team-silent-alert-t1"]').exists()).toBe(false)
     expect(mocks.replace).toHaveBeenCalledWith({ query: { tab: 'teams' } })
-  })
-
-  it('has how the bot takes messages above the channels, for admins to change', async () => {
-    const wrapper = shallowMount(AIAgents, stubs)
-    await flushPromises()
-    expect(wrapper.findComponent(ChatIntakeCard).exists()).toBe(false)
-    ;(wrapper.vm as any).tab = 'channels'
-    await flushPromises()
-    expect(wrapper.getComponent(ChatIntakeCard).props()).toEqual({ tenantId: 'tenant-1', canEdit: true })
-    wrapper.unmount()
-    useAuthStore().tenantPerms = { role: 'member', permissions: { ai_agent_management: 'rw', ai_engines: 'rw' } }
-    const member = shallowMount(AIAgents, stubs)
-    await flushPromises()
-    ;(member.vm as any).tab = 'channels'
-    await flushPromises()
-    expect(member.getComponent(ChatIntakeCard).props('canEdit')).toBe(false)
-    member.unmount()
   })
 
   it('shows the task models tab while the agent switch is off', async () => {

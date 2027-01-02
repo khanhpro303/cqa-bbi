@@ -785,7 +785,7 @@ it.each([
 
 describe('session timeout message', () => {
   const defaults = {
-    session_keyword: 'chào bull', session_end_keyword: 'tạm biệt', session_welcome_message: 'Chào bạn',
+    session_end_keyword: 'tạm biệt', session_welcome_message: 'Chào bạn',
     session_goodbye_message: 'Phiên hỗ trợ đã kết thúc.', session_timeout_minutes: 30, session_timeout_message: 'Nếu bạn không cần mình hỗ trợ gì thêm',
   }
   beforeEach(() => {
@@ -822,18 +822,9 @@ describe('session timeout message', () => {
   it('says what an empty start keyword does on each channel', async () => {
     storedChannel = { ...personal, channel_type: 'zalo_oa', name: 'Zalo OA', metadata: '{}' }
     const hint = async () => (await openSessionTab()).get(field(en.session_keyword)).attributes('hint')
-    expect(await hint()).toBe(`${en.session_keyword_hint} ${en.session_keyword_empty_default}`)
+    expect(await hint()).toBe(`${en.session_keyword_hint} ${en.session_keyword_empty_open}`)
     storedChannel = { ...personal, metadata: '{}' }
     expect(await hint()).toBe(`${en.session_keyword_hint} ${en.session_keyword_empty_personal}`)
-  })
-
-  it('needs no keyword on an OA either once the shared rules are on for everyone', async () => {
-    defaults.session_keyword = ''
-    storedChannel = { ...personal, channel_type: 'zalo_oa', name: 'Zalo OA', metadata: '{}' }
-    const dialog = await openSessionTab()
-    defaults.session_keyword = 'chào bull'
-    expect(dialog.get(field(en.session_keyword)).attributes('hint')).toContain(en.session_keyword_empty_open)
-    expect(dialog.get(field(en.session_keyword)).attributes('placeholder')).toBeUndefined()
   })
 
   it('turns the OA message off without touching other settings', async () => {

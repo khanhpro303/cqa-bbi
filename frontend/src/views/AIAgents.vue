@@ -143,7 +143,6 @@
     />
 
     <!-- Channels -->
-    <ChatIntakeCard v-if="tab === 'channels' && canViewAgentsCore" :tenant-id="tenantId" :can-edit="canSwitch" @notify="showSnack" />
     <v-card v-if="tab === 'channels' && canViewAgentsCore" class="pa-4" data-testid="panel-channels">
       <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('ag_channels_intro') }}</div>
       <v-alert v-if="!settings.enabled && channelRows.length" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_channels_off_note') }}</v-alert>
@@ -247,7 +246,6 @@ import { useAuthStore } from '../stores/auth'
 import { useTestChatStore } from '../stores/testChat'
 import NativeMoveCard from '../components/ai-agents/NativeMoveCard.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
-import ChatIntakeCard from '../components/ai-agents/ChatIntakeCard.vue'
 import AgentDirectory from '../components/ai-agents/AgentDirectory.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamBoard from '../components/ai-agents/TeamBoard.vue'

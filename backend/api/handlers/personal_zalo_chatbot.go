@@ -104,10 +104,6 @@ type personalZaloChatbotRequest struct {
 	// says who is writing reads it. What they sent is fromStaff's to say, in a
 	// group too.
 	staffSender bool
-	// sharedHistory: the agent reads the chat by the rules of every channel
-	// (intake.HistorySetting, personalZaloHistory). Set where the sender is
-	// recognised.
-	sharedHistory bool
 	// quotedWorks are the works that messages of this 1:1 staff turn reply to,
 	// for the Đồng nghiệp agent; quotedWorkMessages are those messages' IDs.
 	quotedWorks        []engine.QuotedWork
@@ -442,8 +438,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 			req.staffSender = identity.AgentType == agents.TierPrivate
-			sessionConfig.KeywordWithText = intake.ParseMode(settings[intake.SessionSetting].ValuePlain).For(req.staffSender)
-			req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(req.staffSender)
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
@@ -492,9 +486,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		groupStaff := groupAccess.Staff
-		if req.ThreadType == personalZaloThreadGroup {
-			req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(groupStaff)
-		}
 		// Staff reporting on the group's work, in an internal group that takes it.
 		if handlePersonalZaloGroupWork(c, ctx, cfg, channel, req, sessionConfig) {
 			return
@@ -584,7 +575,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if canCheckDefect && !deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
 			// A complaint after the keyword opens the chat like any other
 			// question: what the customer adds next needs no keyword.
-			if req.ThreadType == personalZaloThreadUser && sessionConfig.KeywordWithText && intake.HasKeyword(sessionConfig.SessionKeyword) {
+			if req.ThreadType == personalZaloThreadUser && intake.HasKeyword(sessionConfig.SessionKeyword) {
 				if turn, err := planPersonalZaloTurn(ctx, sessionConfig, req, false); err != nil {
 					log.Printf("[personal-zalo] channel %s: cannot open the session of a complaint: %v", channel.ID, err)
 				} else {
@@ -920,9 +911,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			conversation := groupTurn.Conversation
 			if conversation == "" {
 				lines := history.Lines
-				if !req.sharedHistory {
-					lines = internbotConversationLines(ctx, channel, req)
-				} else if _, native := agentPlan.NativeRuntime(); native && history.Turns != nil {
+				if _, native := agentPlan.NativeRuntime(); native && history.Turns != nil {
 					lines = nil // it reads them as its conversation
 				}
 				conversation = personalZaloReplyConversation(req, groupTurn.Staff, personalZaloGroupClassifierHistory(lines), nil)

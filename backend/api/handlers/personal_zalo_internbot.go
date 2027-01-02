@@ -20,7 +20,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
@@ -111,7 +110,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusServiceUnavailable
 	}
 	req.staffSender = staff && req.ThreadType == personalZaloThreadUser
-	req.sharedHistory = intake.ParseMode(settings[intake.HistorySetting].ValuePlain).For(staff)
 	if staff {
 		// Staff replying to a private work alert are noted and acknowledged
 		// here too.
@@ -314,11 +312,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 		defer settle()
-		recent := lines // enough to sort the turn by; the draft reads them whole
-		if req.sharedHistory {
-			recent = history.Lines
-		}
-		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, recent))
+		// The start of each message was enough to sort the turn by; the draft
+		// reads them whole.
+		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotRecent, history.Lines))
 		if !req.SentAt.IsZero() {
 			conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
 		}

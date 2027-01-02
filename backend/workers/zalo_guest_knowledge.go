@@ -88,7 +88,7 @@ func handleZaloOAGuestKnowledge(
 	if payload.CollectedTurn && payload.CollectedSessionID != sessionID {
 		return nil // the session it was collected in has ended
 	}
-	rules := meta.sessionRules(false)
+	rules := meta.sessionRules()
 	rules.KeywordInSession, rules.OpensFirst = intake.KeywordIgnored, false
 	decision := intake.Decide(intake.Turn{Text: payload.Message.Text, SessionOpen: sessionID != ""}, rules)
 	ending := decision.Reason == intake.ReasonEndKeyword
@@ -153,7 +153,7 @@ func handleZaloOAGuestKnowledge(
 			}
 		}()
 		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
-		payload.WholeQuotes = meta.IntakeHistory.For(false)
+		payload.WholeQuotes = true
 		colleague = zaloColleague(ctx, channel, creds, "", meta, payload).Yield()
 		if !payload.CollectedTurn && colleague == intake.Speak && zaloTurnCollecting(ctx, channel, "", payload.Sender.ID, sessionID) {
 			colleague = intake.Wait // the rest of a turn that already waits
@@ -259,7 +259,7 @@ func handleZaloOAGuestKnowledge(
 	memoryCtx := ctx
 	if rt, ok := plan.NativeRuntime(); ok && canAnswer {
 		turn := agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
-		if memoryEnabled && meta.IntakeHistory.For(false) {
+		if memoryEnabled {
 			var since time.Time
 			turn.History, since = chatmemory.OAHistory(ctx, chatmemory.OAChat{Turn: memTurn, Guest: true, MessageIDs: append([]string{payload.Message.MsgID}, payload.CollectedMsgIDs...)})
 			memoryCtx = chatmemory.WithHistorySince(ctx, since)

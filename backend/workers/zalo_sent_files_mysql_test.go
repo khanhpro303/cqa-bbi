@@ -43,7 +43,7 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: oa, CredentialsEncrypted: credentials}).Error; err != nil {
+	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: oa, CredentialsEncrypted: credentials, Metadata: `{"session_keyword":"chào bull"}`}).Error; err != nil {
 		t.Fatal(err)
 	}
 	transport := http.DefaultTransport

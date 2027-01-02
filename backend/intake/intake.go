@@ -70,15 +70,10 @@ const (
 
 // Rules are a channel's settings for the sender of the turn.
 type Rules struct {
-	// OpenKeywords and EndKeywords are separated by ";". Without an opening
-	// keyword a 1:1 chat needs none, unless KeywordRequired keeps it closed.
-	OpenKeywords    string
-	EndKeywords     string
-	KeywordRequired bool
-	// KeywordWithText: in a 1:1 chat, a message that starts with the opening
-	// keyword opens the session and is answered. Off, only the keyword alone
-	// opens it.
-	KeywordWithText  bool
+	// OpenKeywords and EndKeywords are separated by ";". A 1:1 chat opens with
+	// a message that starts with an opening keyword; without one it needs none.
+	OpenKeywords     string
+	EndKeywords      string
 	KeywordInSession KeywordInSession
 	// OpensFirst: a closed chat looks for a way to open before it reads an end
 	// keyword. A word that is in both lists opens it, and a goodbye that tags
@@ -123,9 +118,9 @@ func Decide(t Turn, r Rules) Decision {
 		return Decision{Action: Answer, Reason: ReasonSessionOpen}
 	case t.Group:
 		return Decision{Action: Answer, Opens: true, Reason: ReasonCalled}
-	case !HasKeyword(r.OpenKeywords) && !r.KeywordRequired:
+	case !HasKeyword(r.OpenKeywords):
 		return Decision{Action: Answer, Opens: true, Reason: ReasonNoKeyword}
-	case r.KeywordWithText && t.startsWith(r.OpenKeywords):
+	case t.startsWith(r.OpenKeywords):
 		return Decision{Action: Answer, Opens: true, Reason: ReasonKeywordAndText}
 	case t.reopens():
 		return Decision{Action: Answer, Opens: true, Reason: ReasonExpected}

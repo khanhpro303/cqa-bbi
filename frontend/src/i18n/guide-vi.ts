@@ -77,7 +77,7 @@ export default {
   guide_settings_sections_title: 'Cài đặt chung của công ty',
   guide_settings_sections_text: 'Mỗi mục là một nhóm cài đặt. Bạn chỉ thấy những mục mình được xem.',
   guide_agents_teams_title: 'Bot trả lời khách thế nào',
-  guide_agents_teams_text: 'Mỗi agent là trợ lý AI lo một việc. Agent nằm trong Bộ điều phối của kênh mới trả lời, hiện là trên Zalo. Nhớ bật Agents AI ở đầu trang và công tắc ở dòng Chế độ chatbot của kênh trong Kênh chat. Thẻ Kênh ở đây có mục Cách bot nhận tin, nên bật cho nhân viên trước.',
+  guide_agents_teams_text: 'Mỗi agent là trợ lý AI lo một việc. Agent nằm trong Bộ điều phối của kênh mới trả lời, hiện là trên Zalo. Nhớ bật Agents AI ở đầu trang và công tắc ở dòng Chế độ chatbot của kênh trong Kênh chat.',
   guide_agents_view_title: 'Bot trả lời khách thế nào',
   guide_agents_view_text: 'Mỗi agent là trợ lý AI lo một việc. Agent nằm trong Bộ điều phối của kênh mới trả lời, hiện là trên Zalo.',
   guide_agents_create_title: 'Tạo agent',

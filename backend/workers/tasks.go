@@ -131,8 +131,7 @@ type ZaloWebhookPayload struct {
 	// StaffChat: this is a staff member's own chat with the bot.
 	StaffChat bool `json:"-"`
 	// WholeQuotes: what the message quotes is given whole
-	// (engine.ZaloReply.Whole). Staff in their own chat ask for things to be
-	// done with it; for customers it is part of intake.HistorySetting.
+	// (engine.ZaloReply.Whole), as in every 1:1 chat.
 	WholeQuotes bool `json:"-"`
 	// ComplaintReply: this message is a complaint that was recorded as it came.
 	// What the customer is told waits with it for staff to go first. On a
@@ -221,11 +220,6 @@ type ChannelMetadata struct {
 	// SessionTimeoutNotice turns the idle-timeout message on or off. Unset
 	// means on for Zalo OA (the long-standing behaviour).
 	SessionTimeoutNotice *bool `json:"session_timeout_notice"`
-	// IntakeSession is the tenant's switch for the shared session rules
-	// (package intake), read with each turn.
-	IntakeSession intake.Mode `json:"-"`
-	// IntakeHistory: the same for what the agent reads (intake.HistorySetting).
-	IntakeHistory intake.Mode `json:"-"`
 	// GroupAssistant makes the bot a quiet member of customer groups: no
 	// trigger word, it reads the whole group and answers only when needed.
 	// See group_assistant.go.
@@ -831,7 +825,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// for "off" and drop the message: the turn is retried.
 		tenantSettings, err := readTenantSettings(ctx, matchedChannel.TenantID,
 			agentswitch.SettingKey,
-			intake.SessionSetting, intake.HistorySetting,
 			"ai_engine_langflow_url",
 			"ai_engine_langflow_token",
 			"ai_engine_langflow_flow_id",
@@ -856,13 +849,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			_ = json.Unmarshal([]byte(matchedChannel.Metadata), &meta)
 		}
 
-		// Fallback to global config. An empty opening keyword keeps its default
-		// until the shared session rules are on for everyone; then it means
-		// that a 1:1 chat needs none, as on personal Zalo. Groups keep it: there
-		// it is one more way to call the bot.
-		meta.IntakeSession = intake.ParseMode(tenantSettings[intake.SessionSetting].ValuePlain)
-		meta.IntakeHistory = intake.ParseMode(tenantSettings[intake.HistorySetting].ValuePlain)
-		if meta.SessionKeyword == "" && (meta.IntakeSession != intake.All || groupEvent) {
+		// Fallback to global config. An empty opening keyword means that a 1:1
+		// chat needs none, as on personal Zalo. In a group the default stays one
+		// more way to call the bot.
+		if meta.SessionKeyword == "" && groupEvent {
 			meta.SessionKeyword = cfg.ChatbotSessionKeyword
 		}
 		if meta.SessionEndKeyword == "" {
@@ -1057,7 +1047,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
 		payload.StaffChat = isWhitelisted && !groupEvent
-		payload.WholeQuotes = !groupEvent && (isWhitelisted || meta.IntakeHistory.For(false))
+		payload.WholeQuotes = !groupEvent
 		replyContext := zaloOAReplyContext(payload)
 
 		// sessionKey is the ACTIVATION/base key: it stores the active session UUID
@@ -1764,7 +1754,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// it, opens it here: the customer hears that it was recorded and can
 			// go on.
 			if activeSessionID == "" && matchedGroup.ZaloGroupID == "" &&
-				intake.Decide(intake.Turn{Text: userText}, meta.sessionRules(false)).Action == intake.Answer {
+				intake.Decide(intake.Turn{Text: userText}, meta.sessionRules()).Action == intake.Answer {
 				sessionID, _, err := openZaloSession(ctx, sessionKey, workKey, "", sessionTTL)
 				if err != nil {
 					return err
@@ -2036,7 +2026,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 							agenttask.WroteHere(ctx, zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL) ||
 							answersZaloOANoteDraft(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser)))
 				},
-			}, meta.sessionRules(isWhitelisted))
+			}, meta.sessionRules())
 			closed := decision.Action == intake.Silent
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
@@ -2881,7 +2871,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		var agentHistory []chatmemory.RecentTurn
 		memoryCtx := ctx
-		if nativeTurn && meta.IntakeHistory.For(isWhitelisted) {
+		if nativeTurn {
 			// A collected turn has an ID of its own: its messages come last.
 			chat := chatmemory.OAChat{Turn: memTurn, MessageIDs: append([]string{msgID}, payload.CollectedMsgIDs...)}
 			if matchedGroup.ZaloGroupID != "" && groupAccess.GroupUpdatedMillis > 0 {
@@ -3872,13 +3862,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if nativeTurn {
 			flowIDToUse, flowSource = "", "native:"+agentPlan.Selection.Agent.Key
 			if agentInput.History = agentHistory; agentHistory == nil {
-				// A group's conversation is this sender's thread in it, as for
-				// the classifier.
-				historySender := ""
-				if matchedGroup.ZaloGroupID != "" {
-					historySender = payload.Sender.ID
-				}
-				agentInput.History = chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender, turnTier == agents.TierPrivate)
+				agentInput.History = history() // the shared history cannot be read
 			}
 			// The run may outlast the lock's lease (native.DefaultTurnTimeout).
 			keepLock, lockErr := engine.KeepSessionLock(ctx, lockKey, lockToken)

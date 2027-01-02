@@ -42,10 +42,6 @@ type personalZaloSessionConfig struct {
 	GroupStaffCallOnly   bool   `json:"group_staff_call_only"`
 	// ColleagueQuietMinutes is intake.ColleagueSetting.
 	ColleagueQuietMinutes int `json:"colleague_quiet_minutes"`
-	// KeywordWithText: a 1:1 message that starts with the opening keyword opens
-	// the session and is answered. It follows the tenant's switch and the
-	// sender (package intake).
-	KeywordWithText bool `json:"-"`
 }
 
 type personalZaloTurn struct {
@@ -60,8 +56,7 @@ type personalZaloTurn struct {
 // rules is how this channel opens and closes a chat. The opening keyword alone
 // starts over an open session.
 func (session personalZaloSessionConfig) rules() intake.Rules {
-	return intake.Rules{OpenKeywords: session.SessionKeyword, EndKeywords: session.SessionEndKeyword,
-		KeywordWithText: session.KeywordWithText, KeywordInSession: intake.KeywordRestarts}
+	return intake.Rules{OpenKeywords: session.SessionKeyword, EndKeywords: session.SessionEndKeyword, KeywordInSession: intake.KeywordRestarts}
 }
 
 // colleague is what a staff member who writes by hand in this 1:1 chat means for

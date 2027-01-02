@@ -15,7 +15,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -36,7 +35,6 @@ func newWaitingChat(t *testing.T, metadata string) waitingChat {
 		f.emptyQueue()
 		_ = f.queue.Close()
 	})
-	f.set(t, intake.SessionSetting, "all")
 	return f
 }
 
@@ -318,7 +316,6 @@ func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 			}
 			return "general"
 		}
-		f.set(t, intake.HistorySetting, "all")
 		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
 		recordedOnce := recorded()
 		f.deliver(t, f.message(intakeCustomerZalo, "với lại còn size L không"))

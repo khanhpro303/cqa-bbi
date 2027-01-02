@@ -97,7 +97,7 @@ Owner/admin xử lý các mục chờ trong tab **Duyệt truy cập**. Hãy ki�
 
 ## Từ khóa mở phiên {#tu-khoa-mo-phien}
 
-Dành cho chế độ Chatbot. Ô **Từ khóa mở session** để trống thì ai đã được duyệt chat nhắn riêng là bot trả lời. Có đặt thì nhân viên và khách đều phải gõ khi phiên đang đóng. Muốn gõ từ khóa và câu hỏi trong cùng một tin, bật [Cách bot nhận tin](/admin/chat-intake).
+Dành cho chế độ Chatbot. Ô **Từ khóa mở session** để trống thì ai đã được duyệt chat nhắn riêng là bot trả lời. Có đặt thì nhân viên và khách đều phải gõ khi phiên đang đóng. Gõ từ khóa và câu hỏi trong cùng một tin thì bot trả lời luôn, xem [Cách bot nhận tin](/admin/chat-intake).
 
 Nhân viên vừa gõ tay trên Zalo này thì bot có thể chờ họ trả lời tiếp thay vì chen ngang: bật **Nhường nhân viên vừa trả lời tay** trong **Cài đặt kênh chat**, tab **Chatbot & Session**. Xem [cách hoạt động](/admin/chat-intake#nhuong-nhan-vien).
 

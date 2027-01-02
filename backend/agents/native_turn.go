@@ -91,8 +91,7 @@ func (n NativeTurn) RunFlowWithCustomerUsage(ctx context.Context, sessionID, zal
 	return out, nil
 }
 
-// Transcript limits: about what a Langflow memory component reads back,
-// and what chatmemory.ConversationTurns gives the OA worker.
+// Transcript limits: about what a Langflow memory component reads back.
 const (
 	transcriptPairs    = 10
 	transcriptTurnRune = 1200

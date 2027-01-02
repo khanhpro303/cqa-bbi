@@ -176,7 +176,7 @@
                 {{ $t('personal_zalo_session_hint') }}
               </v-alert>
               <div class="field-pair">
-                <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="sessionKeywordHint" :placeholder="sessionPlaceholder('session_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+                <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="sessionKeywordHint" persistent-hint density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_end_keyword" :label="$t('session_end_keyword')" :hint="$t('session_end_keyword_hint')" :placeholder="sessionPlaceholder('session_end_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_welcome_message" :label="$t('session_welcome')" :hint="$t('session_welcome_hint')" :placeholder="sessionPlaceholder('session_welcome_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
                 <v-text-field v-model="editForm.session_goodbye_message" :label="$t('session_goodbye')" :hint="$t('session_goodbye_hint')" :placeholder="sessionPlaceholder('session_goodbye_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
@@ -426,7 +426,7 @@ const personalSyncIntervalOptions = computed(() => {
 
 // Texts the backend uses when a session field is empty (.env defaults),
 // shown as placeholders so an empty field reads as what is actually sent.
-type SessionDefaults = Partial<Record<'session_keyword' | 'session_end_keyword' | 'session_welcome_message' |
+type SessionDefaults = Partial<Record<'session_end_keyword' | 'session_welcome_message' |
   'session_goodbye_message' | 'session_timeout_message', string> & { session_timeout_minutes: number }>
 const sessionDefaults = ref<SessionDefaults>({})
 let sessionDefaultsTenant = ''
@@ -440,19 +440,17 @@ async function loadSessionDefaults(tenantId: string) {
     sessionDefaultsTenant = ''
   }
 }
-// Personal Zalo has no default opening keyword and greets 1:1 chats by role,
-// so those two .env defaults would be misleading there.
+// Personal Zalo greets 1:1 chats by role, so that .env default would be
+// misleading there.
 function sessionPlaceholder(key: Exclude<keyof SessionDefaults, 'session_timeout_minutes'>): string | undefined {
-  if (editChannelType.value === 'personal_zalo_import' && (key === 'session_keyword' || key === 'session_welcome_message')) return undefined
+  if (editChannelType.value === 'personal_zalo_import' && key === 'session_welcome_message') return undefined
   const value = sessionDefaults.value[key]
   return typeof value === 'string' && value ? value : undefined
 }
 // What an empty opening keyword does, once it is known for this channel.
 const sessionKeywordHint = computed(() => {
-  const empty = editChannelType.value === 'personal_zalo_import' ? 'session_keyword_empty_personal'
-    : sessionDefaults.value.session_keyword === '' ? 'session_keyword_empty_open'
-      : sessionPlaceholder('session_keyword') ? 'session_keyword_empty_default' : ''
-  return empty ? `${t('session_keyword_hint')} ${t(empty)}` : t('session_keyword_hint')
+  const empty = editChannelType.value === 'personal_zalo_import' ? 'session_keyword_empty_personal' : 'session_keyword_empty_open'
+  return `${t('session_keyword_hint')} ${t(empty)}`
 })
 const sessionTimeoutHint = computed(() => {
   const minutes = sessionDefaults.value.session_timeout_minutes

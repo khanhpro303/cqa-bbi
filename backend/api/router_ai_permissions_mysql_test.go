@@ -132,7 +132,7 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 
 	readSettings(map[string]string{"onboarding_dismissed": "true"}, "ai_engine_system_prompt", "ai_api_key_claude", "ai_agent_erp_token_private")
 	for _, path := range []string{"/ai-agents", "/ai-teams", "/settings/ai-prompts", "/settings/ai/tasks",
-		"/settings/ai-agents", "/settings/chat-intake", "/ai-agents/sepay", "/chatbot/health"} {
+		"/settings/ai-agents", "/ai-agents/sepay", "/chatbot/health"} {
 		call(http.MethodGet, path, "", http.StatusForbidden)
 	}
 	call(http.MethodPut, "/settings", `{"key":"chatbot_active","value":"true"}`, http.StatusForbidden)
@@ -186,12 +186,9 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 	call(http.MethodPost, "/ai-agents/test", `{"team_id":"`+salesTeamID+`","message":"fixture","audience":"customer"}`, http.StatusForbidden)
 	call(http.MethodGet, "/settings/ai-prompts", "", http.StatusForbidden)
 	call(http.MethodPut, "/settings/ai-agents", `{"enabled":true}`, http.StatusForbidden)
-	call(http.MethodGet, "/settings/chat-intake", "", http.StatusOK)
-	call(http.MethodPut, "/settings/chat-intake", `{"session":"staff"}`, http.StatusForbidden)
 
 	setGrant("admin", `{"ai_agent_management":"rw","ai_engines":"r"}`)
 	call(http.MethodPut, "/settings/ai-agents", "{}", http.StatusBadRequest)
-	call(http.MethodPut, "/settings/chat-intake", "{}", http.StatusBadRequest)
 
 	setGrant("member", `{"ai_configuration":"rw"}`)
 	readSettings(map[string]string{"ai_api_key_claude": "••••••••"}, "ai_engine_system_prompt", "ai_agent_erp_token_private", "onboarding_dismissed")

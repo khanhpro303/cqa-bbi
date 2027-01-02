@@ -20,7 +20,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -37,7 +36,7 @@ type personalZaloAI struct {
 
 func newPersonalZaloAI(cfg *config.Config) personalZaloAI {
 	keys := append([]string{
-		agentswitch.SettingKey, intake.SessionSetting, intake.HistorySetting,
+		agentswitch.SettingKey,
 		"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token",
 	}, engine.LangflowSettingKeys...)
 	return personalZaloAI{
@@ -104,8 +103,8 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 // recent messages are in the prompt and the session's exchanges are kept by
 // agents.NativeTurn); every other turn runs on the tenant's Langflow flow.
 // An Internbot draft (draft) never reaches the customer, so it is left out
-// of the session's transcript. history, in a 1:1 chat where the shared history
-// is on, is what the agent reads instead of that transcript.
+// of the session's transcript. history, in a 1:1 chat, is what the agent reads
+// instead of that transcript.
 func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity personalZaloERPIdentity, plan agents.Plan, draft bool, history []chatmemory.RecentTurn) engine.FlowRunner {
 	rt, ok := plan.NativeRuntime()
 	if !ok {

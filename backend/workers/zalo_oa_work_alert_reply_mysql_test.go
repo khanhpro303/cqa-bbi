@@ -51,7 +51,7 @@ func newOAWorkAlertChat(t *testing.T) *oaWorkAlertChat {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: chat.oa, CredentialsEncrypted: credentials, Metadata: `{"group_staff_call_only":true}`}).Error; err != nil {
+	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: chat.oa, CredentialsEncrypted: credentials, Metadata: `{"group_staff_call_only":true,"session_keyword":"chào bull"}`}).Error; err != nil {
 		t.Fatal(err)
 	}
 	var staff models.ZaloWhitelist

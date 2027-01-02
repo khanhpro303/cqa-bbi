@@ -18,12 +18,10 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
-	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -408,22 +406,11 @@ func personalZaloDelayedCustomerAllowed(access engine.ZaloGroupAccess) bool {
 }
 
 // GetChannelSessionDefaults returns the session texts a Zalo channel uses
-// when its own field is empty, so the channel dialog can show them. Once the
-// shared session rules are on for everyone, an empty opening keyword stands
-// for none.
+// when its own field is empty, so the channel dialog can show them. An empty
+// opening keyword stands for none.
 func GetChannelSessionDefaults(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		intakeModes, err := readChatIntake(c.Request.Context(), middleware.GetTenantID(c))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "session_defaults_unavailable"})
-			return
-		}
-		keyword := cfg.ChatbotSessionKeyword
-		if intakeModes["session"] == intake.All {
-			keyword = ""
-		}
 		c.JSON(http.StatusOK, gin.H{
-			"session_keyword":         keyword,
 			"session_end_keyword":     cfg.ChatbotSessionEndKeyword,
 			"session_welcome_message": cfg.ChatbotSessionWelcomeMessage,
 			"session_goodbye_message": cfg.ChatbotSessionGoodbyeMessage,

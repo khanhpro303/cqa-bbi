@@ -9,9 +9,8 @@ import (
 func TestDecide(t *testing.T) {
 	yes := func() bool { return true }
 	never := func() bool { t.Error("asked for a pending question it does not need"); return false }
-	rules := Rules{OpenKeywords: "chào bull; hello", EndKeywords: "tạm biệt", KeywordWithText: true}
+	rules := Rules{OpenKeywords: "chào bull; hello", EndKeywords: "tạm biệt"}
 	with := func(change func(*Rules)) Rules { r := rules; change(&r); return r }
-	off := with(func(r *Rules) { r.KeywordWithText = false })
 	empty := with(func(r *Rules) { r.OpenKeywords = " ; " })
 	for _, tt := range []struct {
 		name  string
@@ -22,7 +21,6 @@ func TestDecide(t *testing.T) {
 		{"keyword alone opens with the welcome", Turn{Text: " Chào Bull ", Reopen: never}, rules, Decision{Welcome, true, ReasonOpenKeyword}},
 		{"keyword and a question is answered", Turn{Text: "chào bull, khách KH01 còn nợ bao nhiêu", Reopen: never}, rules, Decision{Answer, true, ReasonKeywordAndText}},
 		{"words after the keyword", Turn{Text: "Chào bull ơi, LS2 còn size L không"}, rules, Decision{Answer, true, ReasonKeywordAndText}},
-		{"keyword and a question, switch off", Turn{Text: "chào bull ơi, LS2 còn size L không"}, off, Decision{Silent, false, ReasonNoSession}},
 		{"keyword in the middle", Turn{Text: "em chào bull"}, rules, Decision{Silent, false, ReasonNoSession}},
 		{"keyword inside a longer word", Turn{Text: "chào bullet"}, rules, Decision{Silent, false, ReasonNoSession}},
 		{"a later message of the turn has it", Turn{Text: "alo\nchào bull, còn size L không", Parts: []string{"alo", "chào bull, còn size L không"}}, rules, Decision{Answer, true, ReasonKeywordAndText}},
@@ -31,7 +29,6 @@ func TestDecide(t *testing.T) {
 		{"keyword and text, open", Turn{Text: "chào bull, còn size L không", SessionOpen: true}, rules, Decision{Answer, false, ReasonSessionOpen}},
 		{"the bot waits for this answer", Turn{Text: "xong rồi", Reopen: yes}, rules, Decision{Answer, true, ReasonExpected}},
 		{"channel without a keyword", Turn{Text: "còn size L không", Reopen: never}, empty, Decision{Answer, true, ReasonNoKeyword}},
-		{"channel without a keyword that still needs one", Turn{Text: "còn size L không"}, with(func(r *Rules) { r.OpenKeywords, r.KeywordRequired = ";", true }), Decision{Silent, false, ReasonNoSession}},
 		{"goodbye", Turn{Text: "tạm biệt", SessionOpen: true}, rules, Decision{Goodbye, false, ReasonEndKeyword}},
 		{"goodbye to a closed chat", Turn{Text: "tạm biệt", Reopen: never}, rules, Decision{Silent, false, ReasonEndKeyword}},
 		{"goodbye to a closed chat without a keyword", Turn{Text: "tạm biệt"}, empty, Decision{Silent, false, ReasonEndKeyword}},
@@ -88,16 +85,5 @@ func TestWords(t *testing.T) {
 	}
 	if HasKeyword(" ; ") || HasKeyword("") || !HasKeyword(";hello") {
 		t.Error("HasKeyword")
-	}
-}
-
-func TestMode(t *testing.T) {
-	for value, want := range map[string][2]bool{ // staff, customer
-		"": {false, false}, "off": {false, false}, "on": {false, false}, "staff": {true, false}, " all ": {true, true},
-	} {
-		mode := ParseMode(value)
-		if got := [2]bool{mode.For(true), mode.For(false)}; got != want {
-			t.Errorf("%q: %v, want %v", value, got, want)
-		}
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
@@ -95,10 +94,6 @@ func TestPersonalZaloHistoryMySQL(t *testing.T) {
 		{MessageID: "106", SenderID: "456", SenderName: "An", Text: "dài " + strings.Repeat("y", 400) + "…", SentAt: ago(50)},
 		{MessageID: "107", SenderID: "456", SenderName: "An", Text: "chưa kịp lưu", SentAt: ago(1)},
 	}
-	if got := readPersonalZaloHistory(t.Context(), channel, req, customer); got.Lines != nil || got.Turns != nil {
-		t.Fatalf("off = %+v", got)
-	}
-	req.sharedHistory = true
 	speakers := func(turns []chatmemory.RecentTurn) (out []string) {
 		for _, turn := range turns {
 			out = append(out, fmt.Sprintf("%s %.14q %d", turn.Speaker, turn.Text, len([]rune(turn.Text))))
@@ -158,8 +153,8 @@ func TestPersonalZaloHistoryMySQL(t *testing.T) {
 	}
 }
 
-// A whole turn: with the switch off the agent reads what it did; with it on,
-// what was said in the session before, staff's own words included, once.
+// A whole turn: the agent reads what was said in the session before, staff's own
+// words included, once.
 func TestPersonalZaloTurnReadsTheSharedHistoryMySQL(t *testing.T) {
 	chat := newIdleChat(t, `{"casual_full_agent_turns":5,"session_timeout_minutes":5}`)
 	chatmemory.SetEnabled(true)
@@ -181,19 +176,12 @@ func TestPersonalZaloTurnReadsTheSharedHistoryMySQL(t *testing.T) {
 	stored.add("503", "", "text", "Chị Lan: còn 3 cái nha", time.Now().Add(-time.Minute))
 	_ = db.RedisClient.Del(context.Background(), chat.key).Err() // the session closes
 
-	if in := said("lấy 2 cái"); len(in.History) != 0 || strings.Contains(in.SystemPrompt+in.Input, "Chị Lan") {
-		t.Fatalf("off, in a new session = %+v", in.History)
-	}
-	if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: req.TenantID, SettingKey: intake.HistorySetting, ValuePlain: "staff"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	_ = db.RedisClient.Del(context.Background(), chat.key).Err()
 	in := said("giao chiều nha")
 	want := []chatmemory.RecentTurn{
 		{Speaker: chatmemory.SenderLabel(true), Text: "kiểm tra giúp anh mã FF901"}, {Speaker: "Bot", Text: "Em kiểm tra rồi ạ."}, {Speaker: "Nhân viên", Text: "Chị Lan: còn 3 cái nha"},
 	}
 	if !slices.Equal(in.History, want) || strings.Contains(in.SystemPrompt+in.Input, "Chị Lan") || strings.Contains(in.SystemPrompt+in.Input, "tin_gan_day") {
-		t.Fatalf("on = %+v\n%s", in.History, in.SystemPrompt)
+		t.Fatalf("read %+v\n%s", in.History, in.SystemPrompt)
 	}
 }
 
@@ -224,12 +212,6 @@ func TestInternbotReadsTheSharedHistoryMySQL(t *testing.T) {
 	stored.add("501", req.SenderID, "text", "kiểm tra giúp anh mã FF901 "+strings.Repeat("x", 900)+" giao quận 7", time.Now().Add(-20*time.Hour))
 	stored.add("502", "", "text", "Em kiểm tra rồi ạ.", time.Now().Add(-19*time.Hour))
 	stored.add("503", "", "text", "Chị Lan: còn 3 cái nha", time.Now().Add(-18*time.Hour))
-	if got := prompt("lấy 2 cái"); strings.Contains(got, "Chị Lan") {
-		t.Fatalf("off: %s", got)
-	}
-	if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: req.TenantID, SettingKey: intake.HistorySetting, ValuePlain: "staff"}).Error; err != nil {
-		t.Fatal(err)
-	}
 	got := prompt("giao chiều nha")
 	for _, want := range []string{"giao quận 7", "Bot: Em kiểm tra rồi ạ.", "Nhân viên An: Chị Lan: còn 3 cái nha"} {
 		if strings.Count(got, want) != 1 {

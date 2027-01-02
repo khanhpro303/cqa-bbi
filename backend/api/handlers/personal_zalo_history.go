@@ -15,10 +15,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
-// What an agent reads of a personal Zalo chat before the turn, where the shared
-// history is on (intake.HistorySetting): the limits and rules are those of
-// chatmemory.History. The gateway sends the newest messages, the start of each;
-// what CQA has stored of the chat gives them whole, and the earlier ones.
+// What an agent reads of a personal Zalo chat before the turn: the limits and
+// rules are those of chatmemory.History. The gateway sends the newest messages,
+// the start of each; what CQA has stored of the chat gives them whole, and the
+// earlier ones.
 type personalZaloHistory struct {
 	// Lines are for an agent that reads the chat in its prompt: a group, whose
 	// people have to be told apart, and an Internbot draft.
@@ -31,12 +31,8 @@ type personalZaloHistory struct {
 	Since time.Time
 }
 
-// readPersonalZaloHistory is empty where the shared history is off.
 func readPersonalZaloHistory(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity) personalZaloHistory {
 	var history personalZaloHistory
-	if !req.sharedHistory {
-		return history
-	}
 	group := req.ThreadType == personalZaloThreadGroup
 	window, messages := internbotRecentWindow, req.RecentMessages
 	span, known := chatmemory.Span{}, false

@@ -329,7 +329,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Errorf("guest turn may only search documents: %+v (%v)", scope, err)
 			}
 			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || input.Tweaks["customer_code"] != nil ||
-				input.Text != gobyQuestion || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
+				strings.TrimPrefix(input.Text, "chào bull, ") != gobyQuestion || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
 				!strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") {
 				t.Error("guest flow did not receive only the public knowledge credential and guest prompt")
 			}
@@ -1116,7 +1116,8 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		customerVerified.Store(false)
 		staffVerified.Store(false)
 		channel.Metadata = `{"session_keyword":"chào bull; bắt đầu","session_end_keyword":"kết thúc","session_welcome_message":"Mời anh/chị đặt câu hỏi","session_goodbye_message":"Hẹn gặp lại"}`
-		send("partial-keyword", "chào bull, tư vấn giúp em", http.StatusNoContent, "", 0)
+		send("keyword-with-question", "chào bull, "+gobyQuestion, http.StatusOK, gobyAnswer, 1)
+		send("close-after-question", "kết thúc", http.StatusOK, "Hẹn gặp lại", 0)
 		send("verify-before-opening", "verify", http.StatusOK, personalZaloInvalidPairingReply, 0)
 		send("open", " CHÀO BULL ", http.StatusOK, "Mời anh/chị đặt câu hỏi", 0)
 		send("follow-up", gobyQuestion, http.StatusOK, gobyAnswer, 1)
