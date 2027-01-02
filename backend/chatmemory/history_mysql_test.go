@@ -87,10 +87,6 @@ func TestOAHistoryMySQL(t *testing.T) {
 	if said(got) != want || since.IsZero() {
 		t.Fatalf("history since %v = %s", since, said(got))
 	}
-	// Before this step the new session knew nothing of it.
-	if old := ConversationTurns(ctx, second.SessionID, current, "chào bull, màu đen nha", "", false); len(old) != 0 {
-		t.Fatalf("the old reader = %s", said(old))
-	}
 	// Earlier messages of the turn itself are in the message, not the history,
 	// and what came after it is a turn of its own.
 	again := customer(second, "giao chiều nha")

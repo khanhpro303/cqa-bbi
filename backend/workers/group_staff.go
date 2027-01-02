@@ -64,12 +64,9 @@ func staffCallOnlyOn(meta ChannelMetadata, zaloGroupID string, isCRMGroup bool, 
 	return role == groupRoleStaff && zaloGroupID != "" && isCRMGroup && strings.TrimSpace(groupCustomerCode) != ""
 }
 
-// sessionRules is how this OA opens and closes a chat for the sender.
-func (meta ChannelMetadata) sessionRules(staff bool) intake.Rules {
-	return intake.Rules{
-		OpenKeywords: meta.SessionKeyword, EndKeywords: meta.SessionEndKeyword,
-		KeywordRequired: meta.IntakeSession != intake.All, KeywordWithText: meta.IntakeSession.For(staff), OpensFirst: true,
-	}
+// sessionRules is how this OA opens and closes a chat.
+func (meta ChannelMetadata) sessionRules() intake.Rules {
+	return intake.Rules{OpenKeywords: meta.SessionKeyword, EndKeywords: meta.SessionEndKeyword, OpensFirst: true}
 }
 
 // zaloGroupCallsBot reports whether a message opens a closed group chat by

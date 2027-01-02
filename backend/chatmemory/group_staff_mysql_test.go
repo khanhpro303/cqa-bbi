@@ -90,7 +90,6 @@ func TestStaffInCustomerGroupAreNotTheCustomerMySQL(t *testing.T) {
 	for name, got := range map[string][]RecentTurn{
 		"with the message ID": RecentTurnsForSender(ctx, session, "s-2", "giữ 10 cái", staff, 0),
 		"by its text":         RecentTurnsForSender(ctx, session, "", "giữ 10 cái", staff, 0),
-		"for the agent":       ConversationTurns(ctx, session, "s-2", "giữ 10 cái", staff, false),
 	} {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: staff's own conversation = %+v", name, got)

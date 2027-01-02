@@ -93,16 +93,12 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	history := readPersonalZaloHistory(ctx, channel, req, identity)
 	memory := personalZaloChatMemory(chatmemory.WithHistorySince(ctx, history.Since), ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
-	lines := history.Lines
-	if !req.sharedHistory {
-		lines = internbotConversationLines(ctx, channel, req)
-	}
 	scope, settle, err := ai.internbotScope(ctx, channel, req, mode)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
 	defer settle()
-	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotStaffRecent, lines))
+	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, engine.PromptPZInternbotStaffRecent, history.Lines))
 	if !req.SentAt.IsZero() {
 		conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
 	}

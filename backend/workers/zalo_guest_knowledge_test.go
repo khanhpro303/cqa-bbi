@@ -23,7 +23,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -627,26 +626,23 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 
 	t.Run("the shared session rules", func(t *testing.T) {
 		before := channel.Metadata
-		settings = append(settings, models.AppSetting{TenantID: tenantID, SettingKey: intake.SessionSetting})
-		defer func() { channel.Metadata, settings = before, settings[:len(settings)-1] }()
+		defer func() { channel.Metadata = before }()
 		for _, tc := range []struct {
-			mode, metadata, text, want string
-			calls                      int
+			metadata, text, want string
+			calls                int
 		}{
-			{"staff", before, "Chào Bull, " + question, "", 0}, // a guest is no staff
-			{"all", before, "Chào Bull, " + question, answer, 1},
-			{"all", before, question, "", 0},
-			{"staff", "{}", question, "", 0}, // the default keyword is still needed
-			{"all", "{}", question, answer, 1},
-			{"all", "{}", "Bye Bull", "", 0},
+			{before, "Chào Bull, " + question, answer, 1},
+			{before, question, "", 0},
+			{"{}", question, answer, 1},
+			{"{}", "Bye Bull", "", 0},
 		} {
 			client.Del(t.Context(), guestKey)
-			settings[len(settings)-1].ValuePlain, channel.Metadata = tc.mode, tc.metadata
+			channel.Metadata = tc.metadata
 			resetResult()
 			send(tc.text, "user_send_text", true)
 			assertResult(tc.text, tc.want, tc.calls)
 			if opened := strings.Contains(client.Get(t.Context(), guestKey).Val(), "-"); opened != (tc.calls > 0) {
-				t.Errorf("%s, %q: session open = %v", tc.mode, tc.text, opened)
+				t.Errorf("%s, %q: session open = %v", tc.metadata, tc.text, opened)
 			}
 			if tc.calls > 0 {
 				<-usageLogs

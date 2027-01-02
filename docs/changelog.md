@@ -1,5 +1,11 @@
 # Lịch sử cập nhật
 
+## 02/01/2027 · Cách bot nhận tin chạy một kiểu ở mọi kênh
+
+- **Bỏ thẻ Cách bot nhận tin** trong Agents AI › Kênh. Hai phần của nó nay luôn chạy cho cả nhân viên và khách: [gõ từ khóa kèm câu hỏi](/admin/chat-intake#tu-khoa-kem-cau-hoi) và [đọc đủ tin cũ](/admin/chat-intake#doc-du-tin-cu). Không còn mức Tắt hay Nhân viên.
+- **Zalo OA để trống từ khóa mở phiên thì không cần từ khóa**, như Zalo cá nhân. Nơi nào chưa chọn **Mọi người** thì app điền sẵn từ khóa mặc định vào các OA còn để trống, nên bot không tự trả lời người lạ.
+- Không đổi: [Nhường nhân viên vừa trả lời tay](/admin/chat-intake#nhuong-nhan-vien) vẫn bật riêng từng kênh, cách bot chạy trong nhóm, hồ sơ khách và tóm tắt phiên. Không có quyền mới.
+
 ## 02/01/2027 · Bot nhường nhân viên vừa trả lời tay
 
 - **Trong chat riêng, nhân viên vừa gõ tay thì bot chờ 3 phút 30** cho nhân viên trả lời tiếp. Không ai trả lời thì bot trả lời hết các tin khách vừa gửi, nên không sót khách.

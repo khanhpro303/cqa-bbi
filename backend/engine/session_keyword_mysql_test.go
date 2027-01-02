@@ -77,7 +77,7 @@ func TestFillZaloOAOpeningKeywordsMySQL(t *testing.T) {
 	previous := db.DB
 	db.DB = conn
 	t.Cleanup(func() { db.DB = previous; closed(conn) })
-	if err := conn.AutoMigrate(&models.Channel{}, &models.DataMigration{}); err != nil {
+	if err := conn.AutoMigrate(&models.Channel{}, &models.DataMigration{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(kind, metadata string) string {
@@ -116,5 +116,28 @@ func TestFillZaloOAOpeningKeywordsMySQL(t *testing.T) {
 	}
 	if err := FillZaloOAOpeningKeywords(t.Context(), "alo bull"); err != nil || strings.Contains(metadata(empty), "alo") {
 		t.Fatalf("ran twice: %s, %v", metadata(empty), err)
+	}
+	// Cleared while the switch kept the default in force: it is written once
+	// more, except where the switch let everyone in without a keyword.
+	meant, kept := create("zalo_oa", `{}`), create("zalo_oa", `{}`)
+	for id, mode := range map[string]string{meant: "all", kept: "staff"} {
+		var channel models.Channel
+		if err := conn.Take(&channel, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: channel.TenantID, SettingKey: openingKeywordSwitch, ValuePlain: mode}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conn.Delete(&models.DataMigration{}, "`key` = ?", openingKeywordSwitchMigrationKey).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := FillZaloOAOpeningKeywords(t.Context(), "alo bull"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{empty: true, kept: true, meant: false, set: false, personal: false} {
+		if got := strings.Contains(metadata(id), `"alo bull"`); got != want {
+			t.Errorf("with the switch gone: %s", metadata(id))
+		}
 	}
 }

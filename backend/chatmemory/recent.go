@@ -18,11 +18,6 @@ const (
 	recentTurnChars     = 400
 	recentTurnsMaxChars = 2000
 	recentTurnsTimeout  = 2 * time.Second
-	// The conversation a model answering the chat reads (ConversationTurns):
-	// enough for a product or order thread a few exchanges deep.
-	conversationTurns         = 20
-	conversationTurnChars     = 1200
-	conversationTurnsMaxChars = 10000
 	// recentClockSlack widens the sent_at range below the session start:
 	// customer rows carry Zalo's clock, bot rows ours.
 	recentClockSlack = 5 * time.Minute
@@ -82,15 +77,6 @@ type recentRow struct {
 // staff: the 1:1 chat is of staff with the bot (SenderLabel).
 func RecentTurns(ctx context.Context, sessionID, currentMsgID, currentText string, staff bool, limit int) []RecentTurn {
 	return recentTurns(ctx, sessionID, currentMsgID, currentText, "", SenderLabel(staff), classifierLimits(limit))
-}
-
-// ConversationTurns is RecentTurns sized for a model that answers the chat
-// itself (the native agent runtime keeps no memory of its own): more and
-// longer turns than the classifier excerpt. A non-empty senderID limits a
-// shared group session as RecentTurnsForSender does.
-func ConversationTurns(ctx context.Context, sessionID, currentMsgID, currentText, senderID string, staff bool) []RecentTurn {
-	return recentTurns(ctx, sessionID, currentMsgID, currentText, senderID, SenderLabel(staff),
-		turnLimits{count: conversationTurns, perTurn: conversationTurnChars, total: conversationTurnsMaxChars})
 }
 
 // turnLimits bound an excerpt: turns, characters per turn, characters in all.

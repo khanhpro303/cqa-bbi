@@ -205,8 +205,8 @@ func TestPersonalZaloConfiguredSessions(t *testing.T) {
 	}
 }
 
-// oldPersonalZaloPlan is how the 1:1 chat decided before package intake, kept
-// to prove that nothing changes while the switch is off.
+// oldPersonalZaloPlan is how the 1:1 chat decided before package intake. Only a
+// question after the keyword is taken otherwise now.
 func oldPersonalZaloPlan(text string, open, keywordSet, expected bool) (reply string, runs bool) {
 	is := func(keyword string) bool { return strings.EqualFold(strings.TrimSpace(text), keyword) }
 	switch {
@@ -221,7 +221,7 @@ func oldPersonalZaloPlan(text string, open, keywordSet, expected bool) (reply st
 	return "", open || !keywordSet || expected
 }
 
-func TestPersonalZaloSessionFollowsTheSwitch(t *testing.T) {
+func TestPersonalZaloSessionOpensWithAQuestion(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
 		t.Skip("TEST_REDIS_ADDR not set")
@@ -238,32 +238,30 @@ func TestPersonalZaloSessionFollowsTheSwitch(t *testing.T) {
 		for _, open := range flag {
 			for _, keywordSet := range flag {
 				for _, expected := range flag {
-					for _, on := range flag {
-						session := personalZaloSessionConfig{Managed: true, SessionEndKeyword: "tạm biệt", SessionWelcomeMessage: "xin chào",
-							SessionGoodbyeMessage: "hẹn gặp lại", SessionTimeoutMinutes: 7, KeywordWithText: on}
-						if keywordSet {
-							session.SessionKeyword = "chào bot"
-						}
-						client.Del(t.Context(), key)
-						if open {
-							client.Set(t.Context(), key, "before", time.Minute)
-						}
-						req.Text = text
-						turn, err := planPersonalZaloTurnFor(t.Context(), session, req, false, func() bool { return expected })
-						if err != nil {
-							t.Fatal(err)
-						}
-						reply, runs := oldPersonalZaloPlan(text, open, keywordSet, expected)
-						if on && keywordSet && strings.HasPrefix(text, "chào bot ơi") {
-							runs = true
-						}
-						if turn.Reply != reply || turn.RunFlow != runs {
-							t.Fatalf("%q open=%v keyword=%v expected=%v on=%v: %+v, want reply %q, runs %v", text, open, keywordSet, expected, on, turn, reply, runs)
-						}
-						now := client.Get(t.Context(), key).Val()
-						if wantOpen := runs || reply == "xin chào"; (now != "") != wantOpen || (runs && open && now != "before") || (now != turn.SessionID) {
-							t.Fatalf("%q open=%v keyword=%v expected=%v on=%v: session %q, turn %+v", text, open, keywordSet, expected, on, now, turn)
-						}
+					session := personalZaloSessionConfig{Managed: true, SessionEndKeyword: "tạm biệt", SessionWelcomeMessage: "xin chào",
+						SessionGoodbyeMessage: "hẹn gặp lại", SessionTimeoutMinutes: 7}
+					if keywordSet {
+						session.SessionKeyword = "chào bot"
+					}
+					client.Del(t.Context(), key)
+					if open {
+						client.Set(t.Context(), key, "before", time.Minute)
+					}
+					req.Text = text
+					turn, err := planPersonalZaloTurnFor(t.Context(), session, req, false, func() bool { return expected })
+					if err != nil {
+						t.Fatal(err)
+					}
+					reply, runs := oldPersonalZaloPlan(text, open, keywordSet, expected)
+					if keywordSet && strings.HasPrefix(text, "chào bot ơi") {
+						runs = true
+					}
+					if turn.Reply != reply || turn.RunFlow != runs {
+						t.Fatalf("%q open=%v keyword=%v expected=%v: %+v, want reply %q, runs %v", text, open, keywordSet, expected, turn, reply, runs)
+					}
+					now := client.Get(t.Context(), key).Val()
+					if wantOpen := runs || reply == "xin chào"; (now != "") != wantOpen || (runs && open && now != "before") || (now != turn.SessionID) {
+						t.Fatalf("%q open=%v keyword=%v expected=%v: session %q, turn %+v", text, open, keywordSet, expected, now, turn)
 					}
 				}
 			}
@@ -271,7 +269,7 @@ func TestPersonalZaloSessionFollowsTheSwitch(t *testing.T) {
 	}
 	// A turn collected from several messages opens when any of them does.
 	client.Del(t.Context(), key)
-	session := personalZaloSessionConfig{Managed: true, SessionKeyword: "chào bot", SessionTimeoutMinutes: 7, KeywordWithText: true}
+	session := personalZaloSessionConfig{Managed: true, SessionKeyword: "chào bot", SessionTimeoutMinutes: 7}
 	req.Text = "alo\nchào bot ơi, còn size L không"
 	req.InternbotTurnMessages = []personalZaloRecentMessage{{Text: "alo"}, {Text: "chào bot ơi, còn size L không"}}
 	if turn, err := planPersonalZaloTurn(t.Context(), session, req, false); err != nil || !turn.RunFlow {

@@ -68,7 +68,6 @@ func (ai personalZaloAI) answerPersonalZaloLongText(c *gin.Context, ctx context.
 		if err != nil {
 			return fail("session", err)
 		}
-		session.KeywordWithText = intake.ParseMode(settings[intake.SessionSetting].ValuePlain).For(true)
 		defer ai.holdPersonalZaloSession(ctx, session, req, personalZaloLongTextHolder, true).release(ctx)
 		// A colleague may write to this account without the bot: it stays out of
 		// a chat that nobody opened, as with any other message.
