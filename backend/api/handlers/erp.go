@@ -339,7 +339,7 @@ func ERPQuery(c *gin.Context) {
 				log.Printf("[erp_query] exact web-name search error: %v", err)
 				c.JSON(http.StatusInternalServerError, gin.H{
 					"error":   "product_cache_error",
-					"message": fmt.Sprintf("Không thể lấy dữ liệu sản phẩm từ cache: %s", err.Error()),
+					"message": "Chưa đọc được dữ liệu sản phẩm lúc này. Vui lòng thử lại sau.",
 				})
 				writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, search, http.StatusInternalServerError, 0, c.ClientIP())
 				return
@@ -709,7 +709,7 @@ func ERPQuery(c *gin.Context) {
 			log.Printf("[erp_query] variant attribute search error: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"error":   "variant_cache_error",
-				"message": fmt.Sprintf("Không thể tra cứu variant từ cache: %s", err.Error()),
+				"message": "Chưa tra được phiên bản sản phẩm lúc này. Vui lòng thử lại sau.",
 			})
 			writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, req.Search, http.StatusInternalServerError, 0, c.ClientIP())
 			return
@@ -3645,7 +3645,8 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		log.Printf("[erp_query_error] tenant=%s resource=%s search=%s error=%v", tenantID, resource, search, err)
 		message := "Chưa thể tra đơn hàng từ Cloudify ERP. Vui lòng thử lại sau."
 		if resource != "orders" {
-			message = fmt.Sprintf("Không thể lấy dữ liệu từ Cloudify ERP: %s", err.Error())
+			// The error itself is in the log: the bot may repeat what it reads.
+			message = "Chưa thể lấy dữ liệu từ Cloudify ERP. Vui lòng thử lại sau."
 		}
 		c.JSON(http.StatusBadGateway, gin.H{
 			"error":   "erp_upstream_error",

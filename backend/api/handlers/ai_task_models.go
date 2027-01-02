@@ -100,9 +100,21 @@ func SaveAITaskModels(c *gin.Context) {
 		}
 	}
 
+	var replaced []engine.AITaskModel
 	err = database.Transaction(func(tx *gorm.DB) error {
+		replaced = nil
 		for _, task := range tasks {
 			key := engine.AITaskModelSettingPrefix + task.Key
+			var saved []models.AppSetting
+			if err := tx.Where("tenant_id = ? AND setting_key = ?", tenantID, key).Find(&saved).Error; err != nil {
+				return err
+			}
+			old, _ := engine.ParseAITaskModelSetting(getSettingValue(saved, key, ""))
+			for _, model := range append(old.Fallbacks, old.AITaskModel) {
+				if model != task.AITaskModel && !slices.Contains(task.Fallbacks, model) {
+					replaced = append(replaced, model)
+				}
+			}
 			if task.Provider == "" && len(task.Fallbacks) == 0 {
 				if err := tx.Where("tenant_id = ? AND setting_key = ?", tenantID, key).Delete(&models.AppSetting{}).Error; err != nil {
 					return err
@@ -130,15 +142,33 @@ func SaveAITaskModels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_ai_task_models_failed"})
 		return
 	}
+	for _, model := range replaced {
+		engine.ForgetAIModelFailures(c.Request.Context(), tenantID, model)
+	}
 	for _, task := range tasks {
 		detail := "Dùng cấu hình AI chung"
 		if task.Provider != "" {
 			detail = task.Provider + "/" + task.Model
 		}
+		if task.Key == engine.AITaskAgentReply {
+			detail = "Agent không có model dự phòng"
+			if len(task.Fallbacks) > 0 {
+				detail = "Model dự phòng của agent: " + aiModelNames(task.Fallbacks)
+			}
+		}
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "ai.task_model_changed", "settings",
 			task.Key, detail, "", c.ClientIP())
 	}
 	ListAITaskModels(c)
+}
+
+// aiModelNames writes models as "provider/model, provider/model".
+func aiModelNames(models []engine.AITaskModel) string {
+	names := make([]string, len(models))
+	for i, model := range models {
+		names[i] = model.Provider + "/" + model.Model
+	}
+	return strings.Join(names, ", ")
 }
 
 func validateAITaskModelChanges(changes []engine.AITaskModelSetting) ([]engine.AITaskModelSetting, string, error) {
@@ -156,6 +186,9 @@ func validateAITaskModelChanges(changes []engine.AITaskModelSetting) ([]engine.A
 		if err != nil {
 			return nil, change.Key, err
 		}
+		if value.Key == engine.AITaskAgentReply && value.Provider != "" {
+			return nil, change.Key, errors.New("model chính của agent chọn trong từng agent, ở đây chỉ chọn model dự phòng")
+		}
 		changes[i] = value
 	}
 	slices.SortFunc(changes, func(a, b engine.AITaskModelSetting) int { return strings.Compare(a.Key, b.Key) })
@@ -165,7 +198,8 @@ func validateAITaskModelChanges(changes []engine.AITaskModelSetting) ([]engine.A
 func validateEffectiveAITaskProviders(tasks []engine.AITaskModelSetting, defaultProvider string) (string, error) {
 	defaultProvider = strings.ToLower(strings.TrimSpace(defaultProvider))
 	for _, task := range tasks {
-		if task.Provider != "" {
+		// Agents have their own models, whatever the default is.
+		if task.Provider != "" || task.Key == engine.AITaskAgentReply {
 			continue
 		}
 		for _, fallback := range task.Fallbacks {

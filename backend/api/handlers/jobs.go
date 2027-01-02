@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/sepay"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -253,6 +255,18 @@ func GetJob(c *gin.Context) {
 	c.JSON(http.StatusOK, job)
 }
 
+// jobManagedElsewhere says on which page a job of one of these types is set
+// up and run when that is not the jobs page, "" when it is.
+func jobManagedElsewhere(types ...string) string {
+	switch {
+	case slices.ContainsFunc(types, isPromotionJob):
+		return promotionJobManagedMessage
+	case slices.Contains(types, worksuggest.JobType): // who may set it up is not who may edit jobs
+		return "Quản lý tác vụ này ở Đề xuất hôm nay trong Hỏi CQA."
+	}
+	return ""
+}
+
 // allowedJobUpdateFields is a whitelist of fields that can be updated via the UpdateJob API.
 var allowedJobUpdateFields = map[string]bool{
 	"name": true, "description": true, "type": true, "status": true,
@@ -279,8 +293,8 @@ func UpdateJob(c *gin.Context) {
 		return
 	}
 	requestedType, _ := raw["type"].(string)
-	if isPromotionJob(job.JobType) || isPromotionJob(requestedType) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+	if why := jobManagedElsewhere(job.JobType, requestedType); why != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": why})
 		return
 	}
 	if job.JobType == productGroupingJobType {
@@ -445,8 +459,8 @@ func DeleteJob(c *gin.Context) {
 		return
 	}
 
-	if isPromotionJob(job.JobType) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+	if why := jobManagedElsewhere(job.JobType); why != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": why})
 		return
 	}
 	if job.JobType == productGroupingJobType {
@@ -585,8 +599,8 @@ func TestRunJob(c *gin.Context) {
 	if job.JobType == "chatbot_toggle" && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
 		return
 	}
-	if isPromotionJob(job.JobType) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+	if why := jobManagedElsewhere(job.JobType); why != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": why})
 		return
 	}
 	if job.JobType == productGroupingJobType {
@@ -650,8 +664,8 @@ func TriggerJob(c *gin.Context) {
 	if job.JobType == "chatbot_toggle" && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
 		return
 	}
-	if isPromotionJob(job.JobType) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+	if why := jobManagedElsewhere(job.JobType); why != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": why})
 		return
 	}
 	if job.JobType == productGroupingJobType {

@@ -159,17 +159,17 @@ func TestAIFailureGateWithoutRedis(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 1; i < aiFailureThreshold; i++ {
-		if _, ok := aiFailureGate(ctx, "side", false); ok {
+		if _, ok := aiFailureGate(ctx, "side", false, aiFailureWindow); ok {
 			t.Fatalf("failure %d alerted before the threshold", i)
 		}
 	}
-	if n, ok := aiFailureGate(ctx, "side", false); !ok || n != aiFailureThreshold {
+	if n, ok := aiFailureGate(ctx, "side", false, aiFailureWindow); !ok || n != aiFailureThreshold {
 		t.Fatalf("threshold failure: n=%d ok=%v", n, ok)
 	}
-	if _, ok := aiFailureGate(ctx, "side", true); ok {
+	if _, ok := aiFailureGate(ctx, "side", true, aiFailureWindow); ok {
 		t.Fatal("alerted twice within the window")
 	}
-	if n, ok := aiFailureGate(ctx, "bot", true); !ok || n != 1 {
+	if n, ok := aiFailureGate(ctx, "bot", true, aiFailureWindow); !ok || n != 1 {
 		t.Fatalf("urgent failure of another task: n=%d ok=%v", n, ok)
 	}
 }
@@ -185,21 +185,21 @@ func TestAIFailureGateRedis(t *testing.T) {
 	})
 	ctx := context.Background()
 	for i := 1; i < aiFailureThreshold; i++ {
-		if _, ok := aiFailureGate(ctx, key, false); ok {
+		if _, ok := aiFailureGate(ctx, key, false, aiFailureWindow); ok {
 			t.Fatalf("failure %d alerted before the threshold", i)
 		}
 	}
-	if n, ok := aiFailureGate(ctx, key, false); !ok || n != aiFailureThreshold {
+	if n, ok := aiFailureGate(ctx, key, false, aiFailureWindow); !ok || n != aiFailureThreshold {
 		t.Fatalf("threshold failure: n=%d ok=%v", n, ok)
 	}
 	for i := 0; i < 2; i++ {
-		if _, ok := aiFailureGate(ctx, key, true); ok {
+		if _, ok := aiFailureGate(ctx, key, true, aiFailureWindow); ok {
 			t.Fatal("alerted twice within the window")
 		}
 	}
 	// The window ends: the next failure reports the ones held back.
 	client.Del(ctx, "ai_failure:gate:"+key)
-	if n, ok := aiFailureGate(ctx, key, true); !ok || n != 3 {
+	if n, ok := aiFailureGate(ctx, key, true, aiFailureWindow); !ok || n != 3 {
 		t.Fatalf("after the window: n=%d ok=%v; want the 2 held back plus this one", n, ok)
 	}
 	if ttl := client.TTL(ctx, "ai_failure:gate:"+key).Val(); ttl <= 0 || ttl > aiFailureWindow {

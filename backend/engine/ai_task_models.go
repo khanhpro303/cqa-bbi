@@ -23,6 +23,8 @@ const (
 	// work, complaints, in-app chats and agent runs, each with its own prompt.
 	AITaskNaming             = "item_naming"
 	AITaskModelSettingPrefix = "ai_task_model_"
+	// AITaskAgentReply holds only backup models: each agent has its own model.
+	AITaskAgentReply = "agent_reply"
 )
 
 type AITaskModel struct {
@@ -45,6 +47,7 @@ type AITaskModelOption struct {
 
 func AITaskModelOptions() []AITaskModelOption {
 	return []AITaskModelOption{
+		{AITaskModelSetting{Key: AITaskAgentReply}, "Agent trả lời: model dự phòng", "Chatbot", "agent"},
 		{AITaskModelSetting{Key: AITaskQC}, "Chấm điểm chất lượng CSKH", "Phân tích", "text"},
 		{AITaskModelSetting{Key: AITaskClassification}, "Phân loại hội thoại và Messenger Insights", "Phân tích", "text"},
 		{AITaskModelSetting{Key: AITaskProductGrouping}, "Gom nhóm tên sản phẩm", "Phân tích", "text"},
@@ -57,6 +60,8 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptPZInternbotWork}, "Internbot nối tiếp đầu việc", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptInternalWork}, "Zalo phân loại và phân công việc nội bộ", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptInternalWorkStream}, "Xếp việc nội bộ vào luồng", "Chatbot", "text"},
+		{AITaskModelSetting{Key: PromptWorkSuggestions}, "Đề xuất hôm nay: đọc nhóm nội bộ", "Phân tích", "text"},
+		{AITaskModelSetting{Key: PromptWorkSuggestionMatch}, "Đề xuất hôm nay: đối chiếu việc đang mở", "Phân tích", "text"},
 		{AITaskModelSetting{Key: PromptAgentRouter}, "Bộ điều phối chọn agent", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptAgentGuideToolMapper}, "Agents: AI gắn công cụ cho hướng dẫn", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptAgentRunReview}, "Agents: AI soát phiên agent", "Chatbot", "text"},

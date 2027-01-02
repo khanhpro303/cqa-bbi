@@ -196,6 +196,14 @@ jobs:
           go test -p 1 ./appchat -count=1
           go test -p 1 ./api/handlers -run 'TestAppChat' -count=1
           go test -p 1 ./engine -run 'TestMigrateNamingModelMySQL' -count=1
+      - name: Verify what the AI suggests from internal groups against MySQL and Redis
+        working-directory: backend
+        env:
+          TEST_REDIS_ADDR: 127.0.0.1:6379
+          CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
+        run: |
+          go test -p 1 ./worksuggest -count=1
+          go test -p 1 ./api/handlers -run 'TestWorkSuggestion' -count=1
       - name: Verify the bot's reading of the app against MySQL and Redis
         working-directory: backend
         env:

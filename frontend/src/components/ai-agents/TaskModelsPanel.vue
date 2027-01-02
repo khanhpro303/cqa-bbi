@@ -185,8 +185,8 @@
               <v-col cols="12" md="3" class="mb-2 mb-md-0">
                 <div class="text-body-2 font-weight-medium">{{ task.label }}</div>
                 <div class="d-flex align-center flex-wrap ga-1 mt-1">
-                  <span class="text-caption text-medium-emphasis">{{ task.capability === 'vision' ? $t('tm_cap_vision') : $t('tm_cap_text') }}</span>
-                  <v-chip v-if="!task.provider" size="x-small" color="primary" variant="tonal">{{ $t('tm_inherits') }}</v-chip>
+                  <span class="text-caption text-medium-emphasis">{{ $t(task.capability === 'agent' ? 'tm_cap_agent' : task.capability === 'vision' ? 'tm_cap_vision' : 'tm_cap_text') }}</span>
+                  <v-chip v-if="!task.provider && task.capability !== 'agent'" size="x-small" color="primary" variant="tonal">{{ $t('tm_inherits') }}</v-chip>
                   <v-chip v-if="isTaskChanged(task)" size="x-small" color="warning" variant="tonal">{{ $t('tm_unsaved') }}</v-chip>
                 </div>
               </v-col>
@@ -223,7 +223,7 @@
                       variant="outlined"
                       density="compact"
                       hide-details="auto"
-                      :disabled="!canEdit || savingTaskSettings"
+                      :disabled="!canEdit || savingTaskSettings || (priorityIndex === 0 && task.capability === 'agent')"
                       @update:model-value="selectPriorityProvider(task, priorityIndex, $event)"
                     >
                       <template #selection="{ item }">
@@ -250,7 +250,7 @@
                       :return-object="false"
                       :loading="isCatalogLoading(choice.provider)"
                       :disabled="!canEdit || !choice.provider || savingTaskSettings"
-                      :placeholder="choice.provider ? $t('tm_model_placeholder') : defaultSettingsError ? $t('tm_use_default') : defaultLabel"
+                      :placeholder="choice.provider ? $t('tm_model_placeholder') : task.capability === 'agent' ? '' : defaultSettingsError ? $t('tm_use_default') : defaultLabel"
                       :hint="priorityModelHint(choice.provider, task.capability)"
                       :error="!!choice.provider && !choice.model.trim()"
                       variant="outlined"
@@ -397,7 +397,8 @@ type TaskAISetting = {
   key: string
   label: string
   group: string
-  capability: 'text' | 'vision'
+  /** 'agent': the backups of the agents, whose own models are set in the agent editor. */
+  capability: 'text' | 'vision' | 'agent'
   provider: AIProvider | ''
   model: string
   fallbacks: TaskModelChoice[]
@@ -561,9 +562,13 @@ function isTaskMissingModel(task: TaskAISetting) {
   return taskPriorityEntries(task).some(choice => !!choice.provider && !choice.model.trim())
 }
 
+/** The provider a task runs on without one of its own. Agents each have theirs. */
+function inheritedProvider(task: TaskAISetting): AIProvider | '' {
+  return task.provider || task.capability === 'agent' ? '' : defaultSaved.provider
+}
+
 function hasDuplicateTaskProvider(task: TaskAISetting) {
-  const providers = taskPriorityEntries(task).map(choice => choice.provider).filter(Boolean)
-  if (!task.provider) providers.push(defaultSaved.provider)
+  const providers = [...taskPriorityEntries(task).map(choice => choice.provider), inheritedProvider(task)].filter(Boolean)
   return new Set(providers).size !== providers.length
 }
 
@@ -601,9 +606,10 @@ function selectTaskProvider(task: TaskAISetting, provider: AIProvider | '') {
 function priorityProviderOptions(task: TaskAISetting, priorityIndex: number) {
   const current = taskPriorityEntries(task)[priorityIndex]?.provider
   const used = new Set(taskPriorityEntries(task).map((choice, index) => index === priorityIndex ? '' : choice.provider))
-  if (!task.provider && priorityIndex > 0) used.add(defaultSaved.provider)
+  if (priorityIndex > 0) used.add(inheritedProvider(task))
   const options = providerOptions.filter(option => option.value === current || !used.has(option.value))
   if (priorityIndex !== 0) return options
+  if (task.capability === 'agent') return [{ title: t('tm_agent_own'), value: '' }]
   return [{
     title: t('tm_use_default'),
     value: '',
@@ -631,6 +637,7 @@ function setPriorityModel(task: TaskAISetting, priorityIndex: number, model: str
 
 function priorityModelHint(provider: AIProvider | '', capability: TaskAISetting['capability']) {
   if (!provider) {
+    if (capability === 'agent') return t('tm_agent_own_hint')
     if (defaultSettingsError.value) return t('tm_use_default')
     return t('tm_using_default', { model: defaultLabel.value || t('tm_default_title') })
   }
@@ -638,14 +645,12 @@ function priorityModelHint(provider: AIProvider | '', capability: TaskAISetting[
 }
 
 function canAddTaskFallback(task: TaskAISetting) {
-  const providers = new Set(taskPriorityEntries(task).map(choice => choice.provider).filter(Boolean))
-  if (!task.provider) providers.add(defaultSaved.provider)
+  const providers = new Set([...taskPriorityEntries(task).map(choice => choice.provider), inheritedProvider(task)].filter(Boolean))
   return providers.size < providerOptions.length
 }
 
 function addTaskFallback(task: TaskAISetting) {
-  const used = new Set(taskPriorityEntries(task).map(choice => choice.provider))
-  if (!task.provider) used.add(defaultSaved.provider)
+  const used = new Set([...taskPriorityEntries(task).map(choice => choice.provider), inheritedProvider(task)])
   const provider = providerOptions.find(option => !used.has(option.value))?.value
   if (!provider) return
   task.fallbacks.push({ provider, model: defaultModelByProvider[provider] })
@@ -737,7 +742,7 @@ function applyTaskAISettings(data: any, includeDefault: boolean) {
         key: String(task.key || ''),
         label: String(task.label || task.key || ''),
         group: String(task.group || t('tm_group_misc')),
-        capability: task.capability === 'vision' ? 'vision' : 'text',
+        capability: task.capability === 'vision' || task.capability === 'agent' ? task.capability : 'text',
         provider: isAIProvider(task.provider) ? task.provider : '',
         model: typeof task.model === 'string' ? task.model : '',
         fallbacks: Array.isArray(task.fallbacks)

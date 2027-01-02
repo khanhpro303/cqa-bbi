@@ -48,7 +48,7 @@
                 </div>
                 <span v-else class="text-medium-emphasis">{{ $t('no_runs') }}</span>
               </div>
-              <div v-if="!isPromotionSyncJob(job)" class="d-inline-flex align-center ga-1 flex-shrink-0">
+              <div v-if="!managedElsewhere(job)" class="d-inline-flex align-center ga-1 flex-shrink-0">
                 <v-btn v-if="job.job_type !== 'messenger_product_groups' && authStore.canEdit('jobs')" icon="mdi-pencil" size="small" variant="text" :to="`/${tenantId}/jobs/${job.id}/edit`" :title="$t('edit')" :aria-label="$t('edit')" />
                 <v-btn v-if="canDelete(job)" icon="mdi-delete" size="small" variant="text" color="error" :title="$t('delete')" :aria-label="$t('delete')" @click="remove(job)" />
               </div>
@@ -95,7 +95,7 @@
                 <span v-else class="text-grey text-body-2">—</span>
               </td>
               <td>
-                <div v-if="!isPromotionSyncJob(job)" class="d-inline-flex align-center ga-1 text-no-wrap">
+                <div v-if="!managedElsewhere(job)" class="d-inline-flex align-center ga-1 text-no-wrap">
                   <v-btn v-if="job.job_type !== 'messenger_product_groups' && authStore.canEdit('jobs')" icon="mdi-pencil" size="small" variant="text" :to="`/${tenantId}/jobs/${job.id}/edit`" :title="$t('edit')" :aria-label="$t('edit')" />
                   <v-btn v-if="canDelete(job)" icon="mdi-delete" size="small" variant="text" color="error" :title="$t('delete')" :aria-label="$t('delete')" @click="remove(job)" />
                 </div>
@@ -171,8 +171,9 @@ function runStatusColor(status: string) {
   return 'error'
 }
 
-function isPromotionSyncJob(job: Job) {
-  return job.job_type === 'b2b_promotion_sync' || job.job_type === 'web_dealer_promotion_sync'
+/** Set up elsewhere in the app: nothing to edit or delete here. */
+function managedElsewhere(job: Job) {
+  return ['b2b_promotion_sync', 'web_dealer_promotion_sync', 'work_suggestions'].includes(job.job_type)
 }
 
 function canDelete(job: Job) {

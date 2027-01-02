@@ -12,7 +12,7 @@ import (
 
 // ChatWithTools runs one tool-calling request on the Messages API.
 func (c *ClaudeProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
-	return withTemperatureFallback(ctx, "claude", req, func(req ToolChatRequest) (ToolChatResponse, error) {
+	return c.withTemperatureFallback(ctx, "claude", req, func(req ToolChatRequest) (ToolChatResponse, error) {
 		opts := []option.RequestOption{
 			option.WithAPIKey(c.apiKey),
 			option.WithHTTPClient(claudeHTTPClient),

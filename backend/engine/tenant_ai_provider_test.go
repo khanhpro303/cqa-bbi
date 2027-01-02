@@ -26,7 +26,7 @@ func TestBuildTenantAIProviderForAgentModel(t *testing.T) {
 		"ai_api_key_openai": "sk-openai",
 	})
 
-	got, err := buildTenantAIProvider(settings, cfg, "agent model", AITaskModel{Provider: "openai", Model: "gpt-5-mini"}, AITaskModel{Provider: "claude"}, false)
+	got, err := buildTenantAIProvider("", settings, cfg, "agent model", AITaskModel{Provider: "openai", Model: "gpt-5-mini"}, AITaskModel{Provider: "claude"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,18 +37,18 @@ func TestBuildTenantAIProviderForAgentModel(t *testing.T) {
 		t.Fatalf("client = %T, want OpenAI", got.Client)
 	}
 
-	got, err = buildTenantAIProvider(settings, cfg, "agent model", AITaskModel{Provider: "claude", Model: "claude-haiku-4-5"}, AITaskModel{Provider: "claude"}, false)
+	got, err = buildTenantAIProvider("", settings, cfg, "agent model", AITaskModel{Provider: "claude", Model: "claude-haiku-4-5"}, AITaskModel{Provider: "claude"}, false)
 	if err != nil || got.Client == nil {
 		t.Fatalf("claude agent model: %+v, %v", got, err)
 	}
 
 	// No key for the agent's provider: an error, never another vendor's key
 	// or the legacy Langflow key.
-	_, err = buildTenantAIProvider(settings, cfg, "agent model", AITaskModel{Provider: "gemini", Model: "gemini-2.5-flash"}, AITaskModel{Provider: "claude"}, false)
+	_, err = buildTenantAIProvider("", settings, cfg, "agent model", AITaskModel{Provider: "gemini", Model: "gemini-2.5-flash"}, AITaskModel{Provider: "claude"}, false)
 	if err == nil || !strings.Contains(err.Error(), "agent model (gemini)") {
 		t.Fatalf("missing gemini key: err = %v", err)
 	}
-	_, err = buildTenantAIProvider(plainSettings(map[string]string{"ai_provider": "openai"}), cfg, "agent model",
+	_, err = buildTenantAIProvider("", plainSettings(map[string]string{"ai_provider": "openai"}), cfg, "agent model",
 		AITaskModel{Provider: "openai", Model: "gpt-5-mini"}, AITaskModel{Provider: "claude"}, false)
 	if err == nil {
 		t.Fatal("the legacy Langflow key must not serve an agent model")

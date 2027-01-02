@@ -73,7 +73,7 @@ func newGroupWorkChat(t *testing.T, channelType string) *groupWorkChat {
 	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 		chat.agents, chat.prompt = append(chat.agents, in.Agent.Key), in.SystemPrompt
 		if chat.down {
-			return agents.RunResult{}, fmt.Errorf("the model is down: %w", agents.ErrPermanent)
+			return agents.RunResult{}, errAIAccountRefused
 		}
 		auth := native.Auth{AgentToken: in.AgentToken, PermissionToken: in.PermissionToken}
 		listed, err := client.ListTools(ctx, in.Agent.TenantID, auth)

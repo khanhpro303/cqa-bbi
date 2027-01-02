@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -158,6 +160,26 @@ func TestChatbotHealthFollowsAgentRuntimeMySQL(t *testing.T) {
 	if len(probes) != 0 {
 		t.Errorf("Langflow was asked for %v", probes)
 	}
+
+	// What the last call ran into shows, and whether a backup answers.
+	failedAt := time.Now()
+	must(db.DB.Create(&models.AIProviderStatus{TenantID: tenant, Provider: "openai", Model: "model-1", Failures: 1, Kind: "quota",
+		Code: "HTTP 429 billing_not_active", LastErrorAt: &failedAt}).Error)
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.AIProviderStatus{}) })
+	got = answers()
+	want(got, map[string]string{"native_private": "error", "native_public": "error"})
+	if h := got["native_public"]; !strings.Contains(h.Detail, "OpenAI đã hết hạn mức") || !strings.Contains(h.Detail, "billing_not_active") || h.Fix == "" {
+		t.Errorf("refused account row = %+v", h)
+	}
+	setting("ai_api_key_gemini", "k")
+	setting(engine.AITaskModelSettingPrefix+engine.AITaskAgentReply, `{"provider":"","model":"","fallbacks":[{"provider":"gemini","model":"gemini-3-flash"}]}`)
+	got = answers()
+	want(got, map[string]string{"native_private": "warn", "native_public": "warn"})
+	if h := got["native_public"]; !strings.Contains(h.Detail, "model dự phòng Gemini / gemini-3-flash") {
+		t.Errorf("backup row = %+v", h)
+	}
+	must(db.DB.Where("tenant_id = ?", tenant).Delete(&models.AIProviderStatus{}).Error)
+	must(db.DB.Where("tenant_id = ? AND setting_key IN ?", tenant, []string{"ai_api_key_gemini", engine.AITaskModelSettingPrefix + engine.AITaskAgentReply}).Delete(&models.AppSetting{}).Error)
 
 	// A vendor without a key cannot answer.
 	move(&staff, "gemini", "")
