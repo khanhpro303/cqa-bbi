@@ -395,18 +395,25 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if internbotOnly && (req.colleague(sessionConfig).Yield() != intake.Wait || conversationturn.HumanRequested(req.Text) ||
-			!personalZaloCanCollectTurn(ctx, sessionConfig, req)) {
-			c.Status(http.StatusNoContent)
-			return
+		overtaken := intake.Speak
+		if internbotOnly {
+			overtaken = req.colleague(sessionConfig).Yield()
+			if overtaken == intake.Speak || conversationturn.HumanRequested(req.Text) || !personalZaloCanCollectTurn(ctx, sessionConfig, req) {
+				c.Status(http.StatusNoContent)
+				return
+			}
 		}
 		// Before anything can keep this message waiting: the sender is not
 		// silent while it is collected and answered.
 		sessionHold := ai.holdPersonalZaloSession(ctx, sessionConfig, req, personalZaloTurnHolder, groupAccess.Staff)
 		defer sessionHold.release(ctx)
 		if internbotOnly {
+			wait := conversationturn.ContinuationWait
+			if overtaken == intake.Now {
+				wait = time.Second // calls the bot: answered as soon as the gateway comes back
+			}
 			sessionHold.collecting = true
-			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": personalZaloDeferral(sessionConfig, req, conversationturn.ContinuationWait, true)})
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": personalZaloDeferral(sessionConfig, req, wait, overtaken == intake.Wait)})
 			return
 		}
 		verificationReply, handled, err := handlePersonalZaloIdentityVerification(ctx, channel, req)

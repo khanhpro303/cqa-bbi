@@ -109,10 +109,16 @@ func TestPersonalZaloLetsStaffGoFirstMySQL(t *testing.T) {
 			if code, wait, _ := send(question, -10*time.Second, false); code != http.StatusAccepted || wait != conversationturn.ContinuationWait || !slices.Equal(callNames, []string{"bot"}) {
 				t.Errorf("staff wrote first: %d, %v, %q", code, wait, callNames)
 			}
+			if code, wait, _ := send("bot ơi "+question, -10*time.Second, false); code != http.StatusAccepted || wait != time.Second {
+				t.Errorf("staff wrote first, calls the bot: %d, %v", code, wait)
+			}
 			if code, _, _ := send("cho gặp nhân viên", -10*time.Second, false); code != http.StatusNoContent {
 				t.Errorf("asks for the staff who just wrote: %d", code)
 			}
 			schema = chat.message().SchemaVersion
+			if code, _, reply := send("bot ơi "+question, -10*time.Second, true); code != http.StatusOK || reply == "" {
+				t.Errorf("the turn that calls the bot: %d %q", code, reply)
+			}
 			if err := db.DB.Model(&models.Channel{}).Where("id = ?", sample.ChannelID).Update("metadata", `{"casual_full_agent_turns":5}`).Error; err != nil {
 				t.Fatal(err)
 			}

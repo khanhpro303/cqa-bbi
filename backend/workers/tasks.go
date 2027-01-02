@@ -1630,6 +1630,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes, false)
 				if err := sendChatReply(chatmemory.WithTurn(ctx, memTurn), adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, complaintReply); err != nil {
 					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
+					db.RedisClient.Del(ctx, zaloComplaintToldKey(turnID))
+					complaintReply = "" // the agent must not think it was told
 				}
 			}
 			if payload.OnlyComplaints {
