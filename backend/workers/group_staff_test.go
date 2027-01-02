@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,15 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
+
+// startFor is the decision the worker takes on a message while the chat is
+// closed, without any of the replies the bot waits for.
+func startFor(meta ChannelMetadata, text string, accountMentioned, staffGated, assistant bool) intake.Decision {
+	return intake.Decide(intake.Turn{Group: true, Text: text, Engaged: assistant,
+		Addressed: zaloGroupCallsBot(meta, text, accountMentioned, staffGated)}, meta.sessionRules(true))
+}
 
 func TestZaloSessionStartForStaffCall(t *testing.T) {
 	on, off := true, false
@@ -20,20 +29,19 @@ func TestZaloSessionStartForStaffCall(t *testing.T) {
 		name, text, role, groupID, customerCode string
 		crm, assistant                          bool
 		switchValue                             *bool
-		want                                    zaloSessionStart
+		want                                    intake.Action
 	}{
-		{"staff question", question, groupRoleStaff, "s084", "S084", true, false, &on, zaloSessionStaffCall},
-		{"default on", question, groupRoleStaff, "s084", "S084", true, false, nil, zaloSessionStaffCall},
-		{"manual keyword with name", "Chào Bull", groupRoleStaff, "s084", "S084", true, false, &on, zaloSessionManual},
-		{"second manual keyword", "hi bull", groupRoleStaff, "s084", "S084", true, true, &on, zaloSessionManual},
-		{"closing keyword with name", "Tạm biệt Bull", groupRoleStaff, "s084", "S084", true, false, &on, zaloSessionStayClosed},
-		{"staff talking to customer", "anh ơi, mai em giao nhé", groupRoleStaff, "s084", "S084", true, false, &on, zaloSessionStayClosed},
-		{"switch off", question, groupRoleStaff, "s084", "S084", true, false, &off, zaloSessionStayClosed},
-		{"customer calling", question, groupRoleCustomer, "s084", "S084", true, false, &on, zaloSessionStayClosed},
-		{"staff direct message", question, groupRoleStaff, "", "", false, false, &on, zaloSessionStayClosed},
-		{"staff internal group", question, groupRoleStaff, "internal", "", true, false, &on, zaloSessionStayClosed},
-		{"unlinked group", question, groupRoleStaff, "unlinked", "S084", false, false, &on, zaloSessionStayClosed},
-		{"assistant mode", "anh ơi, mai em giao nhé", groupRoleStaff, "s084", "S084", true, true, &on, zaloSessionAssistant},
+		{"staff question", question, groupRoleStaff, "s084", "S084", true, false, &on, intake.Answer},
+		{"default on", question, groupRoleStaff, "s084", "S084", true, false, nil, intake.Answer},
+		{"manual keyword with name", "Chào Bull", groupRoleStaff, "s084", "S084", true, false, &on, intake.Welcome},
+		{"second manual keyword", "hi bull", groupRoleStaff, "s084", "S084", true, true, &on, intake.Welcome},
+		{"closing keyword with name", "Tạm biệt Bull", groupRoleStaff, "s084", "S084", true, false, &on, intake.Silent},
+		{"staff talking to customer", "anh ơi, mai em giao nhé", groupRoleStaff, "s084", "S084", true, false, &on, intake.Silent},
+		{"switch off", question, groupRoleStaff, "s084", "S084", true, false, &off, intake.Silent},
+		{"customer calling", question, groupRoleCustomer, "s084", "S084", true, false, &on, intake.Silent},
+		{"staff internal group", question, groupRoleStaff, "internal", "", true, false, &on, intake.Silent},
+		{"unlinked group", question, groupRoleStaff, "unlinked", "S084", false, false, &on, intake.Silent},
+		{"assistant mode", "anh ơi, mai em giao nhé", groupRoleStaff, "s084", "S084", true, true, &on, intake.Answer},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,8 +52,8 @@ func TestZaloSessionStartForStaffCall(t *testing.T) {
 				SessionEndKeyword:  "Tạm biệt Bull",
 			}
 			staffGated := staffCallOnlyOn(meta, tt.groupID, tt.crm, tt.customerCode, tt.role)
-			if got := zaloSessionStartFor(meta, tt.text, false, staffGated, tt.assistant); got != tt.want {
-				t.Fatalf("session start = %v, want %v", got, tt.want)
+			if got := startFor(meta, tt.text, false, staffGated, tt.assistant); got.Action != tt.want {
+				t.Fatalf("session start = %+v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -53,11 +61,72 @@ func TestZaloSessionStartForStaffCall(t *testing.T) {
 
 func TestZaloSessionStartForAccountMention(t *testing.T) {
 	meta := ChannelMetadata{SessionKeyword: "Chào Bull", GroupBotNames: "Bull"}
-	if got := zaloSessionStartFor(meta, "tra giúp mã FF399", true, false, false); got != zaloSessionAccountMention {
-		t.Fatalf("account mention start = %v, want account mention", got)
+	if got := startFor(meta, "tra giúp mã FF399", true, false, false); got.Action != intake.Answer || !got.Opens {
+		t.Fatalf("account mention start = %+v, want an answer", got)
 	}
-	if got := zaloSessionStartFor(meta, "Chào Bull", true, false, false); got != zaloSessionManual {
-		t.Fatalf("opening keyword with account mention = %v, want manual", got)
+	if got := startFor(meta, "Chào Bull", true, false, false); got.Action != intake.Welcome {
+		t.Fatalf("opening keyword with account mention = %+v, want the welcome", got)
+	}
+}
+
+// oldZaloStart is how the worker decided before package intake, kept to prove
+// that nothing changes while the switch is off.
+func oldZaloStart(meta ChannelMetadata, text string, group, accountMentioned, staffGated, assistant, goodbye, mission, notice bool) (opens, welcome bool) {
+	is := func(text, keywords string) bool {
+		for _, kw := range strings.Split(keywords, ";") {
+			if kw = strings.TrimSpace(kw); kw != "" && strings.EqualFold(text, kw) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case is(text, meta.SessionKeyword):
+		return true, true
+	case accountMentioned, assistant,
+		staffGated && !is(text, meta.SessionEndKeyword) && strings.Contains(strings.ToLower(text), "bull"):
+		return true, false
+	case !group && (mission || (notice && !goodbye)):
+		return true, false
+	}
+	return false, false
+}
+
+func TestZaloSessionStartIsUnchangedWhileTheSwitchIsOff(t *testing.T) {
+	meta := ChannelMetadata{SessionKeyword: "Chào Bull; Hi Bull", SessionEndKeyword: "Tạm biệt Bull; bye", GroupBotNames: "Bull"}
+	texts := []string{"Chào Bull", "chào bull", "hi bull", "chào bull ơi, còn size L không", "bull ơi còn hàng không",
+		"tạm biệt bull", "bye", "bye nha", "còn size L không", "1", ""}
+	flag := []bool{false, true}
+	for _, keywords := range []string{meta.SessionKeyword, " ; ", "bye; chào bull"} { // one word in both lists
+		meta.SessionKeyword = keywords
+		mode := intake.Off
+		for _, text := range texts {
+			for _, group := range flag {
+				for _, mentioned := range flag {
+					for _, gated := range flag {
+						for _, assistant := range flag {
+							for _, mission := range flag {
+								for _, notice := range flag {
+									if !group && (mentioned || gated || assistant) {
+										continue // only a group has these
+									}
+									goodbye := intake.Is(text, meta.SessionEndKeyword)
+									wantOpens, wantWelcome := oldZaloStart(meta, text, group, mentioned, gated, assistant, goodbye, mission, notice)
+									got := intake.Decide(intake.Turn{Group: group, Text: text, Engaged: assistant,
+										Addressed: zaloGroupCallsBot(meta, text, mentioned, gated),
+										Reopen:    func() bool { return mission || (notice && !goodbye) },
+									}, meta.sessionRules(false))
+									if opens, welcome := got.Action != intake.Silent, got.Action == intake.Welcome; opens != wantOpens || welcome != wantWelcome {
+										t.Fatalf("%q group=%v mentioned=%v gated=%v assistant=%v mission=%v notice=%v (%s): %+v, want opens=%v welcome=%v",
+											text, group, mentioned, gated, assistant, mission, notice, mode, got, wantOpens, wantWelcome)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -203,56 +272,6 @@ func TestStaffCallOnlyMetadataDefault(t *testing.T) {
 	}
 	if meta.GroupStaffCallOnly == nil || *meta.GroupStaffCallOnly {
 		t.Fatal("explicit false should turn the switch off")
-	}
-}
-
-func TestGroupBotNames(t *testing.T) {
-	if got := groupBotNames(ChannelMetadata{}); len(got) != 1 || got[0] != "bot" {
-		t.Errorf("default names = %v", got)
-	}
-	got := groupBotNames(ChannelMetadata{GroupBotNames: " Bull ; ;trợ lý "})
-	if len(got) != 2 || got[0] != "Bull" || got[1] != "trợ lý" {
-		t.Errorf("names = %v", got)
-	}
-}
-
-func TestCallsGroupBot(t *testing.T) {
-	names := []string{"Bull", "bot", "trợ lý"}
-	keywords := "Chào Bull;Hi Bull"
-	tests := []struct {
-		text string
-		want bool
-	}{
-		{"Bull ơi FF399 còn không", true},
-		{"bull ơi", true},
-		{"@Bull tra giúp đơn hôm qua", true},
-		{"nhờ bot tra công nợ khách này", true},
-		{"Trợ lý ơi giá FF800?", true},
-		{"chào bull", true},
-		{"hi bull", true},
-		{"anh ơi FF399 chiều em giao nhé", false},
-		{"robot hút bụi", false},
-		{"bulletin", false},
-		{"bottle", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		if got := callsGroupBot(tt.text, names, keywords); got != tt.want {
-			t.Errorf("callsGroupBot(%q) = %v, want %v", tt.text, got, tt.want)
-		}
-	}
-}
-
-func TestContainsWordVietnamese(t *testing.T) {
-	// "lý" next to another letter is part of a longer word.
-	if containsWord("trợ lýx", "trợ lý") {
-		t.Error("matched inside a longer word")
-	}
-	if !containsWord("ê trợ lý, check giúp", "trợ lý") {
-		t.Error("missed a phrase followed by punctuation")
-	}
-	if containsWord("ábot", "bot") {
-		t.Error("matched after an accented letter")
 	}
 }
 

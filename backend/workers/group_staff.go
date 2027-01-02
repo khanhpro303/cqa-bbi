@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 )
 
@@ -40,9 +40,6 @@ const staffEngagedWindow = 5 * time.Minute
 // hangs off the group session key with the sender's id appended.
 const staffEngagedSuffix = ":staff_engaged:"
 
-// defaultGroupBotNames is used when the channel sets no bot names.
-var defaultGroupBotNames = []string{"bot"}
-
 type staffTurn int
 
 const (
@@ -67,39 +64,19 @@ func staffCallOnlyOn(meta ChannelMetadata, zaloGroupID string, isCRMGroup bool, 
 	return role == groupRoleStaff && zaloGroupID != "" && isCRMGroup && strings.TrimSpace(groupCustomerCode) != ""
 }
 
-type zaloSessionStart int
-
-const (
-	zaloSessionStayClosed zaloSessionStart = iota
-	zaloSessionManual
-	zaloSessionAccountMention
-	zaloSessionStaffCall
-	zaloSessionAssistant
-	// zaloSessionSalesMission: a customer the sales agents are negotiating
-	// with answers without the opening keyword (package salesmissions).
-	zaloSessionSalesMission
-	// zaloSessionNotice: a staff member answers what their personal assistant
-	// wrote here (agenttask.WroteHere), or the note draft shown here
-	// (agents.AnswersNoteDraft).
-	zaloSessionNotice
-)
-
-// zaloSessionStartFor decides how a turn without an active session should
-// start. An exact opening keyword keeps its welcome-only behavior even if it
-// also contains a configured bot name.
-func zaloSessionStartFor(meta ChannelMetadata, text string, accountMentioned, staffGated, groupAssistant bool) zaloSessionStart {
-	switch {
-	case matchesSessionKeyword(text, meta.SessionKeyword):
-		return zaloSessionManual
-	case accountMentioned:
-		return zaloSessionAccountMention
-	case groupAssistant:
-		return zaloSessionAssistant
-	case staffGated && !matchesSessionKeyword(text, meta.SessionEndKeyword) && callsGroupBot(text, groupBotNames(meta), ""):
-		return zaloSessionStaffCall
-	default:
-		return zaloSessionStayClosed
+// sessionRules is how this OA opens and closes a chat for the sender.
+func (meta ChannelMetadata) sessionRules(staff bool) intake.Rules {
+	return intake.Rules{
+		OpenKeywords: meta.SessionKeyword, EndKeywords: meta.SessionEndKeyword,
+		KeywordRequired: meta.IntakeSession != intake.All, KeywordWithText: meta.IntakeSession.For(staff), OpensFirst: true,
 	}
+}
+
+// zaloGroupCallsBot reports whether a message opens a closed group chat by
+// calling the bot: it tags the OA itself, or a staff member who must call the
+// bot names it. Customers open a group chat with the keyword only.
+func zaloGroupCallsBot(meta ChannelMetadata, text string, accountMentioned, staffGated bool) bool {
+	return accountMentioned || (staffGated && !intake.Is(text, meta.SessionEndKeyword) && intake.CallsBot(text, meta.GroupBotNames))
 }
 
 // stripGroupBotAccountMention recognizes Zalo's GMF marker for the connected
@@ -115,91 +92,6 @@ func stripGroupBotAccountMention(text, accountID string) (string, bool) {
 		return strings.TrimSpace(text), false
 	}
 	return strings.TrimSpace(strings.ReplaceAll(text, marker, "")), true
-}
-
-func matchesSessionKeyword(text, keywords string) bool {
-	for _, kw := range strings.Split(keywords, ";") {
-		if kw = strings.TrimSpace(kw); kw != "" && strings.EqualFold(text, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-// groupBotNames returns the names staff use to call the bot in a group.
-func groupBotNames(meta ChannelMetadata) []string {
-	var names []string
-	for _, n := range strings.Split(meta.GroupBotNames, ";") {
-		if n = strings.TrimSpace(n); n != "" {
-			names = append(names, n)
-		}
-	}
-	if len(names) == 0 {
-		return defaultGroupBotNames
-	}
-	return names
-}
-
-// callsGroupBot reports whether text calls the bot: it contains one of the
-// names as a whole word or phrase ("Bull ơi", "@bot", "nhờ bot tra giúp"),
-// or it is exactly one of the session keywords.
-func callsGroupBot(text string, names []string, sessionKeywords string) bool {
-	t := strings.TrimSpace(text)
-	if t == "" {
-		return false
-	}
-	if matchesSessionKeyword(t, sessionKeywords) {
-		return true
-	}
-	lower := strings.ToLower(t)
-	for _, name := range names {
-		if containsWord(lower, strings.ToLower(strings.TrimSpace(name))) {
-			return true
-		}
-	}
-	return false
-}
-
-// containsWord reports whether word occurs in s with no letter or digit
-// right before or after it, so "bot" matches "bot ơi" but not "robot".
-func containsWord(s, word string) bool {
-	if word == "" {
-		return false
-	}
-	for from := 0; from <= len(s)-len(word); {
-		idx := strings.Index(s[from:], word)
-		if idx < 0 {
-			return false
-		}
-		start, end := from+idx, from+idx+len(word)
-		if !wordRuneBefore(s, start) && !wordRuneAfter(s, end) {
-			return true
-		}
-		from = start + 1
-	}
-	return false
-}
-
-func wordRuneBefore(s string, i int) bool {
-	if i == 0 {
-		return false
-	}
-	r := []rune(s[:i])
-	return isWordRune(r[len(r)-1])
-}
-
-func wordRuneAfter(s string, i int) bool {
-	if i >= len(s) {
-		return false
-	}
-	for _, r := range s[i:] {
-		return isWordRune(r)
-	}
-	return false
-}
-
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r)
 }
 
 func staffEngagedKey(sessionKey, senderID string) string {
@@ -236,7 +128,7 @@ func staffEngaged(ctx context.Context, sessionKey, senderID string) bool {
 // a conversation the staff member is already having with the bot, or a
 // message to the customer that the bot leaves alone.
 func classifyStaffTurn(ctx context.Context, meta ChannelMetadata, tenantID, sessionKey, workKey, senderID, text string) staffTurn {
-	if callsGroupBot(text, groupBotNames(meta), meta.SessionKeyword) {
+	if intake.Is(text, meta.SessionKeyword) || intake.CallsBot(text, meta.GroupBotNames) {
 		return staffTurnCalled
 	}
 	if staffEngaged(ctx, sessionKey, senderID) || hasPendingOptions(ctx, workKey) {

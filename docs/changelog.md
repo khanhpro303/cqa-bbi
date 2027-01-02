@@ -1,5 +1,12 @@
 # Lịch sử cập nhật
 
+## 02/01/2027 · Mở phiên chat theo một luật chung cho mọi kênh Zalo
+
+- **Gõ từ khóa kèm câu hỏi trong một tin**: “chào bull ơi, còn size L không” mở phiên và được trả lời luôn. Trước đây phải gửi đúng y “chào bull” rồi mới hỏi. Dùng cho chat riêng trên Zalo OA và Zalo cá nhân, cả nhân viên lẫn khách.
+- **Mặc định tắt.** Bật ở [Agents AI › Kênh › Cách bot nhận tin](/admin/chat-intake): chọn **Nhân viên** trước, ổn rồi chọn **Mọi người**. Tắt là về như cũ từ tin nhắn tiếp theo.
+- **Ô từ khóa mở để trống nay có một nghĩa**: khi chọn Mọi người, Zalo OA để trống cũng không cần từ khóa, như Zalo cá nhân. App điền sẵn từ khóa mặc định vào các Zalo OA đang để trống nên không kênh nào tự đổi cách trả lời.
+- Không đổi: kênh có từ khóa thì ai cũng phải gõ, từ khóa đóng, cách gọi bot trong nhóm, tóm tắt phiên và hồ sơ khách. Không có quyền mới.
+
 ## 02/01/2027 · Nhắc hẹn Zalo hiện đủ tên việc và giờ
 
 - **Thẻ Nhắc hẹn trong [Tin nhắn](/usage/messages#doc-mot-hoi-thoai)** nay hiện việc cần nhắc và giờ hẹn. Trước đây chỉ hiện giờ. Danh sách hội thoại, tin trích dẫn và nút **Tải hội thoại** cũng vậy, trên cả web và điện thoại.

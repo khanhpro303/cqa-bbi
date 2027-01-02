@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 const (
@@ -42,8 +43,8 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 	if req.ThreadType != personalZaloThreadGroup || (!session.GroupAssistantMode && !addressed) {
 		return personalZaloGroupTurn{}
 	}
-	welcome := personalZaloMatchesKeyword(req.Text, session.SessionKeyword)
-	goodbye := personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword)
+	welcome := intake.Is(req.Text, session.SessionKeyword)
+	goodbye := intake.Is(req.Text, session.SessionEndKeyword)
 	if welcome || goodbye {
 		clearPersonalZaloStaffFollowup(ctx, req)
 	}

@@ -104,6 +104,7 @@ export default defineConfig({
           { text: 'Chuyển từ Langflow sang native', link: '/admin/langflow-to-native' },
           { text: 'Tài liệu chatbot và sản phẩm', link: '/admin/knowledge-base' },
           { text: 'Kho Google Drive', link: '/admin/drive-knowledge' },
+          { text: 'Cách bot nhận tin', link: '/admin/chat-intake' },
           { text: 'Trợ lý trong nhóm khách', link: '/admin/group-assistant' },
           { text: 'Phân quyền chatbot Zalo', link: '/admin/chatbot-security' },
           { text: 'Giao việc cho agent', link: '/admin/agent-tasks' },

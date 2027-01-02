@@ -204,3 +204,77 @@ func TestPersonalZaloConfiguredSessions(t *testing.T) {
 		t.Fatalf("unaddressed active group turn = %+v, err=%v", silent, err)
 	}
 }
+
+// oldPersonalZaloPlan is how the 1:1 chat decided before package intake, kept
+// to prove that nothing changes while the switch is off.
+func oldPersonalZaloPlan(text string, open, keywordSet, expected bool) (reply string, runs bool) {
+	is := func(keyword string) bool { return strings.EqualFold(strings.TrimSpace(text), keyword) }
+	switch {
+	case is("tạm biệt"):
+		if open {
+			return "hẹn gặp lại", false
+		}
+		return "", false
+	case keywordSet && is("chào bot"):
+		return "xin chào", false
+	}
+	return "", open || !keywordSet || expected
+}
+
+func TestPersonalZaloSessionFollowsTheSwitch(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, saved := redis.NewClient(&redis.Options{Addr: addr}), db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() { db.RedisClient = saved; _ = client.Close() })
+	req := personalZaloChatbotRequest{TenantID: uuid.NewString(), ChannelID: uuid.NewString(), AccountExternalID: "123",
+		ThreadID: "456", ThreadType: "user", SenderID: "456"}
+	key := personalZaloSessionKey(req)
+	t.Cleanup(func() { client.Del(context.Background(), key) })
+	flag := []bool{false, true}
+	for _, text := range []string{"chào bot", " Chào Bot ", "chào bot ơi, còn size L không", "chào bottle", "tạm biệt", "tạm biệt size M nha", "còn size L không"} {
+		for _, open := range flag {
+			for _, keywordSet := range flag {
+				for _, expected := range flag {
+					for _, on := range flag {
+						session := personalZaloSessionConfig{Managed: true, SessionEndKeyword: "tạm biệt", SessionWelcomeMessage: "xin chào",
+							SessionGoodbyeMessage: "hẹn gặp lại", SessionTimeoutMinutes: 7, KeywordWithText: on}
+						if keywordSet {
+							session.SessionKeyword = "chào bot"
+						}
+						client.Del(t.Context(), key)
+						if open {
+							client.Set(t.Context(), key, "before", time.Minute)
+						}
+						req.Text = text
+						turn, err := planPersonalZaloTurnFor(t.Context(), session, req, false, func() bool { return expected })
+						if err != nil {
+							t.Fatal(err)
+						}
+						reply, runs := oldPersonalZaloPlan(text, open, keywordSet, expected)
+						if on && keywordSet && strings.HasPrefix(text, "chào bot ơi") {
+							runs = true
+						}
+						if turn.Reply != reply || turn.RunFlow != runs {
+							t.Fatalf("%q open=%v keyword=%v expected=%v on=%v: %+v, want reply %q, runs %v", text, open, keywordSet, expected, on, turn, reply, runs)
+						}
+						now := client.Get(t.Context(), key).Val()
+						if wantOpen := runs || reply == "xin chào"; (now != "") != wantOpen || (runs && open && now != "before") || (now != turn.SessionID) {
+							t.Fatalf("%q open=%v keyword=%v expected=%v on=%v: session %q, turn %+v", text, open, keywordSet, expected, on, now, turn)
+						}
+					}
+				}
+			}
+		}
+	}
+	// A turn collected from several messages opens when any of them does.
+	client.Del(t.Context(), key)
+	session := personalZaloSessionConfig{Managed: true, SessionKeyword: "chào bot", SessionTimeoutMinutes: 7, KeywordWithText: true}
+	req.Text = "alo\nchào bot ơi, còn size L không"
+	req.InternbotTurnMessages = []personalZaloRecentMessage{{Text: "alo"}, {Text: "chào bot ơi, còn size L không"}}
+	if turn, err := planPersonalZaloTurn(t.Context(), session, req, false); err != nil || !turn.RunFlow {
+		t.Fatalf("collected turn = %+v, err=%v", turn, err)
+	}
+}

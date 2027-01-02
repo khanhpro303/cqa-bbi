@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 )
 
 const personalZaloWorkAttachmentLimit = 8
@@ -518,8 +519,8 @@ func personalZaloReplyIsOperational(req personalZaloChatbotRequest, session pers
 	if _, verification := personalZaloVerificationCommand(req.Text); verification {
 		return true
 	}
-	return personalZaloMatchesKeyword(req.Text, session.SessionKeyword) ||
-		personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword)
+	return intake.Is(req.Text, session.SessionKeyword) ||
+		intake.Is(req.Text, session.SessionEndKeyword)
 }
 
 func internbotNoticeReference(notice internbotWorkNotice) string {
