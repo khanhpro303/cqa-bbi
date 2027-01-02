@@ -25,6 +25,8 @@ type AppChat struct {
 	// on the Messages page, AnchorMessageID the message it was opened on.
 	ConversationID  string `gorm:"type:varchar(36);not null;default:'';index:idx_app_chat_conversation" json:"conversation_id,omitempty"`
 	AnchorMessageID string `gorm:"type:varchar(36);not null;default:''" json:"anchor_message_id,omitempty"`
+	// SuggestionID is the work suggestion the chat was opened to do.
+	SuggestionID string `gorm:"type:varchar(36);not null;default:''" json:"suggestion_id,omitempty"`
 }
 
 // AppChatMessage is one message. An answer is written when its turn starts

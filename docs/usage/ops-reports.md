@@ -29,7 +29,7 @@ Báo cáo vẫn được lưu nếu tạo thành công nhưng một đầu ra g�
 
 ## Đọc báo cáo Zalo {#doc-bao-cao-zalo}
 
-Phần này chỉ tính chat với khách. Chat riêng của nhân viên với bot và nhóm nội bộ không được đếm và AI không tóm tắt. Trong nhóm khách, tin của nhân viên tính là tin nhân viên, kể cả khi họ nhắn từ Zalo riêng. Khiếu nại và đơn mà nhân viên ghi hộ khách vẫn có trong báo cáo, theo mã của khách.
+Phần này chỉ tính chat với khách. Chat riêng của nhân viên với bot và nhóm nội bộ không được đếm và AI không tóm tắt ở đây (việc nên làm trong nhóm nội bộ xem ở [Đề xuất hôm nay](/usage/work-suggestions)). Trong nhóm khách, tin của nhân viên tính là tin nhân viên, kể cả khi họ nhắn từ Zalo riêng. Khiếu nại và đơn mà nhân viên ghi hộ khách vẫn có trong báo cáo, theo mã của khách.
 
 ::: info So với báo cáo cũ
 Báo cáo lập trước bản cập nhật 31/12/2026 còn tính cả chat của nhân viên nên số hội thoại và tin khách cao hơn. Báo cáo đã lưu không tự tính lại; muốn so sánh thì tạo lại báo cáo của ngày đó.

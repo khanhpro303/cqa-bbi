@@ -19,6 +19,7 @@ import activityLogs from './activity-logs-vi'
 import appChat from './app-chat-vi'
 import testChat from './test-chat-vi'
 import aiCost from './ai-cost-vi'
+import workSuggestions from './work-suggestions-vi'
 
 export default {
   ...serviceQuality,
@@ -41,6 +42,7 @@ export default {
   ...appChat,
   ...testChat,
   ...aiCost,
+  ...workSuggestions,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

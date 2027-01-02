@@ -47,7 +47,9 @@ describe('internal work login return', () => {
   it('keeps the link to a note that was drafted on Zalo', () => {
     rememberReturnTarget(`/bbi?note_draft=${caseId}`)
     expect(takeReturnTarget()).toBe(`/bbi?note_draft=${caseId}`)
-    for (const link of ['/bbi?note_draft=1', `/bbi/settings?note_draft=${caseId}`, `/bbi?note_draft=${caseId}&next=//evil.example`]) {
+    rememberReturnTarget('/bbi?chat=suggestions') // from Telegram's own browser, which is not signed in
+    expect(takeReturnTarget()).toBe('/bbi?chat=suggestions')
+    for (const link of ['/bbi?chat=history', '/bbi?chat=suggestions&next=//evil.example', '/bbi?note_draft=1', `/bbi/settings?note_draft=${caseId}`, `/bbi?note_draft=${caseId}&next=//evil.example`]) {
       rememberReturnTarget(link)
       expect(takeReturnTarget()).toBe('')
     }

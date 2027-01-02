@@ -38,6 +38,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/vietbui/chat-quality-agent/workers"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 	"gorm.io/gorm"
 )
 
@@ -274,6 +275,9 @@ func main() {
 	recRunner := recommend.NewRunner(cfg)
 	engine.RegisterJobRunner(recommend.JobType, recRunner.Run)
 	handlers.SetRecommendRunner(recRunner)
+
+	// "Đề xuất hôm nay": the AI reads the internal groups and suggests work.
+	engine.RegisterJobRunner(worksuggest.JobType, handlers.NewWorkSuggestionRunner(cfg).Run)
 
 	// Start worker pool (Asynq server)
 	workerPool := workers.NewWorkerPoolWithHandoverOrder(cfg, handlers.HandleZaloHandoverOrderAction,

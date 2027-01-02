@@ -589,6 +589,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/settings/ai-agents", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.SaveAIAgentSettings)
 			tenant.POST("/settings/ai-agents/migrate", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RequirePermission(models.PermAIEngines, "r"), handlers.MigrateAIAgents)
 			tenant.GET("/ai-agent-tools", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListAIAgentTools)
+			handlers.RegisterWorkSuggestions(tenant)
+
 			// Product recommendations (package recommend): settings, nightly refresh status, test console.
 			tenant.GET("/recommendations/settings", middleware.RequirePermission("ai_agents", "r"), handlers.GetRecommendSettings)
 			tenant.PUT("/recommendations/settings", middleware.RequirePermission("ai_agents", "w"), handlers.SaveRecommendSettings)

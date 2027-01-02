@@ -23,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/sepay"
+	"github.com/vietbui/chat-quality-agent/worksuggest"
 )
 
 // appPageAction is a button of a page the in-app chat can press for the
@@ -668,6 +669,8 @@ var appPageActions = []appPageAction{
 				return "Tác vụ công nợ chạy bằng job_run_debt."
 			case reconciliationjob.JobType:
 				return "Tác vụ đối soát chạy bằng job_run_reconciliation."
+			case worksuggest.JobType:
+				return "Tác vụ này chạy bằng work_suggestions_refresh ở phân hệ work_suggestions."
 			case opsreport.JobType, sepay.JobType, productGroupingJobType, PromotionJobType, WebDealerPromotionJobType:
 				return "Loại tác vụ này không chạy tay ở đây. Mở trang của tác vụ trong ứng dụng."
 			}
@@ -732,6 +735,9 @@ var appPageActions = []appPageAction{
 			{Name: "schedule_cron", Kind: "cron", Was: "schedule_cron"},
 		},
 		Fits: func(call appPageCall) string {
+			if why := jobManagedElsewhere(call.Row.text("job_type")); why != "" {
+				return why
+			}
 			if !call.has("schedule_type") && !call.has("schedule_cron") {
 				return ""
 			}
@@ -750,7 +756,8 @@ var appPageActions = []appPageAction{
 		},
 		Watch: []string{"name", "description", "job_type", "schedule_type", "schedule_cron"},
 	},
-	{Name: "job_delete", Module: "jobs", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/jobs/:jobId", Does: "Xóa tác vụ cùng kết quả của nó.", Watch: []string{"name", "job_type"}},
+	{Name: "job_delete", Module: "jobs", Method: http.MethodDelete, InApp: appPageInApp{Why: appPageDeletes}, Path: "/jobs/:jobId", Does: "Xóa tác vụ cùng kết quả của nó.",
+		Fits: func(call appPageCall) string { return jobManagedElsewhere(call.Row.text("job_type")) }, Watch: []string{"name", "job_type"}},
 
 	{
 		Name: "complaint_edit", Module: "complaints", Method: http.MethodPatch, Path: "/customer-cases/:caseId", Some: true, Does: "Cập nhật khiếu nại.",
@@ -835,6 +842,18 @@ var appPageActions = []appPageAction{
 	},
 	{Name: "conversation_reanalyse", Module: "service_quality", Method: http.MethodPost, Path: "/service-quality/:conversationId/reanalyse", Does: "Cho AI phân tích lại hội thoại.",
 		Body: func(appPageCall) (any, error) { return gin.H{}, nil }, Watch: []string{"customer_name"}},
+
+	{
+		Name: "work_suggestion_mark", Module: "work_suggestions", Method: http.MethodPost, Path: "/work-suggestions/:suggestionId/mark",
+		Does:   "Ghi lời người dùng về một đề xuất. Không làm việc được đề xuất.",
+		Fields: []appPageField{{Name: "mark", Kind: "enum", Need: true, Of: worksuggest.Marks, Help: "done là đã làm (đóng cho mọi người), not_needed là không cần, wrong là AI đề xuất sai, open là mở lại"}},
+		Watch:  []string{"title", "mark", "done"},
+	},
+	{Name: "work_suggestions_refresh", Module: "work_suggestions", Method: http.MethodPost, Path: "/work-suggestion-settings/run", New: true,
+		Does: "Cho AI đọc tin mới trong các nhóm nội bộ đã chọn và đề xuất ngay, không chờ đến giờ. Đọc trong nền, xong mà có đề xuất mới thì ứng dụng báo trong Hỏi CQA.",
+		Done: func(appPageRow) string {
+			return "AI đang đọc các nhóm trong nền, có đề xuất mới sẽ hiện ở Đề xuất hôm nay trong Hỏi CQA."
+		}},
 
 	{
 		Name: "transaction_customer", Module: "bank_transactions", Method: http.MethodPut, Path: "/ops-reports/sepay/transactions/:txId/customer", Does: "Xác nhận khoản tiền là của khách nào.",

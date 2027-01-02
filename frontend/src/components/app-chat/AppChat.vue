@@ -173,15 +173,23 @@ function open() {
   writing.value = !phone.value
   chat.open()
   // A phone has no room to say what the dot is about: it opens on it.
-  if (phone.value && !chat.busy && chat.tidings[0]) void chat.openChat(chat.tidings[0].id)
+  if (phone.value && !chat.busy && chat.tidings[0]) void chat.openNews(chat.tidings[0].id)
 }
 function openNews(chatId: string) {
   if (artifact.isOpen) artifact.close()
   test.close()
   writing.value = !phone.value
   chat.open()
-  void chat.openChat(chatId)
+  void chat.openNews(chatId)
 }
+// A link from elsewhere, such as the person's Telegram: /<company>?chat=suggestions
+watch(() => present.value && route.query.chat === 'suggestions', asked => {
+  if (!asked) return
+  const { chat: _, ...query } = route.query
+  void router.replace({ query })
+  open()
+  chat.view = 'suggestions'
+}, { immediate: true })
 async function close() {
   chat.close()
   await nextTick()

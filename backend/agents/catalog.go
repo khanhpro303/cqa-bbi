@@ -62,6 +62,10 @@ type ToolInfo struct {
 	// TasksOnly marks the ones that answer on a task and in no chat of an
 	// agent, so the settings page can say so before one is ticked.
 	TasksOnly bool `json:"tasks_only,omitempty"`
+	// Suggested marks the ones a suggestion of the day may be done with
+	// (package worksuggest): what colleagues wrote led to it, so the tool may
+	// reach nobody outside, and the in-app chat puts a card before it.
+	Suggested bool `json:"-"`
 }
 
 // When the harness brings a tool that nobody ticks (ToolInfo.Comes).
@@ -164,7 +168,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolSalesMissionClose, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 	{Name: ToolSalesMissionAsk, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 	{Name: ToolInternalWorkFind, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}},
-	{Name: ToolInternalWorkPlan, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	{Name: ToolInternalWorkPlan, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Suggested: true},
 	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},

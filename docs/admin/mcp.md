@@ -84,6 +84,7 @@ Mỗi lần AI gọi, app kiểm tra lại quyền hiện tại của người t
 | `cqa_get_notification_logs` | Thông báo đã gửi, thành công hay lỗi | Công việc hoặc Nhật ký |
 | `cqa_list_complaints` | Khiếu nại và số lượng theo trạng thái | Khiếu nại |
 | `cqa_list_internal_work` | Việc nội bộ đang mở: quản trị thấy tất cả, người khác chỉ thấy việc của mình, việc mình giao và việc của người mình quản lý | |
+| `cqa_list_work_suggestions` | [Đề xuất hôm nay](/usage/work-suggestions): việc nên làm AI thấy trong nhóm Zalo nội bộ mà bạn được xem, kèm tin gốc. Chỉ xem, không nhận hay đánh dấu được | Đề xuất hôm nay và Tin nhắn |
 | `cqa_get_ops_report` | Báo cáo vận hành ngày. Phần tóm tắt nội dung chat cần thêm quyền Tin nhắn | Báo cáo vận hành |
 
 Owner và Admin luôn có đủ các quyền này.

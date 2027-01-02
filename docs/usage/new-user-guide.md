@@ -41,7 +41,7 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 
 Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi. Bấm nút kẹp giấy để gửi file cho trợ lý đọc, bấm micro để [nói thay vì gõ](/admin/app-chat#noi-voi-tro-ly), hoặc gõ **@** để giao việc cho một agent bạn được phép dùng.
 
-Nếu Owner đã cấp quyền, phần này có thêm bước [chat qua Telegram](/admin/app-chat#telegram) và [train second brain](/admin/app-chat#train-second-brain).
+Nếu Owner đã cấp quyền, phần này có thêm bước [Đề xuất hôm nay](/usage/work-suggestions), [chat qua Telegram](/admin/app-chat#telegram) và [train second brain](/admin/app-chat#train-second-brain).
 
 Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng, nội dung và giờ gửi trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
 

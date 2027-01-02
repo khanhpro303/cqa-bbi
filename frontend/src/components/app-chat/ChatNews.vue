@@ -2,7 +2,7 @@
 <template>
   <div class="chat-news" role="status" data-testid="chat-news">
     <button type="button" class="chat-news__open" data-testid="chat-news-open" @click="emit('open', news.id)">
-      <v-icon size="18" aria-hidden="true">{{ ofScheduled(news.kind) ? 'mdi-clock-alert-outline' : 'mdi-robot-outline' }}</v-icon>
+      <v-icon size="18" aria-hidden="true">{{ appNotice(news.kind)?.icon ?? 'mdi-robot-outline' }}</v-icon>
       <span>{{ words }}<small v-if="others">{{ t('apc_news_more', { n: others }) }}</small></span>
     </button>
     <button type="button" class="chat-news__close" :aria-label="t('apc_news_close')" :title="t('apc_news_close')" data-testid="chat-news-close" @click="emit('close')"><v-icon size="16">mdi-close</v-icon></button>
@@ -12,14 +12,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ofScheduled, type ChatNews } from './types'
+import { appNotice, type ChatNews } from './types'
 
 const props = defineProps<{ news: ChatNews; others: number }>()
 const emit = defineEmits<{ open: [chatId: string]; close: [] }>()
 const { t } = useI18n()
 const words = computed(() => {
   const { kind, agent, work, title } = props.news
-  return kind && (agent || ofScheduled(kind)) ? t(`apc_news_${kind}`, { agent, work }) : t('apc_news_hidden', { title: title || t('apc_untitled') })
+  return kind && (agent || appNotice(kind)) ? t(`apc_news_${kind}`, { agent, work }) : t('apc_news_hidden', { title: title || t('apc_untitled') })
 })
 </script>
 

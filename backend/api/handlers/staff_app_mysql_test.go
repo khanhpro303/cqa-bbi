@@ -407,7 +407,8 @@ func TestDeletesAndBulkStayOutOfZalo(t *testing.T) {
 		"channel_rename", "channel_on", "channel_auto_reply", "channel_sync", "channel_ai_team", "job_run", "job_run_debt", "job_sepay_on", "job_stop", "job_edit", "complaint_edit",
 		"message_send", "message_cancel", "conversation_resolve", "conversation_reanalyse", "transaction_customer", "transaction_not_customer", "document_add_text", "document_add_url",
 		"document_edit", "document_on", "document_archive", "document_restore", "document_reindex", "mission_status", "shipment_refresh", "ai_team_default", "zalo_approval",
-		"notification_route_on", "my_schedule_on", "recommendations_refresh", "orders_poll", "promotions_sync"}
+		"notification_route_on", "my_schedule_on", "recommendations_refresh", "orders_poll", "promotions_sync",
+		"work_suggestion_mark", "work_suggestions_refresh"}
 	for _, action := range appPageActions {
 		kept := action.InApp
 		switch {
