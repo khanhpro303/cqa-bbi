@@ -348,6 +348,20 @@ func TestZaloOAComplaintWaitsForStaffMySQL(t *testing.T) {
 			t.Fatalf("said %q after staff had answered", said)
 		}
 	})
+	t.Run("staff answer the question before the complaint", func(t *testing.T) {
+		before := again(t)
+		defect := label
+		label = func(string) string { return "general" }
+		f.deliver(t, f.message(intakeCustomerZalo, "còn size L không"))
+		label = defect
+		f.staffWrites(t, intakeCustomerZalo, "Dạ còn ạ", time.Now().Add(10*time.Second))
+		complaint := f.message(intakeCustomerZalo, "nón của em bị nứt")
+		complaint.Timestamp = strconv.FormatInt(time.Now().Add(20*time.Second).UnixMilli(), 10)
+		f.deliver(t, complaint)
+		if asked, said := f.comes(t); recorded() <= before || len(asked) != 0 || len(said) != 1 || !strings.Contains(said[0], "em đã ghi nhận") {
+			t.Fatalf("asked %q, said %q, %d events", asked, said, recorded()-before)
+		}
+	})
 	t.Run("calls the bot with one more", func(t *testing.T) {
 		again(t)
 		f.deliver(t, f.message(intakeCustomerZalo, "nón của em bị nứt"))
