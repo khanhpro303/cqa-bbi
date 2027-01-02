@@ -5,6 +5,7 @@ import {
   parseReminderPayload,
   parseStructuredMessageText,
   parseThirdPartyLinkMessagePayload,
+  reminderWords,
 } from '../utils/message-render'
 
 describe('parseReminderPayload', () => {
@@ -51,7 +52,8 @@ describe('parseReminderPayload', () => {
     })
   })
 
-  it('parses type 8 reminder payload and extracts description + image', () => {
+  // Zalo's card when a reminder falls due: what it is about is the title, the time stands below.
+  it('keeps what a reminder card is about, its time and its picture', () => {
     const content = JSON.stringify({
       title: '⏰ Mai quay ego kiếm cơm',
       description: 'Thứ Ba, 14 tháng 4 lúc 13:00',
@@ -63,9 +65,57 @@ describe('parseReminderPayload', () => {
     })
 
     expect(parseReminderPayload(content)).toEqual({
+      title: '⏰ Mai quay ego kiếm cơm',
       description: 'Thứ Ba, 14 tháng 4 lúc 13:00',
       imageUrl: 'https://res-zalo.zadn.vn/upload/media/2018/8/3/reminder_02_1533262270131_116972.png',
     })
+    expect(reminderWords(parseReminderPayload(content)!)).toBe('⏰ Mai quay ego kiếm cơm · Thứ Ba, 14 tháng 4 lúc 13:00')
+    expect(parseStructuredMessageText(content)).toBe('⏰ Mai quay ego kiếm cơm\nThứ Ba, 14 tháng 4 lúc 13:00')
+  })
+
+  it('knows a reminder by what its button opens, whatever else the card says', () => {
+    const card = { title: '🎂 Sinh nhật', action: 'show.profile', type: '8', params: '{"actions":[{"actionId":"action.send.sticker"}]}' }
+    expect(parseReminderPayload(JSON.stringify(card))).toBeNull()
+    const own = { title: '⏰ Gọi khách', description: 'Thứ Năm, 5 tháng 11 lúc 17:53', thumb: 'javascript:alert(1)', params: { actions: [{ actionId: 'action.open.reminder' }] } }
+    expect(parseReminderPayload(JSON.stringify(own))).toEqual({ title: '⏰ Gọi khách', description: 'Thứ Năm, 5 tháng 11 lúc 17:53' })
+    expect(parseReminderPayload(JSON.stringify({ ...own, title: '', description: 'Thứ Năm' }))).toEqual({ description: 'Thứ Năm' })
+  })
+
+  it('writes out the line about a new reminder that came without a title', () => {
+    const line = (parts: unknown[]) => JSON.stringify({
+      title: '', description: '', action: '',
+      params: JSON.stringify({ customMsg: {
+        msg: { en: '%1$s created a new time reminder %2$s – %3$s', vi: '%1$s tạo nhắc hẹn mới %2$s – %3$s' },
+        highLightsV2: parts, actions: [{ actionType: 'action.open.calendar.event' }],
+      } }),
+    })
+    expect(parseReminderPayload(line([{ dpn: 'Lan', uid: 1001 }, { dpn: 'Họp $& sale', type: 0 }, { dpn: '04/01/2027 08:30', ts: 1799026200000, type: 1 }])))
+      .toEqual({ title: 'Lan tạo nhắc hẹn mới Họp $& sale – 04/01/2027 08:30' })
+    // The time alone, when it was not written out.
+    expect(parseReminderPayload(line([{ dpn: 'Lan' }, { dpn: 'Họp sale' }, { dpn: '', ts: 1799026200000 }]))!.title).toBe('Lan tạo nhắc hẹn mới Họp sale – 08:30 04/01/2027')
+    expect(parseReminderPayload(line([{ dpn: 'Lan' }, { dpn: 'Họp sale' }]))).toEqual({ title: 'Lan tạo nhắc hẹn mới Họp sale –' })
+  })
+
+  it('draws no picture with a line, and says the time once', () => {
+    const thumb = 'https://res-zalo.zadn.vn/upload/media/a.png'
+    const pinned = JSON.stringify({ title: '', thumb, params: { customMsg: { msg: { vi: '%1$s đã ghim tin nhắn.' }, highLightsV2: [{ dpn: 'Lan' }] } } })
+    expect(parseImageMessagePayload(pinned)).toBeNull()
+    expect(parseStructuredMessageText(pinned)).toBe('Lan đã ghim tin nhắn.')
+    const removed = { title: 'Lan xóa nhắc hẹn Họp sale.', description: 'Họp sale', thumb, action: 'msginfo.actionlist', params: '{}' }
+    expect(parseReminderPayload(JSON.stringify(removed))).toEqual({ title: 'Lan xóa nhắc hẹn Họp sale.' })
+    const far = { action: 'msginfo.actionlist', params: { msg: { vi: 'Nhắc hẹn %1$s' }, highLightsV2: [{ ts: 1e300 }] } }
+    expect(parseReminderPayload(JSON.stringify(far))).toEqual({ title: 'Nhắc hẹn' })
+  })
+
+  it('never stumbles over what somebody typed or made up', () => {
+    // Anybody can write this in a chat, and a throw here would close the whole conversation.
+    const odd = '{"params":{"msg":{"vi":"%1$s"},"highLightsV2":[{"ts":{"valueOf":1,"toString":1}}]}}'
+    expect(parseReminderPayload(odd)).toBeNull()
+    expect(parseStructuredMessageText(odd)).toBeNull()
+    const deep = `{"params":{"actions":[${'['.repeat(6000)}${']'.repeat(6000)}]}}`
+    expect(parseReminderPayload(deep)).toBeNull()
+    const link = { action: 'recommened.link', title: 'remind_topic', href: 'https://a.vn', params: '{"mediaTitle":"remind_topic"}' }
+    expect(parseReminderPayload(JSON.stringify(link))).toBeNull()
   })
 })
 
@@ -89,6 +139,12 @@ describe('parseStructuredMessageText', () => {
     })
 
     expect(parseStructuredMessageText(content)).toBeNull()
+  })
+
+  it('reads any line of Zalo about the chat, with or without a title', () => {
+    expect(parseStructuredMessageText(JSON.stringify({ title: 'Lan đã ghim tin nhắn Bảng giá.', action: 'msginfo.actionlist', params: '{}' }))).toBe('Lan đã ghim tin nhắn Bảng giá.')
+    expect(parseStructuredMessageText(JSON.stringify({ title: '', action: 'msginfo.actionlist', params: { msg: { vi: '%1$s đã ghim tin nhắn.' }, highLightsV2: [{ dpn: 'Lan' }] } }))).toBe('Lan đã ghim tin nhắn.')
+    expect(parseStructuredMessageText('{"params":"{\\"msg\\":\\"chữ\\"}"}')).toBeNull()
   })
 
   it('extracts readable text from third-party link payload', () => {

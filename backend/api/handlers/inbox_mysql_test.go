@@ -148,7 +148,19 @@ func TestInboxListMySQL(t *testing.T) {
 	if row := lan.page(http.MethodGet, "/conversations?conversation_id="+f.huy, nil, 200)["data"].([]any)[0].(map[string]any); fmt.Sprint(row["last_message"]) != "map[content_type:image sender_name:customer sender_type:customer text:Mũ này]" || row["unread_count"] != float64(1) {
 		t.Errorf("a picture = %v", row)
 	}
-	db.DB.Model(&models.Conversation{}).Where("id = ?", f.nhom).Update("last_message_at", f.at.Add(97*time.Minute))
+	// A reminder of Zalo says what it is about and when; agents read the list as before.
+	reminder := f.says(t, f.nhom, "customer", 97, `{"title":"⏰ Họp sale","description":"Thứ Sáu, 1 tháng 1 lúc 16:20","action":"show.profile","type":"8","params":"{\"actions\":[{\"actionId\":\"action.open.reminder\"}]}"}`)
+	db.DB.Model(&models.Message{}).Where("id = ?", reminder).Updates(map[string]any{"content_type": "contact_card", "external_message_id": "700097"})
+	if last := lan.page(http.MethodGet, "/conversations?conversation_id="+f.nhom, nil, 200)["data"].([]any)[0].(map[string]any)["last_message"].(map[string]any); last["words"] != "⏰ Họp sale · Thứ Sáu, 1 tháng 1 lúc 16:20" || last["text"] != "Thứ Sáu, 1 tháng 1 lúc 16:20" {
+		t.Errorf("a reminder = %v", last)
+	}
+	// So does a message that quotes it.
+	quoting := f.says(t, f.nhom, "customer", 97, "Em tới trễ")
+	db.DB.Model(&models.Message{}).Where("id = ?", quoting).Update("raw_data", `{"zalo_reply":{"message_id":"700097"}}`)
+	messages := lan.page(http.MethodGet, "/conversations/"+f.nhom+"/messages", nil, 200)["messages"].([]any)
+	if i := slices.IndexFunc(messages, func(m any) bool { return m.(map[string]any)["id"] == quoting }); i < 0 || messages[i].(map[string]any)["quote"].(map[string]any)["text"] != "⏰ Họp sale · Thứ Sáu, 1 tháng 1 lúc 16:20" {
+		t.Errorf("quoting a reminder = %v", messages)
+	}
 
 	// Part by part, also when a conversation moves up in between.
 	first := lan.page(http.MethodGet, "/conversations?per_page=1", nil, 200)

@@ -65,7 +65,8 @@
                 <div v-if="body.reminder" class="message-bubble message-card is-reminder">
                   <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
                   <img v-if="body.reminder.imageUrl && !failedImages.has(body.reminder.imageUrl)" :src="body.reminder.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.reminder.imageUrl)">
-                  <div class="message-card__title">{{ body.reminder.description || body.reminder.title }}</div>
+                  <div v-if="body.reminder.title" class="message-card__title">{{ body.reminder.title }}</div>
+                  <div v-if="body.reminder.description" class="message-card__text">{{ body.reminder.description }}</div>
                 </div>
 
                 <div v-else-if="body.link" class="message-bubble message-card is-link">

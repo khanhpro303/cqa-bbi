@@ -8,6 +8,12 @@
 - **Quyền mới Đề xuất hôm nay**: Owner và Admin có sẵn, người khác do Owner cấp và chỉ thấy đề xuất từ nhóm mình là thành viên.
 - Hỏi được ở Telegram và nhắn riêng bot Zalo; [MCP bên ngoài](/admin/mcp) chỉ xem. Cách các bot trả lời khách và nhóm không đổi.
 
+## 02/01/2027 · Nhắc hẹn Zalo hiện đủ tên việc và giờ
+
+- **Thẻ Nhắc hẹn trong [Tin nhắn](/usage/messages#doc-mot-hoi-thoai)** nay hiện việc cần nhắc và giờ hẹn. Trước đây chỉ hiện giờ. Danh sách hội thoại, tin trích dẫn và nút **Tải hội thoại** cũng vậy, trên cả web và điện thoại.
+- **Dòng Zalo tự ghi trong nhóm** (tạo, xóa nhắc hẹn, ghim tin...) hiện đúng câu Zalo viết. Trước đây có dòng hiện ra mã thô. Khung tin nhắn trong kết quả tác vụ QC cũng đọc như vậy.
+- Áp dụng cho cả tin đã lưu từ trước. Bot và AI đọc tin như cũ. Không có quyền mới.
+
 ## 01/01/2027 · Trích dẫn một tin rồi nhờ bot gửi nguyên văn tin đó
 
 - **Trích dẫn tin trong chat riêng với bot Zalo rồi nhắn “16h10 gửi tin này cho Lê Tuấn Anh”**: app [lấy đủ tin gốc và gửi nguyên văn](/admin/dong-nghiep#nho-gui-tin), bot không chép lại. Trước đây bot chỉ thấy 500 ký tự đầu của tin dài nên hỏi lại nội dung.

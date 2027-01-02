@@ -126,21 +126,15 @@ func Words(m models.Message) string {
 	if !strings.HasPrefix(text, "{") || m.ContentType == "text" {
 		return text
 	}
-	if slices.Contains([]string{"image", "file", "video"}, m.ContentType) {
-		if text = zaloimage.Caption(text); strings.HasPrefix(text, "{") {
-			return ""
-		}
-		return text
-	}
-	var card struct{ Title, Description string }
-	_ = json.Unmarshal([]byte(text), &card) // one odd field leaves the other
-	words := []string{}
-	for _, part := range []string{card.Title, card.Description} {
-		if part = strings.TrimSpace(part); part != "" && !strings.HasPrefix(part, "{") && !slices.Contains(words, part) {
-			words = append(words, part)
+	if !slices.Contains([]string{"image", "file", "video"}, m.ContentType) {
+		if words := zaloimage.Words(text); len(words) > 0 {
+			return strings.Join(words, "\n")
 		}
 	}
-	return strings.Join(words, "\n")
+	if text = zaloimage.Caption(text); strings.HasPrefix(text, "{") {
+		return ""
+	}
+	return text
 }
 
 // fileNames are the files of a message.

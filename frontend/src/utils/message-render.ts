@@ -86,31 +86,42 @@ function parseThirdPartyLinkRoot(root: Record<string, unknown>): ThirdPartyLinkM
   }
 }
 
-function extractCalendarAction(params: Record<string, unknown> | null): boolean {
-  if (!params) return false
-  const actions = params.actions
-  if (!Array.isArray(actions)) return false
-  return actions.some((action) => isRecord(action) && action.actionType === 'action.open.calendar.event')
+/** What the button of a reminder opens or carries, on its card and on the lines about it. */
+const REMINDER_BUTTONS = ['action.open.reminder', 'action.open.calendar.event', 'remind_topic']
+
+/** What the buttons of a message of Zalo open, as text to look in. */
+function buttonsOf(params: unknown): string {
+  if (typeof params === 'string') return params
+  const actions = isRecord(params) && Array.isArray(params.actions) ? params.actions : []
+  return actions.map(action => isRecord(action) ? `${parseString(action.actionId)} ${parseString(action.actionType)}` : '').join(' ')
 }
 
-function parseType8Reminder(root: Record<string, unknown>): ReminderMessageView | null {
-  const messageType = typeof root.type === 'string' || typeof root.type === 'number'
-    ? String(root.type).trim()
-    : ''
-  if (messageType !== '8') return null
+const noticeTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
 
-  const action = typeof root.action === 'string' ? root.action.trim() : ''
-  if (action !== 'show.profile') return null
+/**
+ * A line of Zalo about the chat ("A created the reminder B") that came without a title:
+ * a sentence with a slot for each name, title or time, and those. The server reads it the
+ * same way (backend/zaloimage/personal.go).
+ */
+function noticeSentence(params: Record<string, unknown> | null): string {
+  for (const notice of [params, parseJsonObject(params?.customMsg)]) {
+    const sentences = isRecord(notice?.msg) ? notice.msg : {}
+    const sentence = parseString(sentences.vi) || parseString(sentences.en)
+    if (!sentence) continue
+    const parts = Array.isArray(notice?.highLightsV2) ? notice.highLightsV2 : []
+    return sentence.replace(/%(\d+)\$s/g, (_, slot: string) => {
+      const part: unknown = parts[Number(slot) - 1]
+      if (!isRecord(part)) return ''
+      const at = typeof part.ts === 'number' || typeof part.ts === 'string' ? Number(part.ts) : 0
+      return parseString(part.dpn) || (at > 0 && at < 8.64e15 ? noticeTime.format(at) : '')
+    }).trim()
+  }
+  return ''
+}
 
-  const paramsRaw = typeof root.params === 'string' ? root.params : ''
-  const reminderSignal = paramsRaw.includes('action.open.reminder') || paramsRaw.includes('remind_topic')
-  if (!reminderSignal) return null
-
-  const description = typeof root.description === 'string' ? root.description.trim() : ''
-  const imageUrl = [root.thumb, root.href].find((value) => typeof value === 'string' && value.trim().length > 0) as string | undefined
-
-  if (!description && !imageUrl) return null
-  return { description, imageUrl }
+/** A line of Zalo about the chat, which is a sentence and no card. */
+function isNotice(root: Record<string, unknown>): boolean {
+  return parseString(root.action) === 'msginfo.actionlist' || (!parseString(root.title) && !!noticeSentence(parseJsonObject(root.params)))
 }
 
 function isLikelyImageUrl(url: string): boolean {
@@ -174,7 +185,7 @@ export function parseImageMessagePayload(content: string): ImageMessageView | nu
   if (!root) return null
 
   const action = parseString(root.action)
-  if (action === 'rtf' || action === 'msginfo.actionlist') return null
+  if (action === 'rtf' || isNotice(root)) return null
   if (isThirdPartyLinkAction(action)) return null
 
   const messageType = typeof root.type === 'string' || typeof root.type === 'number'
@@ -201,12 +212,10 @@ export function parseStructuredMessageText(content: string): string | null {
   const root = parseJsonObject(content)
   if (!root) return null
 
-  const action = parseString(root.action)
-  if (action === 'rtf') {
-    const title = parseString(root.title)
-    if (!title) return null
-    return title
-  }
+  const reminder = parseReminderPayload(content)
+  if (reminder) return [reminder.title, reminder.description].filter(Boolean).join('\n') || null
+
+  if (parseString(root.action) === 'rtf' || isNotice(root)) return parseString(root.title) || noticeSentence(parseJsonObject(root.params)) || null
 
   const thirdPartyLink = parseThirdPartyLinkRoot(root)
   if (thirdPartyLink) {
@@ -219,27 +228,31 @@ export function parseStructuredMessageText(content: string): string | null {
   return null
 }
 
+/**
+ * A reminder of Zalo: its card when it falls due, and the line that tells it was set,
+ * changed or taken away. The card has what it is about as its title and the time below it;
+ * a line says both in one sentence.
+ */
 export function parseReminderPayload(content: string): ReminderMessageView | null {
   const root = parseJsonObject(content)
   if (!root) return null
 
-  const type8Reminder = parseType8Reminder(root)
-  if (type8Reminder) return type8Reminder
-
-  const title = typeof root.title === 'string' ? root.title.trim() : ''
-  if (!title) return null
-
+  if (isThirdPartyLinkAction(parseString(root.action))) return null
   const params = parseJsonObject(root.params)
-  const hasCalendarAction = extractCalendarAction(params)
-  const action = typeof root.action === 'string' ? root.action.trim() : ''
-  const iconUrl = typeof params?.iconUrl === 'string' ? params.iconUrl : ''
-  const titleLooksLikeReminder = /nhắc hẹn|reminder/i.test(title)
-  const iconLooksLikeReminder = /alarm|calendar/i.test(iconUrl)
-  const isReminderAction = action === 'msginfo.actionlist'
+  const title = parseString(root.title) || noticeSentence(params)
+  const notice = isNotice(root)
+  const buttons = buttonsOf(root.params)
+  if (!REMINDER_BUTTONS.some(button => buttons.includes(button)) &&
+    !(notice && (/nhắc hẹn|reminder/i.test(title) || /alarm|calendar/i.test(parseString(params?.iconUrl))))) return null
 
-  if ((isReminderAction && (hasCalendarAction || titleLooksLikeReminder || iconLooksLikeReminder)) || hasCalendarAction) {
-    return { title }
-  }
+  const below = parseString(root.description)
+  const description = title.includes(below) ? '' : below
+  const imageUrl = notice ? '' : [root.thumb, root.href].map(parseHttpUrl).find(Boolean)
+  if (!title && !description && !imageUrl) return null
+  return { title: title || undefined, description: description || undefined, imageUrl: imageUrl || undefined }
+}
 
-  return null
+/** A reminder in one line: what it is about, then when. */
+export function reminderWords({ title, description }: ReminderMessageView): string {
+  return [title, description].filter(Boolean).join(' · ')
 }
