@@ -11,7 +11,7 @@ var alertTaskPrompts = []TaskPrompt{
 		Group:       "alerts",
 		Kind:        TaskKindMessage,
 		Title:       "Cảnh báo AI đang lỗi",
-		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh (và Telegram/email nếu kênh có cài) khi bot trả lời khách hoặc một tác vụ AI phụ bị lỗi. Bot trả lời khách lỗi thì báo ngay; tác vụ phụ (phân loại, đọc ảnh, khiếu nại…) báo khi lỗi từ 3 lần, hoặc ngay khi key/model bị từ chối. Mỗi tác vụ trên một kênh báo tối đa một tin mỗi 15 phút. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
+		Description: "Tin gửi nhóm nhận cảnh báo chuyển nhân viên của kênh (và Telegram/email nếu kênh có cài) khi bot trả lời khách hoặc một tác vụ AI phụ bị lỗi. Bot trả lời khách lỗi thì báo ngay; tác vụ phụ (phân loại, đọc ảnh, khiếu nại…) báo khi lỗi từ 3 lần, hoặc ngay khi key/model bị từ chối. Mỗi tác vụ trên một kênh báo tối đa một tin mỗi 15 phút. Việc chạy nền không gắn kênh nào (phân tích, tìm kiếm theo nghĩa, đặt tên…) chỉ báo lỗi cần người xử lý như hết hạn mức hay sai khóa API, mỗi lỗi tối đa một tin mỗi 6 giờ, qua kênh đầu tiên đang bật cảnh báo này. Đây là tin gửi cho nhân viên, không phải prompt cho AI.",
 		Instructions: `⚠️ AI đang gặp trục trặc · {kenh}
 Phần bị lỗi: {tac_vu}
 Ảnh hưởng: {anh_huong}

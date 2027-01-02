@@ -377,9 +377,12 @@ func TestAppChatTurnEndsMySQL(t *testing.T) {
 		"ai_failed": func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) {
 			return ai.ToolChatResponse{}, fmt.Errorf("fixture")
 		},
+		"ai_account": func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+			return ai.ToolChatResponse{}, errAIAccountRefused
+		},
 		"empty_answer": func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) { return appChatSays(" "), nil },
 	} {
-		if _, answer, _ := lan.ask(gin.H{"text": "a"}, reply); answer["status"] != "failed" || answer["error"] != want {
+		if _, answer, _ := lan.ask(gin.H{"text": "a"}, reply); answer["status"] != "failed" || answer["error"] != want || strings.Contains(fmt.Sprint(answer), "billing") {
 			t.Errorf("%s: %v", want, answer)
 		}
 	}

@@ -73,7 +73,7 @@ export default {
   guide_channels_view_title: 'Các kênh đang nối',
   guide_channels_view_text: 'Mỗi kênh ghi rõ lần đồng bộ gần nhất. Thấy báo lỗi thì nhắn quản trị viên.',
   guide_settings_ai_title: 'Lưu khóa AI',
-  guide_settings_ai_text: 'Chọn nhà cung cấp, dán API key rồi lưu. Tính năng AI cần khóa này mới chạy.',
+  guide_settings_ai_text: 'Chọn nhà cung cấp, dán API key rồi lưu. Tính năng AI cần khóa này mới chạy. Nhà cung cấp nào đang lỗi, vì sao và cần làm gì thì xem ở đầu trang.',
   guide_settings_sections_title: 'Cài đặt chung của công ty',
   guide_settings_sections_text: 'Mỗi mục là một nhóm cài đặt. Bạn chỉ thấy những mục mình được xem.',
   guide_agents_teams_title: 'Bot trả lời khách thế nào',

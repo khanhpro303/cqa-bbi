@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -153,7 +154,7 @@ func TestDescribeAIFlowRestrictsSharedTenantsAndDetectsSharedRoles(t *testing.T)
 
 func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}, &models.AIProviderStatus{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "tenant-a")
@@ -237,6 +238,30 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 		stored.Fallbacks[0] != (engine.AITaskModel{Provider: "openrouter", Model: "vendor/test-model"}) {
 		t.Fatalf("stored fallback-only task setting = %+v: %v", stored, err)
 	}
+	// An agent's own model is set in the agent; here it only gets backups,
+	// the company's default provider among them.
+	if rec := save("tenant-a", "/tasks", `{"tasks":[{"key":"agent_reply","provider":"openai","model":"gpt-5-mini"}]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("agents took a shared model: %d %s", rec.Code, rec.Body)
+	}
+	if rec := save("tenant-a", "/tasks", `{"tasks":[{"key":"agent_reply","provider":"","model":"","fallbacks":[{"provider":"openai","model":"gpt-5-mini"}]}]}`); rec.Code != http.StatusOK ||
+		!slices.Equal(engine.AgentBackupModels("tenant-a"), []engine.AITaskModel{{Provider: "openai", Model: "gpt-5-mini"}}) {
+		t.Fatalf("backup models of agents: %d %s", rec.Code, rec.Body)
+	}
+	// A model nobody picks any more takes its failure along.
+	now := time.Now()
+	for _, model := range []string{"gpt-5-mini", "gpt-5.4"} {
+		if err := database.Save(&models.AIProviderStatus{TenantID: "tenant-a", Provider: "openai", Model: model, Failures: 1, Kind: "model", LastErrorAt: &now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec := save("tenant-a", "/tasks", `{"tasks":[{"key":"agent_reply","provider":"","model":"","fallbacks":[]}]}`); rec.Code != http.StatusOK {
+		t.Fatalf("remove the backup models: %d %s", rec.Code, rec.Body)
+	}
+	rows, err := engine.AIProviderStatuses(t.Context(), "tenant-a")
+	rows = slices.DeleteFunc(rows, func(row models.AIProviderStatus) bool { return row.Failures == 0 })
+	if err != nil || len(rows) != 1 || rows[0].Model != "gpt-5.4" {
+		t.Fatalf("status after the backup was removed = %+v, %v", rows, err)
+	}
 	clear := `{"tasks":[{"key":"qc_analysis","provider":"","model":""}]}`
 	if rec := save("tenant-a", "/tasks", clear); rec.Code != http.StatusOK {
 		t.Fatalf("clear task override: %d %s", rec.Code, rec.Body)
@@ -249,7 +274,7 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 
 func TestMySQLOpenRouterSettingsTestAndSaveSelectedModel(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}, &models.AIProviderStatus{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenantID = "tenant-a"
@@ -323,8 +348,28 @@ func TestMySQLOpenRouterSettingsTestAndSaveSelectedModel(t *testing.T) {
 	if !strings.Contains(response, retiredModel) || !strings.Contains(response, "unavailable for free") {
 		t.Fatalf("missing model context in OpenRouter error: %s", response)
 	}
+	if !strings.Contains(response, "OpenRouter không có model đang chọn") || !strings.Contains(response, "Cần làm: chọn lại model của OpenRouter") {
+		t.Fatalf("the key test does not say what to do: %s", response)
+	}
+	// The status page: the kind and code of the last failure, which a passed
+	// test of the saved key clears.
+	now := time.Now()
+	if err := database.Save(&models.AIProviderStatus{TenantID: tenantID, Provider: "openrouter", Model: paidModel, Failures: 2, Kind: "refused",
+		Code: "HTTP 401", Task: engine.AITaskAgentReply, FailingSince: &now, LastErrorAt: &now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	router.GET("/ai/status", GetAIProviderStatus)
+	status := request(http.MethodGet, "/ai/status", nil, http.StatusOK)
+	for _, want := range []string{`"failing":1`, `"state":"error"`, `"needs_person":true`, `"kind":"refused"`, `"task_label":"Agent trả lời"`, `{"provider":"gemini","state":"no_key","models":[]}`} {
+		if !strings.Contains(status, want) {
+			t.Errorf("AI status lacks %s: %s", want, status)
+		}
+	}
 	request(http.MethodPost, "/ai/test", map[string]any{"provider": "openrouter", "model": " " + paidModel + " "}, http.StatusOK)
 	checkModelCall(paidModel)
+	if status := request(http.MethodGet, "/ai/status", nil, http.StatusOK); !strings.Contains(status, `"failing":0`) {
+		t.Errorf("a passed key test left the failure: %s", status)
+	}
 	request(http.MethodPut, "/ai", map[string]any{
 		"provider": "openrouter", "api_key": "••••••••", "base_url": proxy.URL, "model": " " + paidModel + " ", "credentials_only": true,
 	}, http.StatusOK)

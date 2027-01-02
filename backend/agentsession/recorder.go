@@ -29,7 +29,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -37,6 +36,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 )
 
 // Sources of recorded runs.
@@ -332,15 +332,42 @@ func TitleOf(brief string) string {
 	return clipRunes(strings.TrimSpace(brief), maxTitle)
 }
 
+// aiErrors names the failures of an AI service that tell staff what to do.
+var aiErrors = map[plainerr.Kind]string{
+	plainerr.Quota: "ai_quota", plainerr.Refused: "ai_key", plainerr.NoKey: "ai_no_key",
+	plainerr.Model: "ai_model", plainerr.Busy: "ai_busy",
+}
+
+// upstreamStatus is the HTTP status of the AI service that failed the run, or
+// 0. The app's own tool server is not one.
+func upstreamStatus(err error) int {
+	if status := ai.HTTPStatus(err); status > 0 {
+		return status
+	}
+	if text := err.Error(); !strings.Contains(text, "mcp tools/") {
+		return plainerr.Status(text)
+	}
+	return 0
+}
+
 func errorName(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return ""
-	case strings.Contains(err.Error(), context.DeadlineExceeded.Error()):
-		return "timeout"
-	case strings.Contains(err.Error(), context.Canceled.Error()):
+	}
+	text, status := err.Error(), upstreamStatus(err)
+	kind := plainerr.Classify(text, status)
+	name := aiErrors[kind]
+	if kind != plainerr.Busy && !plainerr.Lasting(text, status) {
+		name = "" // a tool's own refusal, or a backup model failed for another reason
+	}
+	switch {
+	case strings.Contains(text, context.Canceled.Error()):
 		return "canceled"
-	case ai.HTTPStatus(err) > 0:
+	case name != "":
+		return name
+	case strings.Contains(text, context.DeadlineExceeded.Error()):
+		return "timeout"
+	case status > 0:
 		return "upstream_error"
 	default:
 		return "runtime_error"
@@ -349,13 +376,14 @@ func errorName(err error) string {
 
 // errorText is what the page may show of an error. An upstream failure (a
 // model provider or Langflow answering with an HTTP error) carries the
-// service's response body in its message: only its status is kept.
+// service's response body in its message: only its status and the service's
+// own short code are kept.
 func errorText(err error) string {
 	if err == nil {
 		return ""
 	}
-	if status := ai.HTTPStatus(err); status > 0 {
-		return fmt.Sprintf("upstream HTTP %d", status)
+	if status := upstreamStatus(err); status > 0 {
+		return "upstream " + plainerr.Code(err.Error(), status)
 	}
 	return clipRunes(strings.TrimSpace(err.Error()), maxError)
 }

@@ -74,6 +74,10 @@ func TestFallbackProviderStopsOrAdvances(t *testing.T) {
 	}{
 		{name: "primary succeeds", primary: func(context.Context) (AIResponse, error) { return AIResponse{Content: "ok"}, nil }},
 		{name: "invalid input", primary: failWithStatus(http.StatusBadRequest), wantFailure: true},
+		{name: "claude account without credit", primary: failWithBody(http.StatusBadRequest,
+			`{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}`), wantBackup: true},
+		{name: "gemini wrong key", primary: failWithBody(http.StatusBadRequest,
+			`{"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}`), wantBackup: true},
 		{name: "payment required", primary: failWithStatus(http.StatusPaymentRequired), wantBackup: true},
 		{name: "rate limit", primary: failWithStatus(http.StatusTooManyRequests), wantBackup: true},
 		{name: "gateway unavailable", primary: failWithStatus(http.StatusServiceUnavailable), wantBackup: true},
@@ -135,8 +139,12 @@ func TestFallbackProviderPreservesCapabilities(t *testing.T) {
 }
 
 func failWithStatus(code int) func(context.Context) (AIResponse, error) {
+	return failWithBody(code, "failed")
+}
+
+func failWithBody(code int, body string) func(context.Context) (AIResponse, error) {
 	return func(context.Context) (AIResponse, error) {
-		return AIResponse{}, &providerHTTPError{status: code}
+		return AIResponse{}, &providerHTTPError{status: code, body: body}
 	}
 }
 

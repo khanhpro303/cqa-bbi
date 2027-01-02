@@ -62,13 +62,29 @@ var langflowVendors = map[string]string{
 
 // NativeMove serves the move of agents from Langflow to the native runtime.
 type NativeMove struct {
-	// Models resolves an agent's model as the native runtime does.
+	// Models resolves the model chosen for an agent, without its backups.
 	Models native.ModelResolver
+}
+
+// ownAgentModel resolves an agent's model as the native runtime does, but
+// never lets a backup model answer for the one being tried.
+func ownAgentModel(cfg *config.Config) native.ModelResolver {
+	return func(_ context.Context, tenantID, provider, model string) (native.Model, error) {
+		own, err := engine.ResolveTenantOwnAIModel(tenantID, cfg, provider, model)
+		if err != nil {
+			return native.Model{}, err
+		}
+		caller, ok := own.Client.(ai.ToolCaller)
+		if !ok {
+			return native.Model{}, fmt.Errorf("provider %s cannot call tools", own.Provider)
+		}
+		return native.Model{Client: caller, Provider: own.Provider, Model: own.Model}, nil
+	}
 }
 
 // NewNativeMove uses the tenant's AI settings.
 func NewNativeMove(cfg *config.Config) NativeMove {
-	return NativeMove{Models: native.TenantModels(cfg)}
+	return NativeMove{Models: ownAgentModel(cfg)}
 }
 
 // loadNativeMove is NewNativeMove for handlers that are not given a config.

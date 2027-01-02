@@ -23,6 +23,8 @@ const (
 	// work, complaints, in-app chats and agent runs, each with its own prompt.
 	AITaskNaming             = "item_naming"
 	AITaskModelSettingPrefix = "ai_task_model_"
+	// AITaskAgentReply holds only backup models: each agent has its own model.
+	AITaskAgentReply = "agent_reply"
 )
 
 type AITaskModel struct {
@@ -45,6 +47,7 @@ type AITaskModelOption struct {
 
 func AITaskModelOptions() []AITaskModelOption {
 	return []AITaskModelOption{
+		{AITaskModelSetting{Key: AITaskAgentReply}, "Agent trả lời: model dự phòng", "Chatbot", "agent"},
 		{AITaskModelSetting{Key: AITaskQC}, "Chấm điểm chất lượng CSKH", "Phân tích", "text"},
 		{AITaskModelSetting{Key: AITaskClassification}, "Phân loại hội thoại và Messenger Insights", "Phân tích", "text"},
 		{AITaskModelSetting{Key: AITaskProductGrouping}, "Gom nhóm tên sản phẩm", "Phân tích", "text"},

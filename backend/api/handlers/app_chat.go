@@ -452,6 +452,11 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 	switch {
 	case live.StoppedByMember():
 		status, code = appchat.Stopped, ""
+	case engine.IsPermanentAIError(err):
+		// Everyone in the company reads this: what exactly is wrong with the
+		// account shows to who may see the AI settings.
+		code = "ai_account"
+		log.Printf("[app-chat] turn %s: %v", t.answer.ID, err)
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "timeout"
 	case errors.Is(err, agents.ErrPermanent):

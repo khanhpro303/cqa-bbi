@@ -70,7 +70,7 @@ export default {
   guide_channels_view_title: 'Connected channels',
   guide_channels_view_text: 'Each channel shows when it last synced. If one reports an error, tell an admin.',
   guide_settings_ai_title: 'Save an AI key',
-  guide_settings_ai_text: 'Pick a provider, paste its API key and save. AI features need this key to run.',
+  guide_settings_ai_text: 'Pick a provider, paste its API key and save. AI features need this key to run. Which provider is failing, why, and what to do is at the top of the page.',
   guide_settings_sections_title: 'Shared company settings',
   guide_settings_sections_text: 'Each item is one group of settings. You only see the ones you may open.',
   guide_agents_teams_title: 'How the bot answers customers',

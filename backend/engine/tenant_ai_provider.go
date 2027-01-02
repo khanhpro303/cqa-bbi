@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -42,12 +43,18 @@ func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, f
 	if err != nil {
 		return TenantAIProvider{}, fmt.Errorf("AI task %s: %w", task, err)
 	}
-	label := "AI task " + task
-	primary, primaryErr := buildTenantAIProvider(byKey, cfg, label, setting.AITaskModel, fallback, useLegacyOpenAIKey)
-	if len(setting.Fallbacks) == 0 {
+	primary, primaryErr := buildTenantAIProvider(tenantID, byKey, cfg, task, setting.AITaskModel, fallback, useLegacyOpenAIKey)
+	return withBackupModels(task, primary, primaryErr, setting.Fallbacks, func(backup AITaskModel) (TenantAIProvider, error) {
+		return buildTenantAIProvider(tenantID, byKey, cfg, task, backup, fallback, useLegacyOpenAIKey)
+	})
+}
+
+// withBackupModels puts the backup models of a task behind its own model. One
+// that has no usable key is left out while another can answer.
+func withBackupModels(task string, primary TenantAIProvider, primaryErr error, backups []AITaskModel, build func(AITaskModel) (TenantAIProvider, error)) (TenantAIProvider, error) {
+	if len(backups) == 0 {
 		return primary, primaryErr
 	}
-
 	var candidates []ai.ProviderCandidate
 	var resolveErrors []error
 	addCandidate := func(resolved TenantAIProvider, err error) {
@@ -58,10 +65,11 @@ func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, f
 		}
 	}
 	addCandidate(primary, primaryErr)
-	for _, backup := range setting.Fallbacks {
-		// An inherited tenant default may have moved to this provider after saving.
+	for _, backup := range backups {
+		// An inherited tenant default may have moved to this provider after
+		// saving; an agent may run on it already.
 		if backup.Provider != primary.Provider {
-			addCandidate(buildTenantAIProvider(byKey, cfg, label, backup, fallback, useLegacyOpenAIKey))
+			addCandidate(build(backup))
 		}
 	}
 	if len(candidates) == 0 {
@@ -75,9 +83,38 @@ func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, f
 // ResolveTenantAIModel builds a client for an explicit provider and model
 // with the tenant's key for that provider, exactly as a task override would
 // pick it (the tenant's default gateway URL only for the default provider).
-// The native agent runtime uses it for each agent's own model. A missing key
-// is an error.
+// The native agent runtime uses it for each agent's own model. The backup
+// models saved for agents (AITaskAgentReply) answer when that model fails; by
+// default there are none. A missing key is an error when no backup can answer.
 func ResolveTenantAIModel(tenantID string, cfg *config.Config, provider, model string) (TenantAIProvider, error) {
+	return resolveTenantAgentModel(tenantID, cfg, provider, model, true)
+}
+
+// CheckTenantAIModel says why the tenant cannot call an agent's own model,
+// whether or not a backup model would answer in its place.
+func CheckTenantAIModel(tenantID string, cfg *config.Config, provider, model string) error {
+	_, err := ResolveTenantOwnAIModel(tenantID, cfg, provider, model)
+	return err
+}
+
+// ResolveTenantOwnAIModel is ResolveTenantAIModel without the backup models,
+// for whoever tries out a model before choosing it.
+func ResolveTenantOwnAIModel(tenantID string, cfg *config.Config, provider, model string) (TenantAIProvider, error) {
+	return resolveTenantAgentModel(tenantID, cfg, provider, model, false)
+}
+
+// AgentBackupModels are the models that answer when an agent's own fails.
+func AgentBackupModels(tenantID string) []AITaskModel {
+	taskKey := AITaskModelSettingPrefix + AITaskAgentReply
+	byKey, err := loadTenantAISettings(tenantID, taskKey)
+	if err != nil {
+		return nil
+	}
+	setting, _ := ParseAITaskModelSetting(byKey[taskKey].ValuePlain)
+	return setting.Fallbacks
+}
+
+func resolveTenantAgentModel(tenantID string, cfg *config.Config, provider, model string, backups bool) (TenantAIProvider, error) {
 	override, err := NormalizeAITaskModel(AITaskModel{Provider: provider, Model: model})
 	if err != nil {
 		return TenantAIProvider{}, err
@@ -85,11 +122,24 @@ func ResolveTenantAIModel(tenantID string, cfg *config.Config, provider, model s
 	if override.Provider == "" {
 		return TenantAIProvider{}, fmt.Errorf("AI provider not set")
 	}
-	byKey, err := loadTenantAISettings(tenantID)
+	taskKey := AITaskModelSettingPrefix + AITaskAgentReply
+	byKey, err := loadTenantAISettings(tenantID, taskKey)
 	if err != nil {
 		return TenantAIProvider{}, err
 	}
-	return buildTenantAIProvider(byKey, cfg, "agent model", override, AITaskModel{Provider: "claude"}, false)
+	build := func(choice AITaskModel) (TenantAIProvider, error) {
+		return buildTenantAIProvider(tenantID, byKey, cfg, AITaskAgentReply, choice, AITaskModel{Provider: "claude"}, false)
+	}
+	own, ownErr := build(override)
+	if !backups {
+		return own, ownErr
+	}
+	setting, err := ParseAITaskModelSetting(byKey[taskKey].ValuePlain)
+	if err != nil {
+		// The agent's own model does not depend on the backups.
+		log.Printf("[ai] tenant %s: backup models of agents: %v", tenantID, err)
+	}
+	return withBackupModels(AITaskAgentReply, own, ownErr, setting.Fallbacks, build)
 }
 
 // ErrLoadTenantAISettings wraps a failed read of the tenant's AI settings:
@@ -116,8 +166,9 @@ func loadTenantAISettings(tenantID string, extra ...string) (map[string]models.A
 
 // buildTenantAIProvider picks the model, URL and key from the tenant's
 // settings: override when set, else the tenant default (fallback when that
-// is unset). label names the caller in errors.
-func buildTenantAIProvider(byKey map[string]models.AppSetting, cfg *config.Config, label string, override, fallback AITaskModel, useLegacyOpenAIKey bool) (TenantAIProvider, error) {
+// is unset). task names the caller in errors and in the provider status,
+// which hears how every call of the client ends.
+func buildTenantAIProvider(tenantID string, byKey map[string]models.AppSetting, cfg *config.Config, task string, override, fallback AITaskModel, useLegacyOpenAIKey bool) (TenantAIProvider, error) {
 	selection, baseURL, keyNames := selectTaskAIModel(override, fallback,
 		AITaskModel{Provider: byKey["ai_provider"].ValuePlain, Model: byKey["ai_model"].ValuePlain},
 		byKey["ai_base_url"].ValuePlain)
@@ -149,7 +200,7 @@ func buildTenantAIProvider(byKey map[string]models.AppSetting, cfg *config.Confi
 	}
 	if apiKey == "" {
 		if override != (AITaskModel{}) {
-			return out, fmt.Errorf("API key not configured for %s (%s)", label, selection.Provider)
+			return out, fmt.Errorf("API key not configured for AI task %s (%s)", task, selection.Provider)
 		}
 		return out, nil
 	}
@@ -158,6 +209,7 @@ func buildTenantAIProvider(byKey map[string]models.AppSetting, cfg *config.Confi
 	if err != nil {
 		return out, err
 	}
+	ai.Watch(client, watchAIProvider(tenantID, selection.Provider, selection.Model, task))
 	out.Client = client
 	return out, nil
 }

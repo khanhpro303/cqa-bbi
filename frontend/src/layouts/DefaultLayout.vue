@@ -26,6 +26,7 @@
         <IdentityAvatar :src="`mascot:${mascotOf(authStore.user?.avatar)}`" size="30" />
       </v-badge>
     </v-btn>
+    <AIProviderNotice v-if="tenantId && !mdAndUp" bell :tenant-id="tenantId" />
     <ApprovalBell
       v-if="tenantId && !mdAndUp"
       :key="`${tenantId}-${canReviewPersonalZalo}`"
@@ -181,6 +182,8 @@
           <v-btn icon="mdi-content-copy" size="x-small" variant="text" color="primary" @click="copyUpdateCmd" />
         </div>
       </v-alert>
+
+      <AIProviderNotice v-if="mdAndUp && tenantId" :tenant-id="tenantId" />
 
       <!-- Customers of the Zalo OA who wait for approval; a phone has both as an icon in the top bar -->
       <NoticeBar v-if="mdAndUp && pendingCustomers.length" :text="$t('zalo_oa_approval_notice', { count: pendingCustomers.length })" :count="pendingCustomers.length" data-testid="zalo-oa-notice">
@@ -339,6 +342,7 @@ import { rememberTenantPaths } from '../router/tenant-paths'
 import { useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
+import { useAIStatusStore } from '../stores/aiStatus'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import { useChannelStore } from '../stores/channels'
 import { useAppChatStore } from '../stores/appChat'
@@ -354,6 +358,7 @@ import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import NavMenu, { type NavItem } from '../components/NavMenu.vue'
 import NoticeBar from '../components/NoticeBar.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
+import AIProviderNotice from '../components/AIProviderNotice.vue'
 import CampaignWarningBell from '../components/CampaignWarningBell.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import NoteDraftDialog from '../components/app-chat/NoteDraftDialog.vue'
@@ -372,6 +377,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const campaignWarningsStore = useCampaignWarningsStore()
+const aiStatus = useAIStatusStore()
 const channelStore = useChannelStore()
 const guide = useGuideStore()
 const chat = useAppChatStore()
@@ -679,6 +685,11 @@ watch([tenantId, () => campaignWarningsStore.canView], ([id, canView]) => {
   else campaignWarningsStore.setCampaigns('', [])
 }, { immediate: true })
 
+// Whether an AI provider is failing, for those who can do something about it.
+const aiStatusEvery = 120_000
+const aiStatusTimer = window.setInterval(() => { if (!document.hidden && tenantId.value) void aiStatus.refresh(tenantId.value) }, aiStatusEvery)
+watch([tenantId, () => aiStatus.canView], ([id]) => { void aiStatus.refresh(id) }, { immediate: true })
+
 // Every page draws channel photos from this list (useChannelDirectory).
 watch([tenantId, () => authStore.canView('channels')], ([id, canView]) => {
   if (id && canView) channelStore.ensureChannels(id).catch(() => { /* Channels then show their type icon. */ })
@@ -698,6 +709,7 @@ watch(pendingCustomers, (newCustomers) => {
 }, { deep: true, immediate: true })
 
 onUnmounted(() => {
+  window.clearInterval(aiStatusTimer)
   stopPolling()
   guide.close()
 })

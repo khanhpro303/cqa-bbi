@@ -26,7 +26,11 @@ type EmbeddingsClient struct {
 	model   string
 	baseURL string
 	http    *http.Client
+	callWatch
 }
+
+// Watch reports how each call to the endpoint ended (see Watch).
+func (c *EmbeddingsClient) Watch(watch func(error)) { c.setWatch(watch) }
 
 // NewEmbeddingsClient returns a client targeting OpenAI by default. Pass an
 // empty baseURL to use https://api.openai.com; pass an empty model to use
@@ -64,7 +68,7 @@ type embeddingsResponse struct {
 // Embed returns the embedding vector for text. An empty text or missing api
 // key returns (nil, error) — callers should treat embed failures as degraded
 // mode and still persist the row without $vector.
-func (c *EmbeddingsClient) Embed(ctx context.Context, text string) ([]float32, error) {
+func (c *EmbeddingsClient) Embed(ctx context.Context, text string) (vector []float32, err error) {
 	if c == nil {
 		return nil, fmt.Errorf("embed text: nil client")
 	}
@@ -86,6 +90,7 @@ func (c *EmbeddingsClient) Embed(ctx context.Context, text string) ([]float32, e
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	defer func() { c.ended(ctx, err) }()
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -99,7 +104,7 @@ func (c *EmbeddingsClient) Embed(ctx context.Context, text string) ([]float32, e
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("embed text: status %d: %s", resp.StatusCode, truncateForLog(raw))
+		return nil, &embedHTTPError{status: resp.StatusCode, body: truncateForLog(raw)}
 	}
 
 	var parsed embeddingsResponse
@@ -114,6 +119,19 @@ func (c *EmbeddingsClient) Embed(ctx context.Context, text string) ([]float32, e
 	}
 	return parsed.Data[0].Embedding, nil
 }
+
+// embedHTTPError is an answer of the endpoint other than 200.
+type embedHTTPError struct {
+	status int
+	body   string
+}
+
+func (e *embedHTTPError) Error() string {
+	return fmt.Sprintf("embed text: status %d: %s", e.status, e.body)
+}
+
+// HTTPStatus names the failure without its body (see HTTPStatus).
+func (e *embedHTTPError) HTTPStatus() int { return e.status }
 
 // Model returns the model identifier this client was constructed with.
 func (c *EmbeddingsClient) Model() string {

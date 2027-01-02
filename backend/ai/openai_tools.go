@@ -11,7 +11,7 @@ import (
 func (o *OpenAIProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
 	// Local to this request, including any existing temperature retry.
 	disableReasoning := false
-	return withTemperatureFallback(ctx, o.providerName(), req, func(req ToolChatRequest) (ToolChatResponse, error) {
+	return o.withTemperatureFallback(ctx, o.providerName(), req, func(req ToolChatRequest) (ToolChatResponse, error) {
 		payload := o.toolChatBody(req)
 		if disableReasoning {
 			payload["reasoning_effort"] = "none"

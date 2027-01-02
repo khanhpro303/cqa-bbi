@@ -82,3 +82,50 @@ func TestCleanHidesSecrets(t *testing.T) {
 		t.Fatalf("secret shown: %s", got)
 	}
 }
+
+// A limit that passes within a minute and an account without credit both come
+// as HTTP 429, and both providers write about billing in both.
+func TestLastingTellsALimitFromAnEmptyAccount(t *testing.T) {
+	for text, want := range map[string]Kind{
+		`openai api error 429: {"error":{"message":"Your account is not active, please check your billing details on our website.","type":"billing_not_active","code":"billing_not_active"}}`:                                         Quota,
+		`openai api error 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`:                                          Quota,
+		`openai api error 429: {"error":{"message":"Rate limit reached for gpt-5.4 on tokens per min (TPM). You can add a payment method at https://platform.openai.com/account/billing.","code":"rate_limit_exceeded"}}`:             Busy,
+		"gemini api error: Error 429, Message: You exceeded your current quota, please check your plan and billing details. Please retry in 38.5s., Details: [map[quotaId:GenerateRequestsPerMinutePerProjectPerModel-FreeTier]]":     Busy,
+		"gemini api error: Error 429, Message: You exceeded your current quota. Please retry in 38.5s., Details: [map[quotaId:GenerateRequestsPerDayPerProjectPerModel-FreeTier]]":                                                    Quota,
+		`langflow api error (status 500): {"detail":"Error 429, Message: You exceeded your current quota, please check your plan and billing details. Please retry in 12s., Details: [quotaId:GenerateRequestsPerMinutePerProject]"}`: Busy,
+		`langflow api error (status 500): {"detail":"You exceeded your current quota. Please retry in 12s. quotaId:GenerateRequestsPerDayPerProject"}`:                                                                                Quota,
+		`langflow api error (status 500): {"detail":"Error code: 429 - Your account is not active, type: billing_not_active"}`:                                                                                                        Quota,
+		`claude api error: 400 Bad Request {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}`:                                                                        Quota,
+		`openai api error 401: {"error":{"code":"invalid_api_key"}}`: Refused,
+		"openai api error 503: overloaded":                           Down,
+	} {
+		if got := Classify(text, 0); got != want {
+			t.Errorf("Classify(%q) = %s, want %s", text, got.Key(), want.Key())
+		}
+		if got := Lasting(text, 0); got != want.NeedsPerson() {
+			t.Errorf("Lasting(%q) = %v", text, got)
+		}
+	}
+	refused, busy := "openai/gpt-5.4: openai api error 401: x", "gemini/gemini-3.8-flash: gemini api error: Error 503, Message: x"
+	if !Lasting(refused+"\n"+"9router/a: openai api error 403: x", 401) || Lasting(refused+"\n"+busy, 401) {
+		t.Error("a chain lasts only when all of its models do")
+	}
+	if Lasting("list agent tools: mcp tools/list: http 403: forbidden", 0) {
+		t.Error("the app's own tool server is not a provider setting")
+	}
+	for kind := range kindKeys {
+		if KindOf(kind.Key()) != kind {
+			t.Errorf("KindOf(%q)", kind.Key())
+		}
+	}
+}
+
+func TestProviderWords(t *testing.T) {
+	text := `openai API HTTP 401: {"error":{"message":"Incorrect API key provided: sk-abcdefghijklmnop1234. \"Find\" yours.","code":"invalid_api_key"}}`
+	if got := ProviderWords(text); got != `Incorrect API key provided: [đã ẩn]. "Find" yours.` {
+		t.Errorf("words = %q", got)
+	}
+	if got := ProviderWords("dial tcp: no such host"); got != "" {
+		t.Errorf("words = %q", got)
+	}
+}

@@ -8,6 +8,7 @@
   <div class="cqa-notice" :class="{ 'has-many': many }" role="alert">
     <div class="cqa-notice__row">
       <v-icon :key="count" class="cqa-notice__bell" size="20" aria-hidden="true">mdi-bell-ring</v-icon>
+      <slot name="lead" />
       <span class="cqa-notice__words">{{ text }}</span>
       <div class="cqa-notice__ways"><slot /></div>
     </div>
