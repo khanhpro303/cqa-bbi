@@ -355,6 +355,14 @@ func (h *harness) seed(tenant, customer string) (string, string) {
 		h.save(&models.JobResult{ID: pkg.NewUUID(), JobRunID: run.ID, TenantID: tenant, ConversationID: conversation.ID, ResultType: kind, Severity: "NGHIEM_TRONG",
 			RuleName: "Rule " + kind, Evidence: "bằng chứng " + customer, Detail: `{"explanation":"vì trễ","score":4,"raw":"` + secret + `"}`, AIRawResponse: secret, CreatedAt: now})
 	}
+	// A suggestion from a group of the workspace's own, resting on a message with a secret.
+	staff := h.newUser("member", "", tenant)
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloGroupID: secret, Name: "Nhóm " + customer, BotInternal: true}
+	known := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, UserID: staff.ID, ZaloUserID: staff.ID, Status: "active"}
+	evidence, _ := json.Marshal(h.messagesOf(conversation.ID))
+	h.save(&group, &known, &models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: known.ID},
+		&models.WorkSuggestion{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, ConversationID: conversation.ID, Title: "Giao việc " + customer, Reason: "nhắc trong nhóm", Todo: "giao cho kho",
+			Evidence: evidence, SeenAt: now, CreatedAt: now})
 	receipt := "KN" + tenant[:8]
 	zaloReport, _ := json.Marshal(opsreport.Report{Date: "2026-01-02", Warnings: []string{"key=" + secret},
 		Zalo: opsreport.ZaloSection{Included: true, Overview: "tổng quan " + customer, Totals: opsreport.ZaloTotals{Chats: 1},
@@ -368,6 +376,14 @@ func (h *harness) seed(tenant, customer string) (string, string) {
 		&models.OpsReport{ID: pkg.NewUUID(), TenantID: tenant, ReportDate: "2026-01-02", Data: string(zaloReport), CreatedAt: now},
 		&models.OpsReport{ID: pkg.NewUUID(), TenantID: tenant, ReportDate: "2026-01-02", Data: string(messengerReport), CreatedAt: now.Add(time.Second)})
 	return conversation.ID, run.ID
+}
+
+func (h *harness) messagesOf(conversation string) (ids []string) {
+	h.Helper()
+	if err := db.DB.Model(&models.Message{}).Where("conversation_id = ?", conversation).Order("sent_at, id").Pluck("id", &ids).Error; err != nil {
+		h.Fatal(err)
+	}
+	return ids
 }
 
 // work saves a card of the internal work board. One opened from a chat has no
@@ -405,6 +421,7 @@ func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
 		"cqa_list_jobs": `"last_run_id":"` + run, "cqa_get_job_results": "Rule conversation_evaluation", "cqa_search_violations": `"explanation":"vì trễ","score":4`,
 		"cqa_get_stats": `"conversations":1,"messages":3,"period":"week"`, "cqa_get_notification_logs": "báo cáo KHACH_A", "cqa_list_complaints": `"counts":{"open":1}`,
 		"cqa_list_internal_work": "việc bot mở từ chat", "cqa_get_ops_report": "chat KHACH_A",
+		"cqa_list_work_suggestions": `"text":"tin đầu của KHACH_A"`,
 	}
 	for _, tool := range tools {
 		text, failed := h.call(token, tool.name, strings.Replace(`{"tenant_id":"`+h.tenant+`",`+args[tool.name]+`}`, ",}", "}", 1))

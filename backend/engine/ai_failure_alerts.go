@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html"
 	"log"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +43,11 @@ const (
 	// image reader...) within the window raise an alert. A side task falls
 	// back on its own, so one blip is not worth paging staff for.
 	aiFailureThreshold = 3
+	// aiBackgroundFailureWindow is the same for work without a channel, which
+	// may run every few minutes with nobody waiting for it.
+	aiBackgroundFailureWindow = 6 * time.Hour
+	// aiFailureRetryAfter is when to try again an alert nobody received.
+	aiFailureRetryAfter = 10 * time.Minute
 
 	aiFailureSource  = "ai_failure"
 	aiFailureSubject = "[CQA] AI đang gặp trục trặc"
@@ -164,33 +168,13 @@ func parseAlertOutputs(metadata, key string) []notifications.OutputConfig {
 	return out
 }
 
-var aiFailurePermanentHints = []string{
-	"unauthorized", "forbidden", "invalid api key", "invalid_api_key", "incorrect api key",
-	"api key not", "no api key", "insufficient_quota", "quota", "billing", "credit",
-	"model not found", "model_not_found", "does not exist", "unknown model", "no such model",
-}
-
-var aiFailureAuthStatus = regexp.MustCompile(`\b40[13]\b`)
-
-// IsPermanentAIError guesses whether trying again will not fix err: a refused
-// key, an exhausted quota, a model the provider does not know.
+// IsPermanentAIError reports whether trying again will not fix err: a refused
+// key, an account without credit, a model the provider does not know.
 func IsPermanentAIError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if IsPermanentLangflowError(err) {
-		return true
-	}
-	text := strings.ToLower(err.Error())
-	if aiFailureAuthStatus.MatchString(text) {
-		return true
-	}
-	for _, hint := range aiFailurePermanentHints {
-		if strings.Contains(text, hint) {
-			return true
-		}
-	}
-	return false
+	return IsPermanentLangflowError(err) || plainerr.Lasting(err.Error(), ai.HTTPStatus(err))
 }
 
 // aiFailureErrorText is the error in its own words, secrets hidden and
@@ -252,19 +236,24 @@ func aiFailureTaskLabel(task string) string {
 // ReportAIFailure logs a failed AI call and, when the call belongs to a
 // channel that alerts on AI failures, tells the channel's alert group (and
 // any Telegram/email outputs) without slowing the caller down. Alerts about
-// one task on one channel are at most one per aiFailureWindow.
+// one task on one channel are at most one per aiFailureWindow. Work without a
+// channel alerts only for an error that stays until someone acts on it.
 func ReportAIFailure(ctx context.Context, f AIFailure) {
 	if errors.Is(f.Err, context.Canceled) {
 		return // the caller gave up (request closed); not an AI fault
 	}
 	log.Printf("[ai-failure] tenant=%s channel=%s task=%s provider=%s model=%s empty=%v: %s",
 		f.TenantID, f.ChannelID, f.Task, f.Provider, f.Model, f.Empty, aiFailureErrorText(f))
-	if f.TenantID == "" || f.ChannelID == "" || db.DB == nil {
-		return // background work: its own page shows the error
+	if f.TenantID == "" || db.DB == nil || (f.ChannelID == "" && !IsPermanentAIError(f.Err)) {
+		return
 	}
 	go func() {
 		alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
+		if f.ChannelID == "" {
+			deliverBackgroundAIFailureAlert(alertCtx, f)
+			return
+		}
 		deliverAIFailureAlert(alertCtx, f)
 	}()
 }
@@ -283,11 +272,46 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 	if task == "" {
 		task = AIFailureBotTask
 	}
-	count, ok := aiFailureGate(ctx, f.TenantID+":"+f.ChannelID+":"+task, f.Urgent)
+	count, ok := aiFailureGate(ctx, f.TenantID+":"+f.ChannelID+":"+task, f.Urgent, aiFailureWindow)
 	if !ok {
 		return false
 	}
+	return sendAIFailureAlert(ctx, channel, f, channel.Name, task, count, aiFailureWindow)
+}
 
+// deliverBackgroundAIFailureAlert tells staff about work that belongs to no
+// channel (memory, product sync, reports) through the first channel whose
+// alert reaches someone. One cause alerts once per aiBackgroundFailureWindow,
+// whichever jobs it stops.
+func deliverBackgroundAIFailureAlert(ctx context.Context, f AIFailure) bool {
+	cause, _, _ := aiFailureWords(f)
+	key := f.TenantID + ":background:" + cause
+	count, ok := aiFailureGate(ctx, key, true, aiBackgroundFailureWindow)
+	if !ok {
+		return false
+	}
+	var channels []models.Channel
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", f.TenantID, true,
+		[]string{"zalo_oa", "personal_zalo_import"}).Order("created_at, id").Find(&channels).Error; err != nil {
+		log.Printf("[ai-failure] channels of tenant %s: %v", f.TenantID, err)
+		aiFailureReopen(ctx, key, aiBackgroundFailureWindow)
+		return false
+	}
+	for _, channel := range channels {
+		// The company sends no notices as a staff member.
+		if channel.StaffZalo() || !AIFailureAlertsEnabled(channel.Metadata) {
+			continue
+		}
+		if sendAIFailureAlert(ctx, channel, f, "Việc chạy nền", f.Task, count, aiBackgroundFailureWindow) {
+			return true
+		}
+	}
+	aiFailureReopen(ctx, key, aiBackgroundFailureWindow)
+	return false
+}
+
+// sendAIFailureAlert sends the alert about f to the destinations of channel.
+func sendAIFailureAlert(ctx context.Context, channel models.Channel, f AIFailure, place, task string, count int, window time.Duration) bool {
 	location, err := time.LoadLocation(tenantTimezone(f.TenantID))
 	if err != nil || location == nil {
 		location = time.Local
@@ -298,8 +322,8 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 	}
 	cause, action, code := aiFailureWords(f)
 	body := FillMessageTemplate(TaskPromptText(f.TenantID, PromptAIFailureAlert), map[string]string{
-		"kenh":        channel.Name,
-		"tac_vu":      aiFailureTaskLabel(task),
+		"kenh":        place,
+		"tac_vu":      AITaskLabel(task),
 		"model":       model,
 		"loi":         aiFailureErrorText(f),
 		"nguyen_nhan": cause,
@@ -308,7 +332,7 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 		"ma_loi":      code,
 		"khach":       strings.TrimSpace(f.Customer),
 		"so_lan":      fmt.Sprint(count),
-		"phut":        fmt.Sprint(int(aiFailureWindow.Minutes())),
+		"phut":        fmt.Sprint(int(window.Minutes())),
 		"gio":         time.Now().In(location).Format("15:04 02/01/2006"),
 	}, map[string]bool{"neu_khach": strings.TrimSpace(f.Customer) != "", "neu_nhieu_lan": count > 1})
 
@@ -408,20 +432,33 @@ var aiFailureLocal = struct {
 	count map[string]int
 }{last: map[string]time.Time{}, count: map[string]int{}}
 
+// aiFailureReopen lets the next failure for key alert soon, as the alert that
+// closed the gate for window reached nobody.
+func aiFailureReopen(ctx context.Context, key string, window time.Duration) {
+	if client := db.RedisClient; client != nil {
+		client.Expire(context.WithoutCancel(ctx), "ai_failure:gate:"+key, aiFailureRetryAfter)
+	}
+	aiFailureLocal.Lock()
+	defer aiFailureLocal.Unlock()
+	if _, ok := aiFailureLocal.last[key]; ok {
+		aiFailureLocal.last[key] = time.Now().Add(aiFailureRetryAfter - window)
+	}
+}
+
 // aiFailureGate counts one failure for key and reports whether to alert now,
 // with the failures counted since the last alert (this one included).
-func aiFailureGate(ctx context.Context, key string, urgent bool) (int, bool) {
+func aiFailureGate(ctx context.Context, key string, urgent bool, window time.Duration) (int, bool) {
 	countKey, gateKey := "ai_failure:count:"+key, "ai_failure:gate:"+key
 	if client := db.RedisClient; client != nil {
 		n, err := client.Incr(ctx, countKey).Result()
 		if err == nil {
 			if n == 1 {
-				client.Expire(ctx, countKey, aiFailureWindow)
+				client.Expire(ctx, countKey, window)
 			}
 			if !urgent && n < aiFailureThreshold {
 				return 0, false
 			}
-			fresh, err := client.SetNX(ctx, gateKey, "1", aiFailureWindow).Result()
+			fresh, err := client.SetNX(ctx, gateKey, "1", window).Result()
 			if err != nil || !fresh {
 				return 0, false
 			}
@@ -437,7 +474,7 @@ func aiFailureGate(ctx context.Context, key string, urgent bool) (int, bool) {
 	defer aiFailureLocal.Unlock()
 	aiFailureLocal.count[key]++
 	n := aiFailureLocal.count[key]
-	if (!urgent && n < aiFailureThreshold) || time.Since(aiFailureLocal.last[key]) < aiFailureWindow {
+	if (!urgent && n < aiFailureThreshold) || time.Since(aiFailureLocal.last[key]) < window {
 		return 0, false
 	}
 	aiFailureLocal.last[key] = time.Now()

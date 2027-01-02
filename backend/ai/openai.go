@@ -23,6 +23,7 @@ type OpenAIProvider struct {
 	// Completions.
 	chatOnly bool
 	headers  map[string]string
+	callWatch
 }
 
 func NewOpenAIProvider(apiKey, model, baseURL string) *OpenAIProvider {
@@ -58,7 +59,7 @@ func (o *OpenAIProvider) AnalyzeJSONSchema(ctx context.Context, systemPrompt, in
 }
 
 func (o *OpenAIProvider) analyze(ctx context.Context, systemPrompt string, input string, jsonOutput bool, schemas ...map[string]interface{}) (AIResponse, error) {
-	return withRetry(ctx, o.providerName(), func() (AIResponse, error) {
+	return o.withRetry(ctx, o.providerName(), func() (AIResponse, error) {
 		if o.chatOnly {
 			return o.analyzeWithChatCompletions(ctx, systemPrompt, input, jsonOutput, schemas...)
 		}

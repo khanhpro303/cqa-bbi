@@ -31,7 +31,7 @@ Muốn thử trước mà chưa đổi bot đang trả lời khách: tạo agent
 - Agent nội bộ chạy native nhận được [việc giao trên app](./agent-tasks.md) và đổi được trạng thái việc khi [báo tiến độ trong nhóm nội bộ](./dong-nghiep.md). Agent Langflow chỉ ghi chú.
 - Một lượt native tối đa 2 phút trên Zalo OA, 45 giây trên Zalo cá nhân, và 8 lần gọi công cụ. Đổi số lần ở mục **Model AI** của agent nếu agent hay phải tra nhiều bước.
 - Trên Zalo cá nhân, phiên đang chat dở lúc chuyển bắt đầu trí nhớ hỏi đáp mới. Tin gần đây vẫn có trong ngữ cảnh.
-- Model của agent native không tự đổi sang nhà cung cấp dự phòng khi lỗi.
+- Agent native dùng model riêng của mình. Muốn bot vẫn trả lời khi model đó lỗi thì chọn [model dự phòng cho agent](/usage/ai-settings#model-du-phong-agent). Mặc định không có.
 
 ::: warning Mọi nhóm Zalo OA
 Trên Langflow, cả nhóm dùng chung một cuộc hội thoại. Trên native, bot chỉ nhớ tin của chính người đang hỏi và câu bot đã trả lời họ. Nhóm bật **Trợ lý nhóm** thì mỗi lượt bot được gọi đều đọc kèm khoảng 12 tin gần nhất của cả nhóm. Khách hỏi nối tiếp câu của người khác trong nhóm có thể phải nhắc lại. Nhóm trên Zalo cá nhân không bị khác biệt này.

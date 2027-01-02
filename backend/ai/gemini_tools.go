@@ -10,7 +10,7 @@ import (
 
 // ChatWithTools runs one tool-calling request on GenerateContent.
 func (g *GeminiProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
-	return withTemperatureFallback(ctx, "gemini", req, func(req ToolChatRequest) (ToolChatResponse, error) {
+	return g.withTemperatureFallback(ctx, "gemini", req, func(req ToolChatRequest) (ToolChatResponse, error) {
 		clientCfg := &genai.ClientConfig{
 			APIKey:     g.apiKey,
 			Backend:    genai.BackendGeminiAPI,

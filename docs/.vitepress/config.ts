@@ -86,6 +86,7 @@ export default defineConfig({
         collapsed: true,
         items: [
           { text: 'Hỏi CQA trong app', link: '/admin/app-chat' },
+          { text: 'Đề xuất hôm nay', link: '/usage/work-suggestions' },
           { text: 'Trợ lý của tôi', link: '/admin/my-assistants' },
           { text: 'Trí nhớ AI', link: '/admin/agent-memory-permissions' },
           { text: 'Hỏi bot về số liệu trong app', link: '/admin/app-read' },

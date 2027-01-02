@@ -1,8 +1,8 @@
-<!-- What an agent tells of work it was given in this chat, or the app of a scheduled message that did not go out. The slot holds its words. -->
+<!-- What an agent tells of work it was given in this chat, or the app of a scheduled message that did not go out or of new suggestions. The slot holds its words. -->
 <template>
-  <section class="chat-report" :class="{ 'cqa-ask': waits }" :aria-label="scheduled ? from : t('apc_report_from', { agent: from })" data-testid="chat-report">
+  <section class="chat-report" :class="{ 'cqa-ask': waits }" :aria-label="notice ? from : t('apc_report_from', { agent: from })" data-testid="chat-report">
     <header>
-      <v-icon size="18" aria-hidden="true">{{ scheduled ? 'mdi-clock-alert-outline' : 'mdi-robot-outline' }}</v-icon>
+      <v-icon size="18" aria-hidden="true">{{ notice?.icon ?? 'mdi-robot-outline' }}</v-icon>
       <strong>{{ from }}</strong>
       <span class="cqa-pill" :class="tone">{{ t(asks && !waits ? 'apc_report_answered' : `apc_report_${report.kind}`) }}</span>
     </header>
@@ -19,7 +19,7 @@
     <ChatFiles v-if="report.files?.length" :files="report.files" @open="openFile" />
     <p v-if="report.cut && !live" class="chat-report__note">{{ t('apc_report_cut') }}</p>
     <footer v-if="scheduled ? report.conversation_id : !report.hidden">
-      <v-btn :color="alone ? 'primary' : undefined" :variant="alone ? 'flat' : 'tonal'" size="small" data-testid="chat-report-open" @click="emit('go', place)">{{ t(scheduled ? 'apc_report_conversation' : alone ? `apc_report_reply_${report.kind}` : 'apc_report_open') }}</v-btn>
+      <v-btn :color="alone ? 'primary' : undefined" :variant="alone ? 'flat' : 'tonal'" size="small" data-testid="chat-report-open" @click="notice && !scheduled ? chat.view = 'suggestions' : emit('go', place)">{{ t(scheduled ? 'apc_report_conversation' : notice ? 'apc_report_suggestions_open' : alone ? `apc_report_reply_${report.kind}` : 'apc_report_open') }}</v-btn>
     </footer>
   </section>
 </template>
@@ -34,7 +34,7 @@ import { useArtifactPanelStore } from '../../stores/artifactPanel'
 import AgentTaskAnswer from '../agent-tasks/AgentTaskAnswer.vue'
 import type { AgentTask, TaskTree } from '../agent-tasks/types'
 import ChatFiles from './ChatFiles.vue'
-import { ofScheduled, type ChatFile, type ChatReport, type ReportKind } from './types'
+import { appNotice, ofScheduled, type ChatFile, type ChatReport, type ReportKind } from './types'
 import { vAsciiReveal } from '../../utils/asciiReveal'
 
 const props = defineProps<{ report: ChatReport }>()
@@ -44,7 +44,9 @@ const chat = useChatHere()
 const panel = useArtifactPanelStore()
 
 const scheduled = computed(() => ofScheduled(props.report.kind))
-const from = computed(() => (scheduled.value ? t('apc_report_scheduled') : props.report.agent || t('apc_f_agent')))
+/** Set when the app reports, not an agent. */
+const notice = computed(() => appNotice(props.report.kind))
+const from = computed(() => (notice.value ? t(notice.value.from) : props.report.agent || t('apc_f_agent')))
 const asks = computed(() => ['question', 'approval', 'budget'].includes(props.report.kind))
 /** Answered here: the chat, read again, will say so. */
 const done = ref(false)

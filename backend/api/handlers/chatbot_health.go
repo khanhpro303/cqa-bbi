@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/plainerr"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -98,6 +99,8 @@ func GetChatbotHealth(c *gin.Context) {
 	}
 
 	backends := backendChecker{ctx: ctx, tenantID: tenantID, cfg: cfg, tenant: tenantCfg, probed: map[string]engine.FlowCheck{}}
+	backends.calls, _ = engine.AIProviderStatuses(c.Request.Context(), tenantID)
+	backends.backups = engine.AgentBackupModels(tenantID)
 	reports := []ChannelLangflowReport{}
 	for _, ch := range channels {
 		var meta channelLangflowMeta
@@ -202,6 +205,10 @@ type backendChecker struct {
 	// rejects a channel's own.
 	tenant engine.LangflowConfig
 	probed map[string]engine.FlowCheck
+	// calls are how the last calls of each model ended.
+	calls []models.AIProviderStatus
+	// backups are the models that answer when an agent's own fails.
+	backups []engine.AITaskModel
 }
 
 // turnPlace is where the turns of a checked plan come from.
@@ -318,17 +325,49 @@ func flowRow(tier string) HealthCheck {
 // calling the provider.
 func (b backendChecker) model(a agents.Agent, tier string) HealthCheck {
 	h := HealthCheck{Key: "native_" + tier, Label: "Model trả lời khách hàng / nhóm", Status: "ok", Provider: a.Provider,
-		Detail: fmt.Sprintf("gọi thẳng %s, model %s. Đã có khoá API (chưa gọi thử).", aiProviderName(a.Provider), a.Model)}
+		Detail: fmt.Sprintf("gọi thẳng %s, model %s. Đã có khoá API, bot chưa gọi lần nào.", aiProviderName(a.Provider), a.Model)}
 	if tier == agents.TierPrivate {
 		h.Label = "Model trả lời nhân viên"
 	}
-	if _, err := engine.ResolveTenantAIModel(b.tenantID, b.cfg, a.Provider, a.Model); err != nil {
+	if err := engine.CheckTenantAIModel(b.tenantID, b.cfg, a.Provider, a.Model); err != nil {
 		h.Status = "error"
 		h.Detail = fmt.Sprintf("không dùng được %s, model %s (%v)", aiProviderName(a.Provider), a.Model, err)
 		h.Fix = "Kiểm tra khoá của nhà cung cấp ở Cài đặt → Cấu hình AI và model của agent ở trang Agents AI."
 		if key, _, keyErr := engine.TenantProviderCredentials(b.tenantID, b.cfg, a.Provider); keyErr == nil && key == "" {
 			h.Detail = fmt.Sprintf("chưa có khoá API %s nên agent không trả lời được", aiProviderName(a.Provider))
 			h.Fix = "Owner nhập khoá ở Cài đặt → Cấu hình AI, hoặc chọn nhà cung cấp khác cho agent ở trang Agents AI."
+		}
+	} else {
+		h = withLastCall(h, a, b.calls)
+	}
+	if h.Status == "error" {
+		for _, backup := range b.backups {
+			if backup.Provider != a.Provider && engine.CheckTenantAIModel(b.tenantID, b.cfg, backup.Provider, backup.Model) == nil {
+				h.Status = "warn"
+				h.Detail += fmt.Sprintf(" Bot đang trả lời bằng model dự phòng %s / %s.", aiProviderName(backup.Provider), backup.Model)
+				break
+			}
+		}
+	}
+	return h
+}
+
+// withLastCall adds to a model's row how its last calls ended.
+func withLastCall(h HealthCheck, a agents.Agent, calls []models.AIProviderStatus) HealthCheck {
+	for _, call := range calls {
+		if call.Provider != a.Provider || call.Model != a.Model {
+			continue
+		}
+		if engine.AIStatusFailing(call) {
+			kind, name := plainerr.KindOf(call.Kind), plainerr.ServiceName(a.Provider)
+			h.Status = "error"
+			h.Detail = fmt.Sprintf("%s, model %s. Mã lỗi: %s.", kind.Cause(name), a.Model, call.Code)
+			h.Fix = "Lỗi này thường tự hết sau ít phút. Nếu còn, kiểm tra ở Cài đặt → Cấu hình AI."
+			if fix := kind.Fix(name); fix != "" {
+				h.Fix = plainerr.Sentence(fix) + ", hoặc đổi model của agent ở trang Agents AI."
+			}
+		} else if call.LastOKAt != nil && call.Failures == 0 {
+			h.Detail = fmt.Sprintf("gọi thẳng %s, model %s. Lần gọi gần nhất chạy tốt.", aiProviderName(a.Provider), a.Model)
 		}
 	}
 	return h
@@ -359,19 +398,7 @@ func (b backendChecker) flow(turn agents.Plan, tier string, lf engine.LangflowCo
 }
 
 // aiProviderName is how the app writes an AI vendor's name.
-func aiProviderName(provider string) string {
-	switch provider {
-	case "claude":
-		return "Claude"
-	case "gemini":
-		return "Gemini"
-	case "openai":
-		return "OpenAI"
-	case "openrouter":
-		return "OpenRouter"
-	}
-	return provider
-}
+func aiProviderName(provider string) string { return plainerr.ServiceName(provider) }
 
 func sourceLabel(src string) string {
 	switch src {

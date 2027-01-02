@@ -383,7 +383,8 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		return body, nil
 	}
 	if err != nil {
-		return nil, err
+		log.Printf("[recommend] tenant %s: %v", in.TenantID, err)
+		return nil, errors.New("Chưa thể gợi ý sản phẩm lúc này. Vui lòng thử lại sau.")
 	}
 	for _, list := range [][]recommend.Item{res.Top, res.Reminder, res.Cobuy, res.Upsell, res.Expand, res.Similar} {
 		for i := range list {

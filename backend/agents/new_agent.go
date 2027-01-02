@@ -45,7 +45,7 @@ func RuntimeForNewAgent(tenantID string) NewAgentRuntime {
 	}
 	flow := engine.ResolveTenantLangflowConfig(engine.LoadLangflowTenantSettings(tenantID), cfg)
 	native := NewAgentRuntime{Runtime: RuntimeNative, Provider: model.Provider, Model: model.Model, flows: flow.APIURL != ""}
-	resolved, err := engine.ResolveTenantAIModel(tenantID, cfg, model.Provider, model.Model)
+	resolved, err := engine.ResolveTenantOwnAIModel(tenantID, cfg, model.Provider, model.Model)
 	if _, ok := resolved.Client.(ai.ToolCaller); err == nil && ok {
 		return native
 	}

@@ -19,9 +19,10 @@ import (
 // must say what it needs (a test checks): the chat offers it to whoever holds
 // that.
 var notInApp = map[string]string{
-	"cqa_list_tenants":       "The chat is about the company the person has open.",
-	"cqa_get_tenant":         "It counts channels and jobs without asking for the right to see them.",
-	"cqa_list_internal_work": "internal_work_find answers it.",
+	"cqa_list_tenants":          "The chat is about the company the person has open.",
+	"cqa_get_tenant":            "It counts channels and jobs without asking for the right to see them.",
+	"cqa_list_internal_work":    "internal_work_find answers it.",
+	"cqa_list_work_suggestions": "app_find module=work_suggestions answers it, with what the person can do about them.",
 }
 
 // appRunning keeps the chat from waiting behind outside AIs, or they behind it;

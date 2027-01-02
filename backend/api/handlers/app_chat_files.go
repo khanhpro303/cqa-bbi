@@ -52,6 +52,8 @@ type appChatAsk struct {
 	// message AnchorMessageID when that is set.
 	ConversationID  string `json:"conversation_id"`
 	AnchorMessageID string `json:"anchor_message_id"`
+	// SuggestionID starts the chat to do a work suggestion.
+	SuggestionID string `json:"suggestion_id"`
 
 	files []agenttask.GivenFile
 	// heard: what a voice message says is in Text (app_chat_voice.go).

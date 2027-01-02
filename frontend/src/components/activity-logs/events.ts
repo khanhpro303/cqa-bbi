@@ -43,6 +43,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
       { value: 'service_quality', label: 'nav_service_quality', icon: 'mdi-star-check-outline' },
       { value: 'customer_case', label: 'al_area_cases', icon: 'mdi-clipboard-text-outline' },
       { value: 'internal_work', label: 'al_area_staff_work', icon: 'mdi-account-arrow-right-outline' },
+      { value: 'work_suggestion', label: 'wsug_name', icon: 'mdi-calendar-star' },
       { value: 'notification', label: 'nav_notification_logs', icon: 'mdi-bell-outline' },
     ],
   },

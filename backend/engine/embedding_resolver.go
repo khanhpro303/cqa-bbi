@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"log"
+	"strings"
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -30,19 +32,38 @@ type EmbeddingConfig struct {
 // Returns nil when none yield a non-empty key. Callers should treat nil as
 // "skip $vector" (degraded write) rather than failing.
 func BuildTenantEmbedder(tenantID string, cfg EmbeddingConfig) *ai.EmbeddingsClient {
-	apiKey := lookupTenantOpenAIKey(tenantID, cfg.EncryptionKey)
+	apiKey, setting := lookupTenantOpenAIKey(tenantID, cfg.EncryptionKey)
 	if apiKey == "" {
 		apiKey = cfg.FallbackAPIKey
 	}
 	if apiKey == "" {
 		return nil
 	}
-	return ai.NewEmbeddingsClient(apiKey, cfg.Model, cfg.BaseURL)
+	client := ai.NewEmbeddingsClient(apiKey, cfg.Model, cfg.BaseURL)
+	// Only what runs on the company's own OpenAI account is theirs to fix.
+	if setting == ai.ProviderAPIKeySettingKey("openai") && (cfg.BaseURL == "" || strings.Contains(cfg.BaseURL, "api.openai.com")) {
+		watchTenantEmbedder(tenantID, client)
+	}
+	return client
 }
 
-func lookupTenantOpenAIKey(tenantID, encryptionKey string) string {
+// watchTenantEmbedder has the calls of client, which run in the background,
+// show in the tenant's provider status and alert staff like any other AI call.
+func watchTenantEmbedder(tenantID string, client *ai.EmbeddingsClient) {
+	note := watchAIProvider(tenantID, "openai", client.Model(), AITaskEmbedding)
+	client.Watch(func(err error) {
+		note(err)
+		if err != nil {
+			ReportAIFailure(context.Background(), AIFailure{TenantID: tenantID, Task: AITaskEmbedding,
+				Provider: "openai", Model: client.Model(), Err: err})
+		}
+	})
+}
+
+// lookupTenantOpenAIKey is the tenant's key and the setting it is saved in.
+func lookupTenantOpenAIKey(tenantID, encryptionKey string) (key, setting string) {
 	if tenantID == "" || db.DB == nil {
-		return ""
+		return "", ""
 	}
 	for _, key := range ai.ProviderAPIKeySettingKeys("openai") {
 		var s models.AppSetting
@@ -60,13 +81,13 @@ func lookupTenantOpenAIKey(tenantID, encryptionKey string) string {
 				continue
 			}
 			if v := string(plain); v != "" {
-				return v
+				return v, key
 			}
 			continue
 		}
 		if s.ValuePlain != "" {
-			return s.ValuePlain
+			return s.ValuePlain, key
 		}
 	}
-	return ""
+	return "", ""
 }
