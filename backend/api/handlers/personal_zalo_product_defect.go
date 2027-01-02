@@ -98,6 +98,14 @@ func currentPersonalGroupDefectAllowed(ctx context.Context, source, version stri
 	return a.Matches(current), nil
 }
 
+// personalZaloReportsDefect reports whether the turn of a 1:1 chat is a
+// complaint about a product. Nothing is recorded yet.
+func personalZaloReportsDefect(ctx context.Context, req personalZaloChatbotRequest) bool {
+	ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"})
+	defect, err := customercases.IsZaloProductDefectInContext(ctx, req.TenantID, personalZaloComplaintTurnID(req), req.Text, personalZaloCasePhotoChatText(ctx, req))
+	return err == nil && defect
+}
+
 func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, session personalZaloSessionConfig) bool {
 	ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"})
 	latest := channel
@@ -185,6 +193,11 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		return true
 	}
 	customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "chatbot", photos, out.Case)
+	if req.colleague(session).Answered() {
+		// Staff who have answered the customer by hand say what comes next.
+		c.Status(http.StatusNoContent)
+		return true
+	}
 	sent := out.DeliveryStatus == "sent"
 	reply := personalZaloCaseRecorded
 	if sent {

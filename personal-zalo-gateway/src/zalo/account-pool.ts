@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
-import type { GatewayStore } from '../store/file-store.js';
+import { staffGoFirst, type GatewayStore } from '../store/file-store.js';
 import type {
   GatewayAccountRecord,
   GatewayChatbotReply,
@@ -840,8 +840,9 @@ export class ZaloAccountPool {
       pending.candidates.add(message.id);
       return;
     }
-    // A session-close notice can echo before sendMessage returns its id.
-    if (!active && message.contentType === 'text' && chatbot.guards.noticeEchoes.isEcho(threadKey, message.text)) return;
+    // A notice of ours can echo before sendMessage returns its id.
+    const notice = message.contentType === 'image' ? message.description ?? '' : message.contentType === 'text' ? message.text : '';
+    if (notice && chatbot.guards.noticeEchoes.isEcho(threadKey, notice)) return;
     const activityAt = Date.now();
     noteManualActivity(chatbot.guards, threadKey, activityAt);
     if (active) noteManualReply(active);
@@ -1068,7 +1069,8 @@ export class ZaloAccountPool {
       const requestTurn = (current: GatewayAccountRecord) => requestPersonalZaloChatbotTurn(
         current,
         message,
-        initial.turnCollectionMode === 'internbot' || Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered),
+        initial.turnCollectionMode === 'internbot' || (!staffGoFirst(initial) &&
+          Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered)),
         collectedMessages,
         collectedMessages.length > 0,
         initial.turnCollectionMode,
@@ -1107,7 +1109,7 @@ export class ZaloAccountPool {
       }
       if (result.outcome === 'conversation_defer') {
         if (!await this.store.deferInternbotTurn(
-          accountId, messageId, result.idleMs, result.maxWaitMs, internbotContinuationIdleMs, result.mode, result.immediateKeywords,
+          accountId, messageId, result.idleMs, result.maxWaitMs, internbotContinuationIdleMs, result.mode, result.immediateKeywords, result.callNames,
         )) {
           await this.store.updateChatbotTurn(accountId, messageId, 'failed', { lastError: 'invalid_internbot_collection' });
         }
@@ -1825,13 +1827,19 @@ export class ZaloAccountPool {
           outcome = 'binding_mismatch';
           return;
         }
-        chatbot.guards.echoShield.recordSent(chatbotThreadKey(direct ? 'user' : 'group', input.groupId), input.caption);
+        const threadKey = chatbotThreadKey(direct ? 'user' : 'group', input.groupId);
+        chatbot.guards.echoShield.recordSent(threadKey, input.caption);
+        // In a 1:1 chat its echo must not pass for a staff member typing.
+        if (direct) chatbot.guards.noticeEchoes.recordSent(threadKey, input.caption);
+        const sentAs = (id: string) => {
+          if (direct && outboundMessageId.test(id)) chatbot.guards.directEchoIds.recordSent(threadKey, id);
+        };
         recordAttempt();
         invoked = true;
         // zca-js thread types: 0 user, 1 group.
         const threadType = direct ? 0 : 1;
         if (input.image && input.filename) {
-          await instance.api.sendMessage({
+          const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage({
             msg: input.caption,
             attachments: [{
               data: input.image,
@@ -1839,9 +1847,11 @@ export class ZaloAccountPool {
               metadata: { totalSize: input.image.length, width: input.width ?? 0, height: input.height ?? 0 },
             }],
           }, input.groupId, threadType);
+          for (const { msgId } of sent?.attachment ?? []) sentAs(String(msgId));
         } else {
           const sent = await instance.api.sendMessage(input.caption, input.groupId, threadType);
           const messageId = String(sent?.message?.msgId ?? '');
+          sentAs(messageId);
           if (outboundMessageId.test(messageId) && messageId !== '0') onSent?.(messageId);
         }
         await this.store.completeOrderDraftDelivery(

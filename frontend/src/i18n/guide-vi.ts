@@ -71,7 +71,7 @@ export default {
   guide_channels_connect_title: 'Nối kênh chat trước tiên',
   guide_channels_connect_text: 'Bấm nút này để nối Fanpage, Zalo OA, Zalo cá nhân, Instagram hoặc Shopee. Nối xong, hội thoại tự về app. Muốn trả lời Messenger tại đây thì Owner lưu thêm token Pancake ở Chất lượng CSKH.',
   guide_channels_view_title: 'Các kênh đang nối',
-  guide_channels_view_text: 'Mỗi kênh ghi rõ lần đồng bộ gần nhất. Thấy báo lỗi thì nhắn quản trị viên.',
+  guide_channels_view_text: 'Mỗi kênh ghi rõ lần đồng bộ gần nhất. Thấy báo lỗi thì nhắn quản trị viên. Nhân viên hay trả lời tay trên Zalo thì bật mục Nhường nhân viên trong cài đặt kênh để bot không chen ngang.',
   guide_settings_ai_title: 'Lưu khóa AI',
   guide_settings_ai_text: 'Chọn nhà cung cấp, dán API key rồi lưu. Tính năng AI cần khóa này mới chạy. Nhà cung cấp nào đang lỗi, vì sao và cần làm gì thì xem ở đầu trang.',
   guide_settings_sections_title: 'Cài đặt chung của công ty',

@@ -525,6 +525,10 @@ func UpdateChannel(c *gin.Context) {
 					return
 				}
 			}
+			if err := validateColleagueQuiet(merged); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_colleague_quiet_minutes", "details": err.Error()})
+				return
+			}
 			if errKey, err := normalizeComplaintSettings(c.Request.Context(), channel, merged); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
 				return

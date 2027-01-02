@@ -120,6 +120,9 @@ type personalZaloChatbotRequest struct {
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
 	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
+	// ManualReplyAt is when a staff member last wrote by hand in this 1:1 chat,
+	// on Zalo or on the Tin nhắn page; zero when the gateway knows of none.
+	ManualReplyAt time.Time `json:"manual_reply_at,omitempty"`
 
 	SupportsInternbotCollection bool                        `json:"supports_internbot_collection,omitempty"`
 	SupportsTurnCollection      bool                        `json:"supports_turn_collection,omitempty"`
@@ -308,7 +311,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if handled {
 				return
 			}
-			if internbotOnly {
+			// Staff wrote by hand before CQA saw this message. In a 1:1 chat
+			// where they go first it is theirs to answer for now, not dropped.
+			if internbotOnly && (req.ThreadType != personalZaloThreadUser || !req.SupportsTurnCollection || len(req.TurnMessages) > 0) {
 				c.Status(http.StatusNoContent)
 				return
 			}
@@ -368,7 +373,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)
 			return
 		}
-		if !groupAccess.Internal {
+		if !groupAccess.Internal && !internbotOnly {
 			if err := capturePersonalZaloFollowUpReply(ctx, channel, req, groupAccess); err != nil {
 				log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
 			}
@@ -394,10 +399,27 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
+		overtaken := intake.Speak
+		if internbotOnly {
+			overtaken = req.colleague(sessionConfig).Yield()
+			if overtaken == intake.Speak || conversationturn.HumanRequested(req.Text) || !personalZaloCanCollectTurn(ctx, sessionConfig, req) {
+				c.Status(http.StatusNoContent)
+				return
+			}
+		}
 		// Before anything can keep this message waiting: the sender is not
 		// silent while it is collected and answered.
 		sessionHold := ai.holdPersonalZaloSession(ctx, sessionConfig, req, personalZaloTurnHolder, groupAccess.Staff)
 		defer sessionHold.release(ctx)
+		if internbotOnly {
+			wait := conversationturn.ContinuationWait
+			if overtaken == intake.Now {
+				wait = time.Second // calls the bot: answered as soon as the gateway comes back
+			}
+			sessionHold.collecting = true
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": personalZaloDeferral(sessionConfig, req, wait, overtaken == intake.Wait)})
+			return
+		}
 		verificationReply, handled, err := handlePersonalZaloIdentityVerification(ctx, channel, req)
 		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
@@ -540,8 +562,25 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!intake.Is(req.Text, sessionConfig.SessionKeyword) &&
 			!intake.Is(req.Text, sessionConfig.SessionEndKeyword)
-		deferDefectCheck := req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !personalZaloHasQuotedWorkCandidate(req) &&
-			!conversationturn.HumanRequested(req.Text) && personalZaloCanCollectTurn(ctx, sessionConfig, req)
+		// Staff who write by hand in this chat go first. What they write to the
+		// bot themselves may be work they give it: that waits, but is done.
+		colleague := req.colleague(sessionConfig).Yield()
+		if colleague == intake.Leave && req.staffSender {
+			colleague = intake.Speak
+		}
+		waitForTurn := func(wait time.Duration) {
+			sessionHold.collecting = true
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": personalZaloDeferral(sessionConfig, req, wait, colleague == intake.Wait,
+				agents.SaveOrders(ctx, req.TenantID, personalZaloSecondBrain(ctx, req, identity))...)})
+		}
+		canCollectTurn := req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) &&
+			personalZaloCanCollectTurn(ctx, sessionConfig, req)
+		deferDefectCheck := canCollectTurn && !personalZaloHasQuotedWorkCandidate(req)
+		if canCheckDefect && canCollectTurn && !deferDefectCheck && colleague == intake.Wait && personalZaloReportsDefect(ctx, req) {
+			// A complaint that answers a message waits for staff like any other.
+			waitForTurn(conversationturn.ContinuationWait)
+			return
+		}
 		if canCheckDefect && !deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
 			// A complaint after the keyword opens the chat like any other
 			// question: what the customer adds next needs no keyword.
@@ -635,6 +674,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
+		if colleague == intake.Leave {
+			log.Printf("[intake] personal Zalo channel %s stays silent on message %s: staff answered it", req.ChannelID, req.MessageID)
+			c.Status(http.StatusNoContent)
+			return
+		}
 		var choiceEvidence string
 		if identity.AgentType == agents.TierPublic && orderactions.IsZaloHandoverOrderChoice(currentText) {
 			var choiceTurn personalZaloGroupTurn
@@ -686,7 +730,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && len(req.quotedWorks) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) && !personalZaloSavesNoteNow(ctx, req, identity) {
 			var wait time.Duration
-			if !groupStaff && usageAgentType == "public" {
+			if colleague == intake.Wait {
+				wait = conversationturn.ContinuationWait
+			} else if !groupStaff && usageAgentType == "public" {
 				wait = personalZaloCollectionWait(ctx, channel, req)
 			} else {
 				continues := personalZaloTurnContinues(req)
@@ -697,13 +743,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				}
 				wait = conversationturn.Wait(req.Text, continues)
 			}
-			sessionHold.collecting = true
-			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
-				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
-				"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
-				"immediate_keywords": append(strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
-					agents.SaveOrders(ctx, req.TenantID, personalZaloSecondBrain(ctx, req, identity))...),
-			}})
+			waitForTurn(wait)
 			return
 		}
 		if usageAgentType == agents.TierPrivate {
@@ -1354,6 +1394,26 @@ func personalZaloMayMatchExistingWork(ctx context.Context, session personalZaloS
 	}
 	conversationEligible := addressed || (req.ThreadType == personalZaloThreadGroup && session.GroupAssistantMode)
 	return conversationEligible && personalZaloCanCollectTurn(ctx, session, req)
+}
+
+// personalZaloDeferral tells the gateway to wait for more of the turn. Words in
+// endsNow are a turn of their own, as the session's keywords are.
+func personalZaloDeferral(session personalZaloSessionConfig, req personalZaloChatbotRequest, wait time.Duration, forStaff bool, endsNow ...string) gin.H {
+	deferral := gin.H{
+		"mode": "chatbot", "idle_ms": wait.Milliseconds(), "max_wait_ms": conversationturn.MaxWait.Milliseconds(),
+		"immediate_keywords": append(strings.Split(session.SessionKeyword+";"+session.SessionEndKeyword, ";"), endsNow...),
+	}
+	if session.ColleagueQuietMinutes > 0 && req.ThreadType == personalZaloThreadUser {
+		// Names, even none, tell the gateway to leave it to CQA what staff
+		// answered by hand. Who calls the bot while it waits for them has it
+		// answer now.
+		names := []string{}
+		if forStaff {
+			names = intake.BotNames(session.GroupBotNames)
+		}
+		deferral["call_names"] = names
+	}
+	return deferral
 }
 
 func personalZaloCanCollectTurn(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/intake"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"golang.org/x/text/unicode/norm"
 )
@@ -344,6 +345,19 @@ func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, cha
 	return work.Reply(confirmed, fallback)
 }
 
+// validateColleagueQuiet checks intake.ColleagueSetting, the same on every channel.
+func validateColleagueQuiet(metadata map[string]interface{}) error {
+	value, exists := metadata[intake.ColleagueSetting]
+	if !exists {
+		return nil
+	}
+	minutes, ok := value.(float64)
+	if !ok || minutes < 0 || minutes > intake.MaxColleagueMinutes || minutes != float64(int(minutes)) {
+		return fmt.Errorf("%s must be a whole number from 0 to %d", intake.ColleagueSetting, intake.MaxColleagueMinutes)
+	}
+	return nil
+}
+
 func validatePersonalZaloChatbotMetadata(ctx context.Context, channel models.Channel, metadata map[string]interface{}) error {
 	tenantID := channel.TenantID
 	ids, err := notificationGroupIDs(metadata)
@@ -374,6 +388,9 @@ func validatePersonalZaloChatbotMetadata(ctx context.Context, channel models.Cha
 		if !ok || minutes < 0 || minutes > 1440 || minutes != float64(int(minutes)) {
 			return errors.New("session_timeout_minutes must be a whole number from 0 to 1440")
 		}
+	}
+	if err := validateColleagueQuiet(metadata); err != nil {
+		return err
 	}
 	for _, key := range []string{"personal_zalo_group_reply_enabled", "group_assistant_mode", "group_staff_call_only", "session_timeout_notice", customercases.MetaEnabled, engine.MetaAIFailureAlerts, engine.MetaAIFailureHandover, chatmemory.MetaProfileInPrompt} {
 		if value, exists := metadata[key]; exists {

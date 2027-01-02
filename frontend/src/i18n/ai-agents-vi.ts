@@ -27,7 +27,7 @@ export default {
 
   // Moving agents off Langflow (NativeMoveCard)
   ci_title: 'Cách bot nhận tin',
-  ci_intro: 'Một luật chung cho Zalo OA và Zalo cá nhân, trước khi agent đọc tin. Bật cho nhân viên trước, chạy ổn rồi mới bật cho mọi người. Tắt là về cách cũ từ tin nhắn tiếp theo.',
+  ci_intro: 'Một luật chung cho Zalo OA và Zalo cá nhân, trước khi agent đọc tin. Bật cho nhân viên trước, chạy ổn rồi mới bật cho mọi người. Tắt là về cách cũ từ tin nhắn tiếp theo. Muốn bot nhường nhân viên vừa trả lời tay thì bật riêng từng kênh trong Cài đặt kênh chat.',
   ci_mode_off: 'Tắt',
   ci_mode_staff: 'Nhân viên',
   ci_mode_all: 'Mọi người',

@@ -184,6 +184,8 @@
               <v-text-field v-model.number="editForm.session_timeout_minutes" :label="$t('session_timeout')" :hint="sessionTimeoutHint" :min="editChannelType === 'personal_zalo_import' ? 0 : undefined" :max="editChannelType === 'personal_zalo_import' ? 1440 : undefined" type="number" persistent-hint density="compact" class="mb-3" />
               <v-switch v-model="editForm.session_timeout_notice" :label="$t('session_timeout_notice')" :hint="$t(editChannelType === 'personal_zalo_import' ? 'personal_zalo_session_timeout_notice_hint' : 'session_timeout_notice_hint')" persistent-hint color="primary" density="compact" class="mb-3" data-testid="session-timeout-notice" />
               <v-text-field v-if="editForm.session_timeout_notice" v-model="editForm.session_timeout_message" :label="$t('session_timeout_message')" :hint="$t('session_timeout_message_hint')" :placeholder="sessionPlaceholder('session_timeout_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" data-testid="session-timeout-message" />
+              <v-switch v-if="repliesInChats" v-model="editForm.colleague_quiet" :label="$t('colleague_quiet')" :hint="$t('colleague_quiet_hint')" persistent-hint color="primary" density="compact" class="mb-3" data-testid="colleague-quiet" />
+              <v-text-field v-if="repliesInChats && editForm.colleague_quiet" v-model.number="editForm.colleague_quiet_minutes" :label="$t('colleague_quiet_minutes')" :hint="$t('colleague_quiet_minutes_hint')" persistent-hint type="number" min="1" :max="COLLEAGUE_QUIET_MAX" step="1" :rules="[colleagueQuietRule]" density="compact" class="mb-3" data-testid="colleague-quiet-minutes" />
               <template v-if="editChannelType === 'zalo_oa'">
                 <v-divider class="my-4" />
                 <div class="text-subtitle-2 mb-1">{{ $t('casual_budget_title') }}</div>
@@ -320,6 +322,13 @@ const casualQuietRule = (v: unknown) => {
   return quiet === null || full === null || quiet === 0 || quiet > full || t('casual_quiet_after_too_low')
 }
 
+// How long the bot lets a staff member who writes by hand go first
+// (backend/intake/colleague.go). 0 in the channel is off.
+const COLLEAGUE_QUIET_DEFAULT = 30
+const COLLEAGUE_QUIET_MAX = 180
+const colleagueQuietRule = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= COLLEAGUE_QUIET_MAX) ||
+  t('colleague_quiet_minutes_range', { max: COLLEAGUE_QUIET_MAX })
+
 const saving = ref(false)
 const saveError = ref('')
 /** A new Pancake Page token, for the channels reached through Pancake. */
@@ -337,11 +346,14 @@ const isZaloChatbotChannel = computed(() => editChannelType.value === 'zalo_oa' 
 const canManageBotMode = computed(() => authStore.canEdit('channels') && ['owner', 'admin'].includes(authStore.tenantPerms?.role ?? ''))
 const editBotSettings = ref(readPersonalZaloBotSettings())
 const savedBotSettings = ref(readPersonalZaloBotSettings())
+// An Internbot drafts for its staff and never answers a customer itself.
+const repliesInChats = computed(() => editChannelType.value !== 'personal_zalo_import' || editBotSettings.value.chatbot_mode !== 'internbot')
 const editForm = reactive({
   name: '', is_active: true, sync_files: false, sync_interval: 15, sync_scope: 'all',
   personal_sync_interval: 'gateway' as number | 'gateway',
   session_keyword: '', session_end_keyword: '', session_welcome_message: '', session_goodbye_message: '', session_timeout_minutes: 0,
   session_timeout_notice: true, session_timeout_message: '',
+  colleague_quiet: false, colleague_quiet_minutes: COLLEAGUE_QUIET_DEFAULT as number | string,
   casual_full_agent_turns: CASUAL_FULL_AGENT_TURNS_DEFAULT as number | string, casual_quiet_after: CASUAL_QUIET_AFTER_DEFAULT as number | string,
 })
 const editGroupSettings = ref(readZaloGroupSettings())
@@ -502,6 +514,9 @@ watch(open, (isOpen, _, onCleanup) => {
     session_timeout_notice: typeof metadata.session_timeout_notice === 'boolean'
       ? metadata.session_timeout_notice : channel.channel_type === 'zalo_oa',
     session_timeout_message: typeof metadata.session_timeout_message === 'string' ? metadata.session_timeout_message : '',
+    colleague_quiet: colleagueQuietRule(metadata.colleague_quiet_minutes) === true,
+    colleague_quiet_minutes: colleagueQuietRule(metadata.colleague_quiet_minutes) === true
+      ? metadata.colleague_quiet_minutes as number : COLLEAGUE_QUIET_DEFAULT,
     casual_full_agent_turns: parseCasualSetting(metadata.casual_full_agent_turns) ?? CASUAL_FULL_AGENT_TURNS_DEFAULT,
     casual_quiet_after: parseCasualSetting(metadata.casual_quiet_after) ?? CASUAL_QUIET_AFTER_DEFAULT,
   })
@@ -537,6 +552,8 @@ function settingsMetadata(): Record<string, unknown> {
     session_timeout_minutes: Number(editForm.session_timeout_minutes),
     session_timeout_notice: editForm.session_timeout_notice,
     session_timeout_message: editForm.session_timeout_message,
+    // Internbot has no such setting, and its field is not shown to be corrected.
+    ...(repliesInChats.value ? { colleague_quiet_minutes: editForm.colleague_quiet ? editForm.colleague_quiet_minutes : 0 } : {}),
   }
   if (editChannelType.value === 'personal_zalo_import') {
     return {
@@ -585,6 +602,12 @@ async function saveEdit() {
       saveError.value = String(problem)
       return
     }
+  }
+
+  if (isZaloChatbotChannel.value && repliesInChats.value && editForm.colleague_quiet && colleagueQuietRule(editForm.colleague_quiet_minutes) !== true) {
+    editTab.value = 'chatbot'
+    saveError.value = String(colleagueQuietRule(editForm.colleague_quiet_minutes))
+    return
   }
 
   const settings = settingsMetadata()

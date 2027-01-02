@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,15 @@ func zaloTurnCollectionKey(tenantID, channelID, groupID, senderID, sessionID str
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{tenantID, channelID, threadID, senderID, "session:" + sessionID}, "\x00")))
 	return "zalo_turn:" + hex.EncodeToString(sum[:])
+}
+
+// zaloTurnCollecting reports whether more of the sender's turn is awaited.
+func zaloTurnCollecting(ctx context.Context, channel models.Channel, groupID, senderID, sessionID string) bool {
+	if db.RedisClient == nil {
+		return false
+	}
+	n, err := db.RedisClient.Exists(ctx, zaloTurnCollectionKey(channel.TenantID, channel.ID, groupID, senderID, sessionID)).Result()
+	return err == nil && n > 0
 }
 
 func newZaloTurnFlushTask(payload zaloTurnFlushPayload) (*asynq.Task, error) {
@@ -250,13 +260,45 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 	return accepted, nil
 }
 
+// withoutRecordedComplaints returns the messages of a turn that are still to be
+// answered, what to tell the customer of the complaints among them and when the
+// last of those was sent.
+func withoutRecordedComplaints(messages []ZaloWebhookPayload) (rest []ZaloWebhookPayload, reply, at string) {
+	var replies []string
+	for _, message := range messages {
+		if message.ComplaintReply == "" {
+			rest = append(rest, message)
+			continue
+		}
+		if at = message.Timestamp; !slices.Contains(replies, message.ComplaintReply) {
+			replies = append(replies, message.ComplaintReply)
+		}
+	}
+	return rest, strings.Join(replies, "\n"), at
+}
+
+// firstZaloComplaintReply reports whether the turn has not told the customer of
+// their complaint yet: the rest of it may be tried again.
+func firstZaloComplaintReply(ctx context.Context, turnID string) bool {
+	first, err := db.RedisClient.SetNX(ctx, zaloComplaintToldKey(turnID), "1", conversationturn.MaxAge).Result()
+	return err != nil || first
+}
+
+func zaloComplaintToldKey(turnID string) string { return "zalo_complaint_told:" + turnID }
+
 func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	if len(state.Messages) == 0 {
 		return ZaloWebhookPayload{}, false
 	}
 	messages := append([]ZaloWebhookPayload(nil), state.Messages...)
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Timestamp < messages[j].Timestamp })
+	rest, complaintReply, complaintAt := withoutRecordedComplaints(messages)
+	onlyComplaints := len(rest) == 0
+	if !onlyComplaints {
+		messages = rest
+	}
 	payload := messages[len(messages)-1]
+	payload.ComplaintReply, payload.ComplaintAt, payload.OnlyComplaints = complaintReply, complaintAt, onlyComplaints
 	parts := make([]string, 0, len(state.Messages))
 	ids := make([]string, 0, len(state.Messages))
 	timeline := make([]zaloOATimedText, 0, len(state.Messages))

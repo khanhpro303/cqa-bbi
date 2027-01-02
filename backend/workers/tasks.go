@@ -134,6 +134,15 @@ type ZaloWebhookPayload struct {
 	// (engine.ZaloReply.Whole). Staff in their own chat ask for things to be
 	// done with it; for customers it is part of intake.HistorySetting.
 	WholeQuotes bool `json:"-"`
+	// ComplaintReply: this message is a complaint that was recorded as it came.
+	// What the customer is told waits with it for staff to go first. On a
+	// collected turn it is what to tell them, before the rest is answered.
+	ComplaintReply string `json:"cqa_complaint_reply,omitempty"`
+	// ComplaintAt is when the last complaint of a collected turn was sent, as
+	// Timestamp.
+	ComplaintAt string `json:"cqa_complaint_at,omitempty"`
+	// OnlyComplaints: a collected turn has nothing else to answer.
+	OnlyComplaints bool `json:"cqa_only_complaints,omitempty"`
 }
 
 type zaloOAReplyReference struct {
@@ -168,6 +177,7 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedWorkMedia = nil
 	payload.CollectedReplyRefs = nil
 	payload.CollectedCaseMessages = nil
+	payload.ComplaintReply, payload.ComplaintAt, payload.OnlyComplaints = "", "", false
 	payload.ResolvedReplies = nil
 	payload.ResolvedReplyChain = nil
 	payload.ResolvedReplyMedia = nil
@@ -231,6 +241,9 @@ type ChannelMetadata struct {
 	// GroupBotNames are the names staff call the bot by in a group,
 	// separated by ";". Empty means "bot".
 	GroupBotNames string `json:"group_bot_names"`
+	// ColleagueQuietMinutes: for how long after a staff member wrote by hand in
+	// a 1:1 chat the bot lets them go first (intake.ColleagueSetting).
+	ColleagueQuietMinutes int `json:"colleague_quiet_minutes"`
 	// GuestFileReadingEnabled lets the bot read the files an unverified 1:1
 	// sender sends (package chatfiles). Off unless the channel turns it on:
 	// anyone can write to the OA, and every file costs model tokens.
@@ -1023,8 +1036,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// Unverified 1:1 senders have their own trigger-gated public knowledge
 		// session, isolated from verified OA and ERP state.
-		if !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == "" {
-			if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
+		guest := !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == ""
+		if !guest && matchedGroup.ZaloGroupID == "" {
+			if guest, err = zaloOAGuestCollected(ctx, matchedChannel.ID, payload); err != nil {
+				return err
+			}
+		}
+		if guest {
+			if !payload.SignatureVerified || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
 				keepZaloOAGuestFile(ctx, *matchedChannel, zaloCreds, meta, payload)
 				return nil
 			}
@@ -1607,6 +1626,28 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
 		}
+		complaintReply := ""
+		if payload.CollectedTurn && payload.ComplaintReply != "" {
+			// Staff who have answered the complaint by hand say what comes next,
+			// whatever the customer wrote after that.
+			complaint := payload
+			complaint.Timestamp, complaint.Message.Text = payload.ComplaintAt, ""
+			if !zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, complaint).Answered() {
+				complaintReply = payload.ComplaintReply
+			}
+			if complaintReply != "" && firstZaloComplaintReply(ctx, turnID) {
+				memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes, false)
+				if err := sendChatReply(chatmemory.WithTurn(ctx, memTurn), adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, complaintReply); err != nil {
+					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
+					db.RedisClient.Del(ctx, zaloComplaintToldKey(turnID))
+					complaintReply = "" // the agent must not think it was told
+				}
+			}
+			if payload.OnlyComplaints {
+				return nil
+			}
+		}
 		// A merged turn of the sender's own session is their verified inbox too.
 		// Each bubble already left its files and tags with Đồng nghiệp, so the
 		// action gets none here and only reports whether it serves them.
@@ -1711,6 +1752,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return fmt.Errorf("classify a Zalo defect turn: %w", defectErr)
 			}
 		}
+		// In a 1:1 chat where a staff member has just written by hand, the turn
+		// waits for them, also one that quotes a message. A complaint is recorded
+		// at once: only what the customer is told waits.
+		colleague := zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, payload).Yield()
+		if colleague == intake.Leave && isWhitelisted {
+			colleague = intake.Speak // what staff write to the bot may be work they give it
+		}
 		if isDefect {
 			// A complaint that opens the chat by itself, with the keyword before
 			// it, opens it here: the customer hears that it was recorded and can
@@ -1794,13 +1842,26 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			sent := complaint.DeliveryStatus == "sent"
-			if activeSessionID != "" {
+			// Staff who have answered the customer by hand say what comes next.
+			if activeSessionID != "" && !zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, payload).Answered() {
 				reply := "Dạ, em đã ghi nhận vấn đề anh/chị báo ạ."
 				if sent {
 					reply += " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
 				}
 				if matchedGroup.ZaloGroupID == "" && isCustomer && !complaint.Case.Private && complaint.Case.ReceiptCode != nil {
 					reply += " Mã tiếp nhận #" + *complaint.Case.ReceiptCode + "."
+				}
+				if colleague == intake.Wait || colleague == intake.Now {
+					held := payload
+					held.ComplaintReply = reply
+					collected, err := collectZaloTextTurn(ctx, asynqClient, held, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID,
+						func() time.Duration { return conversationturn.ContinuationWait }, func() bool { return colleague == intake.Now })
+					if err != nil {
+						return fmt.Errorf("hold back a complaint acknowledgement: %w", err)
+					}
+					if collected {
+						return nil
+					}
 				}
 				if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
 					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
@@ -2045,6 +2106,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 			isWhitelisted)
 		chooseCollectionWait := func() time.Duration {
+			if colleague == intake.Wait {
+				return conversationturn.ContinuationWait
+			}
 			if !publicChat {
 				return conversationturn.Wait(payload.Message.Text, false)
 			}
@@ -2054,15 +2118,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			})
 			return zaloOACollectionWait(collectionCtx, matchedChannel.TenantID, activeSessionID, matchedGroup.ZaloGroupID, payload)
 		}
-		savesNote := func() bool {
-			return !publicChat && savesZaloOANoteNow(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+		endsTurn := func() bool {
+			return colleague == intake.Now || !publicChat && savesZaloOANoteNow(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
 		}
 		canCollect := !payload.CollectedTurn && len(quotedWorks) == 0 && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
-			len(payload.ResolvedReplies) == 0 &&
+			(len(payload.ResolvedReplies) == 0 || colleague == intake.Wait || colleague == intake.Now) &&
 			!intake.Is(userText, meta.SessionKeyword) && !intake.Is(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if len(workAttachments) > 0 && canCollect {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, savesNote)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, endsTurn)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA media turn: %w", err)
 			}
@@ -2204,7 +2268,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// each real bubble above, but delay AI processing until the sender has
 		// paused. Interactive replies and explicit bot calls remain immediate.
 		if len(workAttachments) == 0 && canCollect && !stockQuantityFollowup && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, savesNote)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait, endsTurn)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA turn: %w", err)
 			}
@@ -2237,7 +2301,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				agentPlan = salesPlan
 			}
 		}
-		if agentPlan.Mode == agents.ModeSilent {
+		if agentPlan.Mode == agents.ModeSilent || colleague == intake.Leave {
 			required := staffHandoverEligible && conversationturn.HumanRequested(userText)
 			work := trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "",
 				zaloOAInternalWorkOptions{evaluateNew: groupMessageEvent, handover: required, requireWork: required, suppressAlert: staffHandoverEligible})
@@ -2254,8 +2318,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, zaloOAStaffWorkReply(work, notified))
 				}
 			}
-			log.Printf("[agents] channel %s sender %s: staying silent (%s)",
-				matchedChannel.ID, payload.Sender.ID, agentPlan.LogFields())
+			why := agentPlan.LogFields()
+			if colleague == intake.Leave {
+				why = "staff answered by hand"
+			}
+			log.Printf("[agents] channel %s sender %s: staying silent (%s)", matchedChannel.ID, payload.Sender.ID, why)
 			return nil
 		}
 		// The agent that answered this chat's last turn keeps it until the
@@ -2823,6 +2890,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			var since time.Time
 			if agentHistory, since = chatmemory.OAHistory(ctx, chat); matchedGroup.ZaloGroupID == "" {
 				memoryCtx = chatmemory.WithHistorySince(ctx, since)
+			}
+			if agentHistory != nil && complaintReply != "" {
+				// Told just now, before the rest of the turn is answered.
+				agentHistory = append(agentHistory, chatmemory.RecentTurn{Speaker: "Bot", Text: complaintReply})
 			}
 		}
 		systemPromptToUse = appendChatMemoryContext(memoryCtx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)
@@ -3903,6 +3974,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				} else if secondBrain != nil {
 					reply = agents.NoteTurnFailed(secondBrain)
 				}
+				if !isWhitelisted && zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, payload).Answered() {
+					reply = engine.QuotedWorkNoted(quotedWorks) // staff answered the customer by hand
+				}
 				if strings.TrimSpace(reply) != "" {
 					if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
 						log.Printf("[worker] failed to send langflow-error fallback: %v", sendErr)
@@ -4157,6 +4231,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return fmt.Errorf("recheck Zalo OA reply: %w", err)
 		}
 		if !allowed {
+			return nil
+		}
+		// A staff member may have answered a customer while the agent wrote. Only
+		// words are kept back: what the turn did or asks to choose is told, and so
+		// is all of a turn that may have agreed a price.
+		if modelAnswers && !isWhitelisted && !action && !permissionHandover && !caseState.Recorded && noteDraft == "" && emailDrafts.None() &&
+			zaloColleague(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, meta, payload).Answered() &&
+			!zaloTurnLeavesChoice(ctx, matchedChannel.TenantID, workKey) && !salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
+			log.Printf("[intake] channel %s keeps its answer to message %s back: staff answered it", matchedChannel.ID, payload.Message.MsgID)
 			return nil
 		}
 		// A send held up by a token refresh asks the same question again.

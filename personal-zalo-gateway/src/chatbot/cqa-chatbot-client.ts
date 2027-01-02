@@ -70,7 +70,9 @@ export interface PersonalZaloInternbotReply {
 export type PersonalZaloChatbotResult =
   | { outcome: 'reply'; reply: PersonalZaloChatbotReply }
   | { outcome: 'internbot_reply'; reply: PersonalZaloInternbotReply }
-  | { outcome: 'conversation_defer'; mode: 'chatbot' | 'internbot'; idleMs: number; maxWaitMs: number; immediateKeywords?: string[] }
+  | { outcome: 'conversation_defer'; mode: 'chatbot' | 'internbot'; idleMs: number; maxWaitMs: number; immediateKeywords?: string[];
+    // What the bot answers to, sent where it lets staff who write by hand go first.
+    callNames?: string[] }
   | { outcome: 'no_reply' }
   | { outcome: 'retryable'; error: string }
   | { outcome: 'unknown'; error: string };
@@ -324,6 +326,9 @@ export function buildChatbotRequest(
     if (message.threadType === 'user') {
       payload.multiple_images = true;
       if (!internbotOnly) payload.ephemeral_images = true;
+      // CQA lets a staff member who has just written by hand go first.
+      const manualReplyAt = account.manualChatbotRepliesAt?.[`user:${message.threadId}`];
+      if (manualReplyAt) payload.manual_reply_at = manualReplyAt;
     }
     const zaloReply = resolvedZaloReply(account, message);
     if (zaloReply) payload.zalo_reply = zaloReply;
@@ -965,11 +970,15 @@ function decodeConversationDefer(value: unknown): Extract<PersonalZaloChatbotRes
   const mode = Reflect.get(value, 'mode');
   if (!Number.isInteger(idleMs) || !Number.isInteger(maxWaitMs) ||
       (mode !== 'chatbot' && mode !== 'internbot') || idleMs < 1_000 || idleMs > 240_000 || maxWaitMs < idleMs || maxWaitMs > 600_000) return null;
-  const rawKeywords: unknown = Reflect.get(value, 'immediate_keywords');
-  const immediateKeywords = Array.isArray(rawKeywords)
-    ? rawKeywords.filter((item): item is string => typeof item === 'string' && item.length <= 255).slice(0, 256)
+  const words = (raw: unknown) => Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string' && item.length <= 255).slice(0, 256)
     : undefined;
-  return { outcome: 'conversation_defer', mode, idleMs, maxWaitMs, ...(immediateKeywords?.length ? { immediateKeywords } : {}) };
+  const immediateKeywords = words(Reflect.get(value, 'immediate_keywords'));
+  const callNames = words(Reflect.get(value, 'call_names'));
+  return {
+    outcome: 'conversation_defer', mode, idleMs, maxWaitMs,
+    ...(immediateKeywords?.length ? { immediateKeywords } : {}), ...(callNames ? { callNames } : {}),
+  };
 }
 
 function decodeLegacyInternbotDefer(value: unknown) {

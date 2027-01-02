@@ -75,7 +75,7 @@ Gõ vào ô dưới cùng rồi bấm **Gửi** (hoặc Enter; Shift + Enter đ�
 
 - **Khách thấy ai gửi?** Khách thấy tên tài khoản Zalo, OA hoặc Fanpage của kênh, không thấy tên bạn. Trong CQA, đồng nghiệp thấy bạn là người đã gửi, và **Nhật ký hoạt động** ghi ai trả lời hội thoại nào (không ghi nội dung).
 - **Đang gửi bằng Zalo nào?** Nhãn trên đầu hội thoại và nhãn có logo Zalo ngay trên ô soạn ghi rõ, xem [Nhắn bằng Zalo nào](#nhan-bang-zalo-nao).
-- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Messenger, Instagram và Shopee không có bot trong CQA.
+- **Bot của kênh** coi đây là tin nhân viên gõ tay, giống như bạn trả lời từ chính ứng dụng Zalo. Muốn bot chờ bạn trả lời tiếp thay vì chen ngang, bật [Nhường nhân viên vừa trả lời tay](/admin/chat-intake#nhuong-nhan-vien) trong cài đặt kênh. Messenger, Instagram và Shopee không có bot trong CQA.
 - Chữ và từng file được gửi thành các tin riêng, theo thứ tự bạn bấm gửi.
 
 | | Zalo cá nhân | Zalo OA | Messenger |
