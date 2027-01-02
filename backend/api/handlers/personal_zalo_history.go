@@ -284,8 +284,8 @@ func personalZaloChatLines(ctx context.Context, channel models.Channel, req pers
 		if parent, ok := shown[m.ReplyTo]; ok && m.ReplyTo != "" {
 			line.Said = "(trả lời tin " + parent + ") " + line.Said
 		}
-		if line.Speaker != "Bot" {
-			botSaidAt = time.Time{} // somebody else spoke since
+		if line.FromAccount && line.Speaker != "Bot" {
+			botSaidAt = time.Time{} // staff took over
 		}
 		shown[m.MessageID] = m.SentAt.In(personalZaloChatZone).Format("15:04") + " của " + line.who()
 		lines = append(lines, line)
