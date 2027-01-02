@@ -83,6 +83,7 @@ func TestPersonalZaloHistoryMySQL(t *testing.T) {
 	personalzaloalerts.RememberSaid(t.Context(), req.zaloChat(), prices)
 	chat.add("102b", "", "image", "", ago(20*60-1).Add(5*time.Second)) // a picture of the bot's answer
 	chat.add("103", "", "text", "Chị giữ hàng cho em nha", ago(400))
+	chat.add("103b", "", "image", "", ago(400).Add(5*time.Second)) // staff sent this one
 	chat.add("104", "456", "text", "số điện thoại cũ", ago(300))
 	chat.add("recall:456:104", "456", "recall", "", ago(299))
 	chat.add("105", "456", "image", "photo.jpg", ago(200))
@@ -106,7 +107,7 @@ func TestPersonalZaloHistoryMySQL(t *testing.T) {
 	}
 	got := readPersonalZaloHistory(t.Context(), channel, req, customer)
 	want := []string{
-		`Khách "FF800 còn size" 22`, fmt.Sprintf(`Bot %.14q %d`, prices, len([]rune(prices))), `Bot "[ảnh]" 5`, `Nhân viên "Chị giữ hàng c" 23`,
+		`Khách "FF800 còn size" 22`, fmt.Sprintf(`Bot %.14q %d`, prices, len([]rune(prices))), `Bot "[ảnh]" 5`, `Nhân viên "Chị giữ hàng c" 23`, `Nhân viên "[ảnh]" 5`,
 		`Khách "photo.jpg" 9`, `Khách "dài yyyyyyyyyy" 904`, `Khách "chưa kịp lưu" 12`,
 	}
 	if !slices.Equal(speakers(got.Turns), want) || !got.Since.Equal(ago(20*60)) {
@@ -125,7 +126,7 @@ func TestPersonalZaloHistoryMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := speakers(readPersonalZaloHistory(t.Context(), channel, req, customer).Turns); !slices.Equal(got, want[5:]) {
+	if got := speakers(readPersonalZaloHistory(t.Context(), channel, req, customer).Turns); !slices.Equal(got, want[6:]) {
 		t.Fatalf("after the chat changed hands = %q", got)
 	}
 	// What CQA stored cannot be read: the agent keeps its own record of the
